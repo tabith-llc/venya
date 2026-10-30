@@ -633,6 +633,40 @@ def test_POSITIVE_CONTROL_a_stored_cap_does_answer(tmp_path):
         assert read_agent_session_cap(s) == dt.timedelta(seconds=600)
 
 
+def test_every_read_site_of_the_cap_is_enumerated_and_pinned():
+    """R1.6 requires every read-site named and pinned, because the fleet has already paid for a
+    policy with two answers (config-driven server, hardcoded CLI literal — the cert-rotation case).
+
+    The honest census TODAY is one definition and ZERO runtime call sites: this leg ends at the
+    table, and refusing a session past the cap is the C-1 admission check, which is its own leg.
+    A cell that asserted a populated read-site list would be a fake control, so it asserts the
+    emptiness and the companion control below proves the scan could report a populated one.
+    """
+    src = _CORE_ROOT / "src"
+    definition = [
+        p.relative_to(src).as_posix() for p in src.rglob("*.py") if "def read_agent_session_cap(" in p.read_text()
+    ]
+    assert definition == ["core/iam/agent_session_cap.py"], f"the cap has more than one definition: {definition}"
+
+    call_sites = []
+    for p in src.rglob("*.py"):
+        for i, line in enumerate(p.read_text().splitlines(), 1):
+            if "read_agent_session_cap(" in line and "def read_agent_session_cap(" not in line:
+                call_sites.append(f"{p.relative_to(src).as_posix()}:{i}")
+    assert call_sites == [], (
+        f"runtime read-sites {call_sites} appeared; the cap's home is still correct but this leg's "
+        "census is now stale and BOTH this cell and the enforcement leg need re-reading"
+    )
+
+
+def test_POSITIVE_CONTROL_the_read_site_scan_finds_a_call_when_one_exists():
+    """Without this, the zero above is an unsound instrument, not a fact (P-31)."""
+    probe = "cap = read_agent_session_cap(session)\ndef read_agent_session_cap(s): ..."
+    lines = probe.splitlines()
+    hits = [ln for ln in lines if "read_agent_session_cap(" in ln and "def read_agent_session_cap(" not in ln]
+    assert len(hits) == 1, "the call-site predicate cannot see a call — the census cell is void"
+
+
 def test_the_cap_is_not_an_environment_variable():
     """R1.6 names the home, so the negative half is that no env read-site appeared.
 
