@@ -34,8 +34,14 @@ THE READ IS FAIL-CLOSED, AND THE DIRECTION IS DELIBERATE. An absent row is the n
 state, so it answers the default. A row whose bytes will not decode, or whose value is not a positive
 integer, is a corrupted or hand-edited policy store: that raises rather than falling back to the
 default, because silently reading four hours out of a row that says something else is how a policy
-disagreement becomes invisible. This mirrors the shipped ``_read_cap`` posture on the relay side,
-where a malformed cap does not quietly become a permissive one.
+disagreement becomes invisible. THE DIRECTION agrees with the shipped ``_read_cap`` on the relay
+side; THE MECHANISM DOES NOT, and the difference is worth naming rather than blurring. ``_read_cap``
+(``relay_listener.py``) logs a warning and returns 1, and the daemon keeps running — there, the
+fallback is the strictest value the knob admits, so degrading loses nothing. This read raises and the
+caller refuses to proceed — here, falling back to the default would assert a policy number the
+operator never set, which is exactly the invisibility the sentence above is about. What the two share
+is the direction: a malformed value never quietly widens the thing it bounds. Where they part is what
+happens next — one degrades and continues, this one stops.
 
 THE UNIT IS SECONDS, STORED AS TEXT. ``VenyaConfig.value`` is ``LargeBinary`` because the row that
 predates this one holds an Argon2 salt. A duration is not key material; it is stored as its decimal
