@@ -70,8 +70,13 @@ _spec.loader.exec_module(gen)
 #: over `CITED_ROOTS`, `packages/` is one of those roots, so this very file counts as moved and the
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
+#: Re-struck at the #367 door-side leg against `18d1d395` — that commit moved symbols in
+#: `routes/executors.py` (the past-expiry refusal and the `outcome` argument on the shared audit
+#: writer), which shifted 14 of the page's coordinates by +6 and +36. `--write` at that face reports
+#: `re-pinned 105 cites and re-keyed 13 manifest keys at 18d1d395…`, and no `packages/*/src` file has
+#: moved since, so the strict cell re-resolves and agrees.
 PINNED_AT: str | None = (
-    "f1eb83d42a75c3f2bac95a6ae742c33b9bdee40a"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "18d1d395d4111a25d8c6106ae70b4d9451330cf5"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.

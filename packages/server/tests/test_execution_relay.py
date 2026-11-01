@@ -425,12 +425,20 @@ class TestExecuteCommandOnExecutor:
         assert resp.status_code == 404
 
     def test_execute_session_expired(self):
-        """Execute returns 400 for expired session."""
+        """Execute refuses NEW work past expiry: 403 with the ruled #367 sentence.
+
+        This cell read 400 "Session expired" before the door-side refusal, and it set no
+        ``executor_id`` on the stand-in row — under the old ordering the expiry check ran
+        first so that never mattered, and under the new ordering an unset binding would
+        answer 403 for the wrong reason. The binding is real here so the assertion below
+        can only be satisfied by the expiry refusal.
+        """
         app, backend = _create_test_app()
         mock_session = MagicMock()
         mock_execution_session = MagicMock()
         mock_execution_session.id = "sess-1"
         mock_execution_session.user_id = "test-user"
+        mock_execution_session.executor_id = "exec-1"
         mock_execution_session.expires_at = datetime.now(UTC) - timedelta(minutes=11)
 
         mock_query = MagicMock()
@@ -446,7 +454,8 @@ class TestExecuteCommandOnExecutor:
             json={"session_id": "sess-1", "command": ["echo", "hello"]},
         )
 
-        assert resp.status_code == 400
+        assert resp.status_code == 403
+        assert "new work refused past expiry" in resp.json()["detail"].lower()
 
     def test_execute_session_ownership(self):
         """Execute returns 403 when session belongs to different user."""
@@ -725,30 +734,69 @@ class TestExecutorReachability:
     """Tests for executor connection failures."""
 
     def test_execute_executor_unreachable(self):
-        """Execute returns 503 when executor is unreachable."""
+        """A NON-httpx exception out of the relay stays the generic lane, not a dressed-up 503.
+
+        Repaired at the #367 door-side leg, because this cell was not testing what its
+        name says. It wired the query mock at ``mock_query.first``, which is not the object
+        the route calls (``db.query(...).filter(...).first()`` resolves through
+        ``filter.return_value.first``), so the row came back a bare MagicMock. Under the
+        old ordering the first thing the route did with that row was compare ``expires_at``
+        against an aware ``datetime.now(UTC)`` — TypeError, surfaced as the 500 asserted
+        below — and the request never reached the transport at all. Moving that comparison
+        after the ownership check exposed it. The wiring is now per-model like its three
+        siblings below, so the transport IS attempted (asserted), and the honest claim is
+        what an unrecognised exception does: it stays generic. The diagnosed transport
+        lanes are the siblings — SSL cause to the mTLS message, bare ConnectError to
+        unreachable, TimeoutException to timed out.
+        """
         app, backend = _create_test_app()
-        mock_session = MagicMock()
-        mock_session.id = "sess-1"
-        mock_session.user_id = "test-user"
-        mock_session.expires_at = datetime.now(UTC) + timedelta(minutes=5)
-        mock_session.executor_id = "exec-1"
+        mock_db = MagicMock()
+
+        mock_exec_session = MagicMock()
+        mock_exec_session.id = "sess-1"
+        mock_exec_session.user_id = "test-user"
+        mock_exec_session.expires_at = datetime.now(UTC) + timedelta(minutes=5)
+        mock_exec_session.executor_id = "exec-1"
+
+        mock_session_query = MagicMock()
+        mock_session_query.filter.return_value.first.return_value = mock_exec_session
 
         mock_executor = MagicMock()
         mock_executor.id = "exec-1"
         mock_executor.hostname = "192.0.2.14"
-        mock_executor.revoked_at = None  # updated: shared revocation state reads this (executor-revocation-by-identity)
-        mock_executor.serial_number = None  # stands in for "no ExecutorCert row" under uniform query mocks
-        # #586: the relay dial now requires a registered, unexpired ExecutorCert
-        # record; under a uniform query mock the cert query lands on this same row,
-        # so not_after is a real aware datetime and the row reads LIVE.
-        mock_executor.not_after = datetime.now(UTC) + timedelta(days=30)
+        mock_executor.revoked_at = None  # shared revocation state reads this (executor-revocation-by-identity)
+        mock_executor_query = MagicMock()
+        mock_executor_query.filter.return_value.first.return_value = mock_executor
 
-        mock_query = MagicMock()
-        mock_query.first.side_effect = [mock_session, mock_executor]
-        mock_session.query.return_value = mock_query
-        backend.get_session.return_value = mock_session
+        mock_secrets_query = MagicMock()
+        mock_secrets_query.all.return_value = []
 
-        with patch("server.routes.executors.httpx2.AsyncClient") as mock_client_cls:
+        cert_query = MagicMock()
+        cert_query.filter.return_value.first.return_value = _current_cert()
+        none_query = MagicMock()
+        none_query.filter.return_value.first.return_value = None  # no CRL rows
+
+        def query_side_effect(model):
+            if model.__name__ == "ExecutionSession":
+                return mock_session_query
+            if model.__name__ == "Executor":
+                return mock_executor_query
+            if model.__name__ == "SessionSecret":
+                return mock_secrets_query
+            if model.__name__ == "ExecutorCert":
+                return cert_query
+            if model.__name__ == "ExecutorCertRevocation":
+                return none_query
+            return mock_session_query
+
+        mock_db.query.side_effect = query_side_effect
+        backend.get_session.return_value = mock_db
+
+        with (
+            patch("server.routes.executors.httpx2.AsyncClient") as mock_client_cls,
+            patch("server.routes.executors._build_relay_ssl_context", return_value=MagicMock()),
+            patch("server.routes.executors._ensure_dial_crl_store", return_value="/nonexistent-in-fake"),
+        ):
             mock_client_cls.side_effect = Exception("connection refused")
 
             client = TestClient(app, raise_server_exceptions=False)
@@ -757,7 +805,11 @@ class TestExecutorReachability:
                 json={"session_id": "sess-1", "command": ["echo", "hello"]},
             )
 
-            assert resp.status_code == 500  # Generic error for unexpected exceptions
+            assert mock_client_cls.called, "the request never reached the relay — the wiring is wrong again"
+            assert resp.status_code == 500  # the generic lane, by design
+            # The generic lane says nothing about the transport: no 503, no diagnosis, no
+            # Retry-After. Asserting the body, not only the code, is what keeps it that way.
+            assert resp.text == "Internal Server Error", resp.text
 
     def test_connect_error_with_ssl_cause_returns_mtls_message(self):
         """ConnectError with SSLError in cause chain → 503 'mTLS verification failed'."""
