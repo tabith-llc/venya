@@ -6,10 +6,10 @@
 
 """SQLAlchemy ORM models for the core database.
 
-21 tables covering IAM, secrets, sessions, key rotation, rate limiting,
+30 tables covering IAM, secrets, sessions, key rotation, rate limiting,
 command policies, executor certificates, elevation tokens, WebAuthn
-credentials and pending ceremonies, execution relay, and the KEK
-boot-sentinel.
+credentials and pending ceremonies, execution relay, the KEK
+boot-sentinel, and the agent principal registry (PB-367).
 
 Schema is created via Alembic migrations on install. Models are the ORM interface.
 """
@@ -178,6 +178,32 @@ class AuditEvent(Base):
             "FK INTENTIONALLY absent (migration 022) — stores the auth "
             "principal verbatim regardless of mechanism (incl. mTLS CNs), "
             "preserved on user deletion"
+        ),
+    )
+    # PB-367 C-2 (as amended): the agent's audit columns are nullable, carry NO FK and
+    # no CASCADE, and the row is self-describing — the trail interprets itself after the
+    # registry row is purged. Same posture as user_id above, which migration 022 left
+    # FK-free on purpose, so an FK here would be model-vs-schema drift, not safety.
+    actor_type = Column(
+        String(16),
+        nullable=True,
+        comment=(
+            "Which principal class acted: 'human' or 'agent' (closed set). "
+            "FK INTENTIONALLY absent, and no CHECK either — a CHECK cannot be added "
+            "to an existing table on SQLite without a table rebuild, so the closed "
+            "set is code-side. NULL = the row predates migration 044 and its actor "
+            "class was never recorded: a distinct honest signal, never backfilled, "
+            "because 031 revoked UPDATE on this table to make the trail append-only."
+        ),
+    )
+    actor_agent_id = Column(
+        String(64),
+        nullable=True,
+        comment=(
+            "agents.agent_id of the acting agent. NO FK by ruling (PB-367 C-2): the "
+            "audit row is self-describing and must outlive a bounded-retention purge "
+            "of the registry, so a cascade would erase the evidence that the "
+            "authorisation existed. NULL for a human act and for every pre-044 row."
         ),
     )
     fields = Column(Text, nullable=True)
@@ -882,4 +908,88 @@ class RevocationEpoch(Base):
         DateTime(timezone=True),
         nullable=False,
         comment="When the counter last advanced — the trigger writes it with the same statement as the bump",
+    )
+
+
+class Agent(Base):
+    """A named agent principal, authorised by a human ceremony on someone else's workstation (PB-367).
+
+    WHY A ROW AT ALL. An agent that exists only as a name in the audit text has nothing to
+    revoke, nothing to enumerate and no addressable subject in the trail. Per-agent, named and
+    revocable each require this record (PB-367 A3, bar 3).
+
+    IT IS A PRINCIPAL, NOT A USER, AND NEVER A ROLE MEMBER. ``Agent`` lives in its own relation
+    and holds no ``users`` row, so ``role_members.user_id`` — which foreign-keys to
+    ``users.user_id`` — refuses an agent id at the database door. That is the whole of A3's
+    constraint 1, and it is enforced by a FK rather than by convention: an agent holding its own
+    role row would hold authority of its own, which is the thing A3 rules out. Its ceiling comes
+    from ``grantor_user_id``, COMPUTED AT CEREMONY and frozen into the issuance — a later change
+    at the grantor does not silently propagate either way (A3 constraint 2).
+
+    WHY THERE IS NO REVOCATION OR LIFECYCLE COLUMN HERE, THOUGH A3 NAMES BOTH. Deliberate
+    sequencing, not an oversight, and two things force it:
+
+    * ``043``'s interlock derives the revocation census from this module — a relation with a
+      ``revoked_at`` column or a name ending in ``_revocations`` must be watched by the epoch
+      trigger. An agent ``revoked_at`` added here would be a fifth revocation surface landing in
+      an uncoordinated leg, which PB-367 C-4 prohibits; it arrives with the leg that also adds
+      the trigger and advances the census in one change.
+    * Credential lifecycle and the C-1 admission check are a separate leg. This one ends at the
+      table and its columns.
+
+    The binding unit is the KEYPAIR, and the column is named for that and for nothing else — no
+    deployment shape in the name (R3.2, R3.5). It is NOT unique, by design: (d1) point 3 rules one
+    keypair per host, so several agents authorised on one host legitimately share a fingerprint,
+    and a unique constraint would refuse the shape the ruling describes.
+    """
+
+    __tablename__ = "agents"
+
+    __table_args__ = (
+        # R1.2 permits three persistence shapes and refuses none; R1.4 and R3.4 require
+        # 'hardware-backed' never be recorded unsplit, because a silicon TPM and a KVM vTPM are
+        # not the same protection and an unsplit value is a false claim to a customer holding a
+        # vTPM. So the closed set carries four literals. A CHECK is portable and cheap, and this
+        # table is new — no rebuild needed to get it.
+        CheckConstraint(
+            "posture_class IN ('plain-disk', 'encrypted-volume', 'hardware-backed-tpm', " "'hardware-backed-vtpm')",
+            name="chk_agents_posture_class",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    agent_id = Column(
+        String(64),
+        unique=True,
+        nullable=False,
+        comment="Stable addressable handle for this principal — what audit_events.actor_agent_id names, FK-free",
+    )
+    agent_name = Column(
+        String(128),
+        nullable=False,
+        comment="The name the grantor authorised (bar 3 'named'). Not an identity: identity is the keypair",
+    )
+    grantor_user_id = Column(
+        String(64),
+        ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="The human whose ceremony authorised this agent. FK to users — the ONLY principal an agent derives authority from",
+    )
+    keypair_fingerprint = Column(
+        String(64),
+        nullable=False,
+        index=True,
+        comment="sha256 lowercase hex of the agent host's own keypair, minted at redemption (d1 point 1). Not unique: one keypair per host, so co-resident agents share it (d1 point 3)",
+    )
+    posture_class = Column(
+        String(32),
+        nullable=False,
+        comment="The operator's DECLARED key-persistence shape (R1.3). The declaration is the durable artifact; detection only corroborates and makes no security claim",
+    )
+    created_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        nullable=False,
+        comment="When this registry row was written — the ceremony act it records",
     )
