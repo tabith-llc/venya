@@ -93,43 +93,195 @@ Redaction is **per-class suppression at the emitter** — not field-level maskin
 enumeration is the authoritative home of the class list; it is deliberately kept out of sales copy
 (`R-2943` cl.1).
 
-| Class | Shipped default |
-|---|---|
-| administrative | **on** |
-| security | **on** |
-| informational | **off, and selectable** |
+| Class | Shipped default | What belongs here |
+|---|---|---|
+| administrative | **on** | a change to who or what is allowed to act — identities, role membership, registrations |
+| security | **on** | a change to a credential, key, certificate, trust path or policy, and every refusal or override |
+| informational | **off, and selectable** | the chatty per-session rows, whose signal is low at their volume |
 
 Defaults are per `R-2943` cl.3 ("administrative + security classes on, informational off and
-selectable"). The per-event-type mapping, completed here by the emitter leg (`R-2940` cl.3 bound
-deliverable — the mapping belongs to this document; the emitter implements exactly this map, see
-`packages/core/src/core/siem_stream.py`, `_EVENT_TYPE_CLASS` / `classify_event_type`):
+selectable"). The class a name sits in **is** the ship decision, because both shipped-on classes leave the
+building for every deployment that configures a collector, and `informational` leaves only when an operator
+asks for it. That is why volume-shaped rows go to `informational` rather than to a fourth class: the shipped
+control already has an off-and-selectable setting, and a name needs exactly one class.
 
-- **administrative**: `command_executed`, `executor_registered`, `recovery_code_reissued`
-- **security**: `admin_lockout_denied`, `auditor_elevation_denied`, `auditor_secret_read_denied`,
-  `auditor_sod_denied`, `command_rejected`, `credential_revoked`, `elevation_challenge_denied`,
-  `execution_session_replay_refused`, `fido2_challenge_denied`,
-  `recovery_code_reissue_denied`, `audit_gap` (the gap event, section 7)
-- **informational**: `execution_session_created`
-- **rule for unenumerated types (`R-2956`)**: an event type not named above is on **no** list, and
-  the control is an allowlist — it produces **ZERO bytes** on the wire and never defaults into the
-  shipped-on security class. Suppression is never silent: the emitter says it **loudly in a counted
-  statement** naming the type — **one statement per suppressed row, each carrying the cumulative
-  count for the process** (`R-2958` cl.2, which replaces the earlier per-type latch: a line that
-  reported "1" forever beside a counter climbing past 500 was an artifact contradicting its own
-  process). Adding a type is a **schema-doc act first, a code act second** —
-  this document owns the enumeration (`R-2943` cl.1), so a new type without a change here is a
-  defect in the type, not a reason to ship it.
+The full map, every event type the audit ledger can hold, is below. It is generated from one table and
+checked by `R-2963`: **no new event type merges without a class assignment and a one-line disclosure reason
+in the same leg**, and an unreasoned assignment counts as the defect. The generator and the checker are the
+same file, so the prose on this page and the code in `_CLASS_MEMBERSHIP` cannot drift apart — see
+*Keeping this section true* at the end of it.
+
+**administrative** — 19 names, shipped on
+
+| Event type | Class | What it discloses (the one-line reason, `R-2963` cl.1) |
+|---|---|---|
+| `admin_initialized` | `administrative` | the outcome of first-admin setup and which roles were seeded |
+| `command_executed` | `administrative` | the full command text, session_id and executor_id of a run that executed |
+| `credential_injected` | `administrative` | the command text of a run that injected secrets, the strategy, an fd count, secret ids and env var NAMES |
+| `elevation_granted` | `administrative` | a step-up succeeded: mode and endpoint, nothing about the assertion |
+| `executor_registered` | `administrative` | which executor joined, by id and cert identity |
+| `member_added` | `administrative` | which principal joined which role: role_id and target_user_id |
+| `member_removed` | `administrative` | which principal left which role: role_id and target_user_id |
+| `recovery_code_reissued` | `administrative` | which account got a fresh recovery code; never the code |
+| `role_created` | `administrative` | role_id, role_name and the role's full permissions list |
+| `role_deleted` | `administrative` | role_id, role_name and a members_affected count |
+| `role_updated` | `administrative` | role_id, role_name and which fields changed, by name |
+| `secret_created` | `administrative` | a store entry created: secret id, key NAME, allowed role names, endpoint |
+| `secret_deleted` | `administrative` | a store entry deleted: secret id, key NAME, endpoint |
+| `secret_metadata_updated` | `administrative` | metadata changed: secret id, key NAME, which fields, endpoint |
+| `secret_replaced` | `administrative` | a store entry replaced: secret id, key NAME, role names, endpoint |
+| `user_created` | `administrative` | target user_id, the roles requested, and that an enrollment token was created |
+| `user_deleted` | `administrative` | target user_id and counts of memberships, sessions, tokens and credentials removed |
+| `user_reenrolled` | `administrative` | target user_id plus credentials_deactivated and tokens_revoked counts |
+| `user_updated` | `administrative` | an account edited: target user_id and which fields changed |
+
+**security** — 35 names, shipped on
+
+| Event type | Class | What it discloses (the one-line reason, `R-2963` cl.1) |
+|---|---|---|
+| `admin_cert_issued` | `security` | an administrator certificate minted: serial, identity and validity window |
+| `admin_cert_registered` | `security` | a serial added to the administrator-allowed set: serial, common name, created flag |
+| `admin_cert_revoked` | `security` | an administrator certificate revoked: serial and the admin's free-text reason |
+| `admin_lockout_denied` | `security` | a lockout action refused: admin identity and target |
+| `audit_gap` | `security` | the emitter's own drop: count and id span, no line content |
+| `audit_suppressed` | `security` | the suppression summary: a count and the NAMES of suppressed event types, never payloads |
+| `auditor_elevation_denied` | `security` | an auditor step-up refused: actor id and endpoint |
+| `auditor_secret_read_denied` | `security` | a secret read refused: actor id and secret key name |
+| `auditor_sod_denied` | `security` | a separation-of-duties action refused: actor id and role names |
+| `break_glass_recovery_used` | `security` | the human override taken: which account it landed on and whether the code was consumed |
+| `command_policy_changed` | `security` | the command policy itself: preset, the full allowed-command list and the full dangerous-pattern list |
+| `command_rejected` | `security` | the refused command text plus the validator's reason |
+| `core_relay_cert_registered` | `security` | a serial the executor relay will accept: serial, common name, created flag |
+| `core_relay_cert_revoked` | `security` | that relay trust path removed: serial, common name and reason |
+| `core_reset_refused` | `security` | a refused destructive reset: outcome, reason and that no wipe ran |
+| `credential_added` | `security` | a new authenticator bound to an account: credential id and the elevated flag |
+| `credential_removed` | `security` | an authenticator unbound: credential id |
+| `credential_revoked` | `security` | which session's credential was revoked, by id |
+| `elevation_challenge_denied` | `security` | an elevation challenge refused: actor id and outcome, no challenge id |
+| `enrollment_token_issued` | `security` | a credential path opened: target user_id, token id, count of prior tokens revoked |
+| `enrollment_token_revoked` | `security` | a credential path closed: token id and a revoked flag |
+| `execution_session_replay_refused` | `security` | a replayed execution session refused: executor id and session id |
+| `executor_cert_revoked` | `security` | an executor certificate revoked: executor id and serial |
+| `executor_enrollment_token_created` | `security` | an executor enrollment token minted: executor id, token id, expiry, creating session id |
+| `executor_revoked` | `security` | an executor identity revoked or removed: executor id, form and whether it was already revoked |
+| `fido2_challenge_denied` | `security` | a WebAuthn ceremony refused: actor id and reason, no credential id |
+| `first_admin_enrolled` | `security` | the moment the premise gained its first admin: outcome, auth mode, whether a recovery code issued |
+| `key_version_deactivated` | `security` | a key version taken out of use: its id and whether it was active |
+| `key_version_revoked` | `security` | the key version revoked: its id |
+| `key_version_rolled_back` | `security` | a previous key version re-activated: job id and the reactivated version id |
+| `key_version_rotated` | `security` | the old and new key version ids and the rotation job id |
+| `login_failed` | `security` | a failed login: outcome, mode and reason only; user_id is NULL and a pinned negative bans username, user id, IPv4 and IPv6 |
+| `recovery_code_reissue_denied` | `security` | a recovery-code reissue refused: actor id and reason |
+| `secret_value_disclosed` | `security` | a secret value was read: key name, endpoint and session id |
+| `token_revocation_failed` | `security` | a revocation that did not take: session id and the secret ids left live |
+
+**informational** — 3 names, off by default and selectable
+
+| Event type | Class | What it discloses (the one-line reason, `R-2963` cl.1) |
+|---|---|---|
+| `execution_session_created` | `informational` | a session opened: executor id and session id |
+| `session_ended` | `informational` | a session closed: mode, token id, and whether it was revoked or expired |
+| `session_started` | `informational` | a session opened: mode and the session's token id |
+
+### The rule for a type named nowhere (`R-2956`, `R-2964` cl.1)
+
+An event type not named above is on **no** list, and the control is an allowlist, so it produces **zero bytes**
+on the wire and never defaults into the shipped-on `security` class. Defaulting an unknown type into `security`
+would invert the allowlist into a denylist on a new disclosure path (`R-2674` cl.5), which the production mandate
+forbids. Adding a type is a **schema-doc act first, a code act second** (`R-2956` cl.5) — this document owns the
+enumeration (`R-2943` cl.1), so a new type without a change here is a defect in the type, not a reason to ship it.
+
+Suppression stays the wire behaviour, and it is **not** refused: `POST /audit/ingest` accepts any valid event
+type of at most 64 characters and lands it (`packages/server/src/server/routes/audit.py`,
+"Unknown-but-valid event types LAND (String(64) no-CHECK forward compatibility is deliberate)"), so coupling an
+open ingest surface to a fail-closed sender would let one unknown type stop the customer-facing stream. A
+stopped stream is a stopped trail (`R-2964` cl.1).
+
+### Suppression is visible to the collector (`R-2964` cl.2)
+
+Zero bytes alone is a hole a customer cannot see: a collector that receives nothing cannot tell "nothing
+happened" from "everything happened and was suppressed". So the stream carries **one summary event**, type
+`audit_suppressed`, class `security`, whose fields are:
+
+- `suppressed_count` — the process-lifetime count of suppressed rows (the same number the emitter's counted
+  WARNING carries, `R-2958` cl.2),
+- `suppressed_types` — the **distinct event type names** suppressed since the last statement,
+- `counter_scope: "process"` — stated, not hidden, exactly as the gap event states it (`R-2950`).
+
+**Names only, never payloads.** The summary says which types were suppressed and how many rows; it carries no
+field values, no user ids and no command text — the row's whole content is the vocabulary of what is absent.
+It is emitted **once at stream start** and **once per send cycle in which a suppression was observed and not
+yet reported** — edge-latched, so it cannot become one line per suppressed row.
+
+The cadence is the **same one the gap event uses**: the sender's own send cycle decides when both statements
+are made, and the suppression summary does not own a timer of its own. `R-2964` cl.2 is explicit that a second
+independent timer would be a defect against it, so there is none. Both events are produced by the emitter and
+carried into the ledger like any other row, with their correlation ids minted at insert (`R-2942`); the
+interval itself is a property of the caller, and the caller does not exist yet (`R-2962` settled the seam and
+built nothing — see section 1's "sole sender"). What is landed here is the vocabulary and the emitter's face;
+what ships to a collector waits for that caller.
+
+### Why the quiet list is safe, and what licenses it (`R-2964` cl.3)
+
+`login_failed` **ships** (`security`): brute-force and credential-stuffing detection is one of the primary
+reasons a buyer takes the feed at all, and shipping the successes while suppressing the failures would invert
+the threat model. Its row carries no principal — `user_id` is NULL and a parametrized negative bans username,
+user id, IPv4 and IPv6 (`packages/server/tests/test_lifecycle_audit_events.py`, `R-2963`'s pinned pair) — so it
+ships aggregate signal, not an enumeration oracle. Note one consequence worth stating: a refused **token
+refresh** is written as a `login_failed` row with `reason: "refresh_status_gate"`
+(`packages/server/src/server/routes/auth.py`, `auth_browser.py`), so refresh denials reach the collector inside
+this type. There is no separate refresh event type in the vocabulary.
+
+Role writes **ship** (`administrative`): a role modification is privilege-change evidence, and it is the thing a
+compliance reviewer asks for after a grant finding.
+
+Session begin/end **stay quiet** (`informational`, off and selectable). **This half of the policy is licensed by
+the visibility mechanism above and is not standalone.** Their suppression surfaces as a count and two names in
+the `audit_suppressed` row, so an operator who turns the feed on and does not see session rows is told so by the
+stream rather than left to infer it. A leg that ships the quiet list without `audit_suppressed` has shipped
+silence, and that combination is the defect this section exists to prevent.
+
+### Disclosure, stated explicitly because the ruling requires it (`R-2943` cl.3)
+
+Command text rides the wire wherever its class is selected. Selecting the class that carries executed commands
+sends the command text itself to your collector; suppression works by class, not by field, so no per-field mask
+will remove it. Three more disclosures earn the same sentence, because they are the kind of thing an operator
+does not expect from a line that reads "audit export":
+
+- `role_created` ships the role's **full permissions list** — the shape of your authorization model.
+- `command_policy_changed` ships the **preset, the full allowed-command list and the full dangerous-pattern
+  list** — your command policy, verbatim.
+- `admin_cert_revoked`, `core_relay_cert_revoked` and `role_deleted`/`user_deleted` carry admin-supplied
+  **free-text reason** and counts, which is your own operators' prose on someone else's collector.
+
+### The one name this section does not map
+
+`relay_refused` is **not assigned**, on purpose, and it is therefore suppressed by the rule above and named by
+`audit_suppressed`. Its row carries `peer_host` and `peer_port`
+(`packages/executor/src/executor/relay_listener.py`, `_record_refusal`), which is the same IP-in-audit-fields
+shape `R-2965` ruled non-compliant on the enrollment-token writer; that writer is not the one that leg fixed, so
+the name waits for its own decision rather than being half-assigned onto a shipped-on class. The `audit_gap` and
+`audit_suppressed` types are the emitter's own statements and have no ledger writer that produces them, so they
+appear in the tables above and not in the ledger's vocabulary.
 
 The control's two obligations (`R-2943` cl.2), pinned by paired cells in
-`packages/core/tests/test_siem_emitter_1381.py`: an unselected class produces **ZERO bytes** — its
-lines are never serialized, never buffered, never on the wire; and selection changes **nothing
-else** — the bytes and order of shipped lines are identical whether or not other classes are
-selected.
+`packages/core/tests/test_siem_emitter_1381.py`: an unselected class produces **ZERO bytes** — its lines are
+never serialized, never buffered, never on the wire; and selection changes **nothing else** — the bytes and order
+of shipped lines are identical whether or not other classes are selected. `R-2964` cl.3 adds three named cells to
+the same discipline: login failures ship, role writes ship, and session begin/end stay quiet **while the summary
+event still names them** — the pairing is the clause tested, not either half alone.
 
-**Disclosure, stated explicitly because the ruling requires it** (`R-2943` cl.3): command text rides
-the wire wherever its class is selected. Selecting the class that carries executed commands sends the
-command text itself to your collector; suppression works by class, not by field, so no per-field
-mask will remove it.
+### Keeping this section true
+
+`_EVENT_TYPE_CLASS` in `packages/core/src/core/siem_stream.py` is the code half of the table above, and it is
+built from the same source list. The instrument that derives the vocabulary — the ledger's reachable event types,
+as the product produces them, not as this page remembers them — is
+`/tabith/wave64-specs-20261115/flash2-siem-vocab-instrument-1399.py`; the generator that emits both halves from
+one assignment table, and refuses on a name with no reason, a class outside the three, a silent re-class, or a
+vocabulary name that is neither mapped nor parked, is
+`/tabith/wave64-specs-20261115/flash2-siem-mapgen-1402.py`. **The instrument reads source, so it catches a new
+writer but not a value that arrives through a variable or an ingest-supplied string** — that half is closed only
+by the doc-first rule above, which depends on a human, and this document does not claim otherwise.
 
 ## 6. Three parse recipes, one emitter
 
@@ -265,8 +417,12 @@ ships — the owner's posture, not a lane's editorial.
 
 ## Sources
 
-Cites were read at the `feature/siem` branch tip `fc6b8abea5be80d3a79f6ce3b74060f5a41132e3` on
-2026-11-15; a bare line number at any other tip may point elsewhere — re-derive by symbol.
+Section 5's class map was landed at `f08043bcb246b6340bdbdc537dae7a6d8e3b8c6a`
+(`fix/siem-tls13-send-confirm-1381`), the branch that carries the emitter, under `R-2964` and `R-2965`; the
+earlier cites in this document were read at the `feature/siem` branch tip
+`fc6b8abea5be80d3a79f6ce3b74060f5a41132e3` on 2026-11-15, and that tip is an ancestor of the one above, so the
+line numbers still resolve — but a bare line number at any other tip may point elsewhere, so re-derive by
+symbol.
 
 - `R-2674` (cl.5 wording rule, cl.6 code-leg bar — discharged 2026-11-15 when all seven asks
   closed), `R-2694` (beta4 assignment), `R-2940` (canonical event shape, one emitter / three
