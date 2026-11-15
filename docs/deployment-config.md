@@ -133,6 +133,9 @@ is installer-owned there — and that file is a flat key list, so placement cann
 One case is not carried, and the run says so: a key placed **inside** one of the installer's own tables (`[mtls]`,
 `[audit]`) is replaced by the installer's version of that table, and its name is printed as a drop.
 
+For the collector-side reading of the forwarded audit stream configured under `[audit]`, see
+`docs/siem-audit-stream-schema.md` (schema contract, beta4 — nothing in that file ships yet).
+
 | Key class | File wins? | Environment spelling the daemon reads | Announced when both are set |
 |---|---|---|---|
 | top-level field (`dns_resolver`, `log_level`, `server_url`, `sandbox_memory_mb`, …) | yes | `VENYA_EXECUTOR_<KEY>` | yes, one line per key |

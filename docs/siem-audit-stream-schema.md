@@ -1,0 +1,196 @@
+# SIEM Audit Stream Schema
+
+**Status: schema contract for a planned capability (beta4). The emitter does not ship yet.**
+No product SIEM code leg may be staffed while the delivery-semantics and stream-shape asks are open
+(`R-2674` cl.6; `O1119` and `O1121` open at the time of writing), so this document is deliberately a
+document: it pins what the stream will carry and how to read it, and it names what it does not yet
+promise. `docs/controls.md` states the shipping side: nothing ships today.
+
+## 1. What the stream is, and what it is not
+
+- The stream is the core's audit trail forwarded to a customer collector as **RFC 5424 syslog over TLS,
+  with one canonical JSON event inside the MSG part** (`R-2940` cl.1). Structured-data parameters are
+  **not** the transport of our fields (`R-2940` cl.1–2) — the consequence is one emitter on our side
+  and three parse recipes on yours, section 6.
+- Transport is **port 6514 over TLS with mutual authentication and mandatory CA verification. There is
+  no UDP 514, no plaintext TCP 514, and no escape hatch** (`R-2941`). The precedent in shipped
+  configuration is the executor's forwarder: a remote audit sink must be `https://` with an existing
+  CA path or the daemon refuses to start (`packages/executor/src/executor/config.py`,
+  `AuditForwarderConfig::_require_verified_https_remote` — the `ca_cert_path` field is at
+  `packages/executor/src/executor/config.py:205`, read at the tip named in Sources).
+- The sender is **core, as sole sender** (`R-2942`): executors forward to core today; the customer-facing
+  stream is one outbound flow from core, so a receiver sees one emitter, not many.
+- Store of record: **append-only relational store at the core; forwarded events are copies, not proofs**
+  (`O1120` answer, quoted by ruling). What is out of tranche 1: no field-level masking, no UDP, no
+  plaintext fallback, no hash chain. Field-level redaction was ruled out in favour of per-class
+  suppression at the emitter (`R-2943` cl.1) — see section 5.
+
+## 2. The envelope, byte-shaped
+
+One worked example (values illustrative; the field set is normative):
+
+```
+<13>1 2026-11-15T09:31:49.123456+00:00 core-1 venya-core audit - - {"id":4821,"event_type":"command_executed","user_id":"u-7f3a","fields":{"secret":"db/prod/password","executor":"venya-exec-2"},"timestamp":"2026-11-15T09:31:49.123456+00:00"}
+```
+
+Header fields follow RFC 5424: PRI, VERSION (`1`), TIMESTAMP, HOSTNAME, APP-NAME, PROCID, MSGID,
+STRUCTURED-DATA (here `-` — remember, no fields ride in structured-data). The MSG part is exactly one
+JSON object per line.
+
+Timestamps are **offset-aware UTC** end to end (`2026-11-15T09:31:49.123456+00:00`), preserved through
+the JSON on purpose: the ledger column stores offset-aware datetimes
+(`packages/core/src/core/iam/models.py:184`, `AuditEvent.timestamp`, default
+`datetime.now(UTC)`), and choosing JSON inside MSG is what lets that shape survive a syslog parse
+without re-encoding (`R-2940` cl.1–2).
+
+## 3. Field table
+
+Sourced from the core ledger model `AuditEvent` (`packages/core/src/core/iam/models.py:167`, class
+declaration; column lines below were read at the tip in Sources). The emitted JSON mirrors the ledger
+row; nothing in this table is invented.
+
+| JSON name | Type | Optionality | Absent versus empty | Source (read at tip) |
+|---|---|---|---|---|
+| `id` | integer | always present | never absent, never empty — primary key minted at insert | `models.py:172` (`id = Column(Integer, primary_key=True)`) |
+| `event_type` | string (≤64) | always present | never absent, never empty | `models.py:173` (`nullable=False`) |
+| `user_id` | string (≤64) | **optional** | `null` when the ledger value is NULL; `""` is a stored value, not an absence. No FK is intentional: the column stores the auth principal verbatim, including mTLS CNs, and is preserved on user deletion (`models.py:174–181`, comment at `:180`) | `models.py:174` (`nullable=True`) |
+| `fields` | object | **optional** | `null` when the ledger value is NULL (`models.py:183`); when present it is a JSON object — the column serializes dicts with `json.dumps` (`serialize_fields`, same class) | `models.py:183` (`fields = Column(Text, nullable=True)`) |
+| `timestamp` | string, RFC 3339 offset-aware | always present | never absent, never empty | `models.py:184` |
+
+Per-event payload content inside `fields` varies by `event_type`; examples observed in the shipped
+ledger writers include `command_executed`, `command_rejected`, `credential_revoked`,
+`executor_registered`, `recovery_code_reissued`, `admin_lockout_denied`,
+`auditor_secret_read_denied` (grep of `event_type="…"` write sites under `packages/server/src/`).
+The per-event-type mapping to classes is completed by the emitter leg, which `R-2674` cl.6 bars
+until the open asks close.
+
+## 4. Id carriage and duplicates
+
+- The correlation key is **the core ledger primary key** (`R-2942`), the `id` column above, minted at
+  insert. A receiver deduplicates on `id`.
+- Duplicates are **expected**: the permitted delivery claim is "at-least-once, id-keyed, duplicates
+  documented, gaps named" (`R-2942`); an end-to-end *exactly-once* sentence is refused
+  (`R-2942` cl.5, wording rule `R-2674` cl.5).
+- Measured duplicate face: at leg 1372, killing a forwarding sender immediately after TCP accept gave
+  **80 arrivals / 40 distinct, zero loss** — the duplicate class is real, counted, and bounded by the
+  `id` key (`wave63-specs-20261115/flash3-sender-harness-1372-20261115.md` §row 6A).
+- Gaps are named, not hidden: the spool drop face is section 7, and the drop counter's visibility
+  limits are stated there with their source.
+
+## 5. Event classes, the selection control, and command text
+
+Redaction is **per-class suppression at the emitter** — not field-level masking (`R-2943` cl.1). This
+enumeration is the authoritative home of the class list; it is deliberately kept out of sales copy
+(`R-2943` cl.1).
+
+| Class | Shipped default |
+|---|---|
+| administrative | **on** |
+| security | **on** |
+| informational | **off, and selectable** |
+
+Defaults are per `R-2943` cl.3 ("administrative + security classes on, informational off and
+selectable").
+
+**Disclosure, stated explicitly because the ruling requires it** (`R-2943` cl.3): command text rides
+the wire wherever its class is selected. Selecting the class that carries executed commands sends the
+command text itself to your collector; suppression works by class, not by field, so no per-field
+mask will remove it.
+
+## 6. Three parse recipes, one emitter
+
+`R-2940` cl.2 predicts that syslog parsers disagree about the MSG part; the disagreement is handled
+here, in documentation, not by forking the emitter. All three read the same bytes: RFC 5424 header,
+one JSON object in MSG. Each recipe states its **absent-versus-empty convention** — how the parser
+surfaces the two JSON states `null` (absent) and `""` (present but empty), so a SIEM rule can key on
+one convention instead of discovering the other at incident time.
+
+### 6.1 logstash — grok then json
+
+```
+filter {
+  grok { match => { "message" => "<%{POSINT:syslog_pri}>%{NONNEGINT:syslog_ver} %{TIMESTAMP_ISO8601:syslog_ts} %{HOSTNAME:syslog_host} %{DATA:syslog_app} %{DATA:syslog_proc} %{DATA:syslog_msgid} (?:%{DATA:syslog_sd}|-) %{GREEDYDATA:venya_event_json}" } }
+  json { source => "venya_event_json" target => "venya_event" }
+}
+```
+
+Convention: after the `json` filter, an absent optional field is **JSON null, preserved as null** in
+the target, and a present-but-empty string is `""`. Distinguish with a null check (`venya_event.user_id
+== null`), never with an emptiness test alone. A grok element that matches nothing writes no tag —
+treat a missing `venya_event_json` as a parse failure and route to the failure tag, not as an absent
+field.
+
+### 6.2 fluentd — `in_syslog` + `parser_json` on the MSG part
+
+Convention: `@label @VENYA_AUDIT` receives the MSG as the record body; parse it with the JSON parser
+and an absent optional field surfaces as **null in the parsed record**, while `""` surfaces as an
+empty string. In/fluentd Ruby terms, test `.nil?` for absent and `.empty?` for present-but-empty —
+they are different states and the emitter guarantees they stay different.
+
+### 6.3 splunk — RFC 5424 sourcetype, `spath` on the MSG
+
+Convention: extract with `spath input=...` on the JSON in the MSG part; **`spath` treats a JSON null
+and a missing key alike in its extraction**, so when the distinction between absent (`null`) and empty
+(`""`) matters to an alert, evaluate it against the raw JSON text of the MSG (for example via
+`rex` on the quoted key) rather than trusting the extracted field alone. This is a documented parser
+property, not a product fork — and the emitter-side guarantee is that both states are emitted
+distinctly, so the distinction is recoverable from the wire bytes.
+
+The three recipes state the **convention this document pins**: the emitter writes `null` for absent
+and `""` for empty in every recipe's input, and each recipe names how to test which one you got.
+Version-pinned physical captures of these three faces are emitter-leg work, barred until
+`R-2674` cl.6 lifts; until then these are the reading rules, not tested artifacts.
+
+## 7. Delivery semantics — **PENDING OWNER — NOT A DESIGN**
+
+> **This section is a marked hole. It states the option set and the blocker, and promises nothing.**
+
+Two options were on the table at the time of writing, and the choice is an open owner ask:
+
+- **(A)** at-least-once delivery alone — duplicates documented (section 4), gaps named here; or
+- **(B)** at-least-once **plus** named gap events — the stream itself would carry events stating that
+  a gap occurred.
+
+Measured drop face, so the option set is grounded: the executor-side spool is bounded by
+`max_buffer_size`, and a spool above the ceiling **drops its OLDEST lines**
+(`packages/executor/src/executor/audit.py:201`). The count of drops, `dropped_total`, is **"monotonic
+for the life of the PROCESS, not the file"** (`packages/executor/src/executor/audit.py:129`,
+`_SpoolObservability` docstring) — a restart forgets the cumulative figure, so the fact of loss is
+recoverable while the process is up and the total is not durable.
+
+Blocker: **`O1119` (delivery semantics) is open** (`R-2674` cl.6 bars the code leg while it is), and
+the drafter letter `wave63-specs-20261115/wren-letter-to-drafter-delivery-semantics-20261115.md`
+was unanswered at the time this file was cut. A later leg fills this hole. No sentence here may be
+read as a delivery promise.
+
+## 8. What is not promised
+
+- **No hash chain and no cryptographic proof** a forwarded event matches the store — forwarded events
+  are copies, not proofs (`O1120` answer, section 1).
+- **No exactly-once**, end to end (`R-2942` cl.5; section 4).
+- **No field-level masking** — suppression is per-class at the emitter (`R-2943` cl.1; section 5).
+- **No UDP or plaintext fallback** (`R-2941`; section 1).
+- **No durable drop counter across process restarts** (`audit.py:129`, section 7).
+- **No hard-coded buffer number.** The spool bound is a model default, currently
+  `max_buffer_size = Field(default=10_000)` (`packages/executor/src/executor/config.py:209–211`, read
+  at the tip below) — a configuration value with a default, not a constant, and the documented figure
+  is that default, never a promise about someone's deployed config.
+
+## Sources
+
+Cites were read at the `feature/siem` branch tip `fc6b8abea5be80d3a79f6ce3b74060f5a41132e3` on
+2026-11-15; a bare line number at any other tip may point elsewhere — re-derive by symbol.
+
+- `R-2674` (cl.5 wording rule, cl.6 code-leg bar), `R-2694` (beta4 assignment), `R-2940` (canonical
+  event shape, one emitter / three recipes, schema doc bound), `R-2941` (TLS 6514 only), `R-2942`
+  (correlation key, sole sender, permitted claim), `R-2943` (per-class suppression, class home,
+  command-text disclosure), rulings in `fleet-db`.
+- `O1119` (delivery semantics, open), `O1120` (answer quoted in section 1), `O1121`
+  (stream-versus-Governance-Export-Pack, open) — `owner-asks.db`.
+- Legs: 1330 and 1372 (measured drop/duplicate faces; this leg's §4 and §7), 1371 (vendor tooling face,
+  referenced only via 1372's rig). Report: `/tabith/wave63-specs-20261115/wren-leg1376-siem-schema-doc-spec-flash3-20261115.md` (spec).
+- Source files: `packages/core/src/core/iam/models.py` (`AuditEvent`, `:167`), `:172`, `:173`,
+  `:174–181`, `:183`, `:184`; `packages/executor/src/executor/config.py:205` (`ca_cert_path`),
+  `:209–211` (`max_buffer_size`), `AuditForwarderConfig::_require_verified_https_remote`;
+  `packages/executor/src/executor/audit.py:126–145` (`_SpoolObservability`), `:201` (drop-oldest).
+- Fleet rule: offset-aware UTC datetimes everywhere (root engineering rule, root `AGENTS.md` §13).
