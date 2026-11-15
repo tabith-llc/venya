@@ -1,10 +1,10 @@
 # SIEM Audit Stream Schema
 
-**Status: schema contract for a planned capability (beta4). The emitter does not ship yet.**
-No product SIEM code leg may be staffed while the delivery-semantics and stream-shape asks are open
-(`R-2674` cl.6; `O1119` and `O1121` open at the time of writing), so this document is deliberately a
-document: it pins what the stream will carry and how to read it, and it names what it does not yet
-promise. `docs/controls.md` states the shipping side: nothing ships today.
+**Status: schema contract, beta4 feature (`R-2694`).** The emitter face (serializer, envelope,
+class control, gap-event arithmetic, TLS 6514 transport) exists as ruled code on
+`feature/siem-sender-envelope` (leg 1381, `packages/core/src/core/siem_stream.py`); nothing ships
+to a deployed collector until the beta4 release lands it. `docs/controls.md` states the shipping
+side: nothing ships today.
 
 ## 1. What the stream is, and what it is not
 
@@ -19,7 +19,9 @@ promise. `docs/controls.md` states the shipping side: nothing ships today.
   `AuditForwarderConfig::_require_verified_https_remote` — the `ca_cert_path` field is at
   `packages/executor/src/executor/config.py:205`, read at the tip named in Sources).
 - The sender is **core, as sole sender** (`R-2942`): executors forward to core today; the customer-facing
-  stream is one outbound flow from core, so a receiver sees one emitter, not many.
+  stream is one outbound flow from core, so a receiver sees one emitter, not many. The core-side
+  emitter face is `packages/core/src/core/siem_stream.py` (leg 1381); the executor→core forwarder
+  (`packages/executor/src/executor/audit.py`) is the in-tree pattern it follows, not the SIEM sender.
 - Store of record: **append-only relational store at the core; forwarded events are copies, not proofs**
   (`O1120` answer, quoted by ruling). What is out of tranche 1: no field-level masking, no UDP, no
   plaintext fallback, no hash chain. Field-level redaction was ruled out in favour of per-class
@@ -47,7 +49,8 @@ without re-encoding (`R-2940` cl.1–2).
 
 Sourced from the core ledger model `AuditEvent` (`packages/core/src/core/iam/models.py:167`, class
 declaration; column lines below were read at the tip in Sources). The emitted JSON mirrors the ledger
-row; nothing in this table is invented.
+row; nothing in this table is invented. The wire MSG is produced by
+`packages/core/src/core/siem_stream.py::serialize_event` (leg 1381).
 
 | JSON name | Type | Optionality | Absent versus empty | Source (read at tip) |
 |---|---|---|---|---|
@@ -57,12 +60,9 @@ row; nothing in this table is invented.
 | `fields` | object | **optional** | `null` when the ledger value is NULL (`models.py:183`); when present it is a JSON object — the column serializes dicts with `json.dumps` (`serialize_fields`, same class) | `models.py:183` (`fields = Column(Text, nullable=True)`) |
 | `timestamp` | string, RFC 3339 offset-aware | always present | never absent, never empty | `models.py:184` |
 
-Per-event payload content inside `fields` varies by `event_type`; examples observed in the shipped
-ledger writers include `command_executed`, `command_rejected`, `credential_revoked`,
-`executor_registered`, `recovery_code_reissued`, `admin_lockout_denied`,
-`auditor_secret_read_denied` (grep of `event_type="…"` write sites under `packages/server/src/`).
-The per-event-type mapping to classes is completed by the emitter leg, which `R-2674` cl.6 bars
-until the open asks close.
+Per-event payload content inside `fields` varies by `event_type`; the class mapping lives in
+section 5 (its home is this document, and the emitter follows it). The `audit_gap` event's `fields`
+are named in full in section 7.
 
 ## 4. Id carriage and duplicates
 
@@ -90,7 +90,24 @@ enumeration is the authoritative home of the class list; it is deliberately kept
 | informational | **off, and selectable** |
 
 Defaults are per `R-2943` cl.3 ("administrative + security classes on, informational off and
-selectable").
+selectable"). The per-event-type mapping, completed here by the emitter leg (`R-2940` cl.3 bound
+deliverable — the mapping belongs to this document; the emitter implements exactly this map, see
+`packages/core/src/core/siem_stream.py`, `_EVENT_TYPE_CLASS` / `classify_event_type`):
+
+- **administrative**: `command_executed`, `executor_registered`, `recovery_code_reissued`
+- **security**: `admin_lockout_denied`, `auditor_elevation_denied`, `auditor_secret_read_denied`,
+  `auditor_sod_denied`, `command_rejected`, `credential_revoked`, `elevation_challenge_denied`,
+  `execution_session_replay_refused`, `fido2_challenge_denied`,
+  `recovery_code_reissue_denied`, `audit_gap` (the gap event, section 7)
+- **informational**: `execution_session_created`
+- **rule for new types**: an event type not named above classifies as **security** — a missing map
+  entry must never silently suppress a line; suppression is a chosen per-class act.
+
+The control's two obligations (`R-2943` cl.2), pinned by paired cells in
+`packages/core/tests/test_siem_emitter_1381.py`: an unselected class produces **ZERO bytes** — its
+lines are never serialized, never buffered, never on the wire; and selection changes **nothing
+else** — the bytes and order of shipped lines are identical whether or not other classes are
+selected.
 
 **Disclosure, stated explicitly because the ruling requires it** (`R-2943` cl.3): command text rides
 the wire wherever its class is selected. Selecting the class that carries executed commands sends the
@@ -141,27 +158,49 @@ and `""` for empty in every recipe's input, and each recipe names how to test wh
 Version-pinned physical captures of these three faces are emitter-leg work, barred until
 `R-2674` cl.6 lifts; until then these are the reading rules, not tested artifacts.
 
-## 7. Delivery semantics — **PENDING OWNER — NOT A DESIGN**
+## 7. Delivery semantics — ruled by `R-2950` (answer B), closed 2026-11-15
 
-> **This section is a marked hole. It states the option set and the blocker, and promises nothing.**
+> Leg 1376 cut this region as `PENDING OWNER — NOT A DESIGN`. `O1119` is answered: **option B —
+> at-least-once PLUS named gap events**. This section states the ruling as implemented; it is no
+> longer a hole. The sentence that survives, unchanged in force: **a count that resets on restart
+> cannot be a retention promise** — that is the reason B was chosen over A.
 
-Two options were on the table at the time of writing, and the choice is an open owner ask:
+The stream is **at-least-once, id-keyed, duplicates documented, gaps named** — `R-2942` cl.5's
+permitted claim and the only permitted claim; no exactly-once sentence appears on this surface.
 
-- **(A)** at-least-once delivery alone — duplicates documented (section 4), gaps named here; or
-- **(B)** at-least-once **plus** named gap events — the stream itself would carry events stating that
-  a gap occurred.
+**The gap event** (`R-2950` operative 1): when the emitter's bounded buffer drops its oldest lines,
+the stream carries a new event type, `audit_gap`, whose `fields` name:
 
-Measured drop face, so the option set is grounded: the executor-side spool is bounded by
-`max_buffer_size`, and a spool above the ceiling **drops its OLDEST lines**
-(`packages/executor/src/executor/audit.py:201`). The count of drops, `dropped_total`, is **"monotonic
-for the life of the PROCESS, not the file"** (`packages/executor/src/executor/audit.py:129`,
-`_SpoolObservability` docstring) — a restart forgets the cumulative figure, so the fact of loss is
-recoverable while the process is up and the total is not durable.
+- `dropped_count` — how many lines were lost,
+- `last_id_before` / `first_id_after` — the **span boundary** of ledger ids the drop sits between,
+- `counter_scope: "process"` — stated, not hidden: the count is monotonic for the life of the
+  PROCESS, not the file (`packages/executor/src/executor/audit.py`, `_SpoolObservability`
+  docstring — "a restart forgets it, and that limit is stated rather than hidden"). The **durable
+  half of the promise the receiver can act on is the id span, not the counter**.
 
-Blocker: **`O1119` (delivery semantics) is open** (`R-2674` cl.6 bars the code leg while it is), and
-the drafter letter `wave63-specs-20261115/wren-letter-to-drafter-delivery-semantics-20261115.md`
-was unanswered at the time this file was cut. A later leg fills this hole. No sentence here may be
-read as a delivery promise.
+The `audit_gap` row enters the ledger like any other event — its correlation id is minted at
+insert by the ledger and carried, never re-minted (`R-2942`); its class is **security**, so the
+shipped defaults always ship it and a receiver cannot be configured, accidentally, back into
+blindness. Implementation: `packages/core/src/core/siem_stream.py` (`GAP_EVENT_TYPE`,
+`build_gap_event_fields`, `SiemEmitter.gap_event_row`); cells in
+`packages/core/tests/test_siem_emitter_1381.py`.
+
+**The buffer bound is a model default, never a number in this document**: the emitter's bound is
+`SiemStreamConfig.max_buffer_size` (a `Field` default, re-read the symbol), mirroring the shipped
+spool bound `AuditForwarderConfig.max_buffer_size` (`packages/executor/src/executor/config.py`,
+re-read the symbol for the current default). Anyone who needs the number reads it from the model,
+not from prose (`R-2950` operative sub-clause).
+
+**Measured drop face** (why the gap event exists): above the bound the forwarder drops its OLDEST
+lines (`packages/executor/src/executor/audit.py`, the drop-oldest clause) and counted them only
+internally — the receiver was blind. Legs 1330 and 1372 are those measurements; the gap event
+closes the hole.
+
+**The pack, later (`R-2951`)**: the Governance Export Pack becomes a *rendering of the ledger
+derived from this schema* — not a parallel pipeline. One schema of record governs both artifacts;
+that derivation scope lives here, in this document, because `R-2951` operative 4 put it here.
+Sequence posture (`R-2951` operative 3): Professional does not open for sale before the stream
+ships — the owner's posture, not a lane's editorial.
 
 ## 8. What is not promised
 
@@ -170,7 +209,8 @@ read as a delivery promise.
 - **No exactly-once**, end to end (`R-2942` cl.5; section 4).
 - **No field-level masking** — suppression is per-class at the emitter (`R-2943` cl.1; section 5).
 - **No UDP or plaintext fallback** (`R-2941`; section 1).
-- **No durable drop counter across process restarts** (`audit.py:129`, section 7).
+- **No durable drop counter across process restarts** — the gap event's count is
+  `counter_scope: "process"`, and the durable half of the promise is the id **span** (section 7).
 - **No hard-coded buffer number.** The spool bound is a model default, currently
   `max_buffer_size = Field(default=10_000)` (`packages/executor/src/executor/config.py:209–211`, read
   at the tip below) — a configuration value with a default, not a constant, and the documented figure
@@ -181,14 +221,19 @@ read as a delivery promise.
 Cites were read at the `feature/siem` branch tip `fc6b8abea5be80d3a79f6ce3b74060f5a41132e3` on
 2026-11-15; a bare line number at any other tip may point elsewhere — re-derive by symbol.
 
-- `R-2674` (cl.5 wording rule, cl.6 code-leg bar), `R-2694` (beta4 assignment), `R-2940` (canonical
-  event shape, one emitter / three recipes, schema doc bound), `R-2941` (TLS 6514 only), `R-2942`
-  (correlation key, sole sender, permitted claim), `R-2943` (per-class suppression, class home,
-  command-text disclosure), rulings in `fleet-db`.
-- `O1119` (delivery semantics, open), `O1120` (answer quoted in section 1), `O1121`
-  (stream-versus-Governance-Export-Pack, open) — `owner-asks.db`.
-- Legs: 1330 and 1372 (measured drop/duplicate faces; this leg's §4 and §7), 1371 (vendor tooling face,
-  referenced only via 1372's rig). Report: `/tabith/wave63-specs-20261115/wren-leg1376-siem-schema-doc-spec-flash3-20261115.md` (spec).
+- `R-2674` (cl.5 wording rule, cl.6 code-leg bar — discharged 2026-11-15 when all seven asks
+  closed), `R-2694` (beta4 assignment), `R-2940` (canonical event shape, one emitter / three
+  recipes, schema doc bound), `R-2941` (TLS 6514 only), `R-2942` (correlation key, sole sender,
+  permitted claim), `R-2943` (per-class suppression, class home, command-text disclosure,
+  both-negative obligations), `R-2950` (delivery semantics — B: gap events, count + span, model
+  default bound), `R-2951` (stream first, pack derived from this schema, sequence posture) —
+  rulings in `fleet-db`.
+- `O1120` (answer quoted in section 1); `O1119` and `O1121` are ANSWERED by `R-2950` / `R-2951`
+  and no longer hold this surface.
+- Legs: 1330 and 1372 (measured drop/duplicate faces; §4 and §7), 1371 (vendor tooling face,
+  referenced only via 1372's rig), 1376 (this document as a bound deliverable), 1381 (the emitter
+  face this document now describes). Spec:
+  `/tabith/wave63-specs-20261115/wren-leg1381-siem-sender-envelope-spec-flash3-20261115.md`.
 - Source files: `packages/core/src/core/iam/models.py` (`AuditEvent`, `:167`), `:172`, `:173`,
   `:174–181`, `:183`, `:184`; `packages/executor/src/executor/config.py:205` (`ca_cert_path`),
   `:209–211` (`max_buffer_size`), `AuditForwarderConfig::_require_verified_https_remote`;
