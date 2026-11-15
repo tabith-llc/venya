@@ -179,11 +179,10 @@ class _Collector:
         self._live.append(self._listener)
         self._t = threading.Thread(target=self._serve, daemon=True)
         self._t.start()
-        # Readiness is known HERE, not signalled from the serving thread: bind/listen already
-        # succeeded, and an earlier shape of this harness started the thread and never set the flag,
-        # which timed out as "collector never bound" and then leaked the listener into EADDRINUSE
-        # for every cell after it.
-        self._port_is_open = True
+        # bind/listen above already succeeded, so the port is open before this constructor returns
+        # and the caller can dial immediately. An earlier shape of this harness waited on a flag the
+        # serving thread never set: it timed out as "collector never bound", then the assert died
+        # before close(), and the leaked listener held 6514 for every cell that ran after it.
 
     def _context(self):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
