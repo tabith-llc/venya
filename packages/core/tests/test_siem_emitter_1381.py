@@ -252,19 +252,27 @@ def test_unenumerated_type_suppresses_zero_bytes_with_a_loud_counted_statement()
 
 
 def test_suppression_statement_is_counted_and_names_the_type(caplog):
+    """The loudness is PER SUPPRESSED ROW with the cumulative count (`R-2958` cl.2, amending the
+    #651-style edge latch this cell used to pin).
+
+    The shipped latch printed one line per distinct TYPE carrying the count as of that line, so two
+    suppressions of the same type said "1 unenumerated line(s)" while the same process's counter read
+    2 — and at 500 it would still have said 1. A durable artifact that contradicts the live counter
+    beside it is not a quiet log, it is a wrong one. #651's edge discipline was earned against
+    attacker-shaped flood load; this trigger population is a deploy fault, rare and bounded, and it is
+    precisely the moment a loud signal exists to be loud.
+    """
     emitted = SiemEmitter(selected_classes=DEFAULT_SELECTED_CLASSES, max_buffer_size=100, source_host="core-a")
     with caplog.at_level(logging.WARNING, logger="venya.siem.emitter"):
         emitted.offer(row(event_type="mystery_type", event_id=1))
         emitted.offer(row(event_type="mystery_type", event_id=2))
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-    # edge-latched like the shipped spool drop line (#651): the COUNT covers every suppression,
-    # the LOG LINE speaks once per distinct type — a flood of identical warnings is the harm the
-    # shipped design names, and it would be the same harm here.
-    assert len(warnings) == 1
-    msg = warnings[0].getMessage()
-    assert "mystery_type" in msg and "ZERO bytes" in msg
-    # the statement carries the running count as of its line; the counter is the durable half.
-    assert "1 unenumerated line(s)" in msg
+    assert len(warnings) == 2, f"one statement per suppressed row, got {len(warnings)}"
+    msgs = [r.getMessage() for r in warnings]
+    assert all("mystery_type" in m and "ZERO bytes" in m for m in msgs)
+    # the count each line carries is the RUNNING total, not 1 forever
+    assert "1 unenumerated line(s)" in msgs[0]
+    assert "2 unenumerated line(s)" in msgs[1]
     assert emitted.unknown_suppressed_total == 2
 
 

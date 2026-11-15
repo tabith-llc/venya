@@ -32,6 +32,7 @@ documented, gaps named**. No end-to-end exactly-once wording may appear in this 
 
 from __future__ import annotations
 
+import errno as _errno
 import json
 import logging
 import socket
@@ -47,6 +48,17 @@ logger = logging.getLogger("venya.siem.emitter")
 
 #: TLS 6514 only (`R-2941`). A constant, not a knob: no UDP 514, no plaintext 514, no hatch.
 SIEM_TLS_PORT = 6514
+
+#: How long ``send_lines`` waits for the collector to close the session after it has half-closed,
+#: before it calls the write accepted (`R-2958` cl.1). A module constant for the same reason the port
+#: is one: a knob an operator can set to ``0`` is an escape hatch that buys back the silent-success
+#: bug. It bounds the READ only — the connect timeout is the shipped 10 s, untouched.
+#:
+#: The bound exists because RFC 5425 defines no acknowledgement, so a collector that accepts the
+#: bytes and simply keeps the session open is HEALTHY, not a failure. Measured at leg 1387: against
+#: such a collector the read returns in 2.01 s instead of hanging the audit path, which is the
+#: hazard leg 1387's spec §3 names.
+SIEM_CONFIRM_TIMEOUT_SECONDS = 2.0
 
 APP_NAME = "venya-core"
 
@@ -279,13 +291,14 @@ class SiemEmitter:
         self._buf: deque[tuple[int, str]] = deque()  # (ledger id, wire line)
         self.dropped_total = 0  # PROCESS-lifetime, like the shipped spool counter it mirrors
         self._last_dropped_id: int | None = None
-        #: PROCESS-lifetime count of unenumerated types suppressed (`R-2956`): the loud statement
-        #: is counted, not floody — the same edge discipline the shipped spool warning uses.
+        #: PROCESS-lifetime count of unenumerated types suppressed (`R-2956`): the statement is
+        #: counted, and it SPEAKS PER ROW (`R-2958` cl.2). The per-type edge latch this used to carry
+        #: printed "1 unenumerated line(s)" forever while this counter climbed past 500 in the same
+        #: process — a durable artifact asserting a number the same process contradicts.
+        #: The #651 edge discipline was earned against attacker-shaped flood load; this trigger
+        #: population is a deploy fault (a type the ledger writes that the schema doc does not
+        #: enumerate), which is rare, bounded, and precisely the moment a loud signal exists to be loud.
         self.unknown_suppressed_total = 0
-        self._last_suppressed_type: str | None = None
-        #: per-type edge latch, the same discipline as the shipped spool drop line (#651): the
-        #: COUNT covers every suppression; the LOG LINE speaks once per distinct type.
-        self._warned_unknown_types: set[str] = set()
 
     def offer(self, row: dict[str, Any]) -> str | None:
         """Take one ledger-shaped row (id, event_type, user_id, fields, timestamp). Returns the
@@ -297,16 +310,15 @@ class SiemEmitter:
         event_class = classify_event_type(row["event_type"])
         if event_class is None:
             self.unknown_suppressed_total += 1
-            if row["event_type"] not in self._warned_unknown_types:
-                self._warned_unknown_types.add(row["event_type"])
-                logger.warning(
-                    "SIEM emitter: event type %r is not in the class enumeration (docs/siem-audit-stream"
-                    "-schema.md §5), so ZERO bytes were sent for it; %d unenumerated line(s) suppressed "
-                    "this process so far. Adding a type is a schema-doc act first, a code act second. "
-                    "Nothing else on the wire changed.",
-                    row["event_type"],
-                    self.unknown_suppressed_total,
-                )
+            # One WARNING per suppressed row, each carrying the cumulative count (`R-2958` cl.2).
+            logger.warning(
+                "SIEM emitter: event type %r is not in the class enumeration (docs/siem-audit-stream"
+                "-schema.md §5), so ZERO bytes were sent for it; %d unenumerated line(s) suppressed "
+                "this process so far. Adding a type is a schema-doc act first, a code act second. "
+                "Nothing else on the wire changed.",
+                row["event_type"],
+                self.unknown_suppressed_total,
+            )
             return None
         if event_class not in self._selected:
             return None
@@ -351,12 +363,73 @@ class SiemEmitter:
         return [line for _, line in self._buf]
 
 
+def _is_refusal_shape(exc: BaseException) -> bool:
+    """Is this error the peer walking away, as opposed to a timeout or a programming fault?
+
+    The set is the measured one, at ten repetitions of the refused arm: `ECONNRESET` (a
+    `ConnectionResetError`, 7 runs) and `ENOTCONN` (a bare `OSError`, 3 runs). `ssl.SSLError` is
+    deliberately NOT here — that is a real TLS verdict with its own name and its own message, and the
+    1330 fault-table cells assert it as itself.
+
+    A timeout is not a refusal either, and `TimeoutError` is an `OSError` subclass, so the errno test
+    is what keeps the two apart rather than a bare `except OSError` swallowing both.
+    """
+    if isinstance(exc, ssl.SSLError | TimeoutError):
+        return False
+    return isinstance(exc, ConnectionError) or getattr(exc, "errno", None) in (
+        _errno.ENOTCONN,
+        _errno.EPIPE,
+        _errno.ECONNRESET,
+    )
+
+
+class SiemDeliveryRefused(RuntimeError):
+    """The collector refused the session AFTER our write had already gone out (`R-2958` cl.1).
+
+    This exists so the refused face has ONE name. What the kernel hands back on that arm is not
+    stable: measured over 10 runs at leg 1387 it was `ConnectionResetError` 7 times and
+    ``OSError``/``ENOTCONN`` 3 times, and a test that asserted either would be right most of the
+    time and wrong some of it — which is the same coin flip the defect was, wearing a different hat.
+
+    It is a `RuntimeError`, not an `ssl.SSLError`, because nothing about the TLS layer failed: the
+    handshake completed, the write completed, and the peer then rejected US. The count this call was
+    about to return is named in the message, because the number was never delivered and a reader of
+    the log must be able to see the size of what to retry.
+    """
+
+
 class SiemSender:
     """The TLS 6514 client face: verification mandatory, hostname checking mandatory.
 
     ``send_lines`` opens one connection (octet-counted frames per `R-2950`/`R-2940`), writes every
-    line, and returns the count sent. A handshake failure propagates as the ssl error it is —
-    nothing is swallowed into an "assume delivered" path.
+    line, and then CONFIRMS before it counts (`R-2958` cl.1). The three outcomes are different and
+    are not collapsed into one another:
+
+    * a session the collector **refuses** raises `SiemDeliveryRefused` — the bytes were written and
+      the peer rejected them, so **no count is returned**, because a returned count is what a caller
+      reads as delivery. The shipped shape was worse than a consistent wrong answer: leg 1385 measured
+      one refused session returning ``1`` with 0 bytes kept, and leg 1387 re-ran that face ten times and
+      got a count back 6 times and a raise 4 times. It was a race, not a rule.
+    * a session the collector **accepts and closes** returns the count.
+    * a session the collector **accepts and holds open** also returns the count, after the bound, and
+      that is NOT a confirmation: RFC 5425 defines no acknowledgement, so "the peer did not object
+      within `SIEM_CONFIRM_TIMEOUT_SECONDS`" is the strongest evidence this transport can give, and
+      the claim vocabulary here has always been at-least-once (`R-2950`, `R-2942` cl.5) rather than
+      delivered. A caller that needs more than that needs an application-level ack, which is not
+      something a syslog transport can be made to have.
+
+    **What the confirm buys, and what it does not** (`R-2958` cl.1, read with leg 1387's
+    distribution). It makes a refusal observable. It does not make either outcome a proof: a raise
+    here can also be a plain network reset on a session nobody refused, and a returned count can come
+    from a collector that is healthy, silent and never closes. **Neither direction is deterministic
+    evidence of delivery.** And the bytes of a refused session are gone on every arm, raised or not —
+    so a caller that cannot afford to lose an event needs the ledger and its retry, not this return
+    value. That is the whole reason the count stopped being the interesting part of this function.
+
+    A handshake failure still propagates as the `ssl.SSLError` it is — that half was always true and
+    is what the 1330 fault-table cells (expired leaf, wrong CA, hostname mismatch) assert. The claim
+    this docstring used to make, that nothing was ever swallowed into an assume-delivered path, was
+    false on the refused-after-write face and is corrected here rather than deleted.
     """
 
     def __init__(self, config: SiemStreamConfig):
@@ -367,8 +440,65 @@ class SiemSender:
         if not lines:
             return 0
         ctx = self._config.build_tls_context()
+        payload = b"".join(frame_octet_count(line) for line in lines)
         with socket.create_connection((self._config.collector_host, self.port), timeout=10) as sock:
-            with ctx.wrap_socket(sock, server_hostname=self._config.collector_host) as tls:
-                payload = b"".join(frame_octet_count(line) for line in lines)
+            # wrap_socket is taken OUT of a `with` on purpose. Its __exit__ calls unwrap(), and on
+            # the refused face that raises during exception UNWINDING — which replaced the named
+            # SiemDeliveryRefused with a bare ConnectionResetError, measured at leg 1387. Closing by
+            # hand, with the close's own errors ignored, keeps the exception the caller sees the one
+            # that actually matters: the refusal, not the mess of shutting a dead session down.
+            tls = ctx.wrap_socket(sock, server_hostname=self._config.collector_host)
+            try:
                 tls.sendall(payload)
+                self._confirm(tls)
+            except OSError as exc:
+                if _is_refusal_shape(exc):
+                    raise SiemDeliveryRefused(
+                        f"SIEM collector refused the session after {len(lines)} line(s) were written; "
+                        f"no delivery is claimed for them ({type(exc).__name__}: {exc})"
+                    ) from exc
+                raise
+            finally:
+                try:
+                    tls.close()
+                except OSError:
+                    pass  # a dead peer cannot be closed twice; the outcome is already recorded
         return len(lines)
+
+    @staticmethod
+    def _confirm(tls: ssl.SSLSocket) -> None:
+        """Half-close, then read until the peer closes or the bound expires (`R-2958` cl.1).
+
+        The half-close is what lets a well-behaved collector finish: it reads until EOF, so without
+        our ``SHUT_WR`` a collector that closes only on our EOF would sit waiting for a second write
+        we are never going to make. Reading without closing first would hang against exactly the
+        healthy collectors this arm must not break.
+
+        Class order matters here and is not decoration: ``ssl.SSLError``, ``TimeoutError`` and
+        ``ConnectionError`` are ALL ``OSError`` subclasses, so the specific cases must be caught
+        before the general one or a bound expiry gets reported as a refusal.
+
+        The ``shutdown`` call is INSIDE the try for the same reason: on the refused face the peer is
+        already gone, so ``shutdown`` itself can raise ``ENOTCONN`` before the read ever runs. Measured
+        at leg 1387 — that is how the first version of this arm let one bare ``OSError`` escape a cell
+        that asserts a named type. Half-closing is part of confirming, so its failure is part of the
+        answer.
+
+        This function classifies nothing on its own: it returns (confirmed, or bounded with no
+        objection) or it lets the error reach `send_lines`, which is the single place that decides what
+        a refusal looks like. Two sites naming the same failure is how they drift apart.
+        """
+        tls.settimeout(SIEM_CONFIRM_TIMEOUT_SECONDS)
+        try:
+            tls.shutdown(socket.SHUT_WR)
+            while True:
+                if not tls.recv(4096):
+                    return  # orderly close from the peer: the write is confirmed
+        except TimeoutError:
+            # The bound expired with no objection. NOT a refusal, and not a confirmation either:
+            # RFC 5425 has no acknowledgement, so this is as far as this transport can see. The
+            # module's claim vocabulary is at-least-once (`R-2950`, `R-2942` cl.5), which is exactly
+            # the promise that survives this return. `TimeoutError` is an `OSError` subclass, so it
+            # is named HERE and must stay ahead of `send_lines`' refusal test, or a patient healthy
+            # collector gets reported as one that rejected us.
+            return
