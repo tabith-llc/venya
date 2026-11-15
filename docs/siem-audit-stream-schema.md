@@ -113,8 +113,10 @@ deliverable — the mapping belongs to this document; the emitter implements exa
 - **rule for unenumerated types (`R-2956`)**: an event type not named above is on **no** list, and
   the control is an allowlist — it produces **ZERO bytes** on the wire and never defaults into the
   shipped-on security class. Suppression is never silent: the emitter says it **loudly in a counted
-  statement** naming the type (log edge-latched per type like the shipped spool drop line, counter
-  cumulative for the process). Adding a type is a **schema-doc act first, a code act second** —
+  statement** naming the type — **one statement per suppressed row, each carrying the cumulative
+  count for the process** (`R-2958` cl.2, which replaces the earlier per-type latch: a line that
+  reported "1" forever beside a counter climbing past 500 was an artifact contradicting its own
+  process). Adding a type is a **schema-doc act first, a code act second** —
   this document owns the enumeration (`R-2943` cl.1), so a new type without a change here is a
   defect in the type, not a reason to ship it.
 
@@ -211,6 +213,32 @@ lines (`packages/executor/src/executor/audit.py`, the drop-oldest clause) and co
 internally — the receiver was blind. Legs 1330 and 1372 are those measurements; the gap event
 closes the hole.
 
+**The refused-session face, named beside it and NOT covered by the gap event (`R-2958` cl.1)**: the
+drop face above is the emitter's own buffer choosing to forget. A session the collector **refuses**
+is a different event — nothing was dropped by us, the peer rejected what it received, and it keeps
+nothing. The gap event is deliberately **not widened** to cover it: a promise defined over one path
+stops being a measurement the moment it is stretched over another.
+
+What the emitter does instead, and the honest limit of it: `SiemSender.send_lines` half-closes after
+writing and reads until the collector closes the session or a short bound expires
+(`SIEM_CONFIRM_TIMEOUT_SECONDS`, a module constant beside the port, not a configurable — a timeout an
+operator can set to zero re-buys the silent answer). A refused session therefore **raises and returns
+no count**, so a caller cannot read a number as delivery of bytes the peer threw away. Measured over
+ten repetitions of the refused arm: before the change, a count came back 6 times in 10 with 0 bytes
+kept by the collector; after it, **no run returns a count** on either TLS 1.3 or TLS 1.2.
+
+That is as far as this transport can see, and the sentence that matters is the one nobody wants to
+write: **a raise is not proof of refusal** (an ordinary network reset looks identical here), and **a
+returned count is not proof of delivery** (a healthy collector that stays quiet and never closes also
+returns a count, because RFC 5425 defines no acknowledgement). What the change buys is that a
+refusal becomes **observable** instead of a coin flip. The bytes of a refused session are lost either
+way, so a receiver that must not miss an event relies on the ledger and its retry — the same
+at-least-once, id-keyed promise section 4 already makes — not on this return value.
+
+Implementation: `packages/core/src/core/siem_stream.py` (`SiemSender.send_lines`, `SiemSender._confirm`,
+`SiemDeliveryRefused`); cells in `packages/core/tests/test_siem_tls13_send_confirm_1387.py`, which drive
+real TLS peers with real certificates and assert over ten repetitions rather than one.
+
 **The pack, later (`R-2951`)**: the Governance Export Pack becomes a *rendering of the ledger
 derived from this schema* — not a parallel pipeline. One schema of record governs both artifacts;
 that derivation scope lives here, in this document, because `R-2951` operative 4 put it here.
@@ -222,6 +250,10 @@ ships — the owner's posture, not a lane's editorial.
 - **No hash chain and no cryptographic proof** a forwarded event matches the store — forwarded events
   are copies, not proofs (`O1120` answer, section 1).
 - **No exactly-once**, end to end (`R-2942` cl.5; section 4).
+- **No proof of delivery from a send count.** A session the collector refused raises and returns no
+  count, and a clean close is confirmation as far as this transport can see — but RFC 5425 defines no
+  acknowledgement, so a returned number means "written, and the peer did not object", never "the
+  receiver stored it" (`R-2958` cl.1; section 7).
 - **No field-level masking** — suppression is per-class at the emitter (`R-2943` cl.1; section 5).
 - **No UDP or plaintext fallback** (`R-2941`; section 1).
 - **No durable drop counter across process restarts** — the gap event's count is
@@ -241,7 +273,10 @@ Cites were read at the `feature/siem` branch tip `fc6b8abea5be80d3a79f6ce3b74060
   recipes, schema doc bound), `R-2941` (TLS 6514 only), `R-2942` (correlation key, sole sender,
   permitted claim), `R-2943` (per-class suppression, class home, command-text disclosure,
   both-negative obligations), `R-2950` (delivery semantics — B: gap events, count + span, model
-  default bound), `R-2951` (stream first, pack derived from this schema, sequence posture) —
+  default bound), `R-2951` (stream first, pack derived from this schema, sequence posture),
+  `R-2955` (octet-counting framing, the trailer path not implemented), `R-2956` (an unenumerated
+  type suppresses to zero bytes with a counted statement), `R-2958` (a returned count is not a
+  delivery confirmation; cl.2, the suppression statement speaks per row) —
   rulings in `fleet-db`.
 - `O1120` (answer quoted in section 1); `O1119` and `O1121` are ANSWERED by `R-2950` / `R-2951`
   and no longer hold this surface.
