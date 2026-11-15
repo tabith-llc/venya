@@ -33,6 +33,7 @@ documented, gaps named**. No end-to-end exactly-once wording may appear in this 
 from __future__ import annotations
 
 import json
+import logging
 import socket
 import ssl
 from collections import deque
@@ -41,6 +42,8 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
+
+logger = logging.getLogger("venya.siem.emitter")
 
 #: TLS 6514 only (`R-2941`). A constant, not a knob: no UDP 514, no plaintext 514, no hatch.
 SIEM_TLS_PORT = 6514
@@ -87,14 +90,17 @@ _EVENT_TYPE_CLASS: dict[str, str] = {
 }
 
 
-def classify_event_type(event_type: str) -> str:
+def classify_event_type(event_type: str) -> str | None:
     """The class a line is suppressed by or shipped under (`R-2943` cl.1).
 
-    Unknown types fall to ``security``: an unmapped NEW type must never be silently suppressed by
-    the default allowlist — suppression is a chosen per-class act, never an accident of a missing
-    map entry.
+    An unenumerated type maps to **no class** and is therefore never selected: the control is
+    allowlist-shaped, so it SUPPRESSES — zero bytes — and the emitter says so loudly in a counted
+    statement (`R-2956`). Defaulting an unknown type into the shipped-on security class would
+    invert the allowlist into a denylist on a new disclosure path, which `R-2674` cl.5 and root
+    §2/§4 forbid. The class enumeration lives in docs/siem-audit-stream-schema.md §5, so adding a
+    type is a schema-doc act FIRST and a code act second (`R-2956` cl.5).
     """
-    return _EVENT_TYPE_CLASS.get(event_type, "security")
+    return _EVENT_TYPE_CLASS.get(event_type)
 
 
 class SiemStreamConfig(BaseModel):
@@ -199,9 +205,43 @@ def serialize_event(
 
 def frame_octet_count(line: str) -> bytes:
     """RFC 5425 transport framing for syslog over TLS: ``MSG-LEN SP MSG`` — the length prefix is
-    the delimiter, so no extra newline is appended (the count bounds the parse)."""
+    the delimiter, so no extra newline is appended (the count bounds the parse). Decided by the
+    transport ruling, not beside it (`R-2955`): octet counting is the standards-track framing for
+    syslog over TLS 6514, and the trailer (non-transparent) path is deliberately NOT implemented —
+    a trailer character inside a JSON body is the ambiguity this framing ends."""
     raw = line.encode("utf-8")
     return f"{len(raw)} ".encode("ascii") + raw
+
+
+def parse_frames(data: bytes) -> list[str]:
+    """Decode RFC 5425 octet-counted frames — the read face of the shipped framing, used by
+    acceptance cells and the collector-side harness, never by the sender path.
+
+    A mis-set or undeliverable length RAISES and the stream is not resynchronised: the declared
+    count is the contract, and skipping past a bad one to find the next would re-open exactly the
+    trailer-style ambiguity `R-2955` closes. This is why embedded NL/CR/brackets in a JSON body
+    arrive whole: the parser trusts the length, never a delimiter.
+    """
+    frames: list[str] = []
+    pos = 0
+    while pos < len(data):
+        sp = data.find(b" ", pos)
+        if sp == -1:
+            raise ValueError(f"frame at offset {pos}: no length prefix — refusing to resynchronise")
+        try:
+            n = int(data[pos:sp])
+        except ValueError:
+            raise ValueError(
+                f"frame at offset {pos}: length prefix {data[pos:sp]!r} is not a number — " "refusing to resynchronise"
+            ) from None
+        body = data[sp + 1 : sp + 1 + n]
+        if len(body) != n:
+            raise ValueError(
+                f"frame at offset {pos}: declared {n}, only {len(body)} available — refusing to resynchronise"
+            )
+        frames.append(body.decode("utf-8"))
+        pos = sp + 1 + n
+    return frames
 
 
 def build_gap_event_fields(*, dropped_count: int, last_id_before: int, first_id_after: int) -> dict[str, Any]:
@@ -239,13 +279,36 @@ class SiemEmitter:
         self._buf: deque[tuple[int, str]] = deque()  # (ledger id, wire line)
         self.dropped_total = 0  # PROCESS-lifetime, like the shipped spool counter it mirrors
         self._last_dropped_id: int | None = None
+        #: PROCESS-lifetime count of unenumerated types suppressed (`R-2956`): the loud statement
+        #: is counted, not floody — the same edge discipline the shipped spool warning uses.
+        self.unknown_suppressed_total = 0
+        self._last_suppressed_type: str | None = None
+        #: per-type edge latch, the same discipline as the shipped spool drop line (#651): the
+        #: COUNT covers every suppression; the LOG LINE speaks once per distinct type.
+        self._warned_unknown_types: set[str] = set()
 
     def offer(self, row: dict[str, Any]) -> str | None:
         """Take one ledger-shaped row (id, event_type, user_id, fields, timestamp). Returns the
-        wire line if it was buffered, ``None`` if its class is not selected (zero bytes) — and None
-        for nothing else: a selected line that overflows the bound drops the OLDEST buffered line
-        and counts it, the same discipline as the shipped spool (`R-2950` measured face)."""
-        if classify_event_type(row["event_type"]) not in self._selected:
+        wire line if it was buffered, ``None`` if its class is not selected OR its type is
+        unenumerated (both: ZERO bytes) — and an unenumerated type is also announced in a counted
+        statement naming the type (`R-2956`), so suppression is never silent. A selected line that
+        overflows the bound drops the OLDEST buffered line and counts it, the same discipline as
+        the shipped spool (`R-2950` measured face)."""
+        event_class = classify_event_type(row["event_type"])
+        if event_class is None:
+            self.unknown_suppressed_total += 1
+            if row["event_type"] not in self._warned_unknown_types:
+                self._warned_unknown_types.add(row["event_type"])
+                logger.warning(
+                    "SIEM emitter: event type %r is not in the class enumeration (docs/siem-audit-stream"
+                    "-schema.md §5), so ZERO bytes were sent for it; %d unenumerated line(s) suppressed "
+                    "this process so far. Adding a type is a schema-doc act first, a code act second. "
+                    "Nothing else on the wire changed.",
+                    row["event_type"],
+                    self.unknown_suppressed_total,
+                )
+            return None
+        if event_class not in self._selected:
             return None
         wire_fields = row.get("fields")
         if isinstance(wire_fields, str):

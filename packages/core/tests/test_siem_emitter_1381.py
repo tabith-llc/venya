@@ -19,6 +19,7 @@ every cell here, and one cell exists precisely to prove there is no way to turn 
 
 import ipaddress
 import json
+import logging
 import socket
 import ssl
 import threading
@@ -36,6 +37,7 @@ from core.siem_stream import (
     build_gap_event_fields,
     classify_event_type,
     frame_octet_count,
+    parse_frames,
     serialize_event,
 )
 from cryptography import x509
@@ -147,6 +149,31 @@ def test_octet_count_frame_bounds_the_parse():
     assert not frame.endswith(b"\n")  # RFC 5425: the length prefix IS the delimiter
 
 
+def test_embedded_nl_cr_and_brackets_arrive_whole_counted_by_length():
+    """`R-2955` cl.3 acceptance, and the reason trailer framing is refused: a JSON body carrying
+    NL, CR, or bracket characters must arrive WHOLE because the parse is by LENGTH, not by
+    delimiter. Built at the frame layer (the shipped `frame_octet_count` + `parse_frames`), which
+    is the layer the ruling speaks to."""
+    body = '{"id":3,"note":"line1' + chr(10) + "line2" + chr(13) + chr(10) + '] [ keep","fields":{"a":"x"}}'
+    assert "\n" in body and "\r" in body and "[" in body and "]" in body
+    stream = frame_octet_count(body) + frame_octet_count('{"id":4}')
+    frames = parse_frames(stream)
+    assert frames[0] == body  # every byte, delimiters and all, counted
+    assert frames[1] == '{"id":4}'  # the second frame starts exactly where the count said
+
+
+def test_mis_set_length_is_refused_loudly_never_resynchronised():
+    """`R-2955` cl.3 PAIRED NEGATIVE: a declared length that does not deliver is a RAISE, and the
+    parser does not skip ahead to find a plausible next frame — resyncing is the trailer ambiguity
+    under another name."""
+    with pytest.raises(ValueError, match="refusing to resynchronise"):
+        parse_frames(b"999 short body")  # declared 999, only 10 available
+    with pytest.raises(ValueError, match="refusing to resynchronise"):
+        parse_frames(b"xx no-length-prefix")  # non-numeric prefix
+    with pytest.raises(ValueError, match="refusing to resynchronise"):
+        parse_frames(b"5 abc")  # truncated final frame
+
+
 # ---------- id carriage (R-2942: carried, never re-minted) ----------
 
 
@@ -212,10 +239,52 @@ def test_informational_selectable_ships_it_unchanged():
     assert payload["id"] == 7
 
 
-def test_unknown_event_type_defaults_to_shipped_not_suppressed():
-    """A NEW type that is not in the map must never be silently swallowed by the default
-    allowlist: unknown → security (selected by default)."""
-    assert classify_event_type("brand_new_event_nobody_mapped_yet") == "security"
+def test_unenumerated_type_suppresses_zero_bytes_with_a_loud_counted_statement():
+    """`R-2956` first obliged negative — and the reversal of the leg-1381 judgement call this seat
+    flagged and the lead decided: an unknown type maps to NO class, an allowlist control does not
+    select it, and NOTHING goes on the wire. Suppression is never silent: a counted WARNING names
+    the type and points at the doc-first order. Fail-shipped here would invert an allowlist into a
+    denylist on a new disclosure path (`R-2674` cl.5, root §2/§4) — refused."""
+    emitted = SiemEmitter(selected_classes=DEFAULT_SELECTED_CLASSES, max_buffer_size=100, source_host="core-a")
+    assert classify_event_type("brand_new_event_nobody_enumerated_yet") is None
+    assert emitted.offer(row(event_type="brand_new_event_nobody_enumerated_yet", event_id=99)) is None
+    assert emitted.pending_lines() == []  # ZERO bytes: not blank lines, not a suppressed marker
+
+
+def test_suppression_statement_is_counted_and_names_the_type(caplog):
+    emitted = SiemEmitter(selected_classes=DEFAULT_SELECTED_CLASSES, max_buffer_size=100, source_host="core-a")
+    with caplog.at_level(logging.WARNING, logger="venya.siem.emitter"):
+        emitted.offer(row(event_type="mystery_type", event_id=1))
+        emitted.offer(row(event_type="mystery_type", event_id=2))
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    # edge-latched like the shipped spool drop line (#651): the COUNT covers every suppression,
+    # the LOG LINE speaks once per distinct type — a flood of identical warnings is the harm the
+    # shipped design names, and it would be the same harm here.
+    assert len(warnings) == 1
+    msg = warnings[0].getMessage()
+    assert "mystery_type" in msg and "ZERO bytes" in msg
+    # the statement carries the running count as of its line; the counter is the durable half.
+    assert "1 unenumerated line(s)" in msg
+    assert emitted.unknown_suppressed_total == 2
+
+
+def test_unknown_suppressed_alongside_shipped_leaves_selected_lines_byte_identical():
+    """`R-2956` second obliged negative (same two-face shape `R-2943` cl.2 requires of the control
+    itself): suppression of an unenumerated type changes NOTHING else — no reorder, no reformat of
+    the selected shipped lines."""
+    known = [row(event_id=1, event_type="command_executed"), row(event_id=2, event_type="credential_revoked")]
+    interleaved = [known[0], row(event_id=99, event_type="not_enumerated"), known[1]]
+
+    def export(rows):
+        e = SiemEmitter(selected_classes=DEFAULT_SELECTED_CLASSES, max_buffer_size=100, source_host="core-a")
+        for r in rows:
+            e.offer(r)
+        return e.pending_lines()
+
+    assert export(interleaved) == export(known)  # order and bytes of shipped lines unchanged
+    e2 = SiemEmitter(selected_classes=DEFAULT_SELECTED_CLASSES, max_buffer_size=100, source_host="core-a")
+    e2.offer(row(event_id=99, event_type="not_enumerated"))
+    assert e2.dropped_total == 0  # suppression is not a drop: the gap event stays for real loss
 
 
 def test_selected_classes_validated_against_the_enumeration():

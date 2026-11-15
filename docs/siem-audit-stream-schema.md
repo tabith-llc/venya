@@ -37,7 +37,17 @@ One worked example (values illustrative; the field set is normative):
 
 Header fields follow RFC 5424: PRI, VERSION (`1`), TIMESTAMP, HOSTNAME, APP-NAME, PROCID, MSGID,
 STRUCTURED-DATA (here `-` — remember, no fields ride in structured-data). The MSG part is exactly one
-JSON object per line.
+JSON object.
+
+**Transport framing is RFC 5425 octet-counting (`R-2955`): `MSG-LEN SP MSG`, the length prefix
+being the delimiter — no trailer/newline ("non-transparent") framing is implemented, and none is
+configured.** That follows from the transport ruling (`R-2941`: TLS 6514 only): octet-counting is
+the standards-track framing for syslog over TLS, and a trailer character inside a JSON body is
+exactly the ambiguity no suppression control should ever have to reason about. Consequences a
+receiver can rely on: a body containing NL, CR, or bracket bytes arrives **whole and
+length-counted**, and a mis-set length is **refused loudly, never resynchronised** — cells for both
+in `packages/core/tests/test_siem_emitter_1381.py`. Any other framing enters only as its own
+sub-ruling.
 
 Timestamps are **offset-aware UTC** end to end (`2026-11-15T09:31:49.123456+00:00`), preserved through
 the JSON on purpose: the ledger column stores offset-aware datetimes
@@ -100,8 +110,13 @@ deliverable — the mapping belongs to this document; the emitter implements exa
   `execution_session_replay_refused`, `fido2_challenge_denied`,
   `recovery_code_reissue_denied`, `audit_gap` (the gap event, section 7)
 - **informational**: `execution_session_created`
-- **rule for new types**: an event type not named above classifies as **security** — a missing map
-  entry must never silently suppress a line; suppression is a chosen per-class act.
+- **rule for unenumerated types (`R-2956`)**: an event type not named above is on **no** list, and
+  the control is an allowlist — it produces **ZERO bytes** on the wire and never defaults into the
+  shipped-on security class. Suppression is never silent: the emitter says it **loudly in a counted
+  statement** naming the type (log edge-latched per type like the shipped spool drop line, counter
+  cumulative for the process). Adding a type is a **schema-doc act first, a code act second** —
+  this document owns the enumeration (`R-2943` cl.1), so a new type without a change here is a
+  defect in the type, not a reason to ship it.
 
 The control's two obligations (`R-2943` cl.2), pinned by paired cells in
 `packages/core/tests/test_siem_emitter_1381.py`: an unselected class produces **ZERO bytes** — its
