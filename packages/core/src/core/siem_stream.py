@@ -68,6 +68,12 @@ EVENT_CLASSES = ("administrative", "security", "informational")
 #: Shipped default (`R-2943` cl.3): administrative + security ON, informational OFF and selectable.
 DEFAULT_SELECTED_CLASSES = ("administrative", "security")
 
+#: The suppression summary's type (`R-2964` cl.2) — the ONLY new event type the class-policy ruling
+#: authorises, because it is what makes a suppressed row visible to the collector instead of merely absent.
+#: Like the gap event it enters the ledger as a row to write, so its correlation id is minted at insert and
+#: carried (`R-2942`); it names event TYPES and counts, never payloads.
+SUPPRESSION_EVENT_TYPE = "audit_suppressed"
+
 #: The gap event's type (`R-2950`, answer B). It enters the ledger like any other event, so its
 #: correlation id is minted at insert by the ledger and carried here — this module mints no ids.
 GAP_EVENT_TYPE = "audit_gap"
@@ -76,26 +82,80 @@ GAP_EVENT_TYPE = "audit_gap"
 #: home; this map is exactly that list). Built from tuples so the event NAMES are grouped by class
 #: rather than paired value-by-value — the same content, and it reads as the document reads.
 _CLASS_MEMBERSHIP: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("administrative", ("command_executed", "executor_registered", "recovery_code_reissued")),
+    (
+        "administrative",
+        (
+            "admin_initialized",
+            "command_executed",
+            "credential_injected",
+            "elevation_granted",
+            "executor_registered",
+            "member_added",
+            "member_removed",
+            "recovery_code_reissued",
+            "role_created",
+            "role_deleted",
+            "role_updated",
+            "secret_created",
+            "secret_deleted",
+            "secret_metadata_updated",
+            "secret_replaced",
+            "user_created",
+            "user_deleted",
+            "user_reenrolled",
+            "user_updated",
+        ),
+    ),
     (
         "security",
         (
+            "admin_cert_issued",
+            "admin_cert_registered",
+            "admin_cert_revoked",
             "admin_lockout_denied",
+            "audit_gap",
+            "audit_suppressed",
             "auditor_elevation_denied",
             "auditor_secret_read_denied",
             "auditor_sod_denied",
+            "break_glass_recovery_used",
+            "command_policy_changed",
             "command_rejected",
+            "core_relay_cert_registered",
+            "core_relay_cert_revoked",
+            "core_reset_refused",
+            "credential_added",
+            "credential_removed",
             "credential_revoked",
             "elevation_challenge_denied",
+            "enrollment_token_issued",
+            "enrollment_token_revoked",
             "execution_session_replay_refused",
+            "executor_cert_revoked",
+            "executor_enrollment_token_created",
+            "executor_revoked",
             "fido2_challenge_denied",
+            "first_admin_enrolled",
+            "key_version_deactivated",
+            "key_version_revoked",
+            "key_version_rolled_back",
+            "key_version_rotated",
+            "login_failed",
             "recovery_code_reissue_denied",
-            GAP_EVENT_TYPE,
+            "secret_value_disclosed",
+            "token_revocation_failed",
         ),
     ),
-    # informational: lifecycle notices, OFF by default and selectable
-    ("informational", ("execution_session_created",)),
+    (
+        "informational",
+        (
+            "execution_session_created",
+            "session_ended",
+            "session_started",
+        ),
+    ),
 )
+
 
 _EVENT_TYPE_CLASS: dict[str, str] = {
     event_type: event_class for event_class, types in _CLASS_MEMBERSHIP for event_type in types
@@ -275,6 +335,31 @@ def build_gap_event_fields(*, dropped_count: int, last_id_before: int, first_id_
     }
 
 
+def build_suppression_summary_fields(*, suppressed_count: int, suppressed_types: list[str]) -> dict[str, Any]:
+    """The summary event's fields (`R-2964` cl.2): the count, and the names of what is absent.
+
+    Two properties this function is the place that enforces, because they are the clause:
+
+    * **names only, never payloads** — the argument type is a list of event TYPE names, and nothing here
+      accepts a row, a field dict or a value, so a caller cannot smuggle content onto the wire by shape.
+    * **the count is PROCESS-lifetime, and says so** — `counter_scope` states the limit rather than hiding
+      it, the same discipline as the gap event (`R-2950`), because a number that resets on restart cannot
+      be a retention promise to a third party.
+
+    Zero is not a statement, so a count below one is refused: an empty summary would look like "nothing was
+    suppressed" arriving as data, which is the blindness this event exists to end.
+    """
+    if suppressed_count < 1:
+        raise ValueError("a suppression summary names at least one suppressed row; zero is not a statement")
+    if not suppressed_types:
+        raise ValueError("a suppression summary names which event types were suppressed; an empty list is not")
+    return {
+        "suppressed_count": suppressed_count,
+        "suppressed_types": sorted(suppressed_types),
+        "counter_scope": "process",
+    }
+
+
 class SiemEmitter:
     """Buffer + selection control + serializer: the emitter face, nothing transport-bound.
 
@@ -291,6 +376,15 @@ class SiemEmitter:
         self._buf: deque[tuple[int, str]] = deque()  # (ledger id, wire line)
         self.dropped_total = 0  # PROCESS-lifetime, like the shipped spool counter it mirrors
         self._last_dropped_id: int | None = None
+        #: PROCESS-lifetime count of rows the selection control suppressed — for EITHER reason, an
+        #: unenumerated type or a class the operator did not select (`R-2964` cl.2). The count exists so
+        #: "nothing on the wire" can be told apart from "something was suppressed" by the receiver, which
+        #: is the half `R-2956` left to our own log.
+        self.suppressed_total = 0
+        #: Event type NAMES suppressed since the last summary was handed out. Names only, never a payload,
+        #: and cleared on each statement so a repeat summary is not a repeat of the same list.
+        self._suppressed_types: set[str] = set()
+        self._suppression_reported = 0
         #: PROCESS-lifetime count of unenumerated types suppressed (`R-2956`): the statement is
         #: counted, and it SPEAKS PER ROW (`R-2958` cl.2). The per-type edge latch this used to carry
         #: printed "1 unenumerated line(s)" forever while this counter climbed past 500 in the same
@@ -310,6 +404,7 @@ class SiemEmitter:
         event_class = classify_event_type(row["event_type"])
         if event_class is None:
             self.unknown_suppressed_total += 1
+            self._note_suppression(row["event_type"])
             # One WARNING per suppressed row, each carrying the cumulative count (`R-2958` cl.2).
             logger.warning(
                 "SIEM emitter: event type %r is not in the class enumeration (docs/siem-audit-stream"
@@ -321,6 +416,7 @@ class SiemEmitter:
             )
             return None
         if event_class not in self._selected:
+            self._note_suppression(row["event_type"])
             return None
         wire_fields = row.get("fields")
         if isinstance(wire_fields, str):
@@ -357,6 +453,44 @@ class SiemEmitter:
             first_id_after=first_id_after,
         )
         return {"event_type": GAP_EVENT_TYPE, "user_id": None, "fields": fields, "timestamp": datetime.now(UTC)}
+
+    def _note_suppression(self, event_type: str) -> None:
+        """Record that a row produced zero bytes, by name and by count (`R-2964` cl.2).
+
+        Called on both suppression paths — an unenumerated type and a class the operator did not select.
+        It states nothing; it only keeps the numbers the summary row needs, so the statement is made once
+        per send cycle instead of once per row.
+        """
+        self.suppressed_total += 1
+        self._suppressed_types.add(event_type)
+
+    def suppression_summary_row(self) -> dict[str, Any] | None:
+        """The summary the collector is owed, or None when there is nothing new to say.
+
+        Returns a row carrying the process-lifetime count and the NAMES suppressed since the last
+        statement — never a payload, never a user id, never command text (`R-2964` cl.2). Its own
+        correlation id is minted when the ledger inserts it, so this module still mints nothing
+        (`R-2942`), exactly as `gap_event_row` does.
+
+        The cadence is the sender's, not a timer of its own: a caller asks once at stream start and once
+        per send cycle, and this returns None when no new suppression has landed since the previous
+        statement. `R-2964` cl.2 is explicit that a second independent timer would be a defect, so there is
+        no interval constant here.
+        """
+        if self.suppressed_total <= self._suppression_reported or not self._suppressed_types:
+            return None
+        fields = build_suppression_summary_fields(
+            suppressed_count=self.suppressed_total,
+            suppressed_types=sorted(self._suppressed_types),
+        )
+        self._suppression_reported = self.suppressed_total
+        self._suppressed_types.clear()
+        return {
+            "event_type": SUPPRESSION_EVENT_TYPE,
+            "user_id": None,
+            "fields": fields,
+            "timestamp": datetime.now(UTC),
+        }
 
     def pending_lines(self) -> list[str]:
         """The buffered lines, oldest first — order preserved regardless of selection."""
