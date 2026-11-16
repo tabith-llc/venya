@@ -273,15 +273,17 @@ event still names them** — the pairing is the clause tested, not either half a
 
 ### Keeping this section true
 
-`_EVENT_TYPE_CLASS` in `packages/core/src/core/siem_stream.py` is the code half of the table above, and it is
-built from the same source list. The instrument that derives the vocabulary — the ledger's reachable event types,
-as the product produces them, not as this page remembers them — is
-`/tabith/wave64-specs-20261115/flash2-siem-vocab-instrument-1399.py`; the generator that emits both halves from
-one assignment table, and refuses on a name with no reason, a class outside the three, a silent re-class, or a
-vocabulary name that is neither mapped nor parked, is
-`/tabith/wave64-specs-20261115/flash2-siem-mapgen-1402.py`. **The instrument reads source, so it catches a new
-writer but not a value that arrives through a variable or an ingest-supplied string** — that half is closed only
-by the doc-first rule above, which depends on a human, and this document does not claim otherwise.
+`_EVENT_TYPE_CLASS` in `packages/core/src/core/siem_stream.py` is the code half of the table above, and this page
+is checked against it in the suite: `packages/core/tests/test_siem_class_map_1402.py` parses the class table out
+of this section and fails on any disagreement with the map, on a name whose row carries no disclosure reason, on
+a class outside the three, and on a vocabulary name that is neither mapped nor namedly parked. The reader that
+derives the vocabulary walks the product's own source — the lifecycle writer's accepted set resolved to the
+strings it writes, `executor/audit.py`'s `EVENT_TYPES` tuple read through the AST, and every `event_type` literal
+at a ledger writer — because a regex over that tuple stops at the `)` inside a comment in it and silently loses a
+type (measured at leg 1399: 55 reported for 56). One cell asserts that reader's own floor, so an under-counting
+check reddens instead of passing quietly. **The reader reads source, so it catches a new writer but not a value
+that arrives through a variable or an ingest-supplied string** — that half is closed only by the doc-first rule
+above, which depends on a human, and this document does not claim otherwise.
 
 ## 6. Three parse recipes, one emitter
 
