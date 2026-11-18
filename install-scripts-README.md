@@ -1,6 +1,6 @@
 # Venya HTTP Install Scripts
 
-Installation scripts for Venya components, published as GitHub release assets (https://github.com/tabith-llc/venya/releases). The dev LAN server (below) mirrors them for VM provisioning.
+Installation scripts for Venya components, published as GitHub release assets (https://github.com/tabith-llc/venya/releases).
 
 ## Scripts
 
