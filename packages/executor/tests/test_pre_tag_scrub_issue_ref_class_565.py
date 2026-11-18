@@ -403,7 +403,7 @@ class TestBaselineCannotGrow:
         subprocess.run(["git", "add", "-A"], cwd=root, check=True)
         rc, output = pre_tag_scrub.run("pre-commit", root)
         assert rc == 1, "a hand-raised ceiling passed — the guard would tolerate any future cite"
-        assert "HEAD's own text holds" in output, output[:300]
+        assert "the parent face HEAD holds 1 under this predicate" in output, output[:300]
 
     def test_adding_a_file_to_the_baseline_is_refused(self, tmp_path):
         root = self._scratch_repo(tmp_path)
@@ -413,8 +413,8 @@ class TestBaselineCannotGrow:
         subprocess.run(["git", "add", "-A"], cwd=root, check=True)
         rc, output = pre_tag_scrub.run("pre-commit", root)
         assert (
-            rc == 1 and "HEAD's text holds None" in output
-        ), f"a key for a file HEAD does not carry went through: rc={rc} {output[:300]}"
+            rc == 1 and "HEAD holds None under this predicate" in output
+        ), f"a key for a file the parent face does not carry went through: rc={rc} {output[:300]}"
 
     def test_lowering_a_count_is_accepted(self, tmp_path):
         """Paired negative: the same two files, the shrink direction, green."""
@@ -454,5 +454,148 @@ class TestBaselineCannotGrow:
         (root / "docs" / "page.md").write_text(two + "a third, and this one is new (#997)\n")
         subprocess.run(["git", "add", "-A"], cwd=root, check=True)
         rc, output = pre_tag_scrub.run("pre-commit", root)
-        assert rc == 1, "a ceiling rose past what HEAD's own text holds and nothing objected"
-        assert "HEAD's own text holds 2" in output, output[:300]
+        assert rc == 1, "a ceiling rose past what its parent face holds and nothing objected"
+        assert "the parent face HEAD holds 2 under this predicate" in output, output[:300]
+
+
+class TestShrinkRuleAtTheTagFace:
+    """Leg 1657 — the shrink rule must bite where a release is actually judged, or say so.
+
+    F-1652-b was narrow and real: ``_baseline_faces`` returned ``head=None`` for ``--stage
+    pre-tag``, ``_inflation_offenders`` short-circuited on it, and so the one guard that runs
+    before a tag never compared the candidate's ceiling with its parent's. Measured at the
+    face, before any change: a scratch repo whose second commit added a cite and moved the
+    number to match read **rc 0** at pre-tag while pre-commit read rc 1 — the enforcement
+    lived at exactly one moment, and it was not the one a release passes through.
+
+    Ruled shape: the parent face is the baseline-rising commit's FIRST PARENT at the face the
+    stage judges (``<ref>^`` at pre-tag, ``HEAD`` at pre-commit) — never the trunk, because
+    dev holds no baseline while leg 1636 is unlanded, so a trunk comparison there is a
+    comparison with nothing. And where no parent face can be read at all, the verdict REFUSES
+    with the reason; a silently skipped rule and a sentence claiming a rule that face does not
+    have are the same failure wearing two faces.
+    """
+
+    @staticmethod
+    def _commit(root: Path, ident, message: str) -> str:
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        subprocess.run(["git"] + ident + ["commit", "-q", "-m", message], cwd=root, check=True)
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    def test_a_ceiling_raised_over_a_new_cite_refuses_at_the_tag_face(self, tmp_path):
+        """THE direction that must refuse: cite added, number moved to match, judged at the ref."""
+        ident = ["-c", "user.name=Tabith LLC", "-c", "user.email=info@tabith.com"]
+        root = TestBaselineCannotGrow._scratch_repo(tmp_path)  # ceiling 1, one cite in the prose
+        (root / "docs" / "page.md").write_text(NEW_CITE + "and a second, added later (#998)\n")
+        doc = json.loads((root / private_literals.SHIPPED_REFS_BASELINE).read_text())
+        doc["results"]["docs/page.md"] = 2  # exactly the census — rules 1 and 2 are satisfied
+        (root / private_literals.SHIPPED_REFS_BASELINE).write_text(json.dumps(doc))
+        tip = self._commit(root, ident, "add a cite and move the ceiling to match")
+        rc_pre, _ = pre_tag_scrub.run("pre-commit", root)
+        rc, output = pre_tag_scrub.run("pre-tag", root, ref=tip)
+        assert rc == 1, (
+            "F-1652-b is open again: the tag face passed a ceiling that its own parent face "
+            f"did not ship (pre-commit read rc {rc_pre}, pre-tag read rc {rc})"
+        )
+        assert "raises docs/page.md 1 -> 2" in output, output[:300]
+        assert "the parent face" in output and "^ holds 1" in output, output[:300]
+
+    def test_an_honest_cut_is_green_at_the_tag_face(self, tmp_path):
+        """Shape (a) must not redden a real release candidate: clean prose, lower the number."""
+        ident = ["-c", "user.name=Tabith LLC", "-c", "user.email=info@tabith.com"]
+        two = NEW_CITE + "and a second one, pre-#998 joined with a hyphen\n"
+        root = TestBaselineCannotGrow._scratch_repo(tmp_path, page_text=two, ceiling=2)
+        (root / "docs" / "page.md").write_text("the cites were written out as ticket 565 and 998\n")
+        doc = json.loads((root / private_literals.SHIPPED_REFS_BASELINE).read_text())
+        doc["results"]["docs/page.md"] = 0
+        (root / private_literals.SHIPPED_REFS_BASELINE).write_text(json.dumps(doc))
+        tip = self._commit(root, ident, "clean the page and lower the ceiling with it")
+        rc, output = pre_tag_scrub.run("pre-tag", root, ref=tip)
+        assert rc == 0, f"an honest shrink was refused at the tag face: {output[:300]}"
+        assert "shrink-rule: enforced" in output and f"{tip}^" in output, output[:300]
+
+    def test_a_measurement_correction_is_green_at_the_tag_face(self, tmp_path):
+        """The 5=5 case the lead ruled: prose untouched, parent's own text already holds the number."""
+        ident = ["-c", "user.name=Tabith LLC", "-c", "user.email=info@tabith.com"]
+        two = NEW_CITE + "and a second one, pre-#998 joined with a hyphen\n"
+        root = TestBaselineCannotGrow._scratch_repo(tmp_path, page_text=two, ceiling=1)
+        doc = json.loads((root / private_literals.SHIPPED_REFS_BASELINE).read_text())
+        doc["results"]["docs/page.md"] = 2  # the parent's OWN text holds 2; the prose is untouched
+        (root / private_literals.SHIPPED_REFS_BASELINE).write_text(json.dumps(doc))
+        tip = self._commit(root, ident, "correct the ceiling to what the parent face already ships")
+        rc, output = pre_tag_scrub.run("pre-tag", root, ref=tip)
+        assert rc == 0, f"a measurement correction was refused at the tag face: {output[:300]}"
+
+    def test_a_parent_face_that_cannot_be_read_refuses_rather_than_passing(self, tmp_path):
+        """Ruling (b): no parent, no silent green — the verdict says it could not judge."""
+        root = tmp_path / "bare"
+        root.mkdir()
+        subprocess.run(["git", "init", "-q", "."], cwd=root, check=True)  # no commit at all
+        for scan_root in pre_tag_scrub.SHIPPED_SURFACE[0]:
+            (root / scan_root).mkdir()
+            for i in range(80):
+                (root / scan_root / f"keep_{i}.py").write_text("nothing private here\n")
+        (root / "docs").mkdir(exist_ok=True)
+        (root / "docs" / "page.md").write_text(NEW_CITE)
+        (root / private_literals.SHIPPED_REFS_BASELINE).write_text(json.dumps({"results": {"docs/page.md": 1}}))
+        rc, output = pre_tag_scrub.run("pre-commit", root)
+        assert rc == 1, "an unreadable parent face passed — the silent skip, renamed, is still a skip"
+        assert "does not resolve" in output, output[:300]
+        assert "CANNOT BE JUDGED" in output, output[:300]
+
+    def test_every_stage_says_what_the_shrink_rule_did(self, tmp_path):
+        """The three faces, three sentences — including the stage that cannot judge by design."""
+        ident = ["-c", "user.name=Tabith LLC", "-c", "user.email=info@tabith.com"]
+        root = TestBaselineCannotGrow._scratch_repo(tmp_path)
+        # A second commit, so the candidate has a first parent to be judged against: a
+        # single-commit repo is the face `test_a_tag_candidate_with_no_parent_refuses` keeps.
+        (root / "docs" / "second.md").write_text("a page with no cites at all\n")
+        tip = self._commit(root, ident, "second commit so the tag face has a parent")
+        for stage, ref, expect in (
+            ("pre-commit", None, "shrink-rule: enforced, .shipped-refs-baseline in the index judged against HEAD"),
+            ("pre-tag", tip, f"shrink-rule: enforced, .shipped-refs-baseline at ref {tip} judged against {tip}^"),
+            ("scan", None, "NOT ENFORCED at --stage scan"),
+        ):
+            _rc, output = pre_tag_scrub.run(stage, root, ref=ref)
+            assert expect in output, f"{stage}: wanted {expect!r} in {output[:400]!r}"
+
+    def test_a_first_baseline_is_judged_and_said_to_be_a_seed(self, tmp_path):
+        """A candidate whose parent never carried a baseline: the rule runs and calls it a seed.
+
+        The seed face is the one place a number may appear with nothing above it, and it is
+        legitimate only because the census rules force it to equal the prose. Saying so in the
+        verdict is the point — "no parent baseline" and "no parent face at all" look identical
+        to a reader who is not told, and only one of them is a pass.
+        """
+        ident = ["-c", "user.name=Tabith LLC", "-c", "user.email=info@tabith.com"]
+        root = TestBaselineCannotGrow._scratch_repo(tmp_path)
+        subprocess.run(
+            ["git", "rm", "-q", "--cached", "--", private_literals.SHIPPED_REFS_BASELINE], cwd=root, check=True
+        )
+        (root / private_literals.SHIPPED_REFS_BASELINE).unlink()
+        two = NEW_CITE + "and a second one, pre-#998 joined with a hyphen\n"
+        (root / "docs" / "page.md").write_text(two)
+        first = self._commit(root, ident, "prose grows to two cites, still no baseline")
+        (root / private_literals.SHIPPED_REFS_BASELINE).write_text(
+            json.dumps({"version": "1.0", "results": {"docs/page.md": 2}})
+        )
+        tip = self._commit(root, ident, "seed the baseline at the census")
+        rc, output = pre_tag_scrub.run("pre-tag", root, ref=tip)
+        assert rc == 0, f"a seed face that equals its census was refused: {output[:300]}\n{first[:8]}"
+        assert "seed face" in output and "every number had to equal the census" in output, output[:400]
+
+    def test_a_tag_candidate_with_no_parent_refuses(self, tmp_path):
+        """A root commit has no parent face, and pre-tag says so instead of passing.
+
+        This is the extracted-bundle and fresh-repo shape: the rule cannot be judged there, and
+        "cannot be judged" is a refusal in this guard, not a green.
+        """
+        root = TestBaselineCannotGrow._scratch_repo(tmp_path)
+        tip = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        rc, output = pre_tag_scrub.run("pre-tag", root, ref=tip)
+        assert rc == 1, "a candidate with no parent face passed the shrink rule"
+        assert "CANNOT BE JUDGED" in output and "does not resolve" in output, output[:400]
