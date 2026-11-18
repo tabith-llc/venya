@@ -137,20 +137,40 @@ def _tree_files(root: Path = REPO_ROOT, surface: Surface = SHIPPED_SURFACE):
                 yield p
 
 
-def _offending_lines(text: str) -> list[tuple[str, int, str]]:
-    """(class, line-number, line) for every private literal in one file's text."""
-    found: list[tuple[str, int, str]] = []
-    for lineno, line in enumerate(text.splitlines(), 1):
-        for cls, pattern in PRIVATE_CLASSES.items():
-            if pattern.search(line):
-                found.append((cls, lineno, line.strip()))
-    return found
+def _offending_lines(text: str, path: Path | str | None = None) -> list[tuple[str, int, str]]:
+    """(class, line-number, line) for every private literal in one file's text.
+
+    A thin delegation, on purpose. This cell file used to carry its own copy of the
+    scan loop next to the module's, which is the fork #702's identity test exists to
+    stop — and it went stale the day a class gained a file scope, because a copied loop
+    applies every pattern to every line. ``path`` is the file the text came from: pass
+    it when judging a file (or ``private_literals.MD_SCOPE_PROBE`` when judging one
+    fixture line as if it were shipped prose), and pass nothing when the question is
+    about a snippet with no file behind it.
+    """
+    return private_literals.offending_lines(text, path)
+
+
+def _baseline_for(root: Path) -> dict[str, int]:
+    """The grandfather counts as this tree holds them, {} when it holds no baseline.
+
+    Read from the tree being scanned rather than from the repo this test lives in, so a
+    scratch fixture cannot borrow the real coverage — an empty scratch tree means an
+    empty baseline, which is what makes a planted cite go red.
+    """
+    path = root / private_literals.SHIPPED_REFS_BASELINE
+    return private_literals.parse_scrub_baseline(path.read_text() if path.is_file() else None) or {}
 
 
 def _scan_tree(root: Path = REPO_ROOT, surface: Surface = SHIPPED_SURFACE) -> tuple[int, list[str]]:
     """(files scanned, offender descriptors) — the tree-wide cell and its
     negatives all read through this one function, so a fixture cannot pass by
-    testing a different code path than the real check takes."""
+    testing a different code path than the real check takes.
+
+    The descriptors come from `private_literals.scan_offenders`, the same function
+    `scripts/pre_tag_scrub.py` calls: one grandfather decision, two consumers.
+    """
+    recorded = _baseline_for(root)
     offenders: list[str] = []
     scanned = 0
     for path in _tree_files(root, surface):
@@ -159,9 +179,8 @@ def _scan_tree(root: Path = REPO_ROOT, surface: Surface = SHIPPED_SURFACE) -> tu
             text = path.read_text()
         except (UnicodeDecodeError, OSError):
             continue  # binary/undecodable — not a shipped text literal
-        for cls, lineno, _line in _offending_lines(text):
-            rel = path.relative_to(root) if path.is_relative_to(root) else path
-            offenders.append(f"{cls}: {rel}:{lineno}")
+        rel = path.relative_to(root) if path.is_relative_to(root) else path
+        offenders.extend(private_literals.scan_offenders(str(rel), text, recorded))
     return scanned, offenders
 
 
@@ -260,15 +279,22 @@ class TestGuardCoversItsOwnBlindSpots:
 
     def test_sanctioned_replacement_forms_stay_green(self):
         """The guard must not eat its own replacements — otherwise the scrub is
-        unshippable and the check is a lie about the convention it names."""
+        unshippable and the check is a lie about the convention it names. Judged as
+        shipped prose (an in-scope path), so the Markdown-scoped class is included in
+        the question rather than quietly exempt from it."""
         for fixture in self.SANCTIONED_LINES + (self.SANCTIONED_RELAY_CN_LINE,):
-            assert _offending_lines(fixture) == [], f"green-by-design fixture reddened: {fixture.strip()!r}"
+            assert (
+                _offending_lines(fixture, private_literals.MD_SCOPE_PROBE) == []
+            ), f"green-by-design fixture reddened: {fixture.strip()!r}"
 
     def test_widened_classes_do_not_eat_lookalikes(self):
         """Negative half of the boundary: a word that merely CONTAINS a site
-        name is not the site name, and a relative path is not a workspace mount."""
+        name is not the site name, and a relative path is not a workspace mount. Same
+        in-scope path as the cell above, for the same reason."""
         for benign in self.LOOKALIKE_LINES + (self.SANCTIONED_RELAY_CN_LINE,):
-            assert _offending_lines(benign) == [], f"lookalike tripped the guard: {benign.strip()!r}"
+            assert (
+                _offending_lines(benign, private_literals.MD_SCOPE_PROBE) == []
+            ), f"lookalike tripped the guard: {benign.strip()!r}"
 
     def test_root_changelog_reds_now_and_was_invisible_before(self):
         """THE contrast that proves hole 2 was real: same fixture, same
@@ -356,20 +382,28 @@ class TestOneVocabularyAndNarrowExclusions:
             "one owner rule now has two vocabularies that can drift, which is the #689 "
             "mechanism reproduced inside the guard written to stop it"
         )
-        # And the SCAN, not just the table: `pre_tag_scrub.offending_lines` must be the
-        # module's function, not a local re-implementation with the same name.
-        assert pre_tag_scrub.offending_lines is private_literals.offending_lines, (
+        # And the SCAN, not just the table. This used to pin `offending_lines`; the
+        # hook's per-file question grew a file scope and a grandfather lookup, so the
+        # shared object moved to `scan_offenders`, which owns all three and calls the
+        # module's `offending_lines` inside itself. The rule this cell guards is
+        # unchanged — the hook must not re-implement the scan.
+        assert pre_tag_scrub.scan_offenders is private_literals.scan_offenders, (
             "the hook re-implements the scan instead of importing it — two code paths "
             "judging one rule, so a fix to one silently leaves the other behind"
         )
 
     def test_every_class_has_a_negative_that_reds_it(self):
         """A class added without a paired negative is a KeyError here, not a silent
-        green in the tree-wide cell — the table cannot grow untested."""
+        green in the tree-wide cell — the table cannot grow untested.
+
+        Judged at an in-scope path, because a class that names a surface only answers
+        for a file: the probe is `CHANGELOG.md`, and every unrestricted class behaves
+        identically there and on no path at all.
+        """
         for cls in PRIVATE_CLASSES:
             assert cls in DETECTION_FIXTURES, f"class {cls!r} ships with no negative fixture"
             assert cls in _class_of(
-                DETECTION_FIXTURES[cls]
+                DETECTION_FIXTURES[cls], private_literals.MD_SCOPE_PROBE
             ), f"fixture for {cls!r} does not redden its own class: {_class_of(DETECTION_FIXTURES[cls])}"
 
     def test_vocabulary_exclusion_cannot_hide_a_real_file(self):
@@ -401,8 +435,8 @@ class TestOneVocabularyAndNarrowExclusions:
         assert tuple(private_literals.BUNDLE_SCAN_ROOTS) == tuple(BUNDLE_SCAN_ROOTS)
 
 
-def _class_of(line: str) -> list[str]:
-    return [cls for cls, _n, _l in _offending_lines(line)]
+def _class_of(line: str, path: Path | str | None = None) -> list[str]:
+    return [cls for cls, _n, _l in _offending_lines(line, path)]
 
 
 def _scratch_repo() -> Path:

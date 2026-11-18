@@ -22,9 +22,8 @@ prefix). The guard's fixtures live HERE rather than in the test files so that ad
 negative coverage never grows the exclusion list and never puts another private token
 in an ordinary source file.
 
-The owner's standing constraint, verbatim (2026-10-21): *"no subnets, agent names,
-personal info in venya code, must be completely site-agnostic."* Four classes answer
-it:
+The owner's standing constraint is *"no subnets, agent names, personal info in venya
+code, must be completely site-agnostic."* These classes answer it:
 
 * ``rfc1918-address`` — a private-range literal. The original defect: the executor
   installer once seeded the dev-fleet subnet into every customer's egress allowlist.
@@ -38,6 +37,10 @@ it:
   private mounts plus the volume label, NOT to "any absolute path":
   ``/tmp/tabichat/…`` is the sanctioned fleet scratch root, and a guard that refused it
   would block its own test harness.
+* ``unreachable-issue-ref`` — a ``#<digits>`` ticket cite, which does not resolve for a
+  reader of the shipped docs. This one is scoped to the shipped Markdown surface by
+  ``SHIPPED_MD_ONLY`` and is grandfathered file-by-file by ``SHIPPED_REFS_BASELINE``;
+  read both before widening anything.
 
 BOUNDARY LAW, because an unbounded word class eats ordinary prose. Each name is
 guarded on both sides: ``(?<![\\w-])`` so a longer word does not CONTAIN it, and
@@ -111,6 +114,16 @@ BARE_OPERATOR_NAME = re.compile(rf"(?<![\w./-])(?:{'|'.join(OPERATOR_LOCAL_PARTS
 #: ``lead`` is absent for the same reason: it is an ordinary noun in English prose.
 LANE_IDENTITY = re.compile(r"(?<![\w./-])(?:flash[1-7]|ultra|wren|clerk|courier|steward|librarian)(?![\w./-])")
 
+#: An issue reference that a reader of the shipped documentation cannot resolve: ``#`` +
+#: two to four digits, bounded so ordinary Markdown prose survives. The lookbehind keeps
+#: a heading anchor (``## 5``), an intra-word ``x#565`` and a hyphenated form out; the
+#: lookahead caps the digit run — a six- or nine-digit hex colour is not a cite — and
+#: stops at ``-``, so an in-page anchor ``(#12-setting-up)`` stays green.
+#:
+#: Deliberately does NOT exclude ``)``: the dominant cite form in the changelog is
+#: ``(#565)``, and a pattern that skips it reports green while protecting nothing.
+UNREACHABLE_ISSUE_REF = re.compile(r"(?<![\w#-])#[1-9][0-9]{1,3}(?![\w-])")
+
 #: Every class shipped text must be free of, NAMED so a failure says WHICH hole
 #: reopened rather than just printing a line. This table is the single vocabulary.
 PRIVATE_CLASSES: dict[str, re.Pattern[str]] = {
@@ -120,7 +133,103 @@ PRIVATE_CLASSES: dict[str, re.Pattern[str]] = {
     "workspace-path": WORKSPACE_PATH,
     "bare-operator-name": BARE_OPERATOR_NAME,
     "lane-identity": LANE_IDENTITY,
+    "unreachable-issue-ref": UNREACHABLE_ISSUE_REF,
 }
+
+# --------------------------------------------------------------------------
+# Scope — which files each class reaches
+# --------------------------------------------------------------------------
+
+#: Classes that reach ONLY the shipped Markdown surface. The rule this serves is scoped
+#: to "the shipped ``*.md`` surface of the product repository"; source and test files
+#: cite their own tickets as working prose (``test_beta_terms_cite_interlock.py`` opens
+#: with two of them), and measured at ``1b682ec9`` an unscoped version of this class
+#: reddens 514 Python files — every commit that touches one, for every lane, forever.
+#: That is not a check, that is an outage, so the scope is pinned here by name rather
+#: than left to whichever surface a caller happens to pass.
+SHIPPED_MD_ONLY: frozenset[str] = frozenset({"unreachable-issue-ref"})
+
+#: The suffixes ``SHIPPED_MD_ONLY`` classes reach, inside the shipped-text surface.
+SHIPPED_MD_SUFFIXES: tuple[str, ...] = (".md",)
+
+#: A path that IS in scope, for the one question that has no real file to name: "does
+#: this class fire at all?" A fixture line is not a file, so a caller that wants to ask
+#: about a scoped class passes this instead of passing nothing.
+MD_SCOPE_PROBE: str = "CHANGELOG.md"
+
+
+def in_scope(cls: str, path: Path | str | None) -> bool:
+    """Whether class ``cls`` reaches the file ``path`` names.
+
+    ``path`` is ``None`` for text with no file behind it — a fixture line, a snippet.
+    A class that names a surface cannot claim a file it was not given, so it stays quiet
+    there and the unrestricted classes answer; that is why a scan that wants the whole
+    rule passes the path and why ``MD_SCOPE_PROBE`` exists.
+    """
+    if cls not in SHIPPED_MD_ONLY:
+        return True
+    if path is None:
+        return False
+    return Path(str(path)).suffix in SHIPPED_MD_SUFFIXES
+
+
+# --------------------------------------------------------------------------
+# The grandfather baseline for ``SHIPPED_MD_ONLY`` classes
+# --------------------------------------------------------------------------
+
+#: One JSON document, ``{"results": {"<file>": <cite-line count>}}``, holding the cites
+#: that ship today in text nobody has authorised cleaning yet. Its whole purpose is to
+#: be a floor under the residual: the guard refuses any file whose cites exceed its
+#: recorded number, AND refuses any recorded number the tree no longer supports, so the
+#: ceiling can only ever come down. Mechanism copied from
+#: ``scripts/detect_secrets_baseline_guard.py`` (entries may only be removed, never
+#: added); the faces, and the rule that a fresh baseline must equal the census exactly,
+#: live in ``scripts/pre_tag_scrub.py``.
+SHIPPED_REFS_BASELINE = ".shipped-refs-baseline"
+
+#: The descriptor prefix for a baseline that no longer matches the tree. Named apart
+#: from the class so a reader can tell "a new cite appeared" from "the recorded number
+#: is stale" — they want opposite fixes.
+BASELINE_STALE = "unreachable-issue-ref-baseline"
+
+
+def parse_scrub_baseline(text: str | None) -> dict[str, int] | None:
+    """The recorded per-file counts, or ``None`` when there is no baseline to read.
+
+    ``None`` and ``{}`` are different answers and the caller branches on them: ``None``
+    is "no baseline at this face" — the first one, or a fixture tree — and ``{}`` is "a
+    baseline that grandfathered nothing", which makes every cite a new one. Malformed
+    content raises so a guard never reports a clean run on a file it could not read.
+    """
+    if text is None:
+        return None
+    import json
+
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:  # fail loud, never silently "nothing recorded"
+        raise ValueError(f"{SHIPPED_REFS_BASELINE} is not valid JSON: {exc}") from exc
+    results = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(results, dict):
+        raise TypeError(f"{SHIPPED_REFS_BASELINE} has no 'results' object")
+    for filename, count in results.items():
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise ValueError(f"{SHIPPED_REFS_BASELINE} count for {filename!r} is not a non-negative integer")
+    return {str(k): int(v) for k, v in results.items()}
+
+
+def cite_lines(text: str, path: Path | str | None) -> list[tuple[int, str]]:
+    """(line-number, stripped-line) for every unreachable issue reference ``path`` holds."""
+    return (
+        [
+            (lineno, line.strip())
+            for lineno, line in enumerate(text.splitlines(), 1)
+            if UNREACHABLE_ISSUE_REF.search(line)
+        ]
+        if in_scope("unreachable-issue-ref", path)
+        else []
+    )
+
 
 # --------------------------------------------------------------------------
 # Fixtures — the paired negatives, kept with the patterns they exercise
@@ -137,7 +246,26 @@ DETECTION_FIXTURES: dict[str, str] = {
     # without one is a KeyError in the test, by design, not a silent green.
     "bare-operator-name": 'user_id="' + OPERATOR_LOCAL_PARTS[1] + '", auth_mode="security-key"',
     "lane-identity": "the failure `flash5` explicitly guarded against on the sibling class",
+    "unreachable-issue-ref": "the shape was ruled in (#565) and shipped in the beta3 notes",
 }
+
+#: The prose this class must NOT touch. Every line here is ordinary Markdown or shell
+#: text a shipped page carries: an in-page anchor (reachable, ours, and the most common
+#: false positive), a hex colour, a longer digit run, a spaced hash, a shebang, a hash
+#: language tag, a version and a port. Each is a paired negative for one boundary choice
+#: in ``UNREACHABLE_ISSUE_REF`` — the boundaries are pinned by these lines, not by the
+#: comment above them.
+ISSUE_REF_BOUNDARY_NEGATIVES: tuple[str, ...] = (
+    "[jump](#4-user-registration) and (#12-setting-up)",
+    "the swatch is #123456, the longer run is #123456789",
+    "v0.1.0beta3 · 1.2.3 · listen on :8080",
+    "C# scripts start with #!/bin/sh, carry # TODO, and # 472 with a space",
+    "## 565 is a heading, x#565 is not a cite, and ticket 565 is the human form",
+)
+
+#: The same token in the two file kinds the scope law tells apart. ``.py`` is not shipped
+#: prose and must stay green; ``.md`` on the shipped surface is the thing being refused.
+ISSUE_REF_SCOPE_PROBES: tuple[tuple[str, bool], ...] = (("scripts/whatever.py", False), ("docs/page.md", True))
 
 #: The shipped relay CN shape, and the historical defect string the IP-only guard
 #: was written for. Both must redden SOMETHING: one is the class the guard could not
@@ -158,7 +286,7 @@ IP_BLIND_FIXTURE = DETECTION_FIXTURES["dev-hostname"]
 SANCTIONED_EXAMPLES: tuple[str, ...] = (
     "#: git remote, dust/venya-installer.git master). NOT a bare hash",
     'checker = require_role("auditor")',
-    "the SAME approved element tuple and the SAME element checker the #537 suite",
+    "the SAME approved element tuple and the SAME element checker the ticket 537 suite",
     "the lead's ruling in room dispatch 37",
     "192.0.2.0/24",
     "192.0.2.1",
@@ -247,20 +375,57 @@ def is_excluded(path: Path) -> bool:
     return path.name in VOCABULARY_BEARERS
 
 
-def offending_lines(text: str) -> list[tuple[str, int, str]]:
+def offending_lines(text: str, path: Path | str | None = None) -> list[tuple[str, int, str]]:
     """``(class, line-number, stripped-line)`` for every private literal in one file.
 
-    The class name comes first because that is what a report should carry. The line
-    text is here for a human staring at a failed commit; a caller that PUBLISHES a
+    ``path`` is the file the text came from, and it is what the scope law reads: pass it
+    from any scan that walks real files, or a ``SHIPPED_MD_ONLY`` class goes quietly
+    blind. The class name comes first because that is what a report should carry. The
+    line text is here for a human staring at a failed commit; a caller that PUBLISHES a
     finding prints the descriptor and not the line — these are the bytes this rule
     exists to keep out of artifacts, and a report that quotes them reopens the ticket.
     """
     found: list[tuple[str, int, str]] = []
     for lineno, line in enumerate(text.splitlines(), 1):
         for cls, pattern in PRIVATE_CLASSES.items():
-            if pattern.search(line):
+            if in_scope(cls, path) and pattern.search(line):
                 found.append((cls, lineno, line.strip()))
     return found
+
+
+def scan_offenders(rel: str, text: str, recorded: dict[str, int] | None = None) -> list[str]:
+    """Refusal descriptors for ONE file, in the ``class: file:line`` shape consumers print.
+
+    Every class is judged the same way except the Markdown-scoped ones, which are
+    measured against the grandfather baseline: a file whose cites exceed its recorded
+    number is reported line by line (the ceiling is a floor, never a licence to add),
+    and a recorded number the tree no longer supports is reported as ``BASELINE_STALE``
+    so the stale ceiling gets lowered in the same commit that cleaned the text. Without
+    that second half the baseline would stay generous forever and re-tolerate work that
+    is already done.
+
+    Both halves live here, once, because the executable hook and the pytest interlock
+    judge the same rule; two implementations of one grandfather decision is how a rule
+    written in one place gets applied in another.
+    """
+    scoped: dict[str, list[tuple[int, str]]] = {cls: [] for cls in SHIPPED_MD_ONLY if in_scope(cls, rel)}
+    out: list[str] = []
+    for cls, lineno, line in offending_lines(text, rel):
+        if cls in SHIPPED_MD_ONLY:
+            scoped[cls].append((lineno, line))
+        else:
+            out.append(f"{cls}: {rel}:{lineno}")
+    if not scoped:
+        return out
+    ceiling = (recorded or {}).get(rel, 0)
+    found = len({lineno for hits in scoped.values() for lineno, _line in hits})
+    if found > ceiling:
+        for cls, hits in scoped.items():
+            out.extend(f"{cls}: {rel}:{lineno}" for lineno, _line in hits)
+        out.append(f"{rel} holds {found} unreachable issue reference(s); {SHIPPED_REFS_BASELINE} covers {ceiling}")
+    elif found < ceiling:
+        out.append(f"{BASELINE_STALE}: {rel} records {ceiling}, the tree holds {found} — lower the number")
+    return out
 
 
 def surface_files(root: Path, surface: tuple[tuple[str, ...], tuple[str, ...]] = SHIPPED_SURFACE) -> list[str]:

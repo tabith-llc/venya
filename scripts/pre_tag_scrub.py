@@ -62,11 +62,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from private_literals import (
+    BASELINE_STALE,
     INTERLOCK_FILENAME,
     PRIVATE_CLASSES,
     PRIVATE_LITERALS_FILENAME,
+    SHIPPED_REFS_BASELINE,
     SHIPPED_SURFACE,
-    offending_lines,
+    cite_lines,
+    parse_scrub_baseline,
+    scan_offenders,
     surface_files,
 )
 
@@ -100,24 +104,83 @@ def repo_root(start: Path | None = None) -> Path:
     return Path(out.stdout.strip())
 
 
-def _descriptor(rel: str, cls: str, lineno: int) -> str:
-    """One offender, WITHOUT the private text.
+def scan_texts(items: list[tuple[str, str]], recorded: dict[str, int] | None = None) -> list[str]:
+    """Offenders over (relative-path, text) pairs, using the single vocabulary.
 
-    The matched line is deliberately not carried: this tool's output lands in commit
-    logs, terminal transcripts and lane reports, and printing the identifier it just
-    refused is how a scrub gets re-published by its own guard. Class + file + line is
-    enough to find and fix it.
+    ``recorded`` is the grandfather baseline for the Markdown-scoped classes; ``None``
+    is "nothing is covered yet", which makes every such hit a new one rather than a
+    silent pass.
     """
-    return f"{cls}: {rel}:{lineno}"
-
-
-def scan_texts(items: list[tuple[str, str]]) -> list[str]:
-    """Offenders over (relative-path, text) pairs, using the single vocabulary."""
     offenders: list[str] = []
     for rel, text in items:
-        for cls, lineno, _line in offending_lines(text):
-            offenders.append(_descriptor(rel, cls, lineno))
+        offenders.extend(scan_offenders(rel, text, recorded))
     return offenders
+
+
+def _git_blob(revspec: str, rel: str, root: Path) -> str | None:
+    """``revspec`` + ``rel`` as text, or None when that face does not hold it."""
+    out = _git(["git", "show", f"{revspec}{rel}"], root)
+    return out.stdout if out.returncode == 0 else None
+
+
+def _baseline_faces(root: Path, stage: str, ref: str | None) -> tuple[dict[str, int], dict[str, int] | None, str]:
+    """(recorded, at-HEAD, face-name) for the grandfather baseline.
+
+    The face is chosen by what is about to become true, the way
+    ``detect_secrets_baseline_guard.py`` chooses it: at pre-commit/scan the number that
+    lands is the INDEX copy (a lowering nobody staged must not be credited), falling
+    back to the file on disk for a tree git knows nothing about; at pre-tag the tag
+    candidate carries its own copy, so it is read from the ref. The HEAD copy exists for
+    one question only — may this number be here at all — and it is ``None`` when HEAD
+    holds no baseline, which is the seed face: the first commit of this file is allowed
+    to write numbers HEAD has never seen, but only because the same run forces every one
+    of them to equal the census.
+    """
+    if stage == "pre-tag" and ref:
+        recorded = parse_scrub_baseline(_git_blob(ref + ":", SHIPPED_REFS_BASELINE, root)) or {}
+        return recorded, None, f"{SHIPPED_REFS_BASELINE} at ref {ref}"
+    recorded = parse_scrub_baseline(_git_blob(":", SHIPPED_REFS_BASELINE, root))
+    if recorded is None:
+        path = root / SHIPPED_REFS_BASELINE
+        recorded = parse_scrub_baseline(path.read_text() if path.is_file() else None) or {}
+        face = f"{SHIPPED_REFS_BASELINE} on disk"
+    else:
+        face = f"{SHIPPED_REFS_BASELINE} in the index"
+    head = parse_scrub_baseline(_git_blob("HEAD:", SHIPPED_REFS_BASELINE, root))
+    return recorded, head, face
+
+
+def _inflation_offenders(recorded: dict[str, int], head: dict[str, int] | None, face: str) -> list[str]:
+    """Refuse a baseline that grew, or that names a file HEAD never carried.
+
+    Entries may only be removed and counts only lowered. A lane that adds cites AND
+    raises the number to match would satisfy every other check in this file; this is the
+    one that closes that path, and it can only be judged against a committed parent, so
+    it lives at the pre-commit stage — which every seat on this box pays on every commit.
+    """
+    if head is None:
+        return []
+    out: list[str] = []
+    for filename, count in sorted(recorded.items()):
+        was = head.get(filename)
+        if was is None:
+            out.append(f"{BASELINE_STALE}: {face} adds {filename} ({count}) — a new grandfather entry is refused")
+        elif count > was:
+            out.append(f"{BASELINE_STALE}: {face} raises {filename} {was} -> {count} — the baseline only shrinks")
+    return out
+
+
+def _census(items: list[tuple[str, str]]) -> tuple[int, int]:
+    """(cite lines, files carrying them) across the scanned items — the residual the
+    baseline is holding, printed on every run so a green verdict always says what it is
+    tolerating as well as what it refused."""
+    lines = files = 0
+    for rel, text in items:
+        n = len(cite_lines(text, rel))
+        if n:
+            lines += n
+            files += 1
+    return lines, files
 
 
 def worktree_items(root: Path) -> list[tuple[str, str]]:
@@ -192,7 +255,16 @@ def _verdict(items: list[tuple[str, str]], offenders: list[str], stage: str, tar
             "    dev-hostname       -> a role word ('the dev box', \"the owner's workstation\") or a\n"
             "                        `<core-host>` placeholder; the shipped relay CN shape is <host>-relay\n"
             "    operator-identity  -> admin@example.com\n"
-            "    workspace-path     -> a workspace-relative path ('the reference-docs/ directory')\n\n"
+            "    workspace-path     -> a workspace-relative path ('the reference-docs/ directory')\n"
+            "    unreachable-issue-ref -> the words, or 'ticket 565' written out: a bare hash-id\n"
+            "                        does not resolve for a reader of the shipped docs, and the number\n"
+            "                        names an issue in a repository they cannot reach\n"
+            "\n"
+            f"  Lines naming {BASELINE_STALE} are the grandfather file disagreeing with the\n"
+            f"  tree, not a new disclosure: {SHIPPED_REFS_BASELINE} may only ever hold fewer\n"
+            "  entries and lower numbers than it did, and a count it carries that the text\n"
+            "  no longer supports has to come down in the same commit that cleaned it.\n"
+            "\n"
             f"  The vocabulary and its exclusions live in scripts/{PRIVATE_LITERALS_FILENAME}; the\n"
             "  same table is what the pytest interlock reads, so the two cannot disagree.\n"
             "  Do NOT add an exclusion to make this pass, and do not reach for --no-verify:\n"
@@ -215,7 +287,23 @@ def _verdict(items: list[tuple[str, str]], offenders: list[str], stage: str, tar
         )
     return (
         0,
-        f"OK: {len(items)} shipped files scanned at {target}; zero private identifiers ({len(PRIVATE_CLASSES)} classes).\n",
+        f"OK: {len(items)} shipped files scanned at {target}; zero private identifiers "
+        f"({len(PRIVATE_CLASSES)} classes).\n" + _residual_line(items),
+    )
+
+
+def _residual_line(items: list[tuple[str, str]]) -> str:
+    """What a green run is TOLERATING, printed beside the verdict.
+
+    A guard that grandfathered something and stayed silent about it reads identical to a
+    guard with nothing to tolerate, and the two want different decisions from a reader.
+    """
+    lines, files = _census(items)
+    if not lines:
+        return f"  Residual: 0 unreachable issue references; {SHIPPED_REFS_BASELINE} holds nothing.\n"
+    return (
+        f"  Residual: {lines} unreachable issue reference(s) across {files} file(s), "
+        f"covered by {SHIPPED_REFS_BASELINE}.\n"
     )
 
 
@@ -284,7 +372,15 @@ def run(stage: str, root: Path, ref: str | None = None, extra: list[str] | None 
             target = (
                 f"{target} ({already} supplied file(s) were already inside the scanned " "surface and counted once)"
             )
-    return _verdict(items, scan_texts(items), stage, target)
+    # The grandfather face, read from the same face the stage is judging, and refused
+    # CLOSED: a baseline that cannot be parsed is not an empty baseline. "Could not read
+    # the coverage" must never be reported as "nothing is covered, all is well".
+    try:
+        recorded, at_head, baseline_face = _baseline_faces(root, stage, ref)
+    except (ValueError, TypeError) as exc:
+        return 1, f"REFUSED: {SHIPPED_REFS_BASELINE} cannot be read — {exc}\n"
+    offenders = scan_texts(items, recorded) + _inflation_offenders(recorded, at_head, baseline_face)
+    return _verdict(items, offenders, stage, target)
 
 
 def main(argv: list[str] | None = None) -> int:
