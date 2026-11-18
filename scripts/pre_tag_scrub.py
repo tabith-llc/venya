@@ -126,34 +126,101 @@ def _git_blob(revspec: str, rel: str, root: Path) -> str | None:
     return out.stdout if out.returncode == 0 else None
 
 
-def _baseline_faces(root: Path, stage: str, ref: str | None) -> tuple[dict[str, int], dict[str, int] | None, str]:
-    """(recorded, at-HEAD, face-name) for the grandfather baseline.
+def _rev_resolves(root: Path, rev: str) -> bool:
+    """Can this repository answer for ``rev`` at all?"""
+    return _git(["git", "rev-parse", "--verify", "-q", f"{rev}^{{commit}}"], root).returncode == 0
 
-    The face is chosen by what is about to become true, the way
-    ``detect_secrets_baseline_guard.py`` chooses it: at pre-commit/scan the number that
-    lands is the INDEX copy (a lowering nobody staged must not be credited), falling
-    back to the file on disk for a tree git knows nothing about; at pre-tag the tag
-    candidate carries its own copy, so it is read from the ref. The HEAD copy exists for
-    one question only — may this number be here at all — and it is ``None`` when HEAD
-    holds no baseline, which is the seed face: the first commit of this file is allowed
-    to write numbers HEAD has never seen, but only because the same run forces every one
-    of them to equal the census.
+
+def _parent_rev(stage: str, ref: str | None) -> str:
+    """The face the shrink rule is judged against: the baseline-rising commit's FIRST PARENT.
+
+    Ruled at leg 1657: at ``pre-tag`` the candidate is a ref, so its parent is ``<ref>^`` — not
+    the trunk. Dev is the wrong face for this question while the class is unlanded (dev simply
+    has no baseline to compare with), and a tag candidate that is not a child of the current
+    trunk would be judged against a face that has nothing to say. At ``pre-commit`` the pending
+    commit's parent is ``HEAD``, which is what the stage already used.
     """
+    return f"{ref}^" if stage == "pre-tag" and ref else "HEAD"
+
+
+def _baseline_faces(
+    root: Path, stage: str, ref: str | None
+) -> tuple[dict[str, int], dict[str, int] | None, str, str, str]:
+    """(recorded, at-parent, face-name, parent-rev, parent-state) for the grandfather baseline.
+
+    The face holding the number is chosen by what is about to become true, the way
+    ``detect_secrets_baseline_guard.py`` chooses it: at pre-commit/scan the number that lands is
+    the INDEX copy (a lowering nobody staged must not be credited), falling back to the file on
+    disk for a tree git knows nothing about; at pre-tag the tag candidate carries its own copy,
+    so it is read from the ref.
+
+    The parent copy answers one question only — may this number be here at all — and it carries
+    three states, because "no baseline yet" and "I could not read the parent" want opposite
+    verdicts:
+
+    ``"seed"`` the parent face exists and holds no baseline (the file's first commit: rules 1 and
+    2 still force every number to equal the census, so nothing can be pre-tolerated);
+    ``"read"`` the parent face answered, compare normally;
+    ``"unreadable"`` the parent rev does not resolve — a stage that enforces must refuse rather
+    than pass, because a shrink rule that silently skipped is the hole leg 1657 exists to close.
+    """
+    parent = _parent_rev(stage, ref)
     if stage == "pre-tag" and ref:
         recorded = parse_scrub_baseline(_git_blob(ref + ":", SHIPPED_REFS_BASELINE, root)) or {}
-        return recorded, None, f"{SHIPPED_REFS_BASELINE} at ref {ref}"
-    recorded = parse_scrub_baseline(_git_blob(":", SHIPPED_REFS_BASELINE, root))
-    if recorded is None:
-        path = root / SHIPPED_REFS_BASELINE
-        recorded = parse_scrub_baseline(path.read_text() if path.is_file() else None) or {}
-        face = f"{SHIPPED_REFS_BASELINE} on disk"
+        face = f"{SHIPPED_REFS_BASELINE} at ref {ref}"
     else:
-        face = f"{SHIPPED_REFS_BASELINE} in the index"
-    head = parse_scrub_baseline(_git_blob("HEAD:", SHIPPED_REFS_BASELINE, root))
-    return recorded, head, face
+        recorded = parse_scrub_baseline(_git_blob(":", SHIPPED_REFS_BASELINE, root))
+        if recorded is None:
+            path = root / SHIPPED_REFS_BASELINE
+            recorded = parse_scrub_baseline(path.read_text() if path.is_file() else None) or {}
+            face = f"{SHIPPED_REFS_BASELINE} on disk"
+        else:
+            face = f"{SHIPPED_REFS_BASELINE} in the index"
+    if stage == "scan":
+        # The documented no-git face: it points the rule at a fixture or an unpacked bundle, so
+        # there is no parent to compare against by design. Said out loud in the verdict, never
+        # passed in silence.
+        return recorded, None, face, parent, "no-face"
+    if not _rev_resolves(root, parent):
+        return recorded, None, face, parent, "unreadable"
+    blob = _git_blob(parent + ":", SHIPPED_REFS_BASELINE, root)
+    if blob is None:
+        return recorded, None, face, parent, "seed"
+    return recorded, parse_scrub_baseline(blob), face, parent, "read"
 
 
-def _inflation_offenders(recorded: dict[str, int], head: dict[str, int] | None, face: str, root: Path) -> list[str]:
+def _shrink_note(stage: str, parent: str, state: str, face: str) -> str:
+    """The line that says what the shrink rule did, on every verdict, at every stage."""
+    if state == "read":
+        return f"  shrink-rule: enforced, {face} judged against {parent} (first parent).\n"
+    if state == "seed":
+        return (
+            f"  shrink-rule: enforced; {parent} holds no {SHIPPED_REFS_BASELINE}, so this is the "
+            "seed face and every number had to equal the census.\n"
+        )  # a seed is a pass with a reason, not a skipped check
+    if state == "unreadable":
+        return f"  shrink-rule: CANNOT BE JUDGED — {parent} does not resolve; refused rather than passed.\n"
+    return (
+        "  shrink-rule: NOT ENFORCED at --stage scan (no git face, by design); enforced at " "pre-commit and pre-tag.\n"
+    )
+
+
+def _face_cite_count(root: Path, rev: str, filename: str) -> int | None:
+    """What the CURRENT predicate counts in ``filename`` as ``rev`` holds it; None when it lacks it."""
+    text = _git_blob(rev + ":", filename, root)
+    if text is None:
+        return None
+    return len(cite_lines(text, filename))
+
+
+def _inflation_offenders(
+    recorded: dict[str, int],
+    head: dict[str, int] | None,
+    face: str,
+    root: Path,
+    parent: str = "HEAD",
+    state: str = "read",
+) -> list[str]:
     """Refuse a baseline that grew, or that names a file HEAD never carried.
 
     Entries may only be removed and counts only lowered — with exactly one exception, and it
@@ -169,6 +236,20 @@ def _inflation_offenders(recorded: dict[str, int], head: dict[str, int] | None, 
     stale-ceiling half refuses ``recorded > found`` in the same run — so the only number a
     commit may write is the census, which is the same rule that let this file be seeded.
     """
+    if state == "no-face":
+        # --stage scan: no parent face exists by design, and the verdict says so rather than
+        # implying the comparison ran. The ceiling rules (a file over its number, a number the
+        # tree no longer supports) still apply, because those need no history.
+        return []
+    if state == "unreadable":
+        if not recorded:
+            return []  # nothing is being asserted, so there is nothing to verify
+        return [
+            (
+                f"{BASELINE_STALE}: {face} cannot be judged against {parent} — that rev does not "
+                "resolve, so the shrink rule did not run and this guard does not pass on a gap"
+            )
+        ]
     if head is None:
         return []
     out: list[str] = []
@@ -176,33 +257,25 @@ def _inflation_offenders(recorded: dict[str, int], head: dict[str, int] | None, 
         was = head.get(filename)
         if was is not None and count <= was:
             continue
-        at_head = _head_cite_count(root, filename)
+        at_head = _face_cite_count(root, parent, filename)
         if at_head == count:
-            # The measurement-correction door: HEAD's own text already ships this many
+            # The measurement-correction door: the parent face already ships this many
             # visible cites under the predicate that is running now, so the number moved
             # because the sight did. It is never a licence for fresh prose: a cite added to
             # the tree makes these two figures differ by that cite.
             continue
         if was is None:
             out.append(
-                f"{BASELINE_STALE}: {face} adds {filename} ({count}) — HEAD's text holds {at_head} "
+                f"{BASELINE_STALE}: {face} adds {filename} ({count}) — {parent} holds {at_head} "
                 "under this predicate, and only that number may be grandfathered at all"
             )
         else:
             out.append(
-                f"{BASELINE_STALE}: {face} raises {filename} {was} -> {count}; HEAD's own text holds "
-                f"{at_head} under this predicate — a ceiling rises only to what HEAD already ships, so "
-                "this number is covering a cite the tree just acquired"
+                f"{BASELINE_STALE}: {face} raises {filename} {was} -> {count}; the parent face "
+                f"{parent} holds {at_head} under this predicate — a ceiling rises only to what its "
+                "parent already ships, so this number is covering a cite the tree just acquired"
             )
     return out
-
-
-def _head_cite_count(root: Path, filename: str) -> int | None:
-    """What the CURRENT predicate counts in ``filename`` as HEAD holds it; None when HEAD lacks it."""
-    text = _git_blob("HEAD:", filename, root)
-    if text is None:
-        return None
-    return len(cite_lines(text, filename))
 
 
 def _census(items: list[tuple[str, str]]) -> tuple[int, int, int, int]:
@@ -427,11 +500,16 @@ def run(stage: str, root: Path, ref: str | None = None, extra: list[str] | None 
     # CLOSED: a baseline that cannot be parsed is not an empty baseline. "Could not read
     # the coverage" must never be reported as "nothing is covered, all is well".
     try:
-        recorded, at_head, baseline_face = _baseline_faces(root, stage, ref)
+        recorded, at_parent, baseline_face, parent, parent_state = _baseline_faces(root, stage, ref)
     except (ValueError, TypeError) as exc:
         return 1, f"REFUSED: {SHIPPED_REFS_BASELINE} cannot be read — {exc}\n"
-    offenders = scan_texts(items, recorded) + _inflation_offenders(recorded, at_head, baseline_face, root)
-    return _verdict(items, offenders, stage, target)
+    offenders = scan_texts(items, recorded) + _inflation_offenders(
+        recorded, at_parent, baseline_face, root, parent, parent_state
+    )
+    rc, output = _verdict(items, offenders, stage, target)
+    # The shrink rule states what it did on every verdict, including the ones it did not
+    # decide: a stage that skipped a comparison in silence is the face leg 1657 closes.
+    return rc, output + _shrink_note(stage, parent, parent_state, baseline_face)
 
 
 def main(argv: list[str] | None = None) -> int:
