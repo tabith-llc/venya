@@ -143,7 +143,9 @@ so the absence is legible rather than implied.
   genuineness does not — roadmap, and it is a *missing* capability, not an unverified one.
 - **Audit export, SIEM or alerting integration.** Nothing ships. The trail is queryable and forwarded
   to the core over CA-mandatory HTTPS; no notifier, webhook or collector format exists in the tree.
-  *Missing (planned)*, and no row here implies otherwise.
+  *Missing (planned)*, and no row here implies otherwise. The planned collector format is documented
+  as a schema contract in `docs/siem-audit-stream-schema.md` (beta4; delivery-semantics section
+  pending).
 - **The pre-deploy gate as a product control.** This is an operator procedure, not a product
   control: no enforcement symbol exists in `packages/`, so it is not a control this page can cite.
   Searching for one at `564583eb` returned nothing to hang a command on.

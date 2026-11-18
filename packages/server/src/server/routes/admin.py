@@ -1801,8 +1801,6 @@ async def admin_enroll_executor(
                 "token_id": token.id,
                 "expires_at": expires_at.isoformat(),
                 "created_by_session_id": str(session_id) if session_id else None,
-                "created_from_ip": client_ip,
-                "created_from_user_agent": user_agent,
                 "token_created_at": now.isoformat(),
             },
         )
