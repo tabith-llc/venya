@@ -239,15 +239,33 @@ def test_informational_selectable_ships_it_unchanged():
     assert payload["id"] == 7
 
 
-def test_unenumerated_type_suppresses_zero_bytes_with_a_loud_counted_statement():
+#: Every name the schema page parks, plus the synthetic one this cell was written with. The authority for the
+#: three is `docs/siem-audit-stream-schema.md`, "The three names this section does not map", and
+#: `test_siem_class_map_1402.py` is where that list is checked against the page; this cell re-runs the clause's
+#: own zero-bytes arm over each of them rather than adding a second cell per name.
+_SUPPRESSED_NAMES = (
+    "brand_new_event_nobody_enumerated_yet",
+    "relay_refused",
+    "egress_denied",
+    "egress_log_unreadable",
+)
+
+
+@pytest.mark.parametrize("event_type", _SUPPRESSED_NAMES)
+def test_unenumerated_type_suppresses_zero_bytes_with_a_loud_counted_statement(event_type):
     """`R-2956` first obliged negative — and the reversal of the leg-1381 judgement call this seat
     flagged and the lead decided: an unknown type maps to NO class, an allowlist control does not
     select it, and NOTHING goes on the wire. Suppression is never silent: a counted WARNING names
     the type and points at the doc-first order. Fail-shipped here would invert an allowlist into a
-    denylist on a new disclosure path (`R-2674` cl.5, root §2/§4) — refused."""
+    denylist on a new disclosure path (`R-2674` cl.5, root §2/§4) — refused.
+
+    Run over the parked names as well, because "this one is only parked" is exactly the state where a
+    leg later ships bytes for it by accident: a parked name is suppressed on the same rule as a name
+    nobody has ever heard of, and the wire cannot tell them apart.
+    """
     emitted = SiemEmitter(selected_classes=DEFAULT_SELECTED_CLASSES, max_buffer_size=100, source_host="core-a")
-    assert classify_event_type("brand_new_event_nobody_enumerated_yet") is None
-    assert emitted.offer(row(event_type="brand_new_event_nobody_enumerated_yet", event_id=99)) is None
+    assert classify_event_type(event_type) is None
+    assert emitted.offer(row(event_type=event_type, event_id=99)) is None
     assert emitted.pending_lines() == []  # ZERO bytes: not blank lines, not a suppressed marker
 
 

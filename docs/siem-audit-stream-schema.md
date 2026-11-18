@@ -254,15 +254,27 @@ does not expect from a line that reads "audit export":
 - `admin_cert_revoked`, `core_relay_cert_revoked` and `role_deleted`/`user_deleted` carry admin-supplied
   **free-text reason** and counts, which is your own operators' prose on someone else's collector.
 
-### The one name this section does not map
+### The three names this section does not map
 
-`relay_refused` is **not assigned**, on purpose, and it is therefore suppressed by the rule above and named by
-`audit_suppressed`. Its row carries `peer_host` and `peer_port`
-(`packages/executor/src/executor/relay_listener.py`, `_record_refusal`), which is the same IP-in-audit-fields
-shape `R-2965` ruled non-compliant on the enrollment-token writer; that writer is not the one that leg fixed, so
-the name waits for its own decision rather than being half-assigned onto a shipped-on class. The `audit_gap` and
-`audit_suppressed` types are the emitter's own statements and have no ledger writer that produces them, so they
-appear in the tables above and not in the ledger's vocabulary.
+Three ledger names are **not assigned**, on purpose. Each is therefore suppressed by the rule above and named by
+`audit_suppressed`, so its absence is on the record rather than quiet. Parking is not a class: a parked name ships
+no bytes, no operator can select it, and moving one onto a shipped-on class is a ruling and not an edit
+(`R-2963` cl.1 keeps an assignment and its reason together, and the assignment is the owner's).
+
+- `relay_refused` — its row carries `peer_host` and `peer_port`
+  (`packages/executor/src/executor/relay_listener.py`, `_record_refusal`), which is the same IP-in-audit-fields
+  shape `R-2965` ruled non-compliant on the enrollment-token writer; that writer is not the one that leg fixed, so
+  the name waits for its own decision rather than being half-assigned onto a shipped-on class.
+- `egress_denied` — gained after this section was ruled. `packages/server/src/server/routes/executors.py` writes it
+  when the sandbox proxy refuses a dial-out (commit `4392b7d8`, ticket 798), and its row carries `egress_host`, the refused
+  destination as the runtime named it. Whether a refused egress destination belongs in a customer's collector is a
+  decision, so the name is parked and adoption awaits the owner.
+- `egress_log_unreadable` — gained after this section was ruled, from the same route (commit `ada3a132`, ticket 805). It says
+  something about the instrument and nothing about the traffic, and it carries no destination because none was ever
+  named; it is parked with the same default until adoption is ruled.
+
+The `audit_gap` and `audit_suppressed` types are the emitter's own statements and no ledger writer produces them, so
+they appear in the tables above and not in the ledger's vocabulary.
 
 The control's two obligations (`R-2943` cl.2), pinned by paired cells in
 `packages/core/tests/test_siem_emitter_1381.py`: an unselected class produces **ZERO bytes** — its lines are
@@ -281,7 +293,20 @@ derives the vocabulary walks the product's own source — the lifecycle writer's
 strings it writes, `executor/audit.py`'s `EVENT_TYPES` tuple read through the AST, and every `event_type` literal
 at a ledger writer — because a regex over that tuple stops at the `)` inside a comment in it and silently loses a
 type (measured at leg 1399: 55 reported for 56). One cell asserts that reader's own floor, so an under-counting
-check reddens instead of passing quietly. **The reader reads source, so it catches a new writer but not a value
+check reddens instead of passing quietly.
+
+The floor is a measurement, not a remembered number. Read it at any tip with:
+
+```bash
+.venv/bin/python -c "import sys; sys.path.insert(0, 'packages/core/tests'); import test_siem_class_map_1402 as t; from core.siem_stream import classify_event_type; v = t._ledger_vocabulary(); print(len(v), len(t._lifecycle_names()), sorted(n for n in v if classify_event_type(n) is None))"
+```
+
+which at this tip prints `58 39 ['egress_denied', 'egress_log_unreadable', 'relay_refused']`. Two of those three
+names arrived after this section was first ruled, which is why the floor moved from 56 to 58 and why the parked list
+above names three rather than one. A floor that reads higher than the cell expects means the product grew a writer;
+a floor that reads lower means the reader lost one, and only the second is a defect in the check.
+
+**The reader reads source, so it catches a new writer but not a value
 that arrives through a variable or an ingest-supplied string** — that half is closed only by the doc-first rule
 above, which depends on a human, and this document does not claim otherwise.
 
