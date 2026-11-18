@@ -54,6 +54,7 @@ files it actually read.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import subprocess
 import sys
 import time
@@ -63,6 +64,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from private_literals import (
     BASELINE_STALE,
+    BUNDLE_SCAN_ROOT_GLOBS,
     CITE_CENSUS_ERE,
     INTERLOCK_FILENAME,
     PRIVATE_CLASSES,
@@ -337,14 +339,22 @@ def ref_items(root: Path, ref: str) -> list[tuple[str, str]]:
 
 
 def _in_surface(rel: str) -> bool:
-    """Is a repo-relative path part of the shipped text surface?"""
+    """Is a repo-relative path part of the shipped text surface?
+
+    A root-level path is judged by the SAME glob tuple the disk walk globs, read from
+    ``private_literals`` rather than restated here. This test used to end in ``.md`` alone, so the
+    ref walk dropped the nine tracked root ``*.sh``/``*.ps1`` scripts the disk walk has always read
+    (iid 717, F-1659-a): a private identifier in one of them reddened at pre-commit and at
+    ``--stage scan`` and then printed ``zero private identifiers`` at ``--stage pre-tag`` — the one
+    stage a release passes through, and two of those nine are the installer a customer runs.
+    """
     parts = rel.split("/")
     if any(part in {"target", "build", ".venv", "__pycache__", ".git", "node_modules"} for part in parts):
         return False
     if rel.endswith(".lock"):
         return False
     if len(parts) == 1:
-        return parts[0].endswith(".md")
+        return any(fnmatch.fnmatch(parts[0], glob) for glob in BUNDLE_SCAN_ROOT_GLOBS)
     return parts[0] in SHIPPED_SURFACE[0]
 
 
@@ -390,7 +400,8 @@ def _verdict(items: list[tuple[str, str]], offenders: list[str], stage: str, tar
     if not items:
         return 1, (
             f"REFUSED: {stage} read ZERO files from {target}.\n"
-            f"  The shipped surface is derived from {list(SHIPPED_SURFACE[0])} + root *.md.\n"
+            f"  The shipped surface is derived from {list(SHIPPED_SURFACE[0])} + root "
+            f"{'/'.join(BUNDLE_SCAN_ROOT_GLOBS)}.\n"
             "  An empty list means the surface moved, the ref is wrong, or this is not a\n"
             "  repo root — it does NOT mean the tree is clean. Never ship a guard that\n"
             "  passes on nothing: it advertises coverage it never had.\n"
