@@ -1,4 +1,4 @@
-# Windows administrator certificate — check it, renew it, and the cells still owed
+# Windows administrator certificate — check it and renew it
 
 > **How to read this page.** Sections 1-5 are written from the product's own shipped
 > surfaces: the CLI help text, the CLI refusal text, the Windows installer's printed
