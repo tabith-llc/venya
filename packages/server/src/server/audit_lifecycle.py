@@ -132,7 +132,8 @@ def audit_lifecycle(
         actor_user_id: The principal per the migration-022 convention, or None
             only where no principal exists (login_failed).
         fields: Value-free field table (ids/names/booleans/ints). NEVER tokens,
-            codes, hashes, passphrases, public keys, or IPs (pinned negative).
+            codes, hashes, passphrases, public keys, free-text request attributes (a
+            user-agent string included), or IPs (pinned negative).
     """
     from core.iam.models import AuditEvent
 
