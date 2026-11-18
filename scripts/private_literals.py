@@ -116,14 +116,41 @@ LANE_IDENTITY = re.compile(r"(?<![\w./-])(?:flash[1-7]|ultra|wren|clerk|courier|
 
 #: An issue reference that a reader of the shipped documentation cannot resolve: ``#`` +
 #: two to four digits, bounded so ordinary Markdown prose survives. The lookbehind keeps
-#: a heading anchor (``## 5``), an intra-word ``x#565`` and a hyphenated form out; the
-#: lookahead caps the digit run — a six- or nine-digit hex colour is not a cite — and
-#: stops at ``-``, so an in-page anchor ``(#12-setting-up)`` stays green.
+#: a heading anchor (``## 5``) and an intra-word ``x#565`` out; the lookahead caps the
+#: digit run — a six- or nine-digit hex colour is not a cite — and stops at ``-``, so an
+#: in-page anchor ``(#12-setting-up)`` stays green.
+#:
+#: A ``-`` BEFORE the hash is not excluded, and that is a correction rather than a
+#: widening. The first shipped form of this class carried ``-`` in the lookbehind and
+#: three real cites walked past it: ``post-#587 build at the time of writing``
+#: (``docs/UPGRADE.md:143``), ``hand-copied pre-#601 leaf``
+#: (``docs/cert-rotation-runbook.md:701``) and the ``pre-#`` cite at
+#: ``docs/deployment-config.md:215``. A hyphen is how this project writes ``pre-#`` and
+#: ``post-#`` in prose; refusing to see it made the guard's own green line report a
+#: residual smaller than the page carries, while the lead's gate-row census (``CITE_CENSUS_ERE``
+#: below) read three lines more. Pinned by ``ISSUE_REF_HYPHEN_POSITIVES``, and the two
+#: forms that ARE noise behind a hyphen — ``pre-#release`` (``#`` + a letter) and
+#: ``my-post-#1`` (one digit) — stay in ``ISSUE_REF_BOUNDARY_NEGATIVES``.
 #:
 #: Deliberately does NOT exclude ``)``: the dominant cite form in the changelog is
 #: ``(#565)``, and a pattern that skips it reports green while protecting nothing.
-UNREACHABLE_ISSUE_REF = re.compile(r"(?<![\w#-])#[1-9][0-9]{1,3}(?![\w-])")
+UNREACHABLE_ISSUE_REF = re.compile(r"(?<![\w#])#[1-9][0-9]{1,3}(?![\w-])")
 
+#: The lead's gate-row census predicate, translated into Python rather than copied: POSIX
+#: ``[:alnum:]`` inside a Python bracket expression means "one of the literal characters
+#: ``:alnum_/#``" and matches almost nothing — measured at leg 1636 it returns 0 on the very
+#: file it was counted against, which is the trap the spec names. So ``[^[:alnum:]_/#]``
+#: becomes ``(?<![A-Za-z0-9_/#])`` and the rest is kept as the row wrote it.
+#:
+#: This is a REPORTING instrument, never the enforcing one: ceilings, refusals and the
+#: baseline are decided by ``UNREACHABLE_ISSUE_REF``. It exists because the two predicates
+#: disagree at the edges (a four-digit run, or a hyphen after the digits), and a guard that
+#: prints one number while a different instrument prints another teaches a reader to trust
+#: whichever one they happened to see. ``scripts/pre_tag_scrub.py`` prints both.
+CITE_CENSUS_ERE = re.compile(r"(?<![A-Za-z0-9_/#])#[0-9]{2,4}\b")
+
+
+#
 #: Every class shipped text must be free of, NAMED so a failure says WHICH hole
 #: reopened rather than just printing a line. This table is the single vocabulary.
 PRIVATE_CLASSES: dict[str, re.Pattern[str]] = {
@@ -231,6 +258,20 @@ def cite_lines(text: str, path: Path | str | None) -> list[tuple[int, str]]:
     )
 
 
+def census_cite_lines(text: str, path: Path | str | None) -> list[tuple[int, str]]:
+    """The same lines counted by ``CITE_CENSUS_ERE`` — the reporting predicate, never the enforcing one.
+
+    Printed beside the class count so a divergence between the two is visible in the run
+    instead of being discovered later by whoever sized a gate row. Grandfathering, ceilings
+    and refusals read ``cite_lines``; nothing in a verdict is decided here.
+    """
+    return (
+        [(lineno, line.strip()) for lineno, line in enumerate(text.splitlines(), 1) if CITE_CENSUS_ERE.search(line)]
+        if in_scope("unreachable-issue-ref", path)
+        else []
+    )
+
+
 # --------------------------------------------------------------------------
 # Fixtures — the paired negatives, kept with the patterns they exercise
 # --------------------------------------------------------------------------
@@ -261,6 +302,18 @@ ISSUE_REF_BOUNDARY_NEGATIVES: tuple[str, ...] = (
     "v0.1.0beta3 · 1.2.3 · listen on :8080",
     "C# scripts start with #!/bin/sh, carry # TODO, and # 472 with a space",
     "## 565 is a heading, x#565 is not a cite, and ticket 565 is the human form",
+    # The hyphen half of the boundary, added with the lookbehind correction: what sits
+    # before a ``#`` stopped being a reason to look away, so these two say what still is.
+    "pre-#release notes and my-post-#1 are not cites",
+)
+
+#: The forms the first shipped predicate was blind to. Each must redden — measured at
+#: 614e9418 these three lines were on the shipped surface, seen by the lead's census and
+#: invisible to the class, which is how a green run printed 218 for a surface of 221.
+ISSUE_REF_HYPHEN_POSITIVES: tuple[str, ...] = (
+    "built from the post-#587 build at the time of writing",
+    "a hand-copied pre-#601 leaf fails closed with the named re-issue refusal",
+    "see the pre-#640 note in the metrics section (deployment-config.md:215)",
 )
 
 #: The same token in the two file kinds the scope law tells apart. ``.py`` is not shipped
