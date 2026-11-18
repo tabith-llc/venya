@@ -57,12 +57,20 @@ external rule and must not be forwarded.
 local user daemon; it exposes no inbound network service that needs to be reachable from
 other hosts.
 
-### Sandbox egress is NOT host-firewall traffic — important
+### Sandbox egress is not gated by your host firewall — important
 
-Commands run inside sbx microVMs. Sandbox network egress is handled by an **in-daemon
-user-mode egress proxy**, not the host kernel network stack: it does **not** traverse the
-executor host's interfaces, and a host-side `tcpdump` / iptables / nftables / ufw rule
-will neither see nor filter it. Sandbox egress is **deny-by-default** against the
+Commands run inside sbx microVMs, and what they may reach is decided by an **in-daemon
+user-mode egress proxy**, not by your host firewall. We measured that on a running beta3
+deployment — the core `venya-core-5`, the executor registered to it `venya-exec-5`, and the
+target `venya-target-1`: an `iptables -A OUTPUT -d <target> -j DROP` on the executor made
+that host's *own* connection to the target time out while a sandbox command to the same
+destination still completed, and a `FORWARD` DROP saw no sandbox packets at all. The
+sandbox's traffic is not hidden from the host either: `tcpdump -ni any` on the executor
+recorded the same connection leaving the executor's own interface, with the executor's
+address as source, from the first SYN through the target's banner. So a host firewall rule
+is not where this traffic is decided, and a host-side capture is a real way to see it.
+Whether a rule placed in the container path could filter it is the runtime's question, and
+we do not answer it here. Sandbox egress is **deny-by-default** against the
 operator-owned allowlist at `/etc/venya/egress-allowlist.txt`. The installer writes that
 file **empty by default** (`venya_write_egress_allowlist` in `venya-common.sh` — Venya
 never guesses the operator's network; entries are seeded only via the explicit
@@ -73,6 +81,11 @@ target on 22/tcp, you add the target to that **allowlist** — opening 22/tcp in
 executor's *host* firewall does nothing for sandbox traffic. (Conversely, the executor's
 own daemon traffic to the core on 443 *is* host-stack traffic and *is* subject to the
 host firewall.)
+
+One part of this page our test bed cannot drive: the **Operator workstation** rows below —
+443/tcp outbound, no inbound — turn on a FIDO2 login at a real desktop, and no guest we test
+on carries an authenticator, so treat those two lines as a check for your own environment
+rather than as something we have verified here.
 
 **Who does the denying, and what that proxy can see.** The enforcing component is
 Docker's `sbx` egress proxy, not a venya process: venya registers a per-host allow rule
