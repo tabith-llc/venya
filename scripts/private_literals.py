@@ -582,10 +582,12 @@ LOOKALIKE_EXAMPLES: tuple[str, ...] = (
     # boundary above, and the reason that word is not a bare bigram in the noun list.
     "the shape the cross-owner deny imitates",
     # A quantity beside the possessive is a count, a duration, or a workload — the numeric tail reads
-    # citations only, and these three are the sentences that made that boundary worth drawing.
+    # citations only, and these three are the sentences that made that boundary worth drawing. The last
+    # one is reworded from the review's example because a lookalike must stay green under EVERY class
+    # and the review's sentence named a lane, which `lane-identity` is right to refuse.
     "the owner's 2 rows are the only ones it may purge",
     "the owner's 30-day retention window is the default",
-    "raise it and the owner's 3 tickets move to clerk",
+    "raise it and the owner's 3 tickets move to the backlog",
 )
 
 # --------------------------------------------------------------------------
