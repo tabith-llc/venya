@@ -991,6 +991,34 @@ executor's certificate is a core-side admin operation. Uninstallers are
 **self-contained** — they embed their own helpers and fetch nothing at runtime,
 so they work offline and after the serving origin is gone.
 
+### Reinstalling does not revoke anything
+
+Uninstalling the core drops the database, and the revocation records live in that
+database. Reinstalling over a kept CA therefore comes back with an empty revocation
+table, and a client certificate that CA signed before the drop is still accepted: the
+core asks whether the serial appears among the revoked rows, and an empty table answers
+that nothing has been revoked. So a reinstall changes your code and your records, not who
+can connect. If you want to close the door as well as rebuild the machine, say so with
+the verbs, before the wipe:
+
+- `venya admin revoke-admin-cert --serial <SERIAL>` — one admin client certificate;
+- `venya admin revoke-executor <EXECUTOR-ID>` — one executor and its certificate, or
+  `--serial <SERIAL>` with that command to retire a single leftover certificate while the
+  executor identity stays enrolled;
+- `venya crc list` to see what the registry knows, and `venya crc revoke --serial
+  <SERIAL>` (or `--cert-file`) to retire one;
+- `venya admin re-enroll <USER-ID>` — stops a person's credential and issues a fresh
+  enrollment token.
+
+Two things are worth knowing before you choose. Nothing in the product lists the admin
+client certificates that stay valid while the registry no longer knows them, so after a
+wipe and reinstall those credentials are only as visible as your own records.
+`VENYA_PURGE_CA=yes` does settle the question, by retiring the CA along with everything
+signed under it — and that asks every workstation, executor and relay credential to
+enroll again against a new anchor, so it is a planned move rather than a shortcut.
+Restoring the database instead keeps the history you already wrote down; see
+`docs/BACKUPS.md`.
+
 ## Air-gapped networks
 
 Offline installation — installers that fetch nothing at install time, for
