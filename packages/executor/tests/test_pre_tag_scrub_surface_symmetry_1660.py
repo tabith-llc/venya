@@ -246,21 +246,21 @@ class TestNothingElseMoved:
 
         The finding was that a production-only fix left this guard's own suite green over the same
         blind spot, because a test helper AND-ed `rel.endswith(".md")` onto `_in_surface()`. This
-        cell greps the pre-tag test files for that shape — a `.md` term applied to the surface
+        cell greps the executor test directory for that shape — a `.md` term applied to the surface
         predicate outside the production file — so the next lane cannot reintroduce it quietly.
-        It is a grep and it says so; the paired negative below proves the grep can see the shape.
+        The enumeration is derived from the directory rather than from a list of names: the first
+        version named three files while the directory holds many more, and a fourth guard file could
+        re-impose the rule outside its own reach (F-1669-b). It is a grep and it says so; the paired
+        negative below proves the grep can see the shape.
         """
         shape = re.compile(r"_in_surface\([^)]*\)\s*and\s*[^\n]*endswith\(\"\.md\"\)")
-        offenders = []
-        for name in (
-            "test_pre_tag_scrub_702.py",
-            "test_pre_tag_scrub_issue_ref_class_565.py",
-            "test_pre_tag_scrub_surface_symmetry_1660.py",
-        ):
-            text = (_REPO_ROOT / "packages" / "executor" / "tests" / name).read_text()
-            if shape.search(text):
-                offenders.append(name)
-        assert offenders == [], f"{offenders} re-applies the .md term onto the surface predicate it judges"
+        tests_dir = _REPO_ROOT / "packages" / "executor" / "tests"
+        walked = sorted(tests_dir.glob("test_*.py"))
+        offenders = [path.name for path in walked if shape.search(path.read_text())]
+        assert offenders == [], (
+            f"{offenders} re-applies the .md term onto the surface predicate it judges "
+            f"({len(walked)} test files walked under {tests_dir})"
+        )
         # The control is BUILT rather than written out, because a grep for a shape also matches the
         # line that quotes it — the same reason `.githooks/forbidden-strings.hex` is hex-encoded and
         # `check_attributions.sh` writes its patterns so they cannot match their own source.
