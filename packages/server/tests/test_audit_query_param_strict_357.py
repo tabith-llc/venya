@@ -23,7 +23,10 @@ that only ever says "yes":
 * the refusal comes from the NAME and not from a widened check: a request that mixes a declared filter
   with one undeclared key is refused for the undeclared key alone, a declared name with an out-of-range
   value still gets FastAPI's own validation error and not this one, and a caller the role gate denies
-  is denied before any name is discussed.
+  is denied before any name is discussed;
+* and where a request carries an undeclared name **and** a cursor this caller cannot use, the name is
+  what gets answered (`TestTheNameIsAnsweredBeforeTheCursor`) — the ordering ruled at leg 1720, pinned so
+  that moving the guard breaks this cell rather than passing quietly.
 
 Everything here runs on SQLite, so a venue with no scratch database still catches a regression on this
 route; no claim about the PostgreSQL dialect is made or needed by these cells.
@@ -277,6 +280,44 @@ class TestDeclaredNamesStillPass:
         resp = _get(app, {"eventType": "login"})
         assert resp.status_code == 403, resp.text
         assert "eventType" not in resp.text, resp.text
+
+
+class TestTheNameIsAnsweredBeforeTheCursor:
+    """The ruled ordering, pinned: an undeclared name is answered before either cursor arm is.
+
+    The route refuses two cursor shapes from its own body — an ``after_id`` that names no row this caller
+    can read, and an ``after_id`` carried beside a non-zero ``offset`` — while the name check resolves as a
+    dependency, ahead of the body. So a request that is wrong in both ways at once is answered for its
+    name, which is the half the caller can fix without guessing which row they meant. Both cursor arms are
+    asked with the name absent as well, because two 422s on their own would only prove the guard fires
+    often, not that it comes first.
+    """
+
+    # `routes/audit.py::_refuse_undeclared_query_params` is reached through a `Depends` parameter, so it
+    # answers before `routes/audit.py::audit_list` gets to the cursor refusals written in its body.
+    def test_an_undeclared_name_is_answered_before_either_cursor_shape_is(self):
+        SessionLocal = _sqlite_factory()
+        _seed(SessionLocal)
+        app = _app(SessionLocal)
+
+        for params in (
+            {"bogus": "1", "after_id": 999},  # the name beside an unresolvable cursor
+            {"bogus": "1", "after_id": 3, "offset": 5},  # the name beside the two-arms disagreement
+        ):  # both directions of the cursor, the two shapes F-1730-a named
+            resp = _get(app, params)
+            assert resp.status_code == 422, f"{params}: {resp.status_code} {resp.text}"
+            detail = resp.json()["detail"]
+            assert [(item["type"], item["loc"]) for item in detail] == [
+                ("extra_forbidden", ["query", "bogus"])
+            ], f"{params}: {detail}"
+
+        for params, wording in (
+            ({"after_id": 999}, "names no row"),
+            ({"after_id": 3, "offset": 5}, "one way at a time"),
+        ):
+            resp = _get(app, params)
+            assert resp.status_code == 400, f"{params}: {resp.status_code} {resp.text}"
+            assert wording in resp.json()["detail"], f"{params}: {resp.json()}"
 
 
 #: F-1710-a's control handler has to declare a parameter in both legal styles, and ruff B008 keeps a
