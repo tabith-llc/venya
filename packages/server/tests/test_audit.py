@@ -1243,6 +1243,9 @@ class TestAuditAuditorTierVisibility:
                 executor_id=None,
                 limit=100,
                 offset=0,
+                # Passed explicitly: a direct handler call that omits a Query parameter hands the handler
+                # the ``Query`` sentinel rather than ``None``, which would silently take the cursor arm.
+                after_id=None,
                 auth_user={"user_id": "alice"},
                 db=db,
             )
