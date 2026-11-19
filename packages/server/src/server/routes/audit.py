@@ -6,13 +6,15 @@
 
 """Audit log endpoints."""
 
+import inspect
 import json
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel
+from fastapi.params import Query as QueryParamInfo
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import JSON, and_, cast, or_
 from sqlalchemy.orm import Session
 
@@ -66,6 +68,50 @@ class AuditListResponse(BaseModel):
     offset: int = 0
 
 
+class _DeclaredQueryOnly(BaseModel):
+    """An empty model that exists so the wording of a query refusal is pydantic's own.
+
+    #357's `extra=forbid` rules live on the request BODY models repo-wide, so the text
+    "Extra inputs are not permitted" and its `extra_forbidden` type come from pydantic there.
+    A query string has no body model to carry the ruling; validating the undeclared names against
+    this model produces the same items instead of paraphrasing them, and it keeps the message from
+    drifting away from the body arms' message.
+    """
+
+    model_config = {"extra": "forbid"}  # #357 sweep: silent-drop dies here (repo-wide extra=forbid ruling)
+
+
+def _refuse_undeclared_query_params(request: Request) -> None:
+    """Refuse a query name this route never declared, with the body arms' 422 shape.
+
+    FastAPI drops an unknown query parameter before the handler runs, so `?eventType=login` was
+    answered with 200 and EVERY event type: the caller asked one thing, got another, and nothing
+    said so. The accepted names are read off the handler's own signature below, so declaring a new
+    parameter is the only edit a future change needs — a hand-kept allowlist is a second place to
+    remember, and this route's input is a query string, so there is no body model to forbid it in.
+    """
+    unknown = {name: request.query_params[name] for name in request.query_params if name not in _AUDIT_QUERY_PARAMS}
+    if not unknown:
+        return
+    try:
+        _DeclaredQueryOnly(**unknown)
+    except ValidationError as exc:
+        detail = [{**err, "loc": ["query", *err["loc"]]} for err in exc.errors()]
+    else:  # pragma: no cover - unreachable while extra=forbid holds; never answer a page nobody asked for
+        detail = [
+            {
+                "type": "extra_forbidden",
+                "loc": ["query"],
+                "msg": "Extra inputs are not permitted",
+                "input": unknown,
+            }
+        ]
+    # The 422 status is the one FastAPI's own body-model validation answers with; the *_CONTENT name
+    # is the current spelling of the value the older *_ENTITY constant still carries, and a new site
+    # should not add a deprecation warning to the suite.
+    raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail)
+
+
 # --- Endpoints ---
 
 
@@ -93,6 +139,7 @@ async def audit_list(
     ),
     auth_user: dict = Depends(require_role("auditor")),
     db: Session = Depends(get_db),
+    _strict_query: None = Depends(_refuse_undeclared_query_params),
 ) -> AuditListResponse:
     """Query audit log.
 
@@ -120,6 +167,9 @@ async def audit_list(
     cursor. It is one statement and the page is another, taken a moment later, so a busy log can move
     between them; the number is the size of the set the review is walking, never a promise about the
     snapshot the page came from.
+
+    A query name this route does not declare is REFUSED with 422, not dropped: a request that
+    quietly means something else is the silent-drop #357 was raised to end.
     """
     from datetime import datetime, timedelta
 
@@ -255,6 +305,16 @@ async def audit_list(
         limit=limit,
         offset=offset,
     )
+
+
+#: The names this route declares, read off its own signature: every parameter whose default is a
+#: `fastapi.params.Query` is a declared query name, and nothing else is. A future parameter joins by
+#: being declared, so `_refuse_undeclared_query_params` never carries a list to keep in step.
+_AUDIT_QUERY_PARAMS: frozenset[str] = frozenset(
+    name
+    for name, param in inspect.signature(audit_list).parameters.items()
+    if isinstance(param.default, QueryParamInfo)
+)
 
 
 @router.post(
