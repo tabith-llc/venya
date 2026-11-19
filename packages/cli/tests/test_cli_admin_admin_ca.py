@@ -29,8 +29,8 @@ from venya_cli.commands import (
 # Fixtures
 # ---------------------------------------------------------------------------
 
-# #547: the CLI now refuses a passphrase-less `init-admin-ca` (owner ruling "match
-# server. no passphrase? then no key."). These cells exercise the WRITE path, so they
+# #547: the CLI now refuses a passphrase-less `init-admin-ca` (the #547 rule: no
+# passphrase, no key). These cells exercise the WRITE path, so they
 # supply the mandatory passphrase; the refusal itself is covered in
 # test_cli_admin_ca_no_passphrase_refusal_547.py.
 ADMIN_CA_PASSPHRASE = "test_passphrase"

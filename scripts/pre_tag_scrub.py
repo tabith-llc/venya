@@ -6,8 +6,8 @@
 
 """Fail a commit, or a tag, that ships a private identifier (refs #689, #702).
 
-**Why this script exists.** The owner's #689 scrub plan part 3 read: *"Release workflow
-hook — scrub step runs before git tag; CI gates the expanded guard."* Measured at
+**Why this script exists.** The #689 scrub plan, part 3: a release workflow
+hook — the scrub step runs before git tag, and CI gates the expanded guard. Measured at
 ``af6775a``, **there is no CI in this repo** — no ``.github/workflows``, no
 ``.gitlab-ci.yml``, no Jenkins/Azure/Circle/Travis file of any kind
 (``git ls-tree -r --name-only <dev> | grep -icE '\\.github/workflows|gitlab-ci|jenkins|
@@ -18,7 +18,7 @@ hostname passed every hook this repo has. That is the #690 failure shape again �
 shipped, the enforcement step did not.
 
 **So this is the honest substitute for the CI the plan assumed, and the deviation from
-the owner's wording is deliberate and must stay visible**, not smoothed: a pre-commit
+the plan's wording is deliberate and must stay visible**, not smoothed: a pre-commit
 hook (every commit, no human remembering) plus an explicit pre-tag invocation of the
 SAME code (``--ref``, run against the tag candidate before ``git tag``).
 
@@ -42,7 +42,7 @@ One implementation, three stages (the house shape of
 
 **The vocabulary lives in ``scripts/private_literals.py`` and nowhere else.** This file
 imports the pattern table, the fixtures and the surface definition, because two pattern
-sets for one owner rule is how they drift — and because #689 was itself a case of a rule
+sets for one rule is how they drift — and because #689 was itself a case of a rule
 that existed in one place and was applied in another.
 
 **An empty file list is a FAILURE, never a green.** A guard that passes because it found
@@ -387,7 +387,7 @@ def _verdict(items: list[tuple[str, str]], offenders: list[str], stage: str, tar
             f"{listed}\n\n"
             "  Classes and what to use instead:\n"
             "    rfc1918-address    -> an RFC 5737 documentation range (192.0.2/198.51.100/203.0.113)\n"
-            "    dev-hostname       -> a role word ('the dev box', \"the owner's workstation\") or a\n"
+            "    dev-hostname       -> a role word ('the dev box', 'the admin workstation') or a\n"
             "                        `<core-host>` placeholder; the shipped relay CN shape is <host>-relay\n"
             "    operator-identity  -> admin@example.com\n"
             "    workspace-path     -> a workspace-relative path ('the reference-docs/ directory')\n"

@@ -13,7 +13,7 @@ deadline; the SIGKILL that followed skipped the sandbox-removal finally
 (executor.py) and the temp cleanup — an orphaned secrets-bearing sandbox.
 
 Fix pinned here (static leg — the physical systemctl cell is DO-NOT-RUN
-until an owner-present fleet lane; see the leg report):
+until an on-site fleet lane; see the leg report):
 1. cooperative drain: stop() sets a no-new-commands flag BEFORE the shutdown
    request; the handler answers a flat 503 to anything racing it;
 2. bounded wait: shutdown is joined with a deadline (RELAY_STOP_DEADLINE_

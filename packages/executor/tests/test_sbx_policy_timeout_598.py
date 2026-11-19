@@ -14,7 +14,7 @@ at all. It was the only unbounded ``subprocess`` child in ``packages/*/src``. Th
 command down — it parked the executor. Every later client queued behind a wait that had no end, and
 the failure produced no log line and no outcome, because nothing was ever broken on its face.
 
-WHAT THESE CELLS PIN, in the owner's three parts:
+WHAT THESE CELLS PIN, in three parts:
 
 1. **the bound** — the call carries ``timeout=``, its value comes from ``VENYA_SBX_POLICY_TIMEOUT``
    read AT CALL TIME (default ``SBX_POLICY_TIMEOUT``), and the resolution idiom matches its two
@@ -147,9 +147,9 @@ class TestEgressPolicyBound:
         assert sbx_policy_timeout() == 0.0
 
     def test_bound_is_named_consistently_with_its_family(self):
-        """The owner's naming requirement, pinned structurally: one ``*_ENV`` constant plus a
+        """The naming requirement, pinned structurally: one ``*_ENV`` constant plus a
         read-at-call-time helper, as ``DIRECT_PATH_TIMEOUT_ENV`` / ``VENYA_SBX_CREATE_TIMEOUT`` do.
-        A bare literal in the call would be the magic number he ruled out."""
+        A bare literal in the call would be the magic number ruled out."""
         assert SBX_POLICY_TIMEOUT_ENV == "VENYA_SBX_POLICY_TIMEOUT"
         assert callable(sbx_policy_timeout)
         sites = [
@@ -297,7 +297,7 @@ class TestEgressPolicyTimeoutFailsClosed:
             listener.stop()
 
     def test_no_rule_is_registered_after_the_timeout(self):
-        """The owner's exact ask: "the hung case returns the executor to idle WITHOUT the allow rule
+        """The requirement, in full: "the hung case returns the executor to idle WITHOUT the allow rule
         ever being applied". One host, the CLI hangs -> the rule for that host was never confirmed,
         so no success is claimed and no later host in the list is attempted."""
         strategy = _strategy()
@@ -404,7 +404,7 @@ class TestEgressPolicyRealHungChild:
     def test_a_forked_grandchild_survives_and_the_bound_still_returns_promptly(self, tmp_path, monkeypatch):
         """REQUIREMENT 3, MEASURED — and the measurement overturned the premise written down first.
 
-        The owner's caveat is that ``subprocess.run(timeout=...)`` kills the DIRECT child only.
+        The caveat is that ``subprocess.run(timeout=...)`` kills the DIRECT child only.
         That half is REAL and is pinned here: a grandchild the stand-in CLI forked was still alive
         after the refusal (measured by pid, before this cell killed it — it is the cell's own
         process, so nothing is left behind).
@@ -507,7 +507,7 @@ class TestSubprocessTimeoutCensus:
         assert census.self_test() == 0, capsys.readouterr().out
 
     def test_planted_unbounded_site_in_a_real_src_file_is_red(self, tmp_path, monkeypatch):
-        """THE PAIRED NEGATIVE the owner asked for, on the shipped predicate: a scratch package
+        """THE PAIRED NEGATIVE, on the shipped predicate: a scratch package
         under a scratch repo root with a ``subprocess.run`` that has no bound must FAIL the census,
         and the same file with a bound must pass it. Written as a real layout, not a mock, because
         a mock of the walker would test the mock."""

@@ -48,7 +48,7 @@ THRESHOLD = 3
 # The server-side stale-class detail, imported BY REFERENCE from its one owner
 # (`routes/executors.py:687`) rather than copied: the caller never parses a 5xx body, so
 # the only honest thing this file can do with the string is hold the same bytes the
-# server sends. A copied literal would have gone stale the moment the owner reworded it
+# server sends. A copied literal would have gone stale the moment the wording moved
 # ("Reword — to `request refused`", 2026-10-15) and the drift would have looked like
 # product inconsistency in a green suite. Executor source stays free of the server
 # package; the precedent for a test importing across packages is this suite's own

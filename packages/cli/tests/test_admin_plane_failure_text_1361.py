@@ -5,7 +5,7 @@ answers stay byte-identical (spec §1B: collapsing them or leaking which one fir
 the same enumeration door as 1A, and the operator's own machine already knows the two
 locally-knowable cases without asking the core).
 
-1C rule, ruled PER-SITE by the lead on the owner's directive ("fix all of them"):
+1C rule, ruled PER-SITE ("fix all of them"):
 a single shared sentence cannot be true at two call sites. The renewal site wants
 "set the variable you are choosing now, re-run this command"; the dial site wants
 "set the variable to the value that ENCRYPTED THIS STORED KEY, re-run the same
@@ -83,7 +83,7 @@ class Test1CLeafRefusalIsPerSite:
 
 
 class Test1COperatorVisibleRefusal:
-    """The renewal refusal through the command, not the helper — the bytes the owner's
+    """The renewal refusal through the command, not the helper — the bytes a
     terminal shows. Reaches the #547a door by construction: paths set, session present,
     passphrase absent; nothing below the guard is ever reached (no dial, no write)."""
 

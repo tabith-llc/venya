@@ -1214,7 +1214,7 @@ class TestAdminIdentityCapture:
 
         fields = json.loads(audit_event.fields)
         assert fields["token_id"] == 42
-        # #301 owner extension (2026-10-01 ruling): the site moved behind the
+        # #301 the extension (2026-10-01 ruling): the site moved behind the
         # single writer and the 8-hex token_hash_preview was DROPPED — no
         # hash material in audit fields.
         assert "token_hash_preview" not in fields

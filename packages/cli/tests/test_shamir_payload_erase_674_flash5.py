@@ -35,7 +35,7 @@ Truth table, both halves:
 |                                                        | and still reconstruct the secret              |
 +--------------------------------------------------------+-----------------------------------------------+
 
-The paired negative is the deliverable, not an afterthought: the owner ruled this fix
+The paired negative is the deliverable, not an afterthought: this fix was ruled
 "with a mutation-proven negative" (`POST-BETA.md` PB-SHAMIR). `test_erase_hook_fires…`
 asserts the eraser WAS called, so deleting the `finally` call fails the cell rather than
 passing on a buffer nobody can see — the toothless shape this row exists to prevent.

@@ -55,10 +55,10 @@ any dependency runs — is pinned at this face by ``test_roles_writer_admin_pref
 with an entry marker, so what they observe is the middleware refusing and not the real gate, and this
 file's stack leaves the flag at its default, so it could not observe it at all. Combining the enabled
 posture with the unaltered gate needs certificate material and a served core — #730's AC7, the
-owner-present physical cell.
+on-site physical cell.
 
 Not covered here: the machine-plane admin certificate at the ENABLED posture with the real gate
-behind it (an owner-present physical cell, see #730 AC7) and anything on a VM.
+behind it (an on-site physical cell, see #730 AC7) and anything on a VM.
 
 RED FACE, stated as a command a stranger can copy (#730 AC3). Put the replaced gate back into a
 scratch copy of THIS file and six of the sixteen cells go red — the five refusals and the other-403

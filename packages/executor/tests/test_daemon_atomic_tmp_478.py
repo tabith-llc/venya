@@ -21,7 +21,7 @@ Fix pinned here:
    scoped to the executor's own directories (fresh temps of live writers are
    NEVER reclaimed);
 3. Physical cell (kill-window simulation on a fleet VM): DO-NOT-RUN until an
-   owner-present fleet lane per the leg spec — designed in the report.
+   on-site fleet lane per the leg spec — designed in the report.
 """
 
 import os

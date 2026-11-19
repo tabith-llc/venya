@@ -28,7 +28,7 @@ Both halves, per root AGENTS §2 (a filter/gate/permission check ships with its 
   string is asserted ABSENT. That is AC11's own bar: "asserted absent on the happy path."
 
 What this cell does NOT cover, stated so no later seat quotes it for more: the machine-plane
-cert path and a served core (AC10) stay owner-present physical cells; nothing here touches a VM.
+cert path and a served core (AC10) stay on-site physical cells; nothing here touches a VM.
 """
 
 from datetime import UTC, datetime, timedelta

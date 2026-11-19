@@ -23,7 +23,7 @@ Two claims, each paired with its reject:
 
 The ruled boundary this file must not cross: the consult keys on REGISTRY MEMBERSHIP,
 never on list age. A staleness stop condition at this door is #586's availability trade
-and belongs to the owner, so there is no cell here that refuses on age and none that
+, not this file's, so there is no cell here that refuses on age and none that
 would let one appear by accident.
 """
 

@@ -837,8 +837,8 @@ class TestHeartbeat:
 
 
 class TestCommandPolicyPropagation:
-    """Ticket command-policy-no-server-executor-propagation (owner ruling (a)
-    2026-09-26): the core's 'default' CommandPolicy row rides the heartbeat +
+    """Ticket command-policy-no-server-executor-propagation (ruled option (a))
+    the core's 'default' CommandPolicy row rides the heartbeat +
     registration responses as an ADDITIVE optional field. Truth table: carried
     when set, null when unset, and a corrupt row must NEVER poison the beat
     (fail-soft: logged, not propagated, still 200)."""

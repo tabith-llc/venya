@@ -12,7 +12,7 @@ in ``execute_command_on_executor`` consulted the shared revocation state (added 
 an executor row with no current certificate record, or one whose record had expired,
 was still dialled, and the failure surfaced as an unlabeled transport error.
 
-The owner's ruled status split, adopted verbatim:
+The ruled status split, adopted as shipped:
 
 * ``403`` = REVOKED — the answer ``server/revocation.py`` gives, consulted through
   ``executor_revocation_state``;

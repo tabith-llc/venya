@@ -426,7 +426,7 @@ class TestSandboxMemoryDefault:
         assert SANDBOX_MEMORY_MIN_MB <= SANDBOX_MEMORY_DEFAULT_MB < vendor_default_mib
 
     def test_default_is_not_written_into_the_installer_toml(self):
-        """PAIRED NEGATIVE on the carrier choice (the owner's "plane #598 cannot
+        """PAIRED NEGATIVE on the carrier choice ("plane #598 cannot
         invert"): install-venya-executor.sh must NOT emit a sandbox_memory_mb
         line. If a later leg ships the value that way, every operator env
         spelling silently stops working — this cell is the tripwire."""
@@ -779,7 +779,7 @@ class TestSbxStrategyExecuteCommand:
 
 class TestSbxStrategyArgvDirect322:
     """C3 execution posture (ticket execution-command-wire-unstructured-string
-    #322, owner ruling 2026-10-02; fleet C5 probe grounded: argv boundaries
+    #322, ruled; fleet C5 probe grounded: argv boundaries
     survive render->sh, direct-argv PATH-resolves bare names). When the caller
     passes `argv`, the guest runs those tokens DIRECT (no `sh -c` wrapper) —
     boundaries are the list's, nothing re-parses them. `sh -c` remains ONLY for

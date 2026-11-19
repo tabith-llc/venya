@@ -25,7 +25,7 @@ pretends to exercise the vendor binary — the argv build, the timeout resolutio
 workspace cleanup, the classification, the named re-raise and the caller's lane are all
 the shipped code paths, and they run for real against the fake. The claim that is NOT
 pin-able on this venue is that the vendor's actual stderr matches these patterns: that
-needs a guest with `sbx`, it is an owner-present fleet cell, DO-NOT-RUN here (see the
+needs a guest with `sbx`, it is an on-site fleet cell, DO-NOT-RUN here (see the
 report and the residual class at the bottom of this file).
 
 The classifier may narrow; it may never widen — that is this file's load-bearing rule, so

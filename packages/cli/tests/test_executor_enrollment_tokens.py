@@ -43,7 +43,7 @@ class TestAPIClientRegisterExecutor:
         """Successful registration returns cert data via throwaway client.
 
         #536 re-pin: this cell asserted ``verify=True``, which is httpx asking
-        OpenSSL for the HOST system store — the behavior the owner ruled away
+        OpenSSL for the HOST system store — the behavior ruled away
         (pinned-CA-only, no exceptions). It now pins the anchored contract in BOTH
         directions, so a reintroduced host-store path turns it red: the transport
         gets an ``ssl.SSLContext`` carrying ONLY the Venya anchor, and the same

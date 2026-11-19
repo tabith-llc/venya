@@ -924,8 +924,8 @@ class TestCreateExecutorPlumbing:
 
 
 class TestHeartbeatCommandPolicyPropagation:
-    """Ticket command-policy-no-server-executor-propagation (owner ruling (a)
-    2026-09-26): the heartbeat/registration responses may carry the core's
+    """Ticket command-policy-no-server-executor-propagation (ruled option (a))
+    the heartbeat/registration responses may carry the core's
     default command policy; the daemon applies it via update_policy() with
     change detection. Malformed or absent payloads never kill the beat and
     never revert the live policy (advisory-channel discipline, fail-closed)."""

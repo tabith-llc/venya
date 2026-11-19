@@ -11,7 +11,7 @@ dispatch path, never the undecorated handler: the progress token is minted by th
 `send_request` and the notification has to travel the real channel to be counted as evidence.
 Cadence is patched down so a cell costs milliseconds, not seconds.
 
-The hard bar these cells exist to hold (owner ruling `R-2632`): the channel carries STAGE AND
+The hard bar these cells exist to hold (`R-2632`): the channel carries STAGE AND
 LIVENESS ONLY. Command text, argv, an output fragment, a secret key, a path or an executor id on
 this channel is a new disclosure surface, and it collides with the #715 escaping ruling and the
 two-stage masking. So every cell that proves liveness also proves the absence of content.

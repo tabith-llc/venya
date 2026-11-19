@@ -8,7 +8,7 @@
 
 The listener is a ``ThreadingHTTPServer`` whose handler takes a
 ``threading.Semaphore(cap)`` permit around the execution section, cap coming
-from the one knob pinned by the owner's RF-2 ruling (env
+from the one knob pinned by the RF-2 ruling (env
 ``VENYA_EXECUTOR__MAX_CONCURRENT_COMMANDS`` / TOML
 ``[executor] max_concurrent_commands``, default 1).
 
@@ -339,7 +339,7 @@ class TestSemaphoreAdmission:
 
     def test_toml_spelling_sizes_admission(self, tmp_path):
         """Same claim through the pinned TOML spelling, in a real config file:
-        the [executor] section the owner pinned, next to the root keys and the
+        the [executor] section as pinned, next to the root keys and the
         [mtls] table the file actually carries."""
         pk = _pk(tmp_path)
         toml_path = tmp_path / "executor-config.toml"

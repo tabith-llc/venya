@@ -774,7 +774,7 @@ class TestValidateCommandStructure:
     # The order is lifted from the row, not invented here; the fused-`<` arm is NOT in the
     # map (AC6 — it raises on shape, not on set membership, so a class word there would
     # report a match the code never made); the script-file hint is RETAINED verbatim
-    # (owner part 3, human-directed). Cells were written and observed RED at the shipped
+    # (ruling part 3, human-directed). Cells were written and observed RED at the shipped
     # text first — see the leg report.
     # ---------------------------------------------------------------------------
 
@@ -850,13 +850,13 @@ class TestValidateCommandStructure:
         # Order guard, independent of the exact string: first mention must be first in the row.
         positions = [reason.index(c) for c in expected_classes.split(", ")]
         assert positions == sorted(positions), reason
-        # The hint the owner retained, still in its shipped words.
+        # The retained hint, still in its shipped words.
         assert "Wrap complex commands in a script file and execute that instead." in reason, reason
         # No member character may ride in the sentence — it is class names only.
         assert not set(reason) & set(SHELL_METACHARS), "the refusal carried a metacharacter byte"
 
     def test_fused_less_than_arm_names_index_and_carries_no_class_word(self):
-        """AC6 and owner part 2: the fused-`<` raise gets its OWN sentence, naming the shape,
+        """AC6 and ruling part 2: the fused-`<` raise gets its OWN sentence, naming the shape,
         and must NOT name a class.
 
         It fires on `elem != "<"` — a structural condition, before the set test — so
@@ -1165,7 +1165,7 @@ class TestRedirectAllowance:
         # remote sudo swallows the next token as its prompt string (misparse →
         # usage error, exit 1). Field-proven 2026-09-25 on tvc/tve; the sudo
         # prompt text appearing in stderr is harmless (carries no secret).
-        # Shape re-cut for #695 (owner reversal R-2633): ssh AUTHENTICATES, so the
+        # Shape re-cut for #695 (reversal R-2633): ssh AUTHENTICATES, so the
         # ruled `<` pair reaches the remote `sudo -S`. The same command with
         # `sshpass` in front is refused instead — TestSshpassRedirectRefusal695 —
         # because there the redirect binds to sshpass's own stdin.
@@ -1265,7 +1265,7 @@ class TestRedirectAllowance:
 
 
 class TestSshpassRedirectRefusal695:
-    """#695 (owner reversal `R-2633`): the ruled session-bound `<` pair is refused when
+    """#695 (reversal `R-2633`): the ruled session-bound `<` pair is refused when
     `sshpass` stands in front of `ssh` and a remote `sudo -S` sits behind it — the
     redirect binds to sshpass's own stdin, the remote prompt is answered by nothing, and
     the command then waits out the whole per-command ceiling holding the executor's one
@@ -1568,7 +1568,7 @@ class TestRedirectReRender332:
 
 class TestArgvDirectPosture322:
     """C3 hybrid posture (ticket execution-command-wire-unstructured-string
-    #322, owner ruling 2026-10-02 Q3=C3; fleet C5 probe grounded): execute()
+    #322, ruled Q3=C3; fleet C5 probe grounded): execute()
     hands the gate-validated argv list DIRECT to the strategy for the common
     case (no shell re-parses it); a command carrying the ruled session-bound
     `<` pair keeps the rendered `sh -c` form (argv=None) because the guest
@@ -1611,7 +1611,7 @@ class TestArgvDirectPosture322:
         pair RAW in the sh -c payload — identical bytes to the pre-switch
         posture for this case (#332 re-emission preserved).
 
-        Shape re-cut for #695 (owner reversal R-2633): key authentication, no
+        Shape re-cut for #695 (reversal R-2633): key authentication, no
         sshpass, so the pair is live rather than refused. What this cell pins is
         the RAW re-emission, and that still has to happen."""
         ex, strategy = self._executor()

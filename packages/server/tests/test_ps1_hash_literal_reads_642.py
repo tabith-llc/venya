@@ -20,7 +20,7 @@ to this file's scope, in the open, not a silent miss.
 
 **These are STATIC SOURCE CELLS — the Linux limit, stated where it cannot be missed.** No ``pwsh`` runs
 here and no ``.ps1`` is executed by this file; a green read establishes only that the shipped TEXT binds the
-literal form. Behavioural proof needs the shipping platform (``win11``), which is an owner-present window.
+literal form. Behavioural proof needs the shipping platform (``win11``), which is an on-site window.
 A prior worker lane's caveat, carried on the row and not in a footnote: **a Linux-green pin proves source, never a
 ``.ps1`` acceptance criterion.**
 

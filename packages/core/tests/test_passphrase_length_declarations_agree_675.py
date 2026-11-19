@@ -3,7 +3,7 @@ guards them must be able to SEE all of them.
 
 The floor is declared six times across two planes (five Python, one shell) and the
 ceiling five times in Python. A refactoring into a single shared import was NOT taken
-here: `core/engine/backend.py` carries the DB-KEK enforcement path the owner holds
+here: `core/engine/backend.py` carries the DB-KEK enforcement path held
 frozen, and four packages cannot share one import without reaching through it. So AC5's
 second option governs — a paired-negative drift cell, built from DECLARATION FORMS
 rather than a filename list.
@@ -103,7 +103,7 @@ def test_all_floor_declarations_agree_across_both_planes():
 
 
 def test_all_ceiling_declarations_agree_and_stay_a_stated_permit():
-    """The ceiling is a documented PERMIT (owner OPTION 1, research clause C2), so this
+    """The ceiling is a documented PERMIT (option 1, research clause C2), so this
     cell guards only that the five sites agree. It deliberately does NOT assert any
     refusal above the value — enforcing 64 would retire a ruling."""
     ceilings: dict[str, int] = {}

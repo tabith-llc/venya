@@ -11,7 +11,7 @@ Class killed: knob-inertness / dead-payload-key. The CLI POSTed
 has no ``custom`` field — pydantic's default-ignore silently dropped the key
 and the CLI printed success anyway (the file was never even opened).
 
-Owner rulings cited (see #289 A1 note): Q1/Q5 remove the inert --custom and
+Rulings cited (see #289 A1 note): Q1/Q5 remove the inert --custom and
 add explicit --custom-allowed / --custom-dangerous (repeatable + comma-split,
 #293 flatten idiom), each list REPLACES its stored counterpart; Q4 server
 extra="forbid" (the 422 cell lives in packages/server/tests/test_admin.py);

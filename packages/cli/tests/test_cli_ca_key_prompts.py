@@ -87,7 +87,7 @@ class TestCaKeyPromptsHidden:
 
     @pytest.mark.parametrize("blank", [" ", "   ", "\t"], ids=["space1", "space3", "tab"])
     def test_export_whitespace_only_passphrase_rejected(self, tmp_path, capsys, blank):
-        """#554 (owner deny-whitespace batch): a typed value of only spaces is as empty
+        """#554 (the deny-whitespace batch): a typed value of only spaces is as empty
         as no value. The exported envelope is PBKDF2 over the passphrase, so a blank one
         is a file anyone can open — the same reason the prompt refuses "" today.
 

@@ -6,7 +6,7 @@
 
 """Interlock: the executor installer warms the sbx agent template at install time.
 
-Ticket sbx-cold-start-prepull (owner order 2026-09-26): the first relayed
+Ticket sbx-cold-start-prepull: the first relayed
 command on a fresh executor must not carry the multi-GiB template pull
 (cold 60-90 s vs warm ~5 s). Pins the warm block's load-bearing properties:
 throwaway create+rm pair (the executor's own sbx surface), the degraded-install

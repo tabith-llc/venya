@@ -4,7 +4,7 @@
 # Change Date listed there, the work is available under MPL 2.0.
 # SPDX-License-Identifier: BUSL-1.1
 
-"""`venya exec availability` (beta3, owner word O964): a session-authorized path to the
+"""`venya exec availability` (beta3): a session-authorized path to the
 executor availability view.
 
 The read-role operator's gap: the only CLI route to the roster was `exec list`, which

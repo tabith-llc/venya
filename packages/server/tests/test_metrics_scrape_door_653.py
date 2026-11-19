@@ -165,7 +165,7 @@ class TestShippedChannel:
         ), "install-venya-core.sh no longer writes /etc/venya/venya-core.env — re-read this cell"
         assert server_app.METRICS_PORT_ENV_VAR not in installer, (
             "the installer now also sets the metrics port: two carriers for one setting, and the "
-            "installer scripts are owner-ok-gated — rule it in the ticket before moving the channel"
+            "installer scripts are release-gated — rule it in the ticket before moving the channel"
         )
 
     def test_declared_port_is_unprivileged(self):

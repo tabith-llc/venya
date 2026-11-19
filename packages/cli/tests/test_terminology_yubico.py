@@ -6,13 +6,13 @@
 
 """Interlock: YubiKey/Yubico trademark discipline (ticket yubico-terminology-audit).
 
-Three pins, owner-ruled 2026-09-26:
+Three pins, ruled:
 1. ZERO misspelling variants of YubiKey across user-facing surfaces. Scope
    note: all-lowercase `yubikey` is OUT of scope BY DESIGN — legitimate
    shapes are tool names (`yubikey-manager`) and user credential-label
    examples (`yubikey-office`); the scanned variants are the case-mangled
    and spaced/hyphenated forms only.
-2. The README carries the owner-approved recommendation line + the Yubico AB
+2. The README carries the approved recommendation line + the Yubico AB
    trademark notice (C1/C2).
 3. ZERO partnership/endorsement claims anywhere (D3/F standing gate — these
    may only appear after formal Yubico partner approval, and then via a

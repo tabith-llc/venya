@@ -6,8 +6,8 @@
 
 """#573 — the CLI CA plane carries a passphrase LENGTH floor (carrier n15).
 
-Owner ruling (s85 batch, verbatim): *"Deny whitespace-only passphrases **and enforce a
-proper length passcode.**"* The whitespace half shipped in #554 (`c5712bd`); these cells
+The rule, in two parts: whitespace-only passphrases are denied **and a
+proper length passcode is enforced.** The whitespace half shipped in #554 (`c5712bd`); these cells
 are the length half — **15 Unicode code points, INCLUSIVE**, counted on the decoded string
 before any encode. The server twin of this file is
 `packages/server/tests/test_ca_passphrase_length_floor_573.py`; the two planes are ALIGNED

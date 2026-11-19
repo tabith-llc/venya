@@ -35,7 +35,7 @@ The five cells that could confirm it (`TestRuntimeCapabilityIsolation`, e.g.
 running process is absent, which is every ordinary CI run on a dev box, so
 nothing in that class has ever looked at a served host. Reading a deployed
 machine's capabilities is a physical check: it belongs to the R11
-owner-present window alongside the rest of the served-host cells, and until
+on-site window alongside the rest of the served-host cells, and until
 that window runs this paragraph records a design intent instead of claiming
 it as tested. The CLI copy of this guard narrowed the same sentence in
 `050809c`; this is the core copy catching up to it. No assertion changed
@@ -67,7 +67,7 @@ PROTECTED_MEMORY_ALLOWLIST: Final[frozenset[str]] = frozenset({"secure_memory.py
 #: interlock in ``packages/cli/tests/test_secret_holder_538.py`` reads that set
 #: and bans its names as substrings across every CLI source file, and
 #: ``secret_holder.py`` legally contains ``mlock`` — the #538 pin-with-fallback
-#: contract the owner ruled. Merging the two sets would red-gate the ruled code
+#: contract as ruled. Merging the two sets would red-gate the ruled code
 #: (#555, ruling R13).
 PROTECTED_MEMORY_SYSCALLS: Final[frozenset[str]] = frozenset({"mlock", "munlock"})
 
@@ -1027,7 +1027,7 @@ class TestGracefulMlockFailureShape:
 
 # --------------------------------------------------------------------------
 # DESIGN-ONLY CELL — physically UNVERIFIED. It reads the live host and skips
-# honestly when the service is not running here; the owner-present fleet
+# honestly when the service is not running here; the on-site fleet
 # window is what makes it pass. Do not read a skip as a pass.
 # --------------------------------------------------------------------------
 
@@ -1042,7 +1042,7 @@ class TestServedCorePinningProof:
     runtime cells use (``pgrep -u venya -x venya-server``, #542), so this class
     is reachable on a served host and honestly skipped everywhere else — a skip
     here is never a pass. Physically UNVERIFIED in this leg by design: the fleet
-    window is owner-present work and belongs to CP5, not here.
+    window is on-site work and belongs to CP5, not here.
     """
 
     @staticmethod

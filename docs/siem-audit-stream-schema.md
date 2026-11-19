@@ -279,7 +279,7 @@ No ledger name is parked at this tip. Three names sat here — `relay_refused`, 
 answered it for all three: they take the `security` class and appear in the table
 above with their disclosure reasons. Parking was never a class: a parked name ships no bytes, no operator can
 select it, and moving one onto a shipped-on class is a ruling and not an edit (`R-2963` cl.1 keeps an assignment
-and its reason together, and the assignment is the owner's). That rule is what this empty section still
+and its reason together). That rule is what this empty section still
 serves: a ledger name that arrives with no class lands here as a bullet, named, until it is ruled — and
 `packages/core/tests/test_siem_class_map_1402.py` reddens if the page and the test constant disagree in either
 direction.
@@ -318,7 +318,7 @@ The third element is empty because no name sits on no class: the three names tha
 `security` table above (`R-3027`). Two of them arrived after this section was first ruled, which is why the floor
 moved from 56 to 58. A floor that reads higher than the cell expects means the product grew a writer; a floor that
 reads lower means the reader lost one, and only the second is a defect in the check. A name that appears in that
-third element is a name awaiting a ruling, and the fix is the owner's decision, not a bullet here.
+third element is a name awaiting a ruling, and the fix is that ruling, not a bullet here.
 
 **The reader reads source, so it catches a new writer but not a value
 that arrives through a variable or an ingest-supplied string** — that half is closed only by the doc-first rule
@@ -370,7 +370,7 @@ Version-pinned physical captures of these three faces are emitter-leg work, barr
 
 ## 7. Delivery semantics — ruled by `R-2950` (answer B), closed 2026-11-15
 
-> Leg 1376 cut this region as `PENDING OWNER — NOT A DESIGN`. `O1119` is answered: **option B —
+> Leg 1376 cut this region as a hole awaiting a ruling. The answer is **option B —
 > at-least-once PLUS named gap events**. This section states the ruling as implemented; it is no
 > longer a hole. The sentence that survives, unchanged in force: **a count that resets on restart
 > cannot be a retention promise** — that is the reason B was chosen over A.
@@ -436,7 +436,7 @@ real TLS peers with real certificates and assert over ten repetitions rather tha
 derived from this schema* — not a parallel pipeline. One schema of record governs both artifacts;
 that derivation scope lives here, in this document, because `R-2951` operative 4 put it here.
 Sequence posture (`R-2951` operative 3): Professional does not open for sale before the stream
-ships — the owner's posture, not a lane's editorial.
+ships — a product posture, not a lane's editorial.
 
 ## 8. What is not promised
 

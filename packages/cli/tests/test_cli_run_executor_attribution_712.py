@@ -14,7 +14,7 @@ success path it printed no executor at all, so a sandbox answer and the answer f
 the host the operator meant read identically. The MCP face got its attribution at
 ``c34d2aa1``; this is the parity half.
 
-The owner's acceptance bar, verbatim, is what the first two cells test: the refusal
+The acceptance bar, in full, is what the first two cells test: the refusal
 names the absence ("no executor id was configured") and the fabricated token is
 never echoed. The paired negative is what stops the fix from passing by refusing
 everything: a configured id still has to print.
@@ -72,7 +72,7 @@ class TestRefusalNamesTheAbsence:
         client.post.assert_not_called()
 
     def test_fabricated_token_never_appears_in_the_error(self, capsys):
-        """★ Negative cell, the owner's own bar: the string `default` must not be in
+        """★ Negative cell, the bar itself: the string `default` must not be in
         the emitted error. An error that echoes the value the CLI invented has not
         fixed the defect — it has just moved the invention into the message."""
         client = _client()

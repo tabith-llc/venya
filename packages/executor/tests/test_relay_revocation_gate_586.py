@@ -17,7 +17,7 @@ separately. Three fault-arm cells are ADDED
 against the standing run at `583d902` and the removed-id list is empty.
 
 The carrier's claim: the product mints a CRL, publishes a CRL, and consulted
-nothing at the transport. The owner's ruled resolution (option 3) is a
+nothing at the transport. The ruled resolution (option 3) is a
 PYTHON-SIDE, POST-HANDSHAKE gate on the listener, consulting the single
 revocation state — not nginx, not a handshake CRL (that is option 5, unruled).
 
@@ -40,7 +40,7 @@ What these cells pin, in the order that matters:
 4. THE WINDOW IS HONEST (#586 criterion 4 / DoD point 4). The handshake
    completes first; the refusal closes the connection BEFORE any request byte
    is read, so the peer gets no HTTP response. The two refusal classes carry
-   the owner's ruled status vocabulary (403 revoked vs 503 operational fault)
+   the ruled status vocabulary (403 revoked vs 503 operational fault)
    in the journal string, and a third class is distinguishable from a revocation.
 5. PER CONNECTION, NOT PER BOOT. The gate is re-consulted on every accept, so a
    revocation that lands mid-life refuses the NEXT connection without a restart
@@ -113,7 +113,7 @@ class TestAcceptReasonIsACacheOfTheOneAnswer:
 
     def test_unwired_state_refuses_and_is_not_the_revoked_class(self):
         """A listener built with nothing to consult must not read as "revoked" —
-        the 3 a.m. distinction the owner's split exists to preserve."""
+        the 3 a.m. distinction the split exists to preserve."""
         reason = revocation_accept_reason(None)
         assert reason is REFUSE_NOT_WIRED
         assert reason is not REFUSE_REVOKED

@@ -66,7 +66,7 @@ async def test_list_secrets_formats() -> None:
 
 
 async def test_list_secrets_renders_id_shape_and_resolved_usage() -> None:
-    """Owner ruling a2 (ticket mcp-list-secrets-id-usage-not-rendered): id and
+    """Ruled shape (ticket mcp-list-secrets-id-usage-not-rendered): id and
     shape are rendered, and usage arrives READY TO RUN — {secret_path} and
     {secret_id} resolved renderer-side; {host}/{user} are task-context
     placeholders and stay as authored."""

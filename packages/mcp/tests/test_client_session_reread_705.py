@@ -11,7 +11,7 @@ in before the server started and held nothing had no way in without a restart. N
 statted per call and read only when its mtime moves, a refused refresh asks it once more, and the
 session sentence names which of three states it found.
 
-What that read may do is the other half of #705, and the owner ruled it refuse-and-tell: the file
+What that read may do is the other half of #705, ruled refuse-and-tell: the file
 carries `server_url` and `access_token` and names no principal, and the bearer is 256 random bits, so
 this process cannot show a differing token to be its own login's. It therefore establishes a session
 from the file when it holds nothing, and refuses one when it does — in words that say what was
@@ -127,7 +127,7 @@ def _ok_http() -> MagicMock:
 async def test_mtime_door_refuses_a_login_written_while_a_session_is_held(tmp_path: Path) -> None:
     """The file moves while a token is in hand: the swap is refused, the call is not.
 
-    #705 as the owner ruled it — this process dials only the session it obtained. A refusal must
+    #705 as ruled — this process dials only the session it obtained. A refusal must
     never cost the operator a working call, so the dial still goes out with the token in hand, and
     the declined value is recorded because it is the fact the next sentence has to tell.
     """

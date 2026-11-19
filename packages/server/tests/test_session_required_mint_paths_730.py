@@ -68,7 +68,7 @@ session so it can read the rows the handler wrote after the response returns, an
 would close that session in its ``finally``. No ``dependency_overrides`` of ``require_admin``,
 ``require_admin_when_initialized`` or ``get_current_user`` appears anywhere in this file's real stack.
 
-Not covered here: anything on a VM, and the owner-present physical cell (#730 AC7, do-not-run by
+Not covered here: anything on a VM, and the on-site physical cell (#730 AC7, do-not-run by
 filing). The RF-7 file ``test_plane_marker_middleware_rf7.py`` already pins the mint's SET MEMBERSHIP and
 its first-human reachability; this file does not re-pin membership, it drives the request.
 """

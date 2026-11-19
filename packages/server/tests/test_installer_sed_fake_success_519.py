@@ -23,7 +23,7 @@ and edits nothing. (2) A dead anchor is a hard abort, not a warning: every
 ``FAILED-ANCHOR-MISSING`` line is ``[ERROR]`` and the function exits nonzero
 before the venv, the migrations and the service start.
 
-#718 (owner ruling R-2629, "reanchor") moved Fix 3 the same way. Its anchor was
+#718 (ruling R-2629, "reanchor") moved Fix 3 the same way. Its anchor was
 ``db.add(admin_role)`` in ``routes/init.py`` and the role add now lives in
 ``server/role_seed.py``, inside a loop over a table, so that literal is gone. The
 guard keeps its purpose — a ``db.flush()`` must sit between the seed-role add and
@@ -106,7 +106,7 @@ def heartbeat():
                     not_after = not_after.replace(tzinfo=timezone.utc)
 """
 
-# --- Fix 3's #718 re-anchor (#718, owner ruling R-2629 "reanchor") -----------------
+# --- Fix 3's #718 re-anchor (#718, ruling R-2629 "reanchor") ----------------------
 # The guard no longer seds anything. It asserts that SOME db.flush() line lies strictly
 # BETWEEN the seed-role add and the audit read of role.id — the invariant the old
 # adjacency sed existed to create, now that the add lives in role_seed.py inside a loop
@@ -138,7 +138,7 @@ SEED_MASKED_FLUSH = LIVE_SEED.replace("    db.flush()\n", "").replace(
 # The add anchor moved (a rename of the loop variable is enough): nothing to anchor on.
 NO_ANCHOR_SEED = LIVE_SEED.replace("db.add(role)", "db.add(new_role)")
 
-# #718 follow-on (leg 668, owner blessing O421): the guard reads STATEMENTS now. The old form
+# #718 follow-on (leg 668): the guard reads STATEMENTS now. The old form
 # grepped the three literals as substrings, so a commented-out site flush carried the same bytes as
 # the live call and the guard reported `already clean` on a tree that flushes nothing. Each fixture
 # below is one way the text can survive without the statement surviving.
@@ -570,7 +570,7 @@ def test_absent_files_abort_too_one_distinct_message_per_file() -> None:
 
 
 # -------------------------------------------------------------------------------------------
-# Leg 668 (#718 follow-on, owner blessing O421 "blessit"): the guard matches STATEMENTS, not text.
+# Leg 668 (#718 follow-on): the guard matches STATEMENTS, not text.
 # Finding 1 of the leg-653 peer review of leg 646: arm G — the site flush COMMENTED OUT, its text
 # left inside the add/audit window — reported `already clean` on a tree that flushes nothing. Four
 # red arms (commented flush, flush text only in a trailing comment, commented add, commented audit

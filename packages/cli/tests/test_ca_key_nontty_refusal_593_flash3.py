@@ -22,10 +22,10 @@ Truth table, both halves (the project's paired-negative law):
   test_shamir_threshold.py::TestRestoreHandler carries the same truth at base, green with the
   guard in place — pinned here too as a first-class cell).
 
-AC5 limitation, stated so the row close carries it: the owner-present PHYSICAL tty cell is
+AC5 limitation, stated so the row close carries it: the on-site PHYSICAL tty cell is
 barred in this leg. Every "tty" cell here is library+source level (faked `isatty` and a patched
 `getpass`), plus one subprocess cell driving the real stream with `stdin=DEVNULL`. The claim
-"at a real terminal the doors still prompt unchanged" stands at that level until the owner runs
+"at a real terminal the doors still prompt unchanged" stands at that level until someone runs
 the physical cell.
 """
 

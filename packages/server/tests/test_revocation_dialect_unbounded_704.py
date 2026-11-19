@@ -8,7 +8,7 @@ state (found on leg 465, filed as #704, made observable on leg 478).
 
 **The behavior is deliberately unchanged.** The read still yields and still runs unbonded. Refusing
 instead is an availability decision on a security surface — a core whose bind could not answer would
-deny every revocation check it holds — and that is the owner's call, not this leg's. What changed is
+deny every revocation check it holds — and that is a ruling to make, not this leg's call. What changed is
 that the fault now has its own name, its own counter and its own latched line.
 
 The paired negatives are the point of this file, in order:

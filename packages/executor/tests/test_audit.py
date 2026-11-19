@@ -586,7 +586,7 @@ class TestSpoolPermissions:
 
 
 class TestForwarderIntegrity:
-    """#310 (owner ruling 2026-10-01, most-secure layered): content-addressed
+    """#310 (ruled most-secure layered): content-addressed
     success truncation (a line leaves the spool only if it was sent or
     explicitly warned-dropped), 0600 on every create path, and the layered
     batch-cap interlock (boot clamp <= server cap + in-cycle 413 halve-and-

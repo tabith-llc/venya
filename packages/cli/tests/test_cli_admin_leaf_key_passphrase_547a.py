@@ -6,7 +6,7 @@
 
 """#547a PART A — the admin LEAF private key gets the passphrase requirement.
 
-Owner ruling (2026-10-09): "passphrase shall extend to the admin's private key." Both
+The rule reached further: a passphrase applies to the admin's private key too. Both
 writers of an admin private key — `venya admin generate-admin-cert` (local CA mint) and
 `venya admin cert renew` (the RF-8b core mint) — now refuse when
 `VENYA_ADMIN_CA_KEY_PASSPHRASE` is unset, empty, or whitespace-only, and write the key
@@ -24,7 +24,7 @@ passphrase is configured). The handshake proof lives in `test_admin_key_load_565
 The wording is part of the deliverable: both the refusal and the success readout state
 the fact, so an operator is never surprised twice.
 
-RULING SINCE THIS FILE WAS WRITTEN (#573, carrier n15): the length floor the owner ruled
+RULING SINCE THIS FILE WAS WRITTEN (#573, carrier n15): the ruled length floor
 (15 Unicode code points, inclusive) now applies on these doors, so the placeholder that
 used to hold "no length rule" from both directions has been REPLACED by the real behavior
 (`test_below_floor_passphrase_now_refuses`). The whitespace-only cells above are untouched
@@ -284,7 +284,7 @@ class TestRefusalOrdering:
 
     @pytest.mark.parametrize("value", ["", " ", "   ", "\t"], ids=["empty", "one-space", "three", "tab"])
     def test_n2_n3_empty_and_whitespace_only_refuse_the_same_way(self, tmp_path, capsys, value, monkeypatch):
-        """N2 (empty) and N3 (whitespace-only, the owner's ruling) in one parametrized
+        """N2 (empty) and N3 (whitespace-only, the ruled denial) in one parametrized
         shape, because they are the same decision: no passphrase."""
         ca_dir = _admin_ca(tmp_path)
         monkeypatch.setenv("VENYA_ADMIN_CA_KEY_PASSPHRASE", value)
@@ -299,7 +299,7 @@ class TestRefusalOrdering:
 
         It shipped as `test_no_length_rule_is_applied`, asserting `== "x"` and carrying
         its own instruction: "If a length rule is ever ruled, THIS cell is the one that
-        gets replaced by the real behavior, not deleted." The owner ruled it (s85:
+        gets replaced by the real behavior, not deleted." The ruling arrived (s85:
         "enforce a proper length passcode", floor N = 15 code points inclusive), so the
         cell is REPLACED by the real behavior in this same name-slot — a one-character
         value is now a refusal that writes nothing. No shipped check is softened: the

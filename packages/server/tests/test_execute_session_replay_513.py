@@ -506,7 +506,7 @@ class TestConcurrentExecutePostgresql:
     gate and BOTH relay: the command runs twice on the target.
 
     DO-NOT-RUN live double-execution cell against a real executor fleet:
-    design in the leg report only (owner-present venue required).
+    design in the leg report only (an on-site venue is required).
     """
 
     def test_two_threads_one_relay(self, tmp_path):

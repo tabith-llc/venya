@@ -1883,7 +1883,7 @@ class TestPolicyRejectionRelay410:
         assert resp.json()["detail"] == "Executor returned an error"
 
     def test_sshpass_redirect_refusal_695_crosses_the_allowlist_unchanged(self):
-        """#695 (owner reversal R-2633) scope guard, server half: the sshpass + `<` +
+        """#695 (reversal R-2633) scope guard, server half: the sshpass + `<` +
         remote `sudo -S` refusal is a NEW SENTENCE ON THE EXISTING 422 lane, so the #410
         prefix is what the caller reads — the allowlist itself is unchanged. Detail is
         the executor's literal, forwarded verbatim at 422."""
