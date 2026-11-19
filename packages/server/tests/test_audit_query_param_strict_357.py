@@ -16,7 +16,8 @@ one question, got another, and nothing said so.
 The refusal is checked three ways, because a mechanism that only ever says "no" is as useless as one
 that only ever says "yes":
 
-* every declared name still passes, all ten of them, untouched (``TestDeclaredNamesStillPass``);
+* every declared name still passes (``TestDeclaredNamesStillPass``), the ten filtering names together
+  and the eleventh, ``after_id``, in the cell beside them that states why it is asked on its own;
 * the **no-parameter** request — the shipped default path, and the one a name-check is most likely to
   break — answers exactly what the explicit-defaults request answers;
 * the refusal comes from the NAME and not from a widened check: a request that mixes a declared filter
@@ -43,9 +44,11 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.testclient import TestClient
 
-#: The ten names the route declares, written out here on purpose: the production set is DERIVED from
+#: The eleven names the route declares, written out here on purpose: the production set is DERIVED from
 #: the signature, so this literal list is the independent second reading that catches the derivation
 #: drifting (a param declared without ``Query(...)`` would vanish from the derived set and stay here).
+#: ``after_id`` arrived with the keyset cursor, and joining this list was its only edit: a parameter is
+#: accepted because it is declared, which is the whole reason the set is derived and not kept by hand.
 DECLARED = [
     "user",
     "key",
@@ -57,6 +60,7 @@ DECLARED = [
     "executor_id",
     "limit",
     "offset",
+    "after_id",
 ]
 
 BASE = datetime(2026, 11, 19, 9, 0, 0, tzinfo=UTC)
@@ -197,9 +201,9 @@ class TestUndeclaredNameIsRefused:
 class TestDeclaredNamesStillPass:
     """Every accepted name, and the two paths a refusal mechanism most often breaks."""
 
-    def test_all_ten_declared_names_answer_200_together(self):
-        """One request, every declared name with a legal value. If the derived set ever loses a
-        member — a parameter declared some other way, a rename — this cell goes red here."""
+    def test_all_declared_filter_names_answer_200_together(self):
+        """One request, every declared name but the cursor, each with a legal value. If the derived
+        set ever loses a member — a parameter declared some other way, a rename — this cell goes red."""
         SessionLocal = _sqlite_factory()
         _seed(SessionLocal)
         params = {
@@ -216,7 +220,24 @@ class TestDeclaredNamesStillPass:
         }
         resp = _get(_app(SessionLocal), params)
         assert resp.status_code == 200, resp.text
-        assert set(params) == set(DECLARED), "the cell and the literal list must move together"
+        assert set(params) == set(DECLARED) - {"after_id"}, "the cell and the literal list move together"
+
+    def test_the_cursor_name_is_accepted_by_the_guard_and_honored_by_the_page(self):
+        """``after_id`` is the eleventh name, and it arrives by declaration alone.
+
+        It is proven here rather than in the request above because that one asks `key` and
+        `executor_id`, and both read the fields document through a JSON cast this file's SQLite engine
+        answers empty for — so no cursor value names a row inside that filter set, on this dialect.
+        Asked beside a filter that does admit rows, the cursor is served: the guard accepts the name
+        (a derived set that had lost it would answer 422) and the page comes back with the rows that
+        follow it in the review order. `limit` and `offset` stay at their defaults, since a non-zero
+        offset beside a cursor is refused by the paging arm for its own reason.
+        """
+        SessionLocal = _sqlite_factory()
+        _seed(SessionLocal)
+        resp = _get(_app(SessionLocal), {"event_type": "login_succeeded", "after_id": 3})
+        assert resp.status_code == 200, resp.text
+        assert _ids(resp.json()) == [1], resp.json()
 
     def test_a_request_with_no_params_at_all_behaves_exactly_as_the_explicit_defaults(self):
         """The shipped default path — `GET /api/v1/audit` with an empty query string — is what every
@@ -271,7 +292,7 @@ class TestTheAcceptedSetIsDerived:
 
     def test_the_derived_set_equals_the_declared_parameters(self):
         """The human list is the independent witness. Production derives the accepted set from the
-        signature; this cell holds that derived set to the ten names a reader can check by eye.
+        signature; this cell holds that derived set to the eleven names a reader can check by eye.
 
         F-1710-a named the shape this cell used to have: it re-computed the same expression production
         uses, so the comparison could not disagree by construction and only the list beside it carried
