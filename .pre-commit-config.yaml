@@ -78,6 +78,15 @@ repos:
       # trailer could legitimately excuse. A private identifier in shipped text is not
       # an intentional change to declare, it is the thing the owner ruled must never
       # ship, so an escape hatch in the message stage would be a hole, not a feature.
+      #
+      # THE TAG STAGE AT THE CUT, AND ITS ONE EXPECTED FACE. The command is this guard at
+      # `--stage pre-tag --ref <tip-sha> --path <notes>` (the `entry:` line below carries the
+      # path) and it must exit 0 — in a FULL clone, where a candidate is judged against its first
+      # parent `<ref>^`. A `git clone --depth 1` face cannot answer for that rev: the run prints
+      # `<ref>^ does not resolve` beside `the shrink rule did not run`, and exits 1. That 1 is
+      # the guard refusing rather than passing on a gap it could not read — it is not a bug to
+      # step around, and there is no flag here to make it one. Run this stage in the full clone,
+      # which is where the tag is cut anyway.
       - id: pre-tag-scrub
         name: private-identifier scrub guard (#689/#702)
         entry: python3 scripts/pre_tag_scrub.py --stage pre-commit

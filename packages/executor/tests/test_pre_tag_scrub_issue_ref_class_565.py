@@ -599,3 +599,137 @@ class TestShrinkRuleAtTheTagFace:
         rc, output = pre_tag_scrub.run("pre-tag", root, ref=tip)
         assert rc == 1, "a candidate with no parent face passed the shrink rule"
         assert "CANNOT BE JUDGED" in output and "does not resolve" in output, output[:400]
+
+
+class TestMergeCandidateIsJudgedByItsFirstParent:
+    """Leg 1661 — a tag candidate is a merge as often as not, and ``^`` then names ONE of two faces.
+
+    ``_parent_rev()`` answers ``<ref>^``, which for a merge commit is its FIRST parent by
+    definition, so the behaviour needs no code: what it needs is a face that would give a
+    different verdict if the reading were the second parent, or if an unrelated first parent
+    were treated as nothing to compare with. Cells here build exactly that. The two parents carry
+    distinguishable ceilings on purpose — one face already ships the number the candidate
+    records, the other does not — so no cell can pass on a tree where both parents agree, and
+    each cell asserts the disagreement before it asserts the verdict.
+
+    The order of the parents, not their content, is the variable: the same tree, the same two
+    faces, and only ``-p`` swapped, reads rc 0 one way and rc 1 the other. That is the proof this
+    cell can fail, run as a cell rather than as an inverted assertion.
+    """
+
+    #: the fleet identity, passed per invocation: the box-wide guard in ``core.hooksPath`` refuses
+    #: a scratch commit that is not ``Tabith LLC``, and the six standing core failures are what a
+    #: fixture gets when it forgets (see ``TestBaselineCannotGrow._scratch_repo``).
+    _IDENT = ("-c", "user.name=Tabith LLC", "-c", "user.email=info@tabith.com")
+    TWO_CITES = NEW_CITE + "and a second one, (#998)\n"
+
+    @staticmethod
+    def _git(root: Path, *args: str) -> str:
+        out = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=True)
+        return out.stdout.strip()
+
+    def _commit(self, root: Path, message: str) -> str:
+        self._git(root, "add", "-A")
+        self._git(root, *self._IDENT, "commit", "-q", "-m", message)
+        return self._git(root, "rev-parse", "HEAD")
+
+    def _two_faces(self, tmp_path: Path) -> tuple[Path, str, str, str]:
+        """Two parent faces that disagree on the judged question, plus the merge tree staged.
+
+        Returns ``(root, first_face, second_face, unrelated_face)``:
+
+        * ``first_face``  — the prose grew to two cites, the ceiling stayed 1 (its own text ships
+          the number a later candidate will record, so a raise to 2 is measurement, not prose);
+        * ``second_face`` — the seed's one cite, plus a clean page nobody cites (its text ships
+          1, so a raise to 2 against THIS face is a fresh cite covered by a number);
+        * ``unrelated_face`` — the one-cite page and the clean page again, but on a history with
+          no merge-base with either face, so it is the unrelated-parent case and it ships 1 cite.
+        """
+        root = TestBaselineCannotGrow._scratch_repo(tmp_path)  # one cite, ceiling 1
+        seed = self._git(root, "rev-parse", "HEAD")
+        (root / "docs" / "page.md").write_text(self.TWO_CITES)
+        first = self._commit(root, "first face: prose grows to two cites, ceiling stays 1")
+
+        self._git(root, "checkout", "-q", "--detach", seed)
+        (root / "docs" / "notes.md").write_text("a clean page with no cites at all\n")
+        second = self._commit(root, "second face: one cite, a clean page added")
+
+        self._git(root, "checkout", "-q", "--orphan", "unrelated")  # keeps the seed's content
+        unrelated = self._commit(root, "unrelated face: same one cite, no shared history")
+
+        # the candidate tree, staged once and reused: two cites in the prose, the ceiling moved to
+        # match, and the clean page present so both faces' work is in the merged result.
+        self._git(root, "checkout", "-q", "--detach", first)
+        (root / "docs" / "notes.md").write_text("a clean page with no cites at all\n")
+        doc = json.loads((root / private_literals.SHIPPED_REFS_BASELINE).read_text())
+        doc["results"]["docs/page.md"] = 2
+        (root / private_literals.SHIPPED_REFS_BASELINE).write_text(json.dumps(doc))
+        self._git(root, "add", "-A")
+        return root, first, second, unrelated
+
+    def _merge(self, root: Path, first: str, second: str, message: str) -> str:
+        """A merge commit over the staged tree, with the parents in the order asked for."""
+        tree = self._git(root, "write-tree")
+        return self._git(root, *self._IDENT, "commit-tree", tree, "-p", first, "-p", second, "-m", message)
+
+    def _cites_at(self, root: Path, rev: str) -> int:
+        text = pre_tag_scrub._git_blob(f"{rev}:", "docs/page.md", root)
+        assert text is not None, f"{rev} holds no docs/page.md"
+        return len(private_literals.cite_lines(text, "docs/page.md"))
+
+    def test_a_merge_candidate_judged_against_its_first_parent_is_green(self, tmp_path):
+        """rc 0 here can only mean the first parent: the second face would not have justified it."""
+        root, first, second, _ = self._two_faces(tmp_path)
+        assert (self._cites_at(root, first), self._cites_at(root, second)) == (2, 1), (
+            "the two faces stopped being distinguishable on the judged question, so this cell "
+            "would pass on either parent and proves nothing"
+        )
+        merge = self._merge(root, first, second, "merge: ceiling moved to what the first face ships")
+        rc, output = pre_tag_scrub.run("pre-tag", root, ref=merge)
+        assert rc == 0, f"a merge candidate whose FIRST parent ships the number was refused: {output[:400]}"
+        assert f"judged against {merge}^ (first parent)" in output, output[:400]
+        assert "unreachable-issue-ref-baseline" not in output, output[:400]
+
+    def test_a_merge_candidate_judged_against_a_first_parent_that_lacks_the_number_refuses(self, tmp_path):
+        """THE proof this cell can fail: same tree, same two faces, parents swapped, opposite rc."""
+        root, first, second, _ = self._two_faces(tmp_path)
+        assert (self._cites_at(root, first), self._cites_at(root, second)) == (2, 1)
+        merge = self._merge(root, second, first, "merge: the number is justified only by the OTHER parent")
+        rc, output = pre_tag_scrub.run("pre-tag", root, ref=merge)
+        assert rc == 1, (
+            "a merge candidate passed on its SECOND parent's number — `^` is the first parent, and "
+            f"a rule that reads whichever face is kinder is not the ruling leg 1657 shipped: {output[:400]}"
+        )
+        assert (
+            f"raises docs/page.md 1 -> 2; the parent face {merge}^ holds 1 under this predicate" in output
+        ), f"the refusal did not name the face it compared: {output[:500]}"
+        assert f"judged against {merge}^ (first parent)" in output, output[:400]
+
+    def test_a_merge_candidate_with_an_unrelated_first_parent_refuses_instead_of_skipping(self, tmp_path):
+        """Ruling (a) at a merge: unrelated history is judged, not excused, and it says which face.
+
+        The orphan face holds one cite and a ceiling of 1, so the raise to 2 is not covered by it
+        and the candidate must refuse. The paired reading inside the same cell — the orphan as the
+        SECOND parent — must then pass, because the first parent it is judged against ships 2.
+        Together they show the rule follows the position, and that an unreachable-looking history
+        never turns into a silent skip.
+        """
+        root, first, _second, unrelated = self._two_faces(tmp_path)
+        assert (self._cites_at(root, unrelated), self._cites_at(root, first)) == (1, 2)
+        mb = subprocess.run(
+            ["git", "-C", str(root), "merge-base", unrelated, first], capture_output=True, text=True, check=False
+        )
+        assert mb.returncode == 1 and not mb.stdout.strip(), (
+            f"the 'unrelated' face shares history with the first parent ({mb.stdout.strip()}), so "
+            "this is not the case it claims to be"
+        )
+        merge = self._merge(root, unrelated, first, "merge: an unrelated first parent")
+        rc, output = pre_tag_scrub.run("pre-tag", root, ref=merge)
+        assert (
+            rc == 1
+        ), f"a merge candidate whose unrelated first parent holds 1 passed with the ceiling at 2: {output[:400]}"
+        assert f"the parent face {merge}^ holds 1 under this predicate" in output, output[:500]
+        assert f"judged against {merge}^ (first parent)" in output, output[:400]
+        swap = self._merge(root, first, unrelated, "merge: the same faces, first parent ships the number")
+        rc_swap, out_swap = pre_tag_scrub.run("pre-tag", root, ref=swap)
+        assert rc_swap == 0, f"the same orphan, demoted to second parent, should not decide: {out_swap[:400]}"
