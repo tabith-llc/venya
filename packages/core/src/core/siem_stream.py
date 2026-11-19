@@ -870,13 +870,20 @@ class SiemSender:
 # -------------------------------------------------------------------------------------------
 
 #: The prefix every SIEM arm setting is read under (`R-3040` cl.3, binding rider: these are
-#: CONFIGURABLE SETTINGS, documented as defaults, never as constants).
+#: CONFIGURABLE SETTINGS, documented as defaults, never as constants). The rider's own spelling is
+#: `VENYA_SIEM_*` — one underscore, and it is the spelling used here on purpose.
+#:
+#: These keys must stay OUT of the `VENYA_SIEM__*` namespace, which is the config section's, not the
+#: arm's: `env_nested_delimiter="__"` routes `VENYA_SIEM__<NAME>` into `SiemStreamConfig`, and that
+#: model forbids unknown keys, so a live-arm name written in the section namespace would refuse the
+#: whole config load as soon as the section is mounted. This block is read fresh from the environment
+#: at each decision point, so it is not a section field and does not travel in the section namespace.
 #:
 #: The block is re-read **at each decision point** from a live mapping — never once at import and
 #: never snapshotted into ``__init__``. That is the clause with the class-killing test attached to it
 #: (`R-3040` cl.4): a config value read only at import is exactly how ``max_retries`` went inert, and
 #: a knob nobody consults twice is a knob that lies.
-SIEM_ENV_PREFIX = "VENYA_SIEM__"
+SIEM_ENV_PREFIX = "VENYA_SIEM_"
 
 #: Settings this arm reads, in the spelling the environment carries. Values live as `Field` defaults on
 #: `SiemDeliverySettings` — this table maps names, it holds no numbers (`R-2950`'s discipline).

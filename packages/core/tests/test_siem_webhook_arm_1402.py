@@ -55,6 +55,7 @@ from core.siem_stream import (
     ERROR_CLASS_REFUSAL,
     HANDSHAKE_FAILURE_EVENT_TYPE,
     SIEM_ENV_KEYS,
+    SIEM_ENV_PREFIX,
     SiemConnectionFailure,
     SiemDeliveryRefused,
     SiemDeliverySettings,
@@ -213,7 +214,7 @@ class TestSettingsAreReadLive:
         ], "the give-up did not report the raised bound"
 
     def test_SIEM_ARM_the_dead_max_retries_key_changes_no_behaviour(self):
-        env = {SIEM_ENV_KEYS["delivery_attempt_bound"]: "3", "VENYA_SIEM__MAX_RETRIES": "1"}
+        env = {SIEM_ENV_KEYS["delivery_attempt_bound"]: "3", "VENYA_SIEM_MAX_RETRIES": "1"}
         settings = SiemDeliverySettings.from_env(env)
         assert settings.delivery_attempt_bound == 3, "the dead key moved the live bound"
         assert "max_retries" not in settings.__dataclass_fields__, "max_retries came back as a field"
@@ -298,6 +299,29 @@ class TestSettingsAreReadLive:
         assert drifted == [], f"a ruled setting became a constant: {drifted}"
         # the two shipped constants this leg must NOT widen into a knob are still there and still alone
         assert {"SIEM_TLS_PORT", "SIEM_CONFIRM_TIMEOUT_SECONDS"} <= set(numeric)
+
+    def test_SIEM_ARM_the_setting_names_stay_out_of_the_config_section_namespace(self):
+        """A key in the section namespace would refuse the config load it means to tune.
+
+        `env_nested_delimiter="__"` sends `VENYA_SIEM__<NAME>` into `SiemStreamConfig`, and that model
+        carries `extra="forbid"`, so an arm key written there is a startup refusal once the section is
+        mounted (`packages/server/src/server/config.py`, the `siem` field). The arm's keys are read
+        straight from the environment, so they keep the rider's one-underscore spelling and the section
+        keeps its own. Negative control: a name carrying the nested delimiter is refused by the model
+        that owns that namespace, so this guard is measuring the boundary and not an empty set.
+        """
+        for field_name, key in SIEM_ENV_KEYS.items():
+            assert key.startswith(SIEM_ENV_PREFIX), (field_name, key)
+            assert "__" not in key, f"{key} sits in the config section namespace and would refuse the load"
+        assert SIEM_ENV_PREFIX == "VENYA_SIEM_", SIEM_ENV_PREFIX
+
+        live_name = SIEM_ENV_KEYS["backoff_base_seconds"].removeprefix(SIEM_ENV_PREFIX)
+        with pytest.raises(ValidationError, match=live_name):
+            SiemStreamConfig(
+                collector_host="collector.example.test",
+                ca_cert_path="/etc/ssl/certs/ca-certificates.crt",
+                **{live_name: "3"},
+            )
 
 
 class TestPerDestinationState:
