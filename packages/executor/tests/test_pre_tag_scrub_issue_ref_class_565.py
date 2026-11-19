@@ -224,9 +224,9 @@ class TestTheCureOnTheFacesThatWereBlind:
         for rel in listing:
             # The `.md` term is this cell's own subject — the shipped Markdown residual at the pinned
             # ref — and the surface question is asked of production alone. This line used to call a
-            # local `_md_in_surface()` that AND-ed `rel.endswith(".md")` onto `_in_surface()`, which is
-            # the same rule this leg removes, restated in a test: every cell stayed green while the
-            # guard's own suite kept dropping the nine root installer scripts (refs #717, #565).
+            # local helper that AND-ed `rel.endswith(".md")` onto the surface predicate, which is the
+            # same rule refs #717 removes, restated in a test: every cell stayed green while the
+            # guard's own suite kept dropping the nine root installer scripts.
             if not rel.endswith(".md") or not pre_tag_scrub._in_surface(rel):
                 continue
             text = subprocess.run(
