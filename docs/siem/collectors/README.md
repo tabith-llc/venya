@@ -9,8 +9,8 @@ template nobody has watched fail is a support ticket waiting for an incident.
 |---|---|---|---|
 | [`fluentd/venya-audit.conf`](fluentd/venya-audit.conf) | Fluentd | `in_syslog` TLS listener on 6514, `frame_type octet_count`, rfc5424 parse, JSON lift, error routing | transport+parse stanzas run against real fluentd 1.19.4 (legs 1379, 1388); **the octet-count framing line has not been re-run** — see the table below |
 | [`logstash/venya-audit.conf`](logstash/venya-audit.conf) | Logstash | TLS input, grok-then-json recipe (schema §6.1), dead-letter routing | filter/output recipe run against real Logstash 9.0.4 (legs 1379, 1388) on newline-framed input; not re-run in this shape |
-| [`logstash/relay-rsyslog.conf`](logstash/relay-rsyslog.conf) | rsyslog, in front of Logstash | RFC 5425 octet-counted listener on 6514, byte-preserving forward to the Logstash input | **NOT RUN** — names read out of the vendor reference; a lane cannot start rsyslogd on this fleet's harness box (AppArmor), so it needs the collector guest |
-| [`splunk/inputs.conf`](splunk/inputs.conf) + [`splunk/props.conf`](splunk/props.conf) | Splunk | `[tcp-ssl:6514]` listener, `LINE_BREAKER` framing, envelope extraction, the two alerts | **NOT RUN** against any Splunk instance; names read out of the inputs.conf and props.conf reference, and the framing regex exercised against recorded bytes only |
+| [`relay-rsyslog.conf`](relay-rsyslog.conf) | rsyslog, in front of Logstash **and** Splunk | RFC 5425 octet-counted listener on 6514, byte-preserving forward to the collector's own input | **NOT RUN** — names and values read out of the vendor's imtcp/omfwd/gtls references; a lane cannot start rsyslogd on this fleet's harness box (AppArmor), so it needs the collector guest |
+| [`splunk/inputs.conf`](splunk/inputs.conf) + [`splunk/props.conf`](splunk/props.conf) | Splunk | `[tcp-ssl:6515]` listener fed by the relay, envelope extraction, the size bound, the two alerts | **NOT RUN** against any Splunk instance; names read out of the inputs.conf and props.conf reference, and the extraction exercised against the recorded envelope only |
 
 ## The frame, byte-shaped
 
@@ -49,7 +49,7 @@ One line as the shipped emitter writes it, and one frame as it goes out — meas
   frame. Size them from your own widest event — that is why the number is in each file and not left
   to a default.
 
-## Why one arm needs two files, and it is not taste
+## Why two arms share one count-aware stage, and it is not taste
 
 Receivers disagree about where a message ends, and venya's answer is a byte count.
 
@@ -58,19 +58,21 @@ Receivers disagree about where a message ends, and venya's answer is a byte coun
 | fluentd | **yes** — `in_syslog` `frame_type octet_count` (since 1.3.0; `delimiter` is ignored under it, and a bad prefix closes the connection rather than resynchronising) | one file, framing stated explicitly |
 | rsyslog | **yes** — `SupportOctetCountedFraming` on `imtcp` | the count-aware stage in front of Logstash, and it preserves the line byte for byte (`%RAWMSG%`) |
 | Logstash | **no** — `logstash-input-tcp` 7.x has no framing option; `logstash-codec-line` 3.1.1 declares `delimiter` as a **string** (`config :delimiter, :validate => :string, :default => "\n"`); `logstash-input-syslog` 3.7.1 has no TLS at all and and its RFC 6587 support is upstream pull request 83 in logstash-plugins/logstash-input-syslog, unmerged as this was read | so the count is enforced one hop upstream. The digits sit immediately before `<14>1 `, which means **no literal delimiter can mark a frame boundary** without eating the RFC 5424 header or gluing the next frame's count onto the previous JSON — a one-file Logstash config is not a thing today |
-| Splunk | **no** — events are broken by `LINE_BREAKER`, a regular expression, and no length-counted framing appears in the inputs.conf or props.conf reference | break on the frame-head pattern, **keep the count in the event**, and compare it per event (the alert in props.conf). It is a check after the fact, not enforcement |
+| Splunk | **no** — events are broken by `LINE_BREAKER`, a regular expression, and no length-counted framing appears in the inputs.conf or props.conf reference | so it shares the relay stage above. `props.conf` ships no custom breaker: the relay's one-line-per-record output makes the documented default the correct one, and a second, weaker answer to a settled question is how two answers drift |
 
-Splunk's and Logstash's limit has a concrete shape, measured rather than argued. `command_executed`
-carries the full command text, so a user can type a frame boundary into their own audit row: the row
-this rig sent carries `echo 42 <14>1 forged-boundary`, and
+The limit has a concrete shape, measured rather than argued. `command_executed` carries the full
+command text, so a user can type a frame boundary into their own audit row: the row this rig sent
+carries `echo 42 <14>1 forged-boundary`, and
 
 * a count-aware read returns **4 messages**, the forged text intact inside one JSON string;
-* the regex breaker Splunk would use returns **5**, splitting that row in two,
+* a regex reader breaking on the frame head returns **5**, splitting that row in two — and it is not
+  even a stable 5: the same pattern with no `(?<!\d)` guard, which reads as if it were anchored,
+  returned **14** events from the same 1037 bytes, most of them one byte long.
 
-so the count check in `splunk/props.conf` is what makes the split visible — it reads 279 against 148
-bytes and 42 against 128 on the two halves, where every honest frame in the batch reads equal. If you
-would rather not carry that reasoning in production, put the rsyslog stage in front of Splunk too: it
-solves both collectors and it is the same eleven lines.
+That is why the relay is the answer for both arms rather than an explanation attached to each. A
+count-keeping breaker plus a per-event length comparison can make the split *visible* (279 read
+against 148 bytes, 42 against 128, where every honest frame reads equal) — and the count-aware stage
+makes it impossible, which is the difference the ruling in `R-2674` cl.3 is pointing at.
 
 Rsyslog's own forwarding reference states the situation without embarrassment: *"few syslog
 implementations support 'octet-counted' framing. As such, 'traditional' framing is the default,
@@ -158,6 +160,24 @@ for the face it describes.
    **id span**, so an alert on `audit_gap` should record the span and a retention claim must not quote
    the counter.
 
+## Lineage
+
+These files are the forward correction of `docs/siem/collectors/` as authored on
+the branch `feature/siem-collector-configs` (this fleet's product remote) at tip
+`7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669` (legs 1379, 1388, 1392) — a branch that carries real Logstash 9.0.4 and real fluentd 1.19.4 measurements and was never
+merged to `dev`. Nothing measured there is re-typed as this leg's own finding: the absent-versus-empty
+table, the duplicate face, the millisecond-resolution face, the three mis-typed-config behaviours, the
+`ca_path`-not-`ca_cert_path` trap, the rename-both-sides silent class, and the TLS-band asymmetry are
+their readings, cited by leg and sha. What this leg added is the wire contract re-derived from the shipped
+sender at `06ba0a69` (which closed the question those legs left open: whether the product's own sender
+produces the bytes a test emitter had been feeding them), the framing corrections that follow from it, the
+relay stage, and the Splunk arm leg 1379 withheld. The instrument that shows one against the other, line
+by line:
+
+```bash
+cd /tabith/work5 && git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collectors
+```
+
 ## Deploy-time checklist
 
 1. Replace the certificate paths. Logstash honours `${ENV}` defaults in its config; **fluentd does
@@ -166,7 +186,7 @@ for the face it describes.
 2. Point the *sender*-CA parameter at the CA that signed the certificate the **core** presents:
    `ssl_certificate_authorities` (Logstash), `ca_path` (fluentd — measured trap: `ca_cert_path` is not
    read for peer verification and every legitimate sender gets refused), `sslRootCAPath` (Splunk),
-   `StreamDriver.CAFile` with `StreamDriver.AuthMode="x509/name"` (rsyslog).
+   `StreamDriver.CAFile` with `StreamDriver.AuthMode="x509/name"` (the relay stage).
 3. Confirm the listener is on **6514 over TLS** and that a client presenting nothing is refused. The
    last row of the table in §5 is that test, from the sender's side.
 4. **Size the frame bound deliberately** — fluentd `message_length_limit`, Splunk `TRUNCATE`, rsyslog
