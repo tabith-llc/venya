@@ -43,7 +43,11 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from venya_cli.api_client import APIClientError, _build_ssl_context
-from venya_cli.commands import cmd_admin_generate_admin_cert, cmd_admin_init_admin_ca
+from venya_cli.commands import (
+    ADMIN_CA_SETUP_FRAGMENT,
+    cmd_admin_generate_admin_cert,
+    cmd_admin_init_admin_ca,
+)
 
 UTC = datetime.UTC
 # dev-only test passphrase; 20 code points, so it clears the #573 floor and is never the
@@ -201,6 +205,48 @@ def test_missing_passphrase_on_an_encrypted_key_is_a_named_refusal(tmp_path, mon
     assert "REFUSED" in msg and "no passphrase is" in msg, msg
     assert "VENYA_ADMIN_CA_KEY_PASSPHRASE" in msg, msg
     assert str(leaf_key) in msg
+
+
+def test_read_door_remedy_names_its_next_command_and_the_ca_door_keeps_the_mint(tmp_path, monkeypatch, capsys):
+    """#786 AC4 — the read door's OWN next command is pinned, and it is not the mint sentence.
+
+    Every other assertion on this path names the variable, the key file, and that nothing was
+    sent; none of them pinned what the operator is told to DO NEXT. That is the half this cell
+    closes, and it is the half that can rot silently: at a dial the authority already exists and
+    the value must MATCH the key on disk, so "re-run the same command" is the true instruction
+    and `venya admin init-admin-ca` would be a mint nobody asked for.
+
+    The paired negative rides in the same cell on purpose. A seat that "fixed" the drift by
+    widening ``ADMIN_CA_SETUP_FRAGMENT`` into one sentence printed at both doors would satisfy a
+    read-door-only assertion; it cannot satisfy both halves at once, because here the read door
+    must NOT carry the mint pointer and the CA-absent door MUST keep it.
+    """
+    ca_cert, leaf_cert, leaf_key = _admin_pair(tmp_path)
+    monkeypatch.delenv("VENYA_ADMIN_CA_KEY_PASSPHRASE", raising=False)
+    with pytest.raises(APIClientError) as excinfo:
+        _build_ssl_context(cafile=str(ca_cert), certfile=str(leaf_cert), keyfile=str(leaf_key))
+    msg = str(excinfo.value)
+
+    # the next action this door asks for, in its own words
+    assert "then re-run the same command" in msg, f"the read door stopped naming its next command: {msg[:300]}"
+    assert (
+        "the value has to match the" in msg
+    ), f"the read door stopped saying the value must match the stored key: {msg[:300]}"
+    assert "This is not a renewal" in msg, f"the renewal warning at a dial is gone: {msg[:300]}"
+    # ... and it is not the CA-precondition sentence
+    assert ADMIN_CA_SETUP_FRAGMENT not in msg, f"the shared CA setup fragment shipped into the read door: {msg[:300]}"
+    assert "init-admin-ca" not in msg, f"a dial door pointed at the mint: {msg[:300]}"
+
+    # paired negative: the CA-absent precondition still names the mint (a passphrase IS configured
+    # here, so the leaf guard ahead of it does not answer first)
+    monkeypatch.setenv("VENYA_ADMIN_CA_KEY_PASSPHRASE", LEAF_PASSPHRASE)
+    rc = cmd_admin_generate_admin_cert(
+        SimpleNamespace(identity=IDENTITY, ca_dir=str(tmp_path / "absent-ca"), output_dir=str(tmp_path / "leaf-out"))
+    )
+    err = capsys.readouterr().err
+    assert rc == 1, f"the CA-absent door stopped refusing: rc={rc} {err[:200]}"
+    assert "admin CA key not found" in err, err[:300]
+    assert ADMIN_CA_SETUP_FRAGMENT in err, "the CA-absent hint stopped naming the mint"
 
 
 @pytest.mark.parametrize("blank", ["", " ", "   ", "\t"], ids=["empty", "one-space", "three", "tab"])
