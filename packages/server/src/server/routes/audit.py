@@ -88,6 +88,7 @@ async def audit_list(
     after_id: int | None = Query(
         None,
         ge=1,
+        le=2_147_483_647,
         description="Keyset cursor: serve the rows that follow this ledger id in the review order",
     ),
     auth_user: dict = Depends(require_role("auditor")),
@@ -111,7 +112,8 @@ async def audit_list(
     it in the same ``(timestamp DESC, id ASC)`` order, so a write above the cursor cannot move the
     ground under it. Events that arrive after the cursor sit ABOVE it and come on a fresh pass from the
     top, which is the trade a stable walk makes for a live one. Passing both is ambiguous, so it is
-    refused rather than resolved; an ``after_id`` that names no row is refused too, because a cursor
+    refused rather than resolved; an ``after_id`` that names no row the caller may read is refused too,
+    because a cursor
     that silently means "nothing follows" is indistinguishable from the end of the log.
 
     ``total`` counts the rows matching the FILTER — not this page, and not the rows remaining past a
@@ -214,11 +216,15 @@ async def audit_list(
     # (desc(primary), asc(stable key)).
     page = query
     if after_id is not None:
-        cursor = db.get(AuditEvent, after_id)
+        # Resolved through the caller's own query, not by primary key: a by-id fetch on the raw table
+        # answers for rows this caller cannot see, and the two answers (a page for a foreign existing
+        # id, a refusal for an id that is not in the ledger) would tell a self-filtered caller how many
+        # events the whole tenancy has produced. One statement, the same visibility rule as the page.
+        cursor = query.filter(AuditEvent.id == after_id).first()
         if cursor is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid after_id: {after_id} names no audit row.",
+                detail=f"Invalid after_id: {after_id} names no row in the log you can read.",
             )
         # One comparison per direction, spelled out rather than leaned on a row-value operator: the
         # order is (timestamp DESC, id ASC), so "after this row" is strictly-older OR same-instant-and-

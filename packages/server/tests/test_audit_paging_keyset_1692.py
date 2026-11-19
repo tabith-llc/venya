@@ -392,6 +392,47 @@ class TestCursorArmPostgresql:
         assert held, "alice has rows in this fixture"
         assert set(held) <= {1, 3, 5}, held
 
+    def test_a_self_filtered_cursor_cannot_name_a_foreign_row(self):
+        """F-1704-a: the cursor resolves inside the caller's filter, so two refusals are one answer.
+
+        alice is seeded read-write and is not an admin: she passes ``require_role("auditor")`` and falls
+        to the route's self-filter, seeing ids 1, 3 and 5. Id 4 is bob's and exists. Resolved by primary
+        key on the raw table, ``after_id=4`` served her a page while ``after_id=4242`` refused — a yes/no
+        on membership in an append-only security ledger. Resolved through her own query the two are the
+        same refusal, and a caller who CAN see id 4 still gets their page.
+        """
+        SessionLocal = _pg_factory()
+        _seed(SessionLocal)
+        alice = _app(SessionLocal, user_id="alice", is_admin=False, tier="read-write")
+        foreign = _get(alice, {"limit": 3, "after_id": 4})
+        absent = _get(alice, {"limit": 3, "after_id": 4242})
+        assert foreign.status_code == 400, foreign.text
+        assert foreign.status_code == absent.status_code, (foreign.status_code, absent.status_code)
+        assert "names no row" in foreign.text, foreign.text
+
+        # The fix is a scoped lookup, not a wider refusal: an auditor-tier admin walks past the same id.
+        assert _body(_app(SessionLocal), {"limit": 3, "after_id": 4}) is not None
+
+    def test_after_id_is_bounded_to_the_column_that_stores_it(self):
+        """F-1704-b: ``id`` is a 32-bit ``Integer``, so a cursor above its width never reaches the handler.
+
+        FastAPI refuses it at 422 on the way in. Before the bound the same request answered 500 on the
+        SQLite face and 400 here, which is a client input producing an unhandled exception and two doors
+        disagreeing about one request. Both faces carry a cell for this bound: here and in
+        ``TestOffsetShiftSqlite``.
+        """
+        SessionLocal = _pg_factory()
+        _seed(SessionLocal)
+        app = _app(SessionLocal)
+        for too_big in (2_147_483_648, 99_999_999_999_999_999_999):
+            resp = _get(app, {"limit": 3, "after_id": too_big})
+            assert resp.status_code == 422, (too_big, resp.status_code, resp.text)
+
+        # Paired negative: the widest value the column holds still arrives, and a real cursor still pages.
+        widest = _get(app, {"limit": 3, "after_id": 2_147_483_647})
+        assert widest.status_code == 400 and "names no row" in widest.text, widest.text
+        assert _ids(_body(app, {"limit": 3, "after_id": 4})) == [3, 2, 1]
+
 
 # --- the same two mechanisms on the test engine, so a venue without PostgreSQL still sees them -----
 
@@ -433,3 +474,26 @@ class TestOffsetShiftSqlite:
         _seed(SessionLocal)
         app = _app(SessionLocal, user_id="reader-1", is_admin=False, tier="read")
         assert _get(app, {"limit": 3, "after_id": 4}).status_code == 403
+
+    def test_a_self_filtered_cursor_cannot_name_a_foreign_row(self):
+        """The visibility cell on the engine every venue has — the lookup was never dialect-dependent."""
+        SessionLocal = _sqlite_factory()
+        _seed(SessionLocal)
+        alice = _app(SessionLocal, user_id="alice", is_admin=False, tier="read-write")
+        foreign = _get(alice, {"limit": 3, "after_id": 4})
+        absent = _get(alice, {"limit": 3, "after_id": 4242})
+        assert foreign.status_code == absent.status_code == 400, (foreign.status_code, absent.status_code)
+        assert _body(_app(SessionLocal), {"limit": 3, "after_id": 4}) is not None
+
+    def test_after_id_is_bounded_to_the_column_that_stores_it(self):
+        """The door F-1704-b was seen on: this is the face that answered 500, so this is the face that
+        has to say 422."""
+        SessionLocal = _sqlite_factory()
+        _seed(SessionLocal)
+        app = _app(SessionLocal)
+        for too_big in (2_147_483_648, 99_999_999_999_999_999_999):
+            resp = _get(app, {"limit": 3, "after_id": too_big})
+            assert resp.status_code == 422, (too_big, resp.status_code, resp.text)
+        widest = _get(app, {"limit": 3, "after_id": 2_147_483_647})
+        assert widest.status_code == 400 and "names no row" in widest.text, widest.text
+        assert _ids(_body(app, {"limit": 3, "after_id": 4})) == [3, 2, 1]
