@@ -20,9 +20,9 @@ installer surface. Scope note: product defaults + fixtures elsewhere in the
 tree belong to ticket private-infra-product-defaults-and-fixtures; when that
 sweep lands, extend this guard tree-wide.
 
-**That extension happened, and it needed two more halves (ticket #689, owner
-ruling 2026-10-21: "beta release cannot happen with this info present! we will
-scrub BEFORE tagging.").** The extension left two structural holes, both found
+**That extension happened, and it needed two more halves (ticket #689): a
+tagged beta release must ship no private infrastructure identity, so the scrub
+precedes tagging.** The extension left two structural holes, both found
 by reading this file rather than by trusting its name:
 
 1. **IP-literal-only.** An RFC1918 regex cannot see a hostname (`montana`,
