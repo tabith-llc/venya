@@ -13,7 +13,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
-from sqlalchemy import JSON, cast
+from sqlalchemy import JSON, and_, cast, or_
 from sqlalchemy.orm import Session
 
 from ..dependencies import get_db, require_role
@@ -85,6 +85,11 @@ async def audit_list(
     executor_id: str | None = Query(None, description="Filter by executor ID"),
     limit: int = Query(100, ge=1, le=1000, description="Max results"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
+    after_id: int | None = Query(
+        None,
+        ge=1,
+        description="Keyset cursor: serve the rows that follow this ledger id in the review order",
+    ),
     auth_user: dict = Depends(require_role("auditor")),
     db: Session = Depends(get_db),
 ) -> AuditListResponse:
@@ -98,6 +103,21 @@ async def audit_list(
     Admin users and auditor-tier holders see all events; other callers
     see only their own events (filtered by user_id). Non-human callers
     (no user_id) receive an empty result to prevent event leakage.
+
+    Two ways to walk a page, and the difference is a moving target. ``offset`` is a POSITION in the
+    order, and the order is newest-first, so an event written between two reads shifts every later
+    boundary down by one row and a reader who pages by position can be served a row twice (or lose
+    one). ``after_id`` is an IDENTITY: it names the last row the reader holds and serves what follows
+    it in the same ``(timestamp DESC, id ASC)`` order, so a write above the cursor cannot move the
+    ground under it. Events that arrive after the cursor sit ABOVE it and come on a fresh pass from the
+    top, which is the trade a stable walk makes for a live one. Passing both is ambiguous, so it is
+    refused rather than resolved; an ``after_id`` that names no row is refused too, because a cursor
+    that silently means "nothing follows" is indistinguishable from the end of the log.
+
+    ``total`` counts the rows matching the FILTER — not this page, and not the rows remaining past a
+    cursor. It is one statement and the page is another, taken a moment later, so a busy log can move
+    between them; the number is the size of the set the review is walking, never a promise about the
+    snapshot the page came from.
     """
     from datetime import datetime, timedelta
 
@@ -171,6 +191,16 @@ async def audit_list(
     if event_type is not None:
         query = query.filter(AuditEvent.event_type == event_type)
 
+    # The cursor names an identity, the offset names a position; a request that supplies both has not
+    # said which page it wants, so it is refused instead of guessed. `offset=0` is the default, not a
+    # second opinion, and stays allowed beside a cursor.
+    if after_id is not None and offset:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Paginate one way at a time: after_id (a keyset cursor) and a non-zero offset "
+            "name different pages, and this route will not choose between them.",
+        )
+
     # Get total count
     total = query.count()
 
@@ -182,7 +212,25 @@ async def audit_list(
     # count). The stable PK breaks the tie, so the order is total. Secondary
     # direction mirrors the existing precedent in routes/executors.py:1109
     # (desc(primary), asc(stable key)).
-    events = query.order_by(AuditEvent.timestamp.desc(), AuditEvent.id.asc()).offset(offset).limit(limit).all()
+    page = query
+    if after_id is not None:
+        cursor = db.get(AuditEvent, after_id)
+        if cursor is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid after_id: {after_id} names no audit row.",
+            )
+        # One comparison per direction, spelled out rather than leaned on a row-value operator: the
+        # order is (timestamp DESC, id ASC), so "after this row" is strictly-older OR same-instant-and-
+        # larger-id. That is the same total order #463 established, and a same-timestamp pair is exactly
+        # the case the id half resolves.
+        page = query.filter(
+            or_(
+                AuditEvent.timestamp < cursor.timestamp,
+                and_(AuditEvent.timestamp == cursor.timestamp, AuditEvent.id > cursor.id),
+            )
+        )
+    events = page.order_by(AuditEvent.timestamp.desc(), AuditEvent.id.asc()).offset(offset).limit(limit).all()
 
     result = [
         AuditEventResponse(
