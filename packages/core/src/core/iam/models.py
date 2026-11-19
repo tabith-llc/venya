@@ -170,7 +170,11 @@ class AuditEvent(Base):
     __tablename__ = "audit_events"
 
     id = Column(Integer, primary_key=True)
-    event_type = Column(String(64), nullable=False)
+    # index=True here is the model describing what migration 001 already built
+    # (`op.create_index` on both columns), so an autogenerate diff against a
+    # migrated database proposes no drop and a reader of this class sees the
+    # index the shipped schema carries.
+    event_type = Column(String(64), nullable=False, index=True)
     user_id = Column(
         String(64),
         nullable=True,
@@ -181,7 +185,7 @@ class AuditEvent(Base):
         ),
     )
     fields = Column(Text, nullable=True)
-    timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
+    timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False, index=True)
 
     @validates("fields")
     def serialize_fields(self, key, value):
