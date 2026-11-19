@@ -19,7 +19,25 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from server.audit_lifecycle import ENROLLMENT_ORIGINS_NULLIFIED, audit_lifecycle
+
 logger = logging.getLogger("venya.server")
+
+#: The retention clock the `executor_enrollment_tokens` origin columns carry, declared once. The
+#: column comments in `core/iam/models.py` say "nullify after 90 days"; this is the number they mean.
+#: shortcut: a module constant, not a config key — a customer-settable window is an upgrade trigger.
+ENROLLMENT_ORIGIN_RETENTION_DAYS = 90
+
+#: What the pass nulls, named in the row it writes so a reader of the trail sees the scope of a
+#: destruction record without opening this file.
+ENROLLMENT_ORIGIN_COLUMNS = (
+    "created_by_session_id",
+    "created_from_ip",
+    "created_from_user_agent",
+    "admin_meta_wrapped_dek",
+    "admin_meta_nonce",
+    "admin_meta_ciphertext",
+)
 
 
 def cleanup_expired_sessions(
@@ -112,10 +130,14 @@ def cleanup_expired_execution_sessions(db: Session) -> int:
     return result.rowcount
 
 
-def purge_admin_identity_metadata(db: Session, *, days: int = 90) -> int:
+def purge_admin_identity_metadata(db: Session, *, days: int = ENROLLMENT_ORIGIN_RETENTION_DAYS) -> int:
     """Blank executor enrollment identity metadata older than ``days``.
 
-    Returns the number of rows updated.
+    Returns the number of rows updated. The pass is itself audited: when it nulls anything it
+    writes one counted, value-free `enrollment_token_origins_nullified` row in the same
+    transaction, so "origin data is destroyed on schedule" is provable from the trail rather
+    than asserted from a log line. A pass that nulls nothing writes nothing — 288 quiet runs a
+    day would be noise on the shipped-on class, not evidence.
     """
     cutoff = datetime.now(UTC) - timedelta(days=days)
     result = db.execute(
@@ -135,8 +157,23 @@ def purge_admin_identity_metadata(db: Session, *, days: int = 90) -> int:
         ),
         {"cutoff": cutoff},
     )
+    touched = result.rowcount
+    if touched:
+        # No principal: this is a scheduled system pass, not somebody's request (`actor_user_id`
+        # is None for exactly that case). Counted and value-free — no address, no agent string.
+        audit_lifecycle(
+            db,
+            ENROLLMENT_ORIGINS_NULLIFIED,
+            None,
+            {
+                "rows_nullified": touched,
+                "columns_nulled": sorted(ENROLLMENT_ORIGIN_COLUMNS),
+                "retention_days": days,
+                "cutoff": cutoff.isoformat(),
+            },
+        )
     db.commit()
-    return result.rowcount
+    return touched
 
 
 def cleanup_rate_limit_counters(db: Session, *, hours: int = 1) -> int:

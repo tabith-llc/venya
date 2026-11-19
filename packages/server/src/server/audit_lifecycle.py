@@ -79,6 +79,9 @@ ENROLLMENT_TOKEN_ISSUED = "enrollment_token_issued"  # nosec B105 — audit even
 ENROLLMENT_TOKEN_REVOKED = "enrollment_token_revoked"  # nosec B105 — audit event name, not a password
 COMMAND_POLICY_CHANGED = "command_policy_changed"
 EXECUTOR_ENROLLMENT_TOKEN_CREATED = "executor_enrollment_token_created"  # nosec B105 — audit event name, not a password
+# The scheduled retention pass's own record (#787, O1354): counted and value-free — rows touched,
+# the column NAMES it nulled, the cutoff. Constant follows the note below: no TOKEN_ in the name.
+ENROLLMENT_ORIGINS_NULLIFIED = "enrollment_token_origins_nullified"
 # #602 AC1 shape (a): the human-unmask SUCCESS arm records the disclosure, not
 # only its denial (the README's "every disclosure is an audit event"). The row
 # names WHICH key was disclosed and WHO read it; nothing about the VALUE is
@@ -130,10 +133,20 @@ def audit_lifecycle(
         db: The site's own Session — same transaction as the lifecycle write.
         event_type: One of the module constants (free strings are a test failure).
         actor_user_id: The principal per the migration-022 convention, or None
-            only where no principal exists (login_failed).
-        fields: Value-free field table (ids/names/booleans/ints). NEVER tokens,
-            codes, hashes, passphrases, public keys, free-text request attributes (a
-            user-agent string included), or IPs (pinned negative).
+            only where no principal exists (login_failed, a scheduled system pass).
+        fields: Field table, governed by two named classes (R-3027). SECRET MATERIAL —
+            tokens, codes, hashes, passphrases, public keys — is refused as a field value
+            on every event (pinned negative). ORIGIN ATTRIBUTION — the network identity of
+            the parties to the event: the address and user-agent of the request that acted,
+            and the peer address a refusal names — is its own class and is permitted on
+            credential-lifecycle events, where "which principal, from where, at when" is
+            what the row is read for. Both classes are named, so a writer cites a class
+            rather than arguing an exception for its own event. Everything else stays
+            value-free: ids, names, booleans, ints. A class permits, it never compels, and
+            an event's own pinned negative still bans what it has always banned
+            (login_failed carries no identifier and no address). The enumeration of types
+            and classes lives in `docs/siem-audit-stream-schema.md`, not here; a writer on
+            another plane carries the same class (`relay_refused` names `peer_host`).
     """
     from core.iam.models import AuditEvent
 
@@ -172,6 +185,7 @@ def audit_lifecycle(
         ENROLLMENT_TOKEN_REVOKED,
         COMMAND_POLICY_CHANGED,
         EXECUTOR_ENROLLMENT_TOKEN_CREATED,
+        ENROLLMENT_ORIGINS_NULLIFIED,
         STORE_CREATED,
         STORE_REPLACED,
         STORE_METADATA_UPDATED,

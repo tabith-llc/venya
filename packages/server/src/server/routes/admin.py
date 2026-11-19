@@ -1801,6 +1801,11 @@ async def admin_enroll_executor(
                 "token_id": token.id,
                 "expires_at": expires_at.isoformat(),
                 "created_by_session_id": str(session_id) if session_id else None,
+                # Origin attribution (R-3027): the address and agent of the request that minted
+                # the token are attribution, not secret material, and a credential-lifecycle row
+                # is where a reader looks for them.
+                "created_from_ip": client_ip,
+                "created_from_user_agent": user_agent,
                 "token_created_at": now.isoformat(),
             },
         )

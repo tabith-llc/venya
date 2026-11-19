@@ -41,15 +41,20 @@ SCHEMA_DOC = REPO / "docs" / "siem-audit-stream-schema.md"
 # The event types the ledger can hold, read out of the product's own source at test time.
 _SCOPED = ["packages/server/src", "packages/core/src", "packages/executor/src"]
 
-#: Names the ledger writes and this map deliberately does NOT assign: suppressed by the default rule and named by
-#: `audit_suppressed`. `relay_refused` waits on its own writer decision; `egress_denied` and `egress_log_unreadable`
-#: arrived on dev after the page was ruled (`4392b7d8` #798, `ada3a132` #805) and are parked on the page's own
-#: documented default — adoption onto a shipped-on class is the owner's ruling, not this file's call.
-PARKED = {"relay_refused", "egress_denied", "egress_log_unreadable"}
+#: Names the ledger writes and this map deliberately does NOT assign: suppressed by the rule above and named by
+#: `audit_suppressed`. Empty at this tip — `R-3027` cl.3 adopted all three of them onto `security`, and
+#: adoption onto a shipped-on class is a ruling rather than an edit, which is why the set is kept
+#: here as the completeness check's second arm: a name that arrives unassigned has to be named, in this file and
+#: on the page, before it can go quiet.
+PARKED: set[str] = set()
+
+#: The three names `R-3027` adopted, pinned by name so a quiet move of one of them off `security` reddens the
+#: cell that ships them rather than passing on a count.
+ADOPTED_BY_3027 = ("egress_denied", "egress_log_unreadable", "relay_refused")
 
 
 def _doc_parked_names() -> set[str]:
-    """The parked list as the page states it — the bullets under the "does not map" section.
+    """The parked list as the page states it — the bullets under the "does not map" section, empty by ruling.
 
     The class table is already read out of this document and compared to `_EVENT_TYPE_CLASS`; the parked names
     are the other half of the same promise, so they get the same treatment instead of living only in a test
@@ -57,7 +62,7 @@ def _doc_parked_names() -> set[str]:
     reads red rather than green.
     """
     text = SCHEMA_DOC.read_text()
-    start = text.index("### The three names this section does not map")
+    start = text.index("### The names this section does not map")
     section = text[start : text.index("The `audit_gap` and", start)]
     return {m.group(1) for m in re.finditer(r"^- `([a-z0-9_]+)` —", section, re.MULTILINE)}
 
@@ -157,7 +162,7 @@ class TestMapIsComplete:
     def test_T1402_every_ledger_name_is_mapped_or_namedly_parked(self):
         vocab = _ledger_vocabulary()
         unmapped = {n for n in vocab if classify_event_type(n) is None}
-        assert unmapped == PARKED, f"unmapped and not parked: {sorted(unmapped - PARKED)}"
+        assert unmapped == PARKED, f"unmapped={sorted(unmapped)} parked={sorted(PARKED)} — the two must be one list"
 
     def test_T1402_a_name_in_neither_the_map_nor_parked_reddens_the_check(self):
         """Paired negative for the cell above: a completeness check that cannot fail is not one.
@@ -183,16 +188,19 @@ class TestMapIsComplete:
         A completeness check passes silently when its own reader under-counts, and that is exactly how leg
         1396's regex lost `relay_refused` and reported 55 for a 56-name vocabulary. The floor moved to 58 when
         the ledger grew `egress_denied` and `egress_log_unreadable` — dev gained both after this map was ruled
-        (`4392b7d8` #798, `ada3a132` #805), and the page parks them rather than assigning a class. Same
+        (`4392b7d8` #798, `ada3a132` #805); `R-3027` assigned all three late names to `security`, so the floor
+        did not move and the parked list printed beside it went empty. It moved to 59 when the retention pass
+        gained its own counted row (`enrollment_token_origins_nullified`, #787).
+        Same
         discipline as the 55-vs-56 line above: a floor that reads LOW is this reader losing a name, and a floor
         that reads HIGH is the product gaining a writer. So the floor is asserted by part — all 5 executor spool
-        types, all 39 lifecycle types, the two egress names by hand, and no name counted twice — and the reading
+        types, all 40 lifecycle types, the two egress names by hand, and no name counted twice — and the reading
         is published as a computation on the schema page, "Keeping this section true", rather than remembered
         here alone.
         """
         vocab = _ledger_vocabulary()
         lifecycle = _lifecycle_names()
-        assert len(lifecycle) == 39, f"the lifecycle accepted set resolved to {len(lifecycle)} names"
+        assert len(lifecycle) == 40, f"the lifecycle accepted set resolved to {len(lifecycle)} names"
         for name in (
             "credential_injected",
             "command_executed",
@@ -204,7 +212,7 @@ class TestMapIsComplete:
         ):
             assert name in vocab, f"the ledger writer's own type {name} is missing from the reader"
         assert lifecycle <= vocab, sorted(lifecycle - vocab)
-        assert len(vocab) == 58, f"vocabulary is {len(vocab)} names, expected 58 — the reader changed, not the ledger"
+        assert len(vocab) == 59, f"vocabulary is {len(vocab)} names, expected 59 — the reader changed, not the ledger"
 
     def test_T1402_the_code_map_and_the_schema_document_agree(self):
         """`R-2963` cl.1: a class assignment and its reason land together, doc first (`R-2956` cl.5)."""
@@ -232,10 +240,19 @@ class TestMapIsComplete:
 
         Equality in both directions, so a name added to the test constant without the prose is red and a name
         the page parks without the test constant is red too — the half that would otherwise let a parked name
-        be adopted quietly by whoever edited the page last.
+        be adopted quietly by whoever edited the page last. Both sides are empty at this tip by ruling, which is
+        a state a reader could also reach by breaking the bullet regex, so the page's own sentence naming the
+        zero is checked to be present: `text.index` raises if that sentence or the heading goes missing.
         """
+        if not PARKED:
+            section = SCHEMA_DOC.read_text()
+            start = section.index("### The names this section does not map")
+            end = section.index("The `audit_gap` and", start)
+            assert "No ledger name is parked at this tip" in section[start:end], (
+                "the page parks nothing but no longer says so in words — an empty read here must be a ruling, "
+                "not a broken reader"
+            )
         parked = _doc_parked_names()
-        assert parked, "the parked section parsed to nothing — the bullets changed shape, do not widen PARKED to match"
         assert parked == PARKED, {
             "only on the page": sorted(parked - PARKED),
             "only in the test": sorted(PARKED - parked),
@@ -287,26 +304,45 @@ class TestSelectionControlPairedNegatives:
             "session_started",
         ]
 
-    @pytest.mark.parametrize("parked", sorted(PARKED))
-    def test_T1402_the_parked_name_suppresses_and_is_named_by_the_summary(self, parked):
-        """An unmapped name is invisible to nobody: zero bytes, and the collector is told the type.
+    @pytest.mark.parametrize("name", ADOPTED_BY_3027)
+    def test_T1402_the_adopted_name_ships_only_when_security_is_selected(self, name):
+        """`R-3027` cl.3 moved these three from parked onto `security`; the selection control is unchanged.
 
-        Written over the parked set rather than once for `relay_refused`, because every name this section parks
-        owes the same `R-2943` cl.2 pair: nothing on the wire, and the summary naming it. Extending the cell is
-        the house way; a second cell for the second name is how one clause grows three implementations.
+        Written over the adopted set rather than one cell per name, which is how the parked pair was written and
+        is the house way for one clause. The arm that matters is the negative: widening a class must not widen
+        the default, so an operator who never selects `security` gets ZERO bytes for these three, and the buffer
+        is asserted empty rather than the line merely absent.
         """
-        e = _emitter()
-        assert e.offer(_row(1, parked)) is None, f"{parked} is parked and still produced bytes"
-        summary = e.suppression_summary_row()
-        assert (
-            summary is not None and parked in summary["fields"]["suppressed_types"]
-        ), f"{parked} was suppressed and not named by {SUPPRESSION_EVENT_TYPE}"
+        assert classify_event_type(name) == "security", f"{name} is not in the class R-3027 names for it"
+        on = _emitter(selected_classes=("administrative", "security"))
+        assert on.offer(_row(1, name)) is not None, f"{name} is in a selected class and shipped nothing"
+        off = _emitter(selected_classes=("administrative",))
+        assert off.offer(_row(2, name)) is None, f"{name} produced bytes with `security` unselected"
+        assert off.pending_lines() == [], f"{name} left bytes in an unselected buffer"
+
+    def test_T1402_the_retention_count_ships_only_under_security(self):
+        """A new event type owes the same pair on the day it lands (`R-2963` cl.1: assignment and reason
+        together, and `R-2943` cl.2 keeps the control honest).
+
+        `enrollment_token_origins_nullified` arrived with this changeset (#787) on the shipped-on class, so
+        the destruction record is visible to a collector by default — and an operator who does not select
+        `security` still gets zero bytes for it, which is the arm that stops a new name widening the default.
+        """
+        name = "enrollment_token_origins_nullified"
+        assert classify_event_type(name) == "security"
+        on = _emitter(selected_classes=("administrative", "security"))
+        assert on.offer(_row(1, name, {"rows_nullified": 2, "retention_days": 90})) is not None
+        off = _emitter(selected_classes=("administrative",))
+        assert off.offer(_row(2, name)) is None, "the retention row shipped with `security` unselected"
+        assert off.pending_lines() == []
 
 
 class TestSuppressionSummary:
     def test_T1402_fires_once_on_a_real_suppression_and_then_stays_quiet(self):
         e = _emitter()
-        e.offer(_row(1, "relay_refused"))
+        # A genuinely unassigned name, not `relay_refused`: R-3027 put that one in `security`, so offering it
+        # now ships a line and suppresses nothing, and this cell would be asserting a summary that never came.
+        e.offer(_row(1, "a_type_nobody_enumerated"))
         first = e.suppression_summary_row()
         assert first is not None and first["event_type"] == SUPPRESSION_EVENT_TYPE
         assert e.suppression_summary_row() is None, "the summary repeats without anything new suppressed"

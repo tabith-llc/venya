@@ -121,11 +121,15 @@ here* and `docs/beta-known-limitations.md`.
 | The trail is append-only at the SQL door: the application identity gets blanket DML and then `REVOKE UPDATE, DELETE ON audit_events` runs **last**, so it wins. | `packages/core/alembic/versions/031_audit_append_only_grants.py::REVOKE_AUDIT_SQL` | `564583eb` | `git -c safe.directory='*' grep -n REVOKE_AUDIT_SQL 564583eb195c5292221319df733079bac574bc2c -- packages/core/alembic/versions/031_audit_append_only_grants.py` |
 | That revoke ordering is asserted by a migration test, run in this changeset: 6 cells green. | `packages/core/tests/test_migration_031_audit_append_only.py` | `564583eb` | `.venv/bin/python -m pytest packages/core/tests/test_migration_031_audit_append_only.py -q` |
 | Review scope is enforced server-side: non-privileged callers are self-filtered, so "who may read the whole trail" is not a configuration an operator has to get right. | `packages/server/src/server/routes/audit.py::audit_list` | `564583eb` | `git -c safe.directory='*' grep -n 'def audit_list' 564583eb195c5292221319df733079bac574bc2c -- packages/server/src/server/routes/audit.py` |
+| Enrollment-token origin fields (`created_from_ip`, `created_from_user_agent`, `created_by_session_id` and the encrypted metadata blob) are nulled 90 days after the row was created, on the core's own periodic pass — and the pass writes one counted, value-free audit row naming how many tokens it touched, which columns it nulled, and the cutoff, so the practice is readable from the trail. | `packages/server/src/server/maintenance.py::purge_admin_identity_metadata` | `d37c3866` | `grep -n 'admin_meta_ciphertext = NULL' packages/server/src/server/maintenance.py` and `python -m pytest packages/server/tests/test_maintenance.py -q -k 787` |
 
 **Limits a reader should not infer past.** The protection is against the **application path**, not
 against a PostgreSQL superuser on the host, and there is no hash chain or per-record signature — so
 "tamper-evident" is stronger than what ships, and this page does not use it. The tier's
-review surface is what the row above states: scope is enforced server-side, not configured.
+review surface is what the row above states: scope is enforced server-side, not configured. The
+90-day nullification narrows the token table, not the trail: the `executor_enrollment_token_created`
+row keeps its own copy of the creating session id, so an enrollment record stays joinable after the
+token row's copy is nulled.
 
 ---
 

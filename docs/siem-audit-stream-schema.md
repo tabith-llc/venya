@@ -111,6 +111,20 @@ in the same leg**, and an unreasoned assignment counts as the defect. The genera
 same file, so the prose on this page and the code in `_CLASS_MEMBERSHIP` cannot drift apart — see
 *Keeping this section true* at the end of it.
 
+### What a field value may be (`R-3027`)
+
+The `fields` object of a row is governed by two named classes, and the classes are the law rather than an
+exception list attached to one event: **secret material** — tokens, codes, hashes, passphrases, public keys — is
+never a field value, on any type, and stays pinned negative; **origin attribution** — the address and user-agent
+of the request that acted, and the peer address a refusal names — is permitted on credential-lifecycle events,
+which is where a reader asks which principal acted, from where, and when. Names carried by the attribution class
+on the shipped-on types are `created_from_ip` and `created_from_user_agent` on
+`executor_enrollment_token_created` (`packages/server/src/server/routes/admin.py`, `admin_enroll_executor`), and
+`peer_host` on `relay_refused` (`packages/executor/src/executor/relay_listener.py`, `_record_refusal`).
+`peer_port` and every id, name, boolean and count ship as they always did. A class permits and never compels, so
+a type whose own pinned negative bans an identifier still bans it — `login_failed` carries no principal and no
+address (`R-2963`'s pinned pair).
+
 **administrative** — 19 names, shipped on
 
 | Event type | Class | What it discloses (the one-line reason, `R-2963` cl.1) |
@@ -135,7 +149,7 @@ same file, so the prose on this page and the code in `_CLASS_MEMBERSHIP` cannot 
 | `user_reenrolled` | `administrative` | target user_id plus credentials_deactivated and tokens_revoked counts |
 | `user_updated` | `administrative` | an account edited: target user_id and which fields changed |
 
-**security** — 35 names, shipped on
+**security** — 39 names, shipped on
 
 | Event type | Class | What it discloses (the one-line reason, `R-2963` cl.1) |
 |---|---|---|
@@ -157,12 +171,15 @@ same file, so the prose on this page and the code in `_CLASS_MEMBERSHIP` cannot 
 | `credential_added` | `security` | a new authenticator bound to an account: credential id and the elevated flag |
 | `credential_removed` | `security` | an authenticator unbound: credential id |
 | `credential_revoked` | `security` | which session's credential was revoked, by id |
+| `egress_denied` | `security` | a sandbox dial-out refused: the refused destination as the runtime named it |
+| `egress_log_unreadable` | `security` | the egress instrument could not be read; it names no destination because none was ever named |
 | `elevation_challenge_denied` | `security` | an elevation challenge refused: actor id and outcome, no challenge id |
 | `enrollment_token_issued` | `security` | a credential path opened: target user_id, token id, count of prior tokens revoked |
+| `enrollment_token_origins_nullified` | `security` | the retention pass nulled origin fields on expired enrollment tokens: rows touched, the column names, the cutoff — no address and no agent string rides it |
 | `enrollment_token_revoked` | `security` | a credential path closed: token id and a revoked flag |
 | `execution_session_replay_refused` | `security` | a replayed execution session refused: executor id and session id |
 | `executor_cert_revoked` | `security` | an executor certificate revoked: executor id and serial |
-| `executor_enrollment_token_created` | `security` | an executor enrollment token minted: executor id, token id, expiry, creating session id |
+| `executor_enrollment_token_created` | `security` | an executor enrollment token minted: executor id, token id, expiry, creating session id, and the origin-attribution pair — the minting request's address and user-agent (`R-3027`) |
 | `executor_revoked` | `security` | an executor identity revoked or removed: executor id, form and whether it was already revoked |
 | `fido2_challenge_denied` | `security` | a WebAuthn ceremony refused: actor id and reason, no credential id |
 | `first_admin_enrolled` | `security` | the moment the premise gained its first admin: outcome, auth mode, whether a recovery code issued |
@@ -172,6 +189,7 @@ same file, so the prose on this page and the code in `_CLASS_MEMBERSHIP` cannot 
 | `key_version_rotated` | `security` | the old and new key version ids and the rotation job id |
 | `login_failed` | `security` | a failed login: outcome, mode and reason only; user_id is NULL and a pinned negative bans username, user id, IPv4 and IPv6 |
 | `recovery_code_reissue_denied` | `security` | a recovery-code reissue refused: actor id and reason |
+| `relay_refused` | `security` | a relay dial-out refused: `peer_host`, `peer_port` and the reason — the peer address rides the origin-attribution class (`R-3027`) |
 | `secret_value_disclosed` | `security` | a secret value was read: key name, endpoint and session id |
 | `token_revocation_failed` | `security` | a revocation that did not take: session id and the secret ids left live |
 
@@ -254,24 +272,17 @@ does not expect from a line that reads "audit export":
 - `admin_cert_revoked`, `core_relay_cert_revoked` and `role_deleted`/`user_deleted` carry admin-supplied
   **free-text reason** and counts, which is your own operators' prose on someone else's collector.
 
-### The three names this section does not map
+### The names this section does not map
 
-Three ledger names are **not assigned**, on purpose. Each is therefore suppressed by the rule above and named by
-`audit_suppressed`, so its absence is on the record rather than quiet. Parking is not a class: a parked name ships
-no bytes, no operator can select it, and moving one onto a shipped-on class is a ruling and not an edit
-(`R-2963` cl.1 keeps an assignment and its reason together, and the assignment is the owner's).
-
-- `relay_refused` — its row carries `peer_host` and `peer_port`
-  (`packages/executor/src/executor/relay_listener.py`, `_record_refusal`), which is the same IP-in-audit-fields
-  shape `R-2965` ruled non-compliant on the enrollment-token writer; that writer is not the one that leg fixed, so
-  the name waits for its own decision rather than being half-assigned onto a shipped-on class.
-- `egress_denied` — gained after this section was ruled. `packages/server/src/server/routes/executors.py` writes it
-  when the sandbox proxy refuses a dial-out (commit `4392b7d8`, ticket 798), and its row carries `egress_host`, the refused
-  destination as the runtime named it. Whether a refused egress destination belongs in a customer's collector is a
-  decision, so the name is parked and adoption awaits the owner.
-- `egress_log_unreadable` — gained after this section was ruled, from the same route (commit `ada3a132`, ticket 805). It says
-  something about the instrument and nothing about the traffic, and it carries no destination because none was ever
-  named; it is parked with the same default until adoption is ruled.
+No ledger name is parked at this tip. Three names sat here — `relay_refused`, `egress_denied` and
+`egress_log_unreadable` — each waiting on the same decision about an address in a field table, and `R-3027`
+answered it for all three: they take the `security` class and appear in the table
+above with their disclosure reasons. Parking was never a class: a parked name ships no bytes, no operator can
+select it, and moving one onto a shipped-on class is a ruling and not an edit (`R-2963` cl.1 keeps an assignment
+and its reason together, and the assignment is the owner's). That rule is what this empty section still
+serves: a ledger name that arrives with no class lands here as a bullet, named, until it is ruled — and
+`packages/core/tests/test_siem_class_map_1402.py` reddens if the page and the test constant disagree in either
+direction.
 
 The `audit_gap` and `audit_suppressed` types are the emitter's own statements and no ledger writer produces them, so
 they appear in the tables above and not in the ledger's vocabulary.
@@ -301,10 +312,13 @@ The floor is a measurement, not a remembered number. Read it at any tip with:
 .venv/bin/python -c "import sys; sys.path.insert(0, 'packages/core/tests'); import test_siem_class_map_1402 as t; from core.siem_stream import classify_event_type; v = t._ledger_vocabulary(); print(len(v), len(t._lifecycle_names()), sorted(n for n in v if classify_event_type(n) is None))"
 ```
 
-which at this tip prints `58 39 ['egress_denied', 'egress_log_unreadable', 'relay_refused']`. Two of those three
-names arrived after this section was first ruled, which is why the floor moved from 56 to 58 and why the parked list
-above names three rather than one. A floor that reads higher than the cell expects means the product grew a writer;
-a floor that reads lower means the reader lost one, and only the second is a defect in the check.
+which at this tip prints `59 40 []`. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
+pass now records its own counted row (`enrollment_token_origins_nullified`), so the accepted set reads 40.
+The third element is empty because no name sits on no class: the three names that used to print there are in the
+`security` table above (`R-3027`). Two of them arrived after this section was first ruled, which is why the floor
+moved from 56 to 58. A floor that reads higher than the cell expects means the product grew a writer; a floor that
+reads lower means the reader lost one, and only the second is a defect in the check. A name that appears in that
+third element is a name awaiting a ruling, and the fix is the owner's decision, not a bullet here.
 
 **The reader reads source, so it catches a new writer but not a value
 that arrives through a variable or an ingest-supplied string** — that half is closed only by the doc-first rule
@@ -445,7 +459,8 @@ ships — the owner's posture, not a lane's editorial.
 ## Sources
 
 Section 5's class map was landed at `f08043bcb246b6340bdbdc537dae7a6d8e3b8c6a`
-(`fix/siem-tls13-send-confirm-1381`), the branch that carries the emitter, under `R-2964` and `R-2965`; the
+(`fix/siem-tls13-send-confirm-1381`), the branch that carries the emitter, under `R-2964` and `R-2965` (the
+latter superseded by `R-3027`, which moved the field-table contract and this page's parked list); the
 earlier cites in this document were read at the `feature/siem` branch tip
 `fc6b8abea5be80d3a79f6ce3b74060f5a41132e3` on 2026-11-15, and that tip is an ancestor of the one above, so the
 line numbers still resolve — but a bare line number at any other tip may point elsewhere, so re-derive by
@@ -459,7 +474,8 @@ symbol.
   default bound), `R-2951` (stream first, pack derived from this schema, sequence posture),
   `R-2955` (octet-counting framing, the trailer path not implemented), `R-2956` (an unenumerated
   type suppresses to zero bytes with a counted statement), `R-2958` (a returned count is not a
-  delivery confirmation; cl.2, the suppression statement speaks per row) —
+  delivery confirmation; cl.2, the suppression statement speaks per row), `R-3027` (origin attribution is its own
+  field class; supersedes `R-2965`) —
   rulings in `fleet-db`.
 - `O1120` (answer quoted in section 1); `O1119` and `O1121` are ANSWERED by `R-2950` / `R-2951`
   and no longer hold this surface.
