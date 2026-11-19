@@ -1213,10 +1213,11 @@ class SiemDrain:
     every armed arm confirmed it, which is what makes at-least-once mean the same thing on both arms
     (duplicates are documented; divergence is not).
 
-    A destination that exhausts its attempts LAPSES. A lapsed arm is not sent to and does not hold the
-    buffer: the surviving arm keeps flowing, and the ids the lapsed arm missed are recorded as a span.
-    The first cycle in which it accepts again RESUMES it and announces the span it skipped — so the
-    lapse is a named hole, never a silence, on either side of it.
+    A destination that exhausts its attempts LAPSES: it stops holding the shared buffer back and it is
+    still dialed on every cycle, because that dial is how its recovery gets seen. The surviving arm keeps
+    flowing, and the ids the lapsed arm missed are recorded as a span. The first cycle in which it accepts
+    again RESUMES it and announces the span it skipped — so the lapse is a named hole, never a silence, on
+    either side of it.
 
     The bound and the timings are read from `settings_provider` AT EVERY CYCLE, which is the property
     the acceptance test varies (`R-3040` cl.4). Redaction is not this class's subject: selection was

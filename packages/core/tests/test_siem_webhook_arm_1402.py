@@ -372,6 +372,34 @@ class TestPerDestinationState:
         assert out2.cleared_rows == 1
         assert len(webhook.batches) == 2, "a lapsed arm stopped being tried, so it could never resume"
 
+    def test_SIEM_ARM_a_lapsed_destination_is_still_dialed_and_the_source_says_so(self):
+        """F-1719-a: the claim and the cycle are one contract, so this cell guards both halves.
+
+        The dial during a lapse is not wasted work — it is the only thing that notices the endpoint came
+        back. A build that skipped lapsed destinations would never announce a resume, and a docstring
+        that says such a build is what ships is a false statement in shipped source. The cycle count and
+        the sentence that describes it are therefore asserted together: change one without the other and
+        this reddens.
+        """
+        env = {SIEM_ENV_KEYS["delivery_attempt_bound"]: "2"}
+        webhook = _ScriptedTransport([_conn_fail(), _conn_fail(), 1])
+        e = new_emitter([row(31)])
+        drain = new_drain(e, {"webhook": webhook}, env)
+
+        drain.cycle()
+        assert drain.cycle().outcomes[0].lapsed, "the bound of 2 did not lapse the destination"
+
+        # the batch is still buffered — a lapsed arm never confirmed it, so this dial has work to do
+        out = drain.cycle()
+        assert len(webhook.batches) == 3, "the lapsed arm was skipped, so its recovery could not be seen"
+        assert not out.outcomes[0].lapsed, "the dial made during the lapse did not close the span"
+        closure = announcements_of(out, DELIVERY_GAVE_UP_EVENT_TYPE)
+        assert [c["fields"]["destination_state"] for c in closure] == ["resumed"], closure
+
+        doc = SiemDrain.__doc__ or ""
+        assert "is not sent to" not in doc, "the class still claims a lapsed arm is not dialed"
+        assert "still dialed on every cycle" in doc, "the shipped words no longer describe this cycle"
+
     def test_SIEM_ARM_a_lapsed_arm_that_works_again_names_the_span_it_missed(self):
         """lapsed-and-resume is destination STATE, and the resume closes a hole by id span."""
         env = {SIEM_ENV_KEYS["delivery_attempt_bound"]: "1"}
