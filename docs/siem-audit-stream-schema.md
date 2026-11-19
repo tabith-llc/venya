@@ -171,8 +171,8 @@ address (`R-2963`'s pinned pair).
 | `credential_added` | `security` | a new authenticator bound to an account: credential id and the elevated flag |
 | `credential_removed` | `security` | an authenticator unbound: credential id |
 | `credential_revoked` | `security` | which session's credential was revoked, by id |
-| `egress_denied` | `security` | a sandbox dial-out refused: the refused destination as the runtime named it |
-| `egress_log_unreadable` | `security` | the egress instrument could not be read; it names no destination because none was ever named |
+| `egress_denied` | `security` | a sandbox dial-out refused: the refused destination as the runtime named it, the command text, the session and executor ids and the exit code |
+| `egress_log_unreadable` | `security` | the egress instrument could not be read: the command text, the session and executor ids and the exit code, and no destination because none was ever named |
 | `elevation_challenge_denied` | `security` | an elevation challenge refused: actor id and outcome, no challenge id |
 | `enrollment_token_issued` | `security` | a credential path opened: target user_id, token id, count of prior tokens revoked |
 | `enrollment_token_origins_nullified` | `security` | the retention pass nulled origin fields on expired enrollment tokens: rows touched, the column names, the cutoff — no address and no agent string rides it |
