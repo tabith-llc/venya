@@ -56,7 +56,7 @@ import pytest
 from fastapi import FastAPI
 from server.dependencies import get_current_user, get_db
 from server.routes import audit as audit_routes
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.testclient import TestClient
@@ -118,6 +118,17 @@ def _rows(SessionLocal, rows):
 
 def _sqlite_factory():
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+
+    # The #634 house rule: a sqlite engine built by a test installs FK enforcement rather than adding
+    # to the frozen blind baseline. Inert on this table — `AuditEvent` declares no foreign key at all
+    # (core/iam/models.py, the `user_id` comment: "FK INTENTIONALLY absent (migration 022)") — which is
+    # exactly why the listener costs nothing here and is still the right thing to write.
+    @event.listens_for(engine, "connect")
+    def _fk(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
     from core.iam.models import AuditEvent
 
     AuditEvent.__table__.create(engine)
