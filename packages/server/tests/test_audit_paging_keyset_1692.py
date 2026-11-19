@@ -231,7 +231,17 @@ class TestOffsetShiftPostgresql:
             f"expected the position-based boundary to have moved, got {seen} — if this cell has gone red"
             " because the offset arm no longer repeats a row, something changed the shipped contract"
         )
-        assert sorted(set(seen) - set(page_two) - set(page_one)) == [], seen
+
+        # The walk by identity, over the same grown log, one row per id and none of them lost. What was
+        # here before (F-1704-d) was `set(page_one + page_two) - set(page_two) - set(page_one)` — empty by
+        # construction, so it could not fail and graded nothing. Coverage is judged against a fresh read
+        # of the whole log, not against the two pages this cell collected, and the no-repeats half is the
+        # keyset property the arm owes.
+        by_cursor = _ids(_body(app, {"limit": 3}))
+        for _ in range(3):
+            by_cursor += _ids(_body(app, {"limit": 3, "after_id": by_cursor[-1]}))
+        assert len(set(by_cursor)) == len(by_cursor), by_cursor
+        assert set(by_cursor) == set(_ids(_body(app, {"limit": 99}))), by_cursor
 
     def test_the_offset_arm_loses_rows_a_reader_was_told_exist(self):
         """The other half of the same walk, and the half that matters more in a review: the response
@@ -487,7 +497,8 @@ class TestOffsetShiftSqlite:
 
     def test_after_id_is_bounded_to_the_column_that_stores_it(self):
         """The door F-1704-b was seen on: this is the face that answered 500, so this is the face that
-        has to say 422."""
+        has to say 422.
+        """
         SessionLocal = _sqlite_factory()
         _seed(SessionLocal)
         app = _app(SessionLocal)
@@ -497,3 +508,20 @@ class TestOffsetShiftSqlite:
         widest = _get(app, {"limit": 3, "after_id": 2_147_483_647})
         assert widest.status_code == 400 and "names no row" in widest.text, widest.text
         assert _ids(_body(app, {"limit": 3, "after_id": 4})) == [3, 2, 1]
+
+    def test_a_cursor_the_filter_excludes_is_refused_rather_than_guessed(self):
+        """The consequence of resolving the cursor through the caller's query, stated as a rule.
+
+        A cursor names a row in the walk; if the filter leaves that row out, the two halves of the
+        request describe different sets and this route refuses to choose between them. No shipped
+        caller sends a cursor at all — the CLI and the MCP tool still page by position — so this pins
+        the meaning rather than protecting an existing use.
+        """
+        SessionLocal = _sqlite_factory()
+        _seed(SessionLocal)
+        app = _app(SessionLocal)
+        refused = _get(app, {"limit": 3, "event_type": "role_created", "after_id": 4})
+        assert refused.status_code == 400 and "names no row" in refused.text, refused.text
+        # The same cursor with a filter that keeps the row answers a page, not a refusal.
+        walked = _body(app, {"limit": 5, "event_type": "command_executed", "after_id": 4})
+        assert _ids(walked) == [3, 2, 1], walked
