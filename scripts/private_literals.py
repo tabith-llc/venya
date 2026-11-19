@@ -150,6 +150,201 @@ UNREACHABLE_ISSUE_REF = re.compile(r"(?<![\w#])#[1-9][0-9]{1,3}(?![\w-])")
 CITE_CENSUS_ERE = re.compile(r"(?<![A-Za-z0-9_/#])#[0-9]{2,4}\b")
 
 
+#:
+#: Shipped text never names the person the product belongs to and never cites his decision
+#: as the reason a rule exists — `R-3010`. The class fires on FIAT ATTRIBUTION (a ruling,
+#: word, blessing, order or instruction attributed to him) and never on a role, a mode bit,
+#: a grant or a stored value, so the vocabulary is ENUMERATED twice below rather than
+#: matching `owner's <anything>`: the generic possessive is the shape that reddens
+#: `the owner's row`, `the owner's session` and `the owner's uid`, and a guard that reddens
+#: correct prose is a guard that gets switched off. A missed line is the smaller failure.
+OWNER_FIAT_NOUNS: tuple[str, ...] = (
+    "ruling",
+    "rule",
+    "ruled",
+    "order",
+    "ordered",
+    "word",
+    "call",
+    "decision",
+    "decided",
+    "directive",
+    "fiat",
+    "mandate",
+    "approval",
+    "approve",
+    "approved",
+    "blessing",
+    "blessed",
+    "commission",
+    "commissioned",
+    "posture",
+    "stance",
+    "say",
+    "says",
+    "chose",
+    "sentence",
+    "condition",
+    "option",
+    "batch",
+    "assessment",
+    "reversal",
+    "denial",
+    "sign-off",
+    "keystroke",
+    "hand",
+    "machine",
+    "board",
+    "window",
+    "desk",
+    "workstation",
+    "terminal",
+    "byte",
+    "acceptance",
+    "accepted",
+    "bar",
+    "plaintext",
+    "scope",
+    "standing",
+    "eye",
+    "caveat",
+    "naming",
+    "reading",
+    "boundary",
+    "split",
+    "plan",
+    "pin",
+    "pinned",
+    "retained",
+    "require",
+    "required",
+    "ask",
+    "asked",
+    "named",
+    "want",
+    "wants",
+    "reworded",
+    "picked",
+    "declined",
+    "barred",
+    "withdrew",
+    "scheduled",
+    "ok",
+    "okay",
+    "gated",
+    "present",
+    "sitting",
+    "extension",
+    "wording",
+    "rider",
+    "part",
+    "constraint",
+    "exact",
+)
+
+#: The verbs that appear after the bare article — `the owner pinned`, `the owner ruled`.
+#: `did`, `does` and `never` are deliberately absent: `the owner does not have the bit` is
+#: filesystem prose, and the one real line that shape would have caught is already covered
+#: by the noun list beside it. Past tense is the safe dress for a refusal: `deny` is NOT in
+#: the noun list, because `cross-owner deny` names a relationship between two roles and the
+#: bare bigram would redden it; the person-shaped forms stay covered by this list and by
+#: `owner-denied` in the pattern below.
+OWNER_FIAT_VERBS: tuple[str, ...] = (
+    "rules",
+    "ruled",
+    "withdrew",
+    "scheduled",
+    "picked",
+    "declined",
+    "barred",
+    "approved",
+    "ran",
+    "runs",
+    "gave",
+    "said",
+    "asked",
+    "named",
+    "wants",
+    "holds",
+    "held",
+    "retained",
+    "pinned",
+    "required",
+    "reworded",
+    "denied",
+)
+
+#: The subset that names a DECISION and nothing else, for the one shape where his citation
+#: sits between the possessive and the noun (`the owner's RF-2 ruling`, `the owner's #442
+#: posture`). The wider list above cannot be used here: with an intervening word in play it
+#: reads `the owner's meta byte-identical` and `two owners may hold the same key` as
+#: attributions, and both are shipped text that is correct as it stands.
+OWNER_FIAT_DECISIONS: tuple[str, ...] = (
+    "ruling",
+    "rule",
+    "order",
+    "word",
+    "call",
+    "decision",
+    "directive",
+    "fiat",
+    "mandate",
+    "approval",
+    "approved",
+    "blessing",
+    "commission",
+    "posture",
+    "stance",
+    "sentence",
+    "condition",
+    "option",
+    "batch",
+    "assessment",
+    "reversal",
+    "denial",
+    "acceptance",
+    "accepted",
+    "plan",
+    "scope",
+    "standing",
+    "wording",
+    "extension",
+    "constraint",
+    "boundary",
+    "reading",
+    "naming",
+    "caveat",
+    "bar",
+    "split",
+    "exact",
+)
+
+_FIAT_ALT = "|".join(sorted(OWNER_FIAT_NOUNS))
+_DECISION_ALT = "|".join(OWNER_FIAT_DECISIONS)
+_VERB_ALT = "|".join(OWNER_FIAT_VERBS)
+OWNER_ATTRIBUTION = re.compile(
+    # Prefix-factored, because this runs on every commit and a flat six-branch spelling
+    # costs about double over the same surface. Three shapes hang off `owner`: the fiat
+    # word beside it (`owner ruling`, `owner-approved`, `owner part 2`), the fiat word
+    # after his citation (`the owner's RF-2 ruling`, `the owner's #442 posture`), or a
+    # bare number he set (`the owner's 15`).
+    #
+    # Finite verbs are NOT hung off the bare prefix: they keep the article. `owner holds`,
+    # `owner runs` and `owner says` are things a record owner, a process owner and an
+    # operator do in ordinary shipped prose, and the corpus cannot be re-checked every
+    # time someone widens that sense. `the owner held` is a different act and is read.
+    rf"(?<![\w./-])owner(?:['\u2019]s)?[- ](?:{_FIAT_ALT})s?\b"
+    rf"|(?<![\w./-])owner['\u2019]s [^ ]{{1,14}} (?:{_DECISION_ALT})s?\b"
+    rf"|(?<![\w./-])owner['\u2019]s \d{{1,4}}\b"
+    # The article-anchored verbs, and the two compound forms the prefix cannot carry.
+    rf"|(?<![\w./-])the owner (?:{_VERB_ALT})\b"
+    r"|(?<![\w./-])owner-denied\b"
+    r"|\bpending owner\b"
+    r"|\bby (?:the )?owner\b",
+    re.IGNORECASE,
+)
+
+
 #
 #: Every class shipped text must be free of, NAMED so a failure says WHICH hole
 #: reopened rather than just printing a line. This table is the single vocabulary.
@@ -161,6 +356,7 @@ PRIVATE_CLASSES: dict[str, re.Pattern[str]] = {
     "bare-operator-name": BARE_OPERATOR_NAME,
     "lane-identity": LANE_IDENTITY,
     "unreachable-issue-ref": UNREACHABLE_ISSUE_REF,
+    "owner-attribution": OWNER_ATTRIBUTION,
 }
 
 # --------------------------------------------------------------------------
@@ -288,6 +484,9 @@ DETECTION_FIXTURES: dict[str, str] = {
     "bare-operator-name": 'user_id="' + OPERATOR_LOCAL_PARTS[1] + '", auth_mode="security-key"',
     "lane-identity": "the failure `flash5` explicitly guarded against on the sibling class",
     "unreachable-issue-ref": "the shape was ruled in (#565) and shipped in the beta3 notes",
+    # Built FROM the vocabulary, not hand-typed beside it: a fixture copied by hand drifts
+    # away from the pattern it is supposed to prove, and the cell would then guard nothing.
+    "owner-attribution": f"refused per owner {OWNER_FIAT_NOUNS[0]}, and the words shipped unchanged",
 }
 
 #: The prose this class must NOT touch. Every line here is ordinary Markdown or shell
@@ -351,6 +550,13 @@ SANCTIONED_EXAMPLES: tuple[str, ...] = (
     "ssh bot@venya-core-1",
     "/tmp/tabichat/leg306/report.md",
     'dns_resolver = "<your resolver IP>"',
+    # The four senses `owner-attribution` must never touch. Each is a boundary choice in
+    # that pattern, pinned here so a widening gets caught rather than shipped.
+    "An owner exec bit (0700) grants read to NOBODY but the owner",  # POSIX mode bits
+    "migrations run as the owner role, and default privileges follow it",  # PostgreSQL role
+    "the duplicate is attributed to the owner the revocation row names",  # a stored value
+    "a memoryview is not the owner of the buffer it views",  # the owning object
+    "the saving setter consumed the owner's session, and no ruling was named",  # the role's own
 )
 
 #: Lookalikes: a word that merely CONTAINS a name, or a name inside a longer word.
@@ -362,6 +568,12 @@ LOOKALIKE_EXAMPLES: tuple[str, ...] = (
     "austin@example.com",
     "version 1.10.27",
     "wyomingish",
+    # ``owner`` inside ``ownership``: the word that matched a phrase-grep and means
+    # something else entirely.
+    "CA material left with the ownership and modes intact",
+    # A refusal between two roles, not a fiat: the measured instance behind the `deny`
+    # boundary above, and the reason that word is not a bare bigram in the noun list.
+    "the shape the cross-owner deny imitates",
 )
 
 # --------------------------------------------------------------------------
