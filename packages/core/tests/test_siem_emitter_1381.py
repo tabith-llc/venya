@@ -239,16 +239,13 @@ def test_informational_selectable_ships_it_unchanged():
     assert payload["id"] == 7
 
 
-#: Every name the schema page parks, plus the synthetic one this cell was written with. The authority for the
-#: three is `docs/siem-audit-stream-schema.md`, "The three names this section does not map", and
-#: `test_siem_class_map_1402.py` is where that list is checked against the page; this cell re-runs the clause's
-#: own zero-bytes arm over each of them rather than adding a second cell per name.
-_SUPPRESSED_NAMES = (
-    "brand_new_event_nobody_enumerated_yet",
-    "relay_refused",
-    "egress_denied",
-    "egress_log_unreadable",
-)
+#: Names the emitter must suppress: the synthetic one this cell was written with, and nothing else.
+#: `relay_refused`, `egress_denied` and `egress_log_unreadable` were listed here while the schema page
+#: parked them; `R-3027` cl.3 adopted all three onto `security`, so they now ship bytes when an
+#: operator selects that class and are pinned by
+#: `test_siem_class_map_1402.py::test_T1402_the_adopted_name_ships_only_when_security_is_selected`.
+#: A name that is in no class at all still owes the pair below, which is why the synthetic stays.
+_SUPPRESSED_NAMES = ("brand_new_event_nobody_enumerated_yet",)
 
 
 @pytest.mark.parametrize("event_type", _SUPPRESSED_NAMES)
@@ -259,9 +256,11 @@ def test_unenumerated_type_suppresses_zero_bytes_with_a_loud_counted_statement(e
     the type and points at the doc-first order. Fail-shipped here would invert an allowlist into a
     denylist on a new disclosure path (`R-2674` cl.5, root §2/§4) — refused.
 
-    Run over the parked names as well, because "this one is only parked" is exactly the state where a
-    leg later ships bytes for it by accident: a parked name is suppressed on the same rule as a name
-    nobody has ever heard of, and the wire cannot tell them apart.
+    Written over the names the emitter has never heard of, because an unenumerated type is the state where a
+    leg later ships bytes for it by accident: a name in no class is suppressed on the same rule as a name
+    nobody has ever enumerated, and the wire cannot tell them apart. The three names this list used to carry
+    are gone from it — `R-3027` cl.3 assigned them to `security`, and an assigned name is no longer suppressed
+    by anything but its own class selection.
     """
     emitted = SiemEmitter(selected_classes=DEFAULT_SELECTED_CLASSES, max_buffer_size=100, source_host="core-a")
     assert classify_event_type(event_type) is None

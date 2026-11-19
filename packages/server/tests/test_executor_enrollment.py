@@ -1221,12 +1221,12 @@ class TestAdminIdentityCapture:
         assert "token_hash" not in fields
         assert "expires_at" in fields
         assert fields["created_by_session_id"] == "42"
-        # R-2965: this row is part of the vocabulary the SIEM stream reads, and the stream
-        # leaves the building, so it carries no client address and no agent string. The
-        # forensic pair is unchanged in its own store — the token's encrypted columns,
-        # asserted in the cell above — so the record is not weakened, only the copy.
-        assert "created_from_ip" not in fields
-        assert "created_from_user_agent" not in fields
+        # Origin attribution ships on this row: R-3027 superseded R-2965, which had ruled the
+        # two keys dropped because the field table carried no IP. R-3027 made
+        # the address and the agent a named class of their own, so the writer carries them and
+        # this cell pins them present — quietly dropping one reddens here again.
+        assert fields["created_from_ip"] is not None
+        assert fields["created_from_user_agent"] == "audit-test/2.0"
         assert "token_created_at" in fields
 
     def test_enroll_null_fields_when_session_missing(self):

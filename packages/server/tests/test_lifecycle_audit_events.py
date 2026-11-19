@@ -1832,6 +1832,10 @@ class TestCommandPolicySites:
             "token_id",
             "expires_at",
             "created_by_session_id",
+            # origin attribution, R-3027 (superseding R-2965, which had these two dropped):
+            # held here by set EQUALITY, so a field removed quietly reddens this cell.
+            "created_from_ip",
+            "created_from_user_agent",
             "token_created_at",
         }
         assert "enrl_exec_" not in json.dumps(fields)  # plaintext never

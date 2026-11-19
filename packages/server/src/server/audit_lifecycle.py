@@ -131,9 +131,19 @@ def audit_lifecycle(
         event_type: One of the module constants (free strings are a test failure).
         actor_user_id: The principal per the migration-022 convention, or None
             only where no principal exists (login_failed).
-        fields: Value-free field table (ids/names/booleans/ints). NEVER tokens,
-            codes, hashes, passphrases, public keys, free-text request attributes (a
-            user-agent string included), or IPs (pinned negative).
+        fields: Field table, governed by two named classes (R-3027). SECRET MATERIAL —
+            tokens, codes, hashes, passphrases, public keys — is refused as a field value
+            on every event (pinned negative). ORIGIN ATTRIBUTION — the network identity of
+            the parties to the event: the address and user-agent of the request that acted,
+            and the peer address a refusal names — is its own class and is permitted on
+            credential-lifecycle events, where "which principal, from where, at when" is
+            what the row is read for. Both classes are named, so a writer cites a class
+            rather than arguing an exception for its own event. Everything else stays
+            value-free: ids, names, booleans, ints. A class permits, it never compels, and
+            an event's own pinned negative still bans what it has always banned
+            (login_failed carries no identifier and no address). The enumeration of types
+            and classes lives in `docs/siem-audit-stream-schema.md`, not here; a writer on
+            another plane carries the same class (`relay_refused` names `peer_host`).
     """
     from core.iam.models import AuditEvent
 
