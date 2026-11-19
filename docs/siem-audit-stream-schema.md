@@ -149,7 +149,7 @@ address (`R-2963`'s pinned pair).
 | `user_reenrolled` | `administrative` | target user_id plus credentials_deactivated and tokens_revoked counts |
 | `user_updated` | `administrative` | an account edited: target user_id and which fields changed |
 
-**security** — 38 names, shipped on
+**security** — 39 names, shipped on
 
 | Event type | Class | What it discloses (the one-line reason, `R-2963` cl.1) |
 |---|---|---|
@@ -175,6 +175,7 @@ address (`R-2963`'s pinned pair).
 | `egress_log_unreadable` | `security` | the egress instrument could not be read; it names no destination because none was ever named |
 | `elevation_challenge_denied` | `security` | an elevation challenge refused: actor id and outcome, no challenge id |
 | `enrollment_token_issued` | `security` | a credential path opened: target user_id, token id, count of prior tokens revoked |
+| `enrollment_token_origins_nullified` | `security` | the retention pass nulled origin fields on expired enrollment tokens: rows touched, the column names, the cutoff — no address and no agent string rides it |
 | `enrollment_token_revoked` | `security` | a credential path closed: token id and a revoked flag |
 | `execution_session_replay_refused` | `security` | a replayed execution session refused: executor id and session id |
 | `executor_cert_revoked` | `security` | an executor certificate revoked: executor id and serial |
@@ -311,12 +312,13 @@ The floor is a measurement, not a remembered number. Read it at any tip with:
 .venv/bin/python -c "import sys; sys.path.insert(0, 'packages/core/tests'); import test_siem_class_map_1402 as t; from core.siem_stream import classify_event_type; v = t._ledger_vocabulary(); print(len(v), len(t._lifecycle_names()), sorted(n for n in v if classify_event_type(n) is None))"
 ```
 
-which at this tip prints `58 39 []`. The floor is unchanged by `R-3027` — the vocabulary did not grow and the
-lifecycle set did not change size — and the third element is empty because no name sits on no class: the three names
-that used to print there are in the `security` table above. Two of them arrived after this section was first ruled,
-which is why the floor moved from 56 to 58. A floor that reads higher than the cell expects means the product grew a
-writer; a floor that reads lower means the reader lost one, and only the second is a defect in the check. A name that
-appears in that third element is a name awaiting a ruling, and the fix is the owner's decision, not a bullet here.
+which at this tip prints `59 40 []`. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
+pass now records its own counted row (`enrollment_token_origins_nullified`), so the accepted set reads 40.
+The third element is empty because no name sits on no class: the three names that used to print there are in the
+`security` table above (`R-3027`). Two of them arrived after this section was first ruled, which is why the floor
+moved from 56 to 58. A floor that reads higher than the cell expects means the product grew a writer; a floor that
+reads lower means the reader lost one, and only the second is a defect in the check. A name that appears in that
+third element is a name awaiting a ruling, and the fix is the owner's decision, not a bullet here.
 
 **The reader reads source, so it catches a new writer but not a value
 that arrives through a variable or an ingest-supplied string** — that half is closed only by the doc-first rule

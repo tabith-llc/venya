@@ -189,16 +189,18 @@ class TestMapIsComplete:
         1396's regex lost `relay_refused` and reported 55 for a 56-name vocabulary. The floor moved to 58 when
         the ledger grew `egress_denied` and `egress_log_unreadable` — dev gained both after this map was ruled
         (`4392b7d8` #798, `ada3a132` #805); `R-3027` assigned all three late names to `security`, so the floor
-        did not move and the parked list printed beside it went empty. Same
+        did not move and the parked list printed beside it went empty. It moved to 59 when the retention pass
+        gained its own counted row (`enrollment_token_origins_nullified`, #787).
+        Same
         discipline as the 55-vs-56 line above: a floor that reads LOW is this reader losing a name, and a floor
         that reads HIGH is the product gaining a writer. So the floor is asserted by part — all 5 executor spool
-        types, all 39 lifecycle types, the two egress names by hand, and no name counted twice — and the reading
+        types, all 40 lifecycle types, the two egress names by hand, and no name counted twice — and the reading
         is published as a computation on the schema page, "Keeping this section true", rather than remembered
         here alone.
         """
         vocab = _ledger_vocabulary()
         lifecycle = _lifecycle_names()
-        assert len(lifecycle) == 39, f"the lifecycle accepted set resolved to {len(lifecycle)} names"
+        assert len(lifecycle) == 40, f"the lifecycle accepted set resolved to {len(lifecycle)} names"
         for name in (
             "credential_injected",
             "command_executed",
@@ -210,7 +212,7 @@ class TestMapIsComplete:
         ):
             assert name in vocab, f"the ledger writer's own type {name} is missing from the reader"
         assert lifecycle <= vocab, sorted(lifecycle - vocab)
-        assert len(vocab) == 58, f"vocabulary is {len(vocab)} names, expected 58 — the reader changed, not the ledger"
+        assert len(vocab) == 59, f"vocabulary is {len(vocab)} names, expected 59 — the reader changed, not the ledger"
 
     def test_T1402_the_code_map_and_the_schema_document_agree(self):
         """`R-2963` cl.1: a class assignment and its reason land together, doc first (`R-2956` cl.5)."""

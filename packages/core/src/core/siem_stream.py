@@ -131,6 +131,7 @@ _CLASS_MEMBERSHIP: tuple[tuple[str, tuple[str, ...]], ...] = (
             "egress_log_unreadable",
             "elevation_challenge_denied",
             "enrollment_token_issued",
+            "enrollment_token_origins_nullified",
             "enrollment_token_revoked",
             "execution_session_replay_refused",
             "executor_cert_revoked",

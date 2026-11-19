@@ -12,6 +12,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from server.maintenance import (
+    ENROLLMENT_ORIGIN_COLUMNS,
+    ENROLLMENT_ORIGIN_RETENTION_DAYS,
     cleanup_expired_execution_sessions,
     cleanup_expired_sessions,
     cleanup_rate_limit_counters,
@@ -372,3 +374,124 @@ def test_run_maintenance_takes_no_crl_knob_for_the_revocation_table():
     code = _code_identifiers(maintenance_module)
     assert "crl_retention_days" not in code, "the cycle reads the retention window again"
     assert "CA_REVOCATIONS_PURGED_TOTAL" not in code, "the purge counter is being incremented again"
+
+
+# --- #787 (O1354 implement): the pass is audited, and the audit copy keeps the join -----------
+#
+# The owner's two riders on the retention pass. Rider 1: the pass writes its own counted,
+# value-free row, so "origin data is destroyed on schedule" is readable from the trail.
+# Rider 2: nullifying the TOKEN row's `created_by_session_id` does not sever the correlation —
+# the `executor_enrollment_token_created` audit row carries its own copy independently, and a
+# later seat must not "fix" the join by cancelling the nullification.
+
+
+@pytest.fixture()
+def token_db():
+    from core.iam.models import AuditEvent, Base, ExecutorEnrollmentToken
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)()
+    session._audit = AuditEvent
+    session._token = ExecutorEnrollmentToken
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def _mk_enrollment(session, *, age_days, session_id="sess-9"):
+    token = session._token(
+        executor_id="exec-1",
+        token_hash=f"hash-{session_id}",
+        state="consumed",
+        created_by="admin-1",
+        created_by_session_id=session_id,
+        created_from_ip="203.0.113.7",
+        created_from_user_agent="venya-cli/1.0",
+        admin_meta_wrapped_dek=b"wd",
+        admin_meta_nonce=b"n",
+        admin_meta_ciphertext=b"ct",
+        created_at=datetime.now(UTC) - timedelta(days=age_days),
+        expires_at=datetime.now(UTC) - timedelta(days=age_days),
+    )
+    # The row the ceremony wrote at the time: its own copy of the session id, in its own table.
+    session.add(
+        session._audit(
+            event_type="executor_enrollment_token_created",
+            user_id="admin-1",
+            fields={
+                "executor_id": "exec-1",
+                "token_id": 1,
+                "created_by_session_id": session_id,
+            },
+        )
+    )
+    session.add(token)
+    session.commit()
+
+
+def _rows(session, event_type):
+    session.expire_all()
+    return [r for r in session.query(session._audit).filter_by(event_type=event_type).all()]
+
+
+class TestRetentionPassAudit787:
+    def test_the_pass_writes_its_own_counted_value_free_row(self, token_db):
+        import json
+
+        _mk_enrollment(token_db, age_days=91)
+        assert purge_admin_identity_metadata(token_db) == 1
+
+        rows = _rows(token_db, "enrollment_token_origins_nullified")
+        assert len(rows) == 1, "the pass ran and the trail says nothing — rider 1 unmet"
+        fields = json.loads(rows[0].fields)
+        assert fields["rows_nullified"] == 1
+        assert fields["retention_days"] == ENROLLMENT_ORIGIN_RETENTION_DAYS
+        assert fields["columns_nulled"] == sorted(ENROLLMENT_ORIGIN_COLUMNS)
+        assert datetime.fromisoformat(fields["cutoff"]).tzinfo is not None  # offset-aware, root §13
+        # The row is value-free: no address, no agent string, no blob.
+        assert "203.0.113.7" not in rows[0].fields
+        assert "venya-cli" not in rows[0].fields
+        assert rows[0].user_id is None, "a scheduled pass has no principal to name"
+
+    def test_a_quiet_pass_writes_no_row(self, token_db):
+        """Paired negative: the event counts a destruction, so zero rows nulled is zero events —
+        288 empty statements a day on a shipped-on class would be noise, not evidence."""
+        _mk_enrollment(token_db, age_days=3)
+        assert purge_admin_identity_metadata(token_db) == 0
+        assert _rows(token_db, "enrollment_token_origins_nullified") == []
+
+    def test_the_join_survives_through_the_audit_table(self, token_db):
+        """Rider 2, the one that keeps a later seat from cancelling the nullification.
+
+        The token row's own copy of `created_by_session_id` goes; the ceremony's audit row keeps
+        its copy. Correlation from the audit trail to the session is therefore not severed, and a
+        reader who thinks it is has looked in the wrong table.
+        """
+        import json
+
+        _mk_enrollment(token_db, age_days=91)
+        purge_admin_identity_metadata(token_db)
+
+        token_db.expire_all()
+        token = token_db.query(token_db._token).one()
+        assert token.created_by_session_id is None
+        assert token.created_from_ip is None
+        assert token.admin_meta_wrapped_dek is None
+
+        ceremony = _rows(token_db, "executor_enrollment_token_created")
+        assert len(ceremony) == 1
+        assert json.loads(ceremony[0].fields)["created_by_session_id"] == "sess-9"
+        # And the survivor answers the question the join answers: which session minted this token.
+        assert json.loads(ceremony[0].fields)["executor_id"] == token.executor_id
+
+    def test_the_pass_is_reachable_from_the_documented_cycle(self, token_db):
+        """The scheduled path is the customer-facing path: `app.py` runs `run_maintenance` every
+        300 s, and that cycle calls this pass. Patched at the module, asserted by name."""
+        with patch("server.maintenance.purge_admin_identity_metadata", return_value=0) as purge:
+            run_maintenance(token_db, None)
+        assert purge.call_count == 1
