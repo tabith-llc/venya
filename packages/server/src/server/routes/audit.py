@@ -9,6 +9,7 @@
 import inspect
 import json
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -307,14 +308,29 @@ async def audit_list(
     )
 
 
-#: The names this route declares, read off its own signature: every parameter whose default is a
-#: `fastapi.params.Query` is a declared query name, and nothing else is. A future parameter joins by
+def declared_query_params(func: Callable[..., Any]) -> frozenset[str]:
+    """The names ``func`` declares as query parameters, in either legal FastAPI style.
+
+    A parameter is declared when a ``fastapi.params.Query`` sits on it, and FastAPI accepts that in
+    two spellings: as the assigned default (``days: int | None = Query(None, ge=1)``) or inside an
+    ``Annotated`` alias (``days: Annotated[int | None, Query(ge=1)]``). Reading only the default sees
+    the first and is blind to the second, which would refuse a legitimate caller's declared name, so
+    both positions are checked. This is the one derivation: the route below and the test that witnesses
+    it both call here, because two expressions of the same rule can drift apart and the drift is
+    invisible from either side.
+    """
+    names = set()
+    for name, param in inspect.signature(func).parameters.items():
+        declared = [param.default] if param.default is not inspect.Parameter.empty else []
+        declared += list(getattr(param.annotation, "__metadata__", ()))
+        if any(isinstance(item, QueryParamInfo) for item in declared):
+            names.add(name)
+    return frozenset(names)
+
+
+#: The names this route declares, read off its own signature at import. A future parameter joins by
 #: being declared, so `_refuse_undeclared_query_params` never carries a list to keep in step.
-_AUDIT_QUERY_PARAMS: frozenset[str] = frozenset(
-    name
-    for name, param in inspect.signature(audit_list).parameters.items()
-    if isinstance(param.default, QueryParamInfo)
-)
+_AUDIT_QUERY_PARAMS: frozenset[str] = declared_query_params(audit_list)
 
 
 @router.post(

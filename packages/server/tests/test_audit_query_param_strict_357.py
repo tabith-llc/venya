@@ -30,10 +30,12 @@ route; no claim about the PostgreSQL dialect is made or needed by these cells.
 
 import json
 from datetime import UTC, datetime, timedelta
+from typing import Annotated
 from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import FastAPI
+from fastapi import Query as QueryFactory
 from server.dependencies import get_current_user, get_db
 from server.routes import audit as audit_routes
 from sqlalchemy import create_engine, event
@@ -256,24 +258,51 @@ class TestDeclaredNamesStillPass:
         assert "eventType" not in resp.text, resp.text
 
 
+#: F-1710-a's control handler has to declare a parameter in both legal styles, and ruff B008 keeps a
+#: call out of an argument default (its exemption list is scoped to the dependency-injection sites,
+#: which is right — a widened ignore would stop the rule catching anything else). Ruff's own remedy is
+#: a module-level singleton, so the two Query objects these are are built once, here.
+_PLAIN_QUERY_DEFAULT = QueryFactory(None, ge=1)
+_ANNOTATED_QUERY_METADATA = QueryFactory(ge=1)
+
+
 class TestTheAcceptedSetIsDerived:
     """The mechanism the spec asked for — no hand-kept allowlist — pinned so it stays that way."""
 
     def test_the_derived_set_equals_the_declared_parameters(self):
-        """`_AUDIT_QUERY_PARAMS` is read off the signature. This cell reads the signature the same way
-        from the test side and refuses a disagreement, so replacing the derivation with a literal list
-        (or losing a parameter to a declaration style the filter does not catch) is a red, not a drift."""
-        import inspect
+        """The human list is the independent witness. Production derives the accepted set from the
+        signature; this cell holds that derived set to the ten names a reader can check by eye.
 
-        from fastapi.params import Query as QueryParamInfo
+        F-1710-a named the shape this cell used to have: it re-computed the same expression production
+        uses, so the comparison could not disagree by construction and only the list beside it carried
+        content. A comparison against yourself is not a test, so the re-derivation is gone and the
+        independent half is what remains — plus the two-style control below, which is the case the
+        old expression could not see at all.
+        """
+        derived = set(audit_routes._AUDIT_QUERY_PARAMS)
+        assert derived == set(DECLARED), sorted(derived ^ set(DECLARED))
 
-        from_signature = frozenset(
-            name
-            for name, param in inspect.signature(audit_routes.audit_list).parameters.items()
-            if isinstance(param.default, QueryParamInfo)
-        )
-        assert audit_routes._AUDIT_QUERY_PARAMS == from_signature, audit_routes._AUDIT_QUERY_PARAMS
-        assert set(DECLARED) == set(from_signature), sorted(from_signature ^ set(DECLARED))
+    def test_a_parameter_declared_either_legal_way_is_accepted(self):
+        """F-1710-a's paired negative, made permanent: one handler, both declaration styles, and
+        exactly the two declared names land in the accepted set.
+
+        Reading only the assigned default returns ``{'plain'}`` here, and that would answer 422 to a
+        caller who named a real parameter — a refusal against a legitimate request, which is the one
+        failure this route must not add while removing another. A parameter with an ordinary default is
+        refused a place in the set too; injected dependencies are pinned by the cell below, against the
+        live route rather than a copy.
+        """
+
+        def handler(
+            plain: str | None = _PLAIN_QUERY_DEFAULT,
+            annotated: Annotated[int | None, _ANNOTATED_QUERY_METADATA] = None,
+            not_a_query: str = "an ordinary default is not a declared query name",
+        ) -> None:
+            """A signature carrying both declaration styles for the derivation to read."""
+
+        names = audit_routes.declared_query_params(handler)
+        assert names == frozenset({"plain", "annotated"}), sorted(names)
+        assert "not_a_query" not in names, sorted(names)
 
     def test_dependency_parameters_are_not_query_names(self):
         """The negative half of the derivation: `auth_user`, `db` and the strict-query dependency are
