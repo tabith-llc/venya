@@ -11,8 +11,8 @@ proper length passcode is enforced.** Clause 1 shipped in #554 (server half `9fb
 are clause 2 — the floor, ruled at **15 Unicode code points, inclusive**, counted on the
 decoded string before any encode.
 
-Scope of the floor here is the CA plane, BOTH doors, which is what R5(b) of the s87 owner
-ruling set closed: ``CAManager.initialize``/``AdminCAManager.initialize`` (writes) and
+Scope of the floor here is the CA plane, BOTH doors, which is what R5(b) of the s87
+batch set closed: ``CAManager.initialize``/``AdminCAManager.initialize`` (writes) and
 ``CAManager.load_ca``/``AdminCAManager._load_ca_key`` (reads). The DB-KEK plane
 (``core/engine/backend.py`` + the installer) is a sequenced follow-up, not this leg.
 

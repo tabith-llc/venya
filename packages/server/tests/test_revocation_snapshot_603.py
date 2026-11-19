@@ -6,8 +6,8 @@
 
 """#603 AC2 step 2 — the freshness-bounded revocation snapshot, truth table.
 
-Ruled shape (spec ``wave25-specs-20261014/flash6-603-ac2-step2-spec-s114.md``, owner
-ok 2026-10-15 with the additions of review item 3 and the boundary ruling of item 4):
+Ruled shape (spec ``wave25-specs-20261014/flash6-603-ac2-step2-spec-s114.md``, accepted
+with the additions of review item 3 and the boundary ruling of item 4):
 the executor poll is answered from a snapshot the core republishes every
 ``REVOCATION_SNAPSHOT_REFRESH_SECONDS`` (10 s), and a snapshot that is missing or at or
 past ``REVOCATION_SNAPSHOT_MAX_AGE_SECONDS`` (45 s) REFUSES in the shipped stale-class

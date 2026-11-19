@@ -6,8 +6,8 @@
 
 """Interlock: the paste-ready agent prompt stays true to the tool surface.
 
-Ticket mcp-agents-md-prompt-guidance (vehicle ruling (b)+(d), owner
-2026-09-25): docs/agent-prompts.md is the customer-facing operating
+Ticket mcp-agents-md-prompt-guidance (vehicle ruling (b)+(d), as
+ruled): docs/agent-prompts.md is the customer-facing operating
 contract pasted into agent instruction files. Its load-bearing claims are
 pinned here to the live MCP tool surface so the doc cannot silently rot —
 the same drift class as the list_secrets description (b06d2c4 promised what

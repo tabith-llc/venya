@@ -774,7 +774,7 @@ class TestValidateCommandStructure:
     # The order is lifted from the row, not invented here; the fused-`<` arm is NOT in the
     # map (AC6 — it raises on shape, not on set membership, so a class word there would
     # report a match the code never made); the script-file hint is RETAINED verbatim
-    # (owner part 3, human-directed). Cells were written and observed RED at the shipped
+    # (ruling part 3, human-directed). Cells were written and observed RED at the shipped
     # text first — see the leg report.
     # ---------------------------------------------------------------------------
 
@@ -856,7 +856,7 @@ class TestValidateCommandStructure:
         assert not set(reason) & set(SHELL_METACHARS), "the refusal carried a metacharacter byte"
 
     def test_fused_less_than_arm_names_index_and_carries_no_class_word(self):
-        """AC6 and owner part 2: the fused-`<` raise gets its OWN sentence, naming the shape,
+        """AC6 and ruling part 2: the fused-`<` raise gets its OWN sentence, naming the shape,
         and must NOT name a class.
 
         It fires on `elem != "<"` — a structural condition, before the set test — so

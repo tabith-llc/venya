@@ -1826,7 +1826,7 @@ class TestCommandPolicySites:
         rows = _by_type(_lifecycle_events(db), "executor_enrollment_token_created")
         assert len(rows) == 1
         fields = _f(rows[0])
-        assert "token_hash_preview" not in fields  # owner extension: hash preview DROPPED
+        assert "token_hash_preview" not in fields  # the extension: hash preview DROPPED
         assert set(fields) == {
             "executor_id",
             "token_id",

@@ -6,8 +6,8 @@
 
 """#573 — the DB-KEK plane carries the same passphrase length floor (N=15).
 
-The rule, in two parts: whitespace-only passphrases are denied **and
-enforce a proper length passcode.** Clause 1 shipped as #554; the CA plane of clause 2
+The rule, in two parts: whitespace-only passphrases are denied **and a
+proper length passcode is enforced.** Clause 1 shipped as #554; the CA plane of clause 2
 landed in `b50bc9e` (merged `37e414c`); these cells are the Argon2id half the ruling calls
 "same number for BOTH KDFs" (decisions.md:282), enforced at the two doors this plane has:
 

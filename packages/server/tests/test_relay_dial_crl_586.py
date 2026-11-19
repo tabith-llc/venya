@@ -11,7 +11,7 @@ build it; and on the staleness question, the only safe
 thing to do is refuse everything until a properly refreshed list arrives. The
 boundary was then ruled too (owner, verbatim: "agree completely"): the refusal is
 of NEW connections at the dial; work already in flight is NOT yanked — and no
-later seat may "harden" this into killing live sessions without a fresh owner
+later seat may "harden" this into killing live sessions without a fresh
 ruling. There is deliberately no in-flight-kill path, knob, or TODO in the
 product code these cells pin.
 

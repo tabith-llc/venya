@@ -428,8 +428,8 @@ class TestAdminList:
 
 
 class TestAdminEnrollConfigureNoModeSurface:
-    """b1 hard removal (ticket cli-admin-enroll-platform-mode-surface, owner
-    ruling 2026-09-23): the CLI advertised `--mode {security-key,platform}`
+    """b1 hard removal (ticket cli-admin-enroll-platform-mode-surface, ruled
+    shape): the CLI advertised `--mode {security-key,platform}`
     that was stored-but-inert end-to-end. The payloads must carry NO
     auth_mode — exact-dict asserts, so a MagicMock args.mode can never ride
     along silently. The server's auth_mode field/default is untouched.

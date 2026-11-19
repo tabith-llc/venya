@@ -115,8 +115,8 @@ def _assert_cli(client, tier_map):
 class TestElevateAssertAuditorDeny:
     def test_auditor_only_denied_403_no_token_issued(self, session):
         """Deny fires BEFORE token creation: NO ElevationToken row, exactly
-        one value-free auditor_elevation_denied AuditEvent committed (owner
-        ruling 2026-09-30), and the challenge row CONSUMED (#345 semantics
+        one value-free auditor_elevation_denied AuditEvent committed (as
+        ruled), and the challenge row CONSUMED (#345 semantics
         on the DB store: the claim commits before the checks, so a denied
         ceremony never re-arms)."""
         _seed_challenge(session)

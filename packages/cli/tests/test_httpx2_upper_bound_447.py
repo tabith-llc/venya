@@ -10,7 +10,7 @@
 from the DECLARED range: ``uv.lock`` does not travel to the customer. An unbounded ``>=0.27.0``
 lets an install pick a version no gated suite ever ran (today's BETA DAY step 3 resolved 2.13.1).
 
-This cell is the TREE door of a two-door rule (refs #447, owner's "(b): all three files, atomic,
+This cell is the TREE door of a two-door rule (refs #447, ruled "(b): all three files, atomic,
 ok scoped to LANDING not EVIDENCING"). The hook door — the ``httpx2-bound-census`` entry in
 ``.pre-commit-config.yaml`` — fires at commit time but is bypassed by ``--no-verify`` and absent
 from a fresh clone (measured: 0 non-sample hooks). This file loads the ONE shared implementation at
