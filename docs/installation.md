@@ -1005,8 +1005,8 @@ the verbs, before the wipe:
 - `venya admin revoke-executor <EXECUTOR-ID>` — one executor and its certificate, or
   `--serial <SERIAL>` with that command to retire a single leftover certificate while the
   executor identity stays enrolled;
-- `venya crc list` to see what the registry knows, and `venya crc revoke --serial
-  <SERIAL>` (or `--cert-file`) to retire one;
+- `venya admin core-relay-cert list` to see what the registry knows, and
+  `venya admin core-relay-cert revoke --serial <SERIAL>` (or `--cert-file`) to retire one;
 - `venya admin re-enroll <USER-ID>` — stops a person's credential and issues a fresh
   enrollment token.
 
