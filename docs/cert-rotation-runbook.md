@@ -509,8 +509,9 @@ still be valid even if the exemption is ever reverted. See
 `docs/revocation-table-operations-runbook.md` §2a.)
 
 **Admin client-cert revocation** (separate table, `admin_cert_revocations`):
-the supported path is `venya admin revoke-admin-cert <serial>` (ORM — sets
-`revoked_at` automatically). The table has NO server-side default for
+the supported path is `venya admin revoke-admin-cert --serial <hex-serial>` — the serial
+is a flag, not a bare argument, and the command names it `--serial` in its own help
+(ORM — sets `revoked_at` automatically). The table has NO server-side default for
 `revoked_at` (Python-side lambda only): a raw-SQL INSERT omitting the column
 violates NOT NULL — supply `revoked_at` explicitly (e.g. `now()`) in any
 manual insert (ticket delta-b-run-low-bundle O6; ruled runbook-note, not
