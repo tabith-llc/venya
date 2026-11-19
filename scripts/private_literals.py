@@ -10,7 +10,7 @@ the fixtures that prove the vocabulary can fire.
 Written once (ticket #689, leg 298) inside
 ``packages/executor/tests/test_installer_no_private_literals.py`` and pulled out here
 by #702 (leg 306) because a SECOND consumer arrived — ``scripts/pre_tag_scrub.py``,
-the executable pre-commit/pre-tag guard. Two pattern sets for one owner rule is how
+the executable pre-commit/pre-tag guard. Two pattern sets for one rule is how
 vocabulary drifts, and the drift is not hypothetical: the 2026-10 sweep applied the
 IP rule and shipped the site names. Both consumers import THIS module, and each suite
 carries a cell asserting they loaded the same objects.
@@ -22,7 +22,7 @@ prefix). The guard's fixtures live HERE rather than in the test files so that ad
 negative coverage never grows the exclusion list and never puts another private token
 in an ordinary source file.
 
-The owner's standing constraint is *"no subnets, agent names, personal info in venya
+The standing constraint is *"no subnets, agent names, personal info in venya
 code, must be completely site-agnostic."* These classes answer it:
 
 * ``rfc1918-address`` — a private-range literal. The original defect: the executor
@@ -49,12 +49,12 @@ still matches. That asymmetry is load-bearing and ``DETECTION_FIXTURES`` pins bo
 directions: ``core-1-relay`` greens as the sanctioned example, ``idahox`` greens as a
 lookalike, and a real ``idaho-relay`` reds.
 
-RESIDUAL, NAMED NOT BURIED (for the owner's eye, not a defect to fix here): this file
+RESIDUAL, NAMED NOT BURIED (recorded here, not a defect to fix here): this file
 names the hostnames it refuses, it is tracked, and tracked files ship in the release
 bundle. A guard cannot refuse what it cannot name, so the tokens appear in the
 artifact as REFUSED TERMS in a pattern table — a different exposure from #689, where
 they identified live infrastructure inside customer-facing docs and product source. If
-the owner wants the tokens absent from the bundle as well, the act is to ship the
+the tokens were wanted absent from the bundle as well, the act is to ship the
 vocabulary as a build-time-only file, which is a packaging change outside this leg's
 bar; the option is recorded in the leg report rather than taken.
 """
@@ -79,7 +79,7 @@ RFC1918 = re.compile(
 #: Development / estate host names. See BOUNDARY LAW in the module docstring.
 DEV_HOSTNAME = re.compile(r"(?<![\w-])(?:montana|idaho|wyoming|colorado|utah|texas|venya-test-workstation)(?![\w])")
 
-#: The operator's local parts, in ONE place. The owner's rule (2026-10-23) is that a test file
+#: The operator's local parts, in ONE place. The rule is that a test file
 #: carries no operator identity, and this module is the guard's own vocabulary bearer — it must
 #: keep the words in order to refuse them. So the names live HERE, once, and both the detection
 #: pattern and the self-test fixture are BUILT from this tuple. That is composition in one place
@@ -95,15 +95,15 @@ OPERATOR_IDENTITY = re.compile(rf"(?<![\w.-])(?:{'|'.join(OPERATOR_LOCAL_PARTS)}
 #: path" — see the module docstring.
 WORKSPACE_PATH = re.compile(r"/(?:media/dust|home/dust|home/opencode)\b|dust-ext1")
 
-#: The operator local part WITHOUT the ``@``. This is the hole the owner named: the
+#: The operator local part WITHOUT the ``@``. This is the named hole: the
 #: ``operator-identity`` class needs an ``@`` right after the name, so a test that writes
 #: ``user_id="dusty"`` — no domain anywhere — was invisible to it. Same path discipline as
 #: LANE_IDENTITY below: ``dust/venya-installer.git`` and ``/media/dust`` are a repo remote and a
 #: mount, and ``workspace-path`` already owns the mount, so neither reddens here.
 BARE_OPERATOR_NAME = re.compile(rf"(?<![\w./-])(?:{'|'.join(OPERATOR_LOCAL_PARTS)})(?![\w./-])")
 
-#: The lane roster. Whole-surface, like the other classes, because the owner's scope word
-#: (2026-10-23) is that agent names are out of venya-dev and not merely out of test files.
+#: The lane roster. Whole-surface, like the other classes, because the scope
+#: is that agent names are out of venya-dev and not merely out of test files.
 #: ``checker`` is DELIBERATELY ABSENT. It is a lane nick AND an ordinary word in this tree: the
 #: shipped source binds ``checker = require_role("auditor")`` as a variable
 #: (``packages/server/tests/test_dependencies.py:277``, asserted on ``:278``) and two files say
@@ -332,7 +332,7 @@ HISTORICAL_ADDRESS_FIXTURE = "hardcoded resolver IP (`10.27.28.1` — a developm
 #: letting the proof go quietly.
 IP_BLIND_FIXTURE = DETECTION_FIXTURES["dev-hostname"]
 
-#: Forms the owner's ruling SANCTIONS as replacements — plus the shapes that must NOT redden a
+#: Forms the ruling SANCTIONS as replacements — plus the shapes that must NOT redden a
 #: new class, which is where the paired negatives for `bare-operator-name` and `lane-identity`
 #: live. A repo remote named ``dust/venya-installer.git``, a mount named ``/media/dust``, a
 #: bound variable named ``checker`` and a prose ``lead`` all stay green, and the test says so.

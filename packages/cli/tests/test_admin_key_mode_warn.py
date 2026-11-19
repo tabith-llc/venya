@@ -6,7 +6,7 @@
 
 """Truth-table tests for the admin-key loose-mode warning (feature: modewarn).
 
-Ruled shape (features/admin-key-mode-warn.md, owner ruled YES 2026-10-07): when
+Ruled shape (features/admin-key-mode-warn.md): when
 the CLI is about to use an admin KEY file whose permission bits grant READ to
 group or other, print ONE warning line on stderr before doing anything else —
 warn, do NOT block. Correct modes stay silent; a warning that fires on a correct

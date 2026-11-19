@@ -6,8 +6,8 @@
 
 """#554 — a whitespace-only CA passphrase reads as UNSET on the server side.
 
-Owner ruling (2026-10-09, verbatim): *"whitespace-only passphrase should not be
-acceptable."* Every CA decision in ``server/ca.py`` is a truthiness test on the
+The rule: a whitespace-only passphrase is not
+acceptable. Every CA decision in ``server/ca.py`` is a truthiness test on the
 configured value, and a value of ``" "`` is truthy — so a key was written
 "protected" by one space character: a well-formed encrypted PEM that protects
 nothing, and the #537 write-side refusal waved it through.
@@ -26,7 +26,7 @@ opening — the ticket records that as a migration risk, and this file keeps the
 code on the safe side of it.
 
 Wording: nothing here invents a sentence. A whitespace-only value is now simply
-"no passphrase", so the shipped, owner-approved #537 refusal fires verbatim
+"no passphrase", so the shipped, approved #537 refusal fires verbatim
 (checked with #537's own element tuple, imported from #537's suite so a wording
 fork trips that suite too). The #541 arms — plaintext key at rest plus a REAL
 configured passphrase — are untouched by this change and are pinned as still

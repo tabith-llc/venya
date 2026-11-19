@@ -6,7 +6,7 @@
 
 """#354 server half — secret key path params + create body validated.
 
-Ruled charset ^[A-Za-z0-9._-]{1,128}$ (owner batch-yes 2026-10-02 + RULING-INPUTS
+Ruled charset ^[A-Za-z0-9._-]{1,128}$ (batch-yes + RULING-INPUTS
 verification note). Truth table both halves: crafted keys ('a/b', '../x',
 'a%2Fb', 129-char) -> 422 pre-handler; normal keys keep working (round-trip).
 """

@@ -11,7 +11,7 @@
 --serial <any hex>`` exited 0 and wrote a revocation naming a serial no certificate ever
 held, while the live admin credential kept transacting. Measured physically by a prior worker lane at
 leg 232 against the sibling relay route, which refuses the identical string with
-``REFUSE_UNREGISTERED``. Filed by the ticket seat as issue 684 (HIGH), owner ruled "fix".
+``REFUSE_UNREGISTERED``. Filed by the ticket seat as issue 684 (HIGH), ruled "fix".
 
 **Why this file is a truth table and not one assertion.** A membership gate has two ways to
 fail, and both look correct in a single test: it can refuse everything (a gate that strands

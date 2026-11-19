@@ -33,7 +33,7 @@ exists.
 DIFFERENT posture and stays exactly as it ships: this file asserts that ``False`` still passes
 through unchanged, it does not touch the escape.
 
-R9 RE-PASS (owner ruling 2026-10-10, decisions.md 135337e): the mechanism quoted above is
+R9 RE-PASS (decisions.md 135337e): the mechanism quoted above is
 DEVELOPER evidence, not operator wording. The refusal sentence itself now names no mechanism —
 ``UNANCHORED_REFUSAL``, "names a trust store that is not the Venya CA" — because that claim is
 true for both refused shapes (``True`` lands on the machine's store, an omitted value lands on the
@@ -210,7 +210,7 @@ def test_a_hand_built_ssl_context_is_refused_too(tmp_path: Path) -> None:
 def test_refusal_names_the_ruled_claim_and_no_mechanism(tmp_path: Path) -> None:
     """R9 pin: the ruled sentence, byte-equal from its one home, and no mechanism named.
 
-    Both refused shapes carry the same claim, so the cell walks them together (the owner ruled ONE
+    Both refused shapes carry the same claim, so the cell walks them together (ruled as ONE
     sentence, not a per-shape split). The negative half bans the mechanism words the ruling removed
     — a future edit that re-narrows the sentence to one store fails here instead of shipping a claim
     an operator cannot reproduce.

@@ -4,7 +4,7 @@
 # Change Date listed there, the work is available under MPL 2.0.
 # SPDX-License-Identifier: BUSL-1.1
 
-"""Currency of install-script-hashes.MANIFEST (#763, owner words O970 + O971).
+"""Currency of install-script-hashes.MANIFEST (#763).
 
 The repo half of the fingerprint fix is only worth having if a script edit CANNOT land without its
 fingerprint moving in the same diff. That is this file's job: rehash the working-tree bytes of every

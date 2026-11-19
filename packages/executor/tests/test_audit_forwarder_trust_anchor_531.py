@@ -6,7 +6,7 @@
 
 """#531 audit-forwarder-dial-falls-back-to-host-store — the split, pinned by mechanism.
 
-Owner ruling 2026-10-07 (note 3971355264) split the three internal dials:
+The ruled split of the three internal dials (note 3971355264):
 
 * SITE 1 (defect, tightened) — ``executor.audit.AuditLogger._build_forward_ssl_context``
   ended in ``else: ctx.load_default_certs()``, so an executor whose
@@ -459,7 +459,7 @@ class TestSite2MtlsDialAnchor:
 
 
 class TestSite3RuledPostureStands:
-    """_server_ssl_context is the one dial the owner ruled to KEEP the system
+    """_server_ssl_context is the one dial ruled to KEEP the system
     store (customer bring-your-own-certificate leaves). These cells exist so a
     later sweep cannot silently 'tighten' the ruled posture."""
 

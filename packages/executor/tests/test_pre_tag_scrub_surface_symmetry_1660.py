@@ -119,7 +119,7 @@ class TestOneSurfaceOneFileSet:
         assert disk == ref, (
             f"the two walks read different trees at {root}: disk reads {len(disk)} files, the ref "
             f"reads {len(ref)}; only in disk {sorted(disk - ref)}, only in ref {sorted(ref - disk)} — "
-            "one owner rule must not live in two surface definitions"
+            "one rule must not live in two surface definitions"
         )
         rc, output = pre_tag_scrub.run("pre-tag", root, ref="HEAD")
         assert rc == 1, f"a root installer script holding the rfc1918 fixture read clean at pre-tag:\n{output[:400]}"

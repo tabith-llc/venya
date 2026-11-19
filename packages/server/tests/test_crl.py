@@ -301,7 +301,7 @@ def test_generate_crl_max_entries(ca_manager):
 
 
 # ---------------------------------------------------------------------------
-# Purge tests — RE-PAIRED for #685 (owner ruling 2026-10-20)
+# Purge tests — RE-PAIRED for #685
 #
 # Both cells used to PIN THE PURGE ("should delete old records" / "should return 0 when no
 # records are old enough"). The behavior they asserted IS the defect. Neither `def test_` is
@@ -335,7 +335,7 @@ def test_purge_expired_revocations_nothing_to_delete(ca_manager):
     """RE-PAIRED (was: "purge_expired_revocations should return 0 when no records are old
     enough").
 
-    This is now the SCOPE half of the pair: the exemption covers the one table the owner named.
+    This is now the SCOPE half of the pair: the exemption covers the one table named in the ruling.
     `AdminCAManager.purge_expired_revocations` still EXISTS (and is still unwired into the
     maintenance loop) — #685 did not generalise to the admin plane. Pinning the asymmetry is
     what stops a later seat from reading "revocations are never purged" as a statement about

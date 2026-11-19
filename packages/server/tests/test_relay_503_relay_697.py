@@ -4,7 +4,7 @@
 # Change Date listed there, the work is available under MPL 2.0.
 # SPDX-License-Identifier: BUSL-1.1
 
-"""#697 OPTION 1 (owner ruling 2026-10-23) — the core relays the executor's honest 503.
+"""#697 OPTION 1 — the core relays the executor's honest 503.
 
 The defect: when the relay listener answers with a named operational-fault refusal, the core's
 ``HTTPStatusError`` arm substituted ``"Executor returned an error"`` and the one component that
@@ -259,7 +259,7 @@ class TestPrefixMatchesTheExecutorSource:
             )
 
     def test_both_literals_share_the_forwarded_prefix(self):
-        """The owner's ruling rests on ONE shared opening — if that splits, the shape is wrong."""
+        """This ruling rests on ONE shared opening — if that splits, the shape is wrong."""
         literals = _listener_literals()
         openings = {lit[: len(OPERATIONAL_FAULT_DETAIL_PREFIX)] for lit in literals.values()}
         assert openings == {OPERATIONAL_FAULT_DETAIL_PREFIX}, openings

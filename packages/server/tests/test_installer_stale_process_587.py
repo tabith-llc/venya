@@ -6,7 +6,7 @@
 
 """Behavioral cells: #587 — stop-before-migrate, and a freshness proof that binds.
 
-The owner ruled LAND on two halves (dispatch 52): "fix the ordering (stop before
+Two halves were ruled LAND (dispatch 52): "fix the ordering (stop before
 migration) and make the freshness proof binding, before beta." These cells
 exercise exactly that shipped text, and nothing else:
 
@@ -242,7 +242,7 @@ def test_t1_bash_n_clean(script: Path):
 def test_t2_positive_live_unit_is_stopped_before_migrations():
     """A re-run over a live core: the stop is announced, issued, and the install
     still reaches its migrations. The outage is deliberate and SAID — #587's
-    accepted cost, and the owner's ruling is that it happens out loud."""
+    accepted cost, and the ruling is that it happens out loud."""
     proc = _run(_stop_block())
     out = proc.stdout.decode(errors="replace")
     assert proc.returncode == 0, out

@@ -6,7 +6,7 @@
 
 """Site 1 of ticket cli-dial-sites-missing-https-guard #521 — the dial seam.
 
-Owner-ruled shape (issue note 3971354985, 2026-10-07): **option C**. The scheme
+Ruled shape (issue note 3971354985): **option C**. The scheme
 guard lives INSIDE the lazy transport builder ``APIClient._http`` (cli
 ``api_client.py``), next to the landed #530 anchor refusal, so it fires at the
 moment a request is about to leave — and ``venya setup`` still constructs.

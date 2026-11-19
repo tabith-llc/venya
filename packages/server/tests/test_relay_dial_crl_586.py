@@ -6,9 +6,9 @@
 
 """#586 Slice 1 — the relay dial consults a CRL at the TLS layer itself.
 
-Owner ruling (2026-10-13, verbatim): "if its a stronger connection-time refusal,
-build it", and on the staleness question: "to me it sounds like the only safe
-thing to do is refuse everything until a properly refreshed list arrives." The
+The ruled shape: where a stronger connection-time refusal is available,
+build it; and on the staleness question, the only safe
+thing to do is refuse everything until a properly refreshed list arrives. The
 boundary was then ruled too (owner, verbatim: "agree completely"): the refusal is
 of NEW connections at the dial; work already in flight is NOT yanked — and no
 later seat may "harden" this into killing live sessions without a fresh owner
@@ -241,7 +241,7 @@ class TestRuledStatesAtTheDialHandshake:
         assert isinstance(saw[0], Exception), "the server must never reach an application read"
 
     def test_stale_list_refuses_and_never_says_revoked(self, tmp_path):
-        """The owner's ruling applied to a LIVE leaf: a list past its stated
+        """This ruling applied to a LIVE leaf: a list past its stated
         next-update REFUSES the dial (code 12), and the verdict is the stale class
         (503) whose detail does NOT claim any revocation (#603 lesson)."""
         ca_dir = _ca_dir(tmp_path)
@@ -266,7 +266,7 @@ class TestRuledStatesAtTheDialHandshake:
         """No list at all is the same ruled class as a stale one: the store dir
         keeps the anchor link but loses the ``.r0`` — verify fails with code 3
         (unable to get CRL), mapped 503, wording names the LIST, never a
-        revocation. Fail-closed by construction, per the owner's words."""
+        revocation. Fail-closed by construction, as the ruling words it."""
         ca_dir = _ca_dir(tmp_path)
         store = Path(_ensure_dial_crl_store(_request(ca_dir, _mint_crl()), MagicMock()))
         for link in store.glob("*.r0"):
@@ -352,7 +352,7 @@ class TestDialCrlStore:
         assert not list(store2.glob("*.0"))
 
     def test_mint_failure_raises_the_refusal_class(self, tmp_path):
-        """Owner posture: no freshly minted list = refuse, and the route arm turns
+        """The posture: no freshly minted list = refuse, and the route arm turns
         it into the 503 that names the LIST, not a revocation. No silent fallback
         to a CRL-less context exists anywhere in these cells."""
         ca_dir = _ca_dir(tmp_path)

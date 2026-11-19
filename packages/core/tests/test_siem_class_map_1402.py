@@ -4,7 +4,7 @@
 # Change Date listed there, the work is available under MPL 2.0.
 # SPDX-License-Identifier: BUSL-1.1
 
-"""The class map the owner ruled in `R-2964`, and the visibility that licenses the quiet half.
+"""The class map ruled in `R-2964`, and the visibility that licenses the quiet half.
 
 Leg 1402. What each cell is the negative of is written beside it, because `R-2943` cl.2 and root §2 both
 ask for the pair rather than the assertion:

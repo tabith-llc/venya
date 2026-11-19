@@ -141,7 +141,7 @@ class CRLConfig(BaseModel):
         description=(
             "Days to keep revocation records before purge. On the EXECUTOR plane this window "
             "is no longer consumed by any purge: ExecutorCertRevocation is exempt from "
-            "time-based purge (refs #685, owner ruling 2026-10-20), so the value is bound by "
+            "time-based purge (refs #685), so the value is bound by "
             "the validator below and checked at startup rather than driving a DELETE. "
             "Do not read that as license to set it low: the validator refuses any value below "
             "the longest leaf-certificate lifetime whose revocations live in the two "

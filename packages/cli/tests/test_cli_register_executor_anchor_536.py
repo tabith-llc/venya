@@ -21,7 +21,7 @@ would have passed silently. That is the same trust-set defect #501 closed on the
 server relay, #530 closed on the bearer dial and #533 closed on the FIDO2
 ceremony dial; this file closes it on the last remaining CLI dial.
 
-The shape is inherited, not re-litigated (owner batch 2026-10-09: "PINNED-CA-ONLY
+The shape is inherited, not re-litigated ("PINNED-CA-ONLY
 ABSOLUTE, NO EXCEPTIONS"): the anchor-or-refuse path is the module's own shared
 helpers — ``_resolve_tls_anchor``, ``_anchor_refusal_text`` and
 ``_build_ssl_context`` — so this dial gets the ONE wording with an honest

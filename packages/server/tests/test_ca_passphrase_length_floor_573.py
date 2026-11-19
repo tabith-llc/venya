@@ -6,8 +6,8 @@
 
 """#573 — the server CA plane carries a passphrase LENGTH floor (carrier n15).
 
-Owner ruling (s85 batch, verbatim): *"Deny whitespace-only passphrases **and enforce a
-proper length passcode.**"* Clause 1 shipped in #554 (server half `9fb5537`); these cells
+The rule, in two parts: whitespace-only passphrases are denied **and a
+proper length passcode is enforced.** Clause 1 shipped in #554 (server half `9fb5537`); these cells
 are clause 2 — the floor, ruled at **15 Unicode code points, inclusive**, counted on the
 decoded string before any encode.
 
@@ -17,7 +17,7 @@ ruling set closed: ``CAManager.initialize``/``AdminCAManager.initialize`` (write
 (``core/engine/backend.py`` + the installer) is a sequenced follow-up, not this leg.
 
 **The ceiling is STATED, not enforced.** Research clause C2 (NIST SP 800-63B) requires a
-verifier to *permit* at least 64; refusing above it would be a door the owner never ruled.
+verifier to *permit* at least 64; refusing above it would be a door that was never ruled.
 So `test_64_and_65_code_points_are_both_accepted` asserts ACCEPTANCE at 65, and
 `test_ceiling_flip_changes_no_refusal` is its non-vacuity half: moving
 ``MAX_PASSPHRASE_CODE_POINTS`` changes no door's behavior, only the sentence.
@@ -91,7 +91,7 @@ class TestFloorUnit:
         """The counting rule, stated as a property of the check rather than of the fixture.
 
         14 accented characters are 28 UTF-8 bytes: a byte-measuring floor would wave this
-        through, and the owner ruled the number in characters.
+        through, and the number is ruled in characters.
         """
         assert len(_ACCENTED_14) == 14
         assert len(_ACCENTED_14.encode("utf-8")) == 28
@@ -107,7 +107,7 @@ class TestFloorUnit:
         """The interpolation proof, pinned with TYPED digits: move MIN and this goes red.
 
         The shipped text builds the number from the constant the door measures with; this
-        cell refuses to derive it, so a constant that drifts away from the owner's 15 (or
+        cell refuses to derive it, so a constant that drifts away from the floor of 15 (or
         a builder that reverts to a typed "15" while the check moves) is RED here.
         """
         assert _passphrase_is_below_floor(_ONE * 14) is True

@@ -13,7 +13,7 @@ request left the machine. Net effect: no installer-minted relay credential was r
 shipped verb. Unit fixtures minted short serials and could not see it, which is why the fixtures
 are re-paired here rather than left alone.
 
-Owner ruling s150c option 2 raised the cap to 64 — the width the ``serial_number`` columns
+Ruled at option 2: the cap is 64 — the width the ``serial_number`` columns
 actually are (`String(64)` at `core/iam/models.py:372/:385/:619/:696`) — because
 `canonical_serial` is int-based and #481 made 16 a write MINIMUM, never a ceiling.
 

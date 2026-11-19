@@ -6,8 +6,8 @@
 
 """#573 — the DB-KEK plane carries the same passphrase length floor (N=15).
 
-Owner sentence (s85 batch, item #554, verbatim): *"Deny whitespace-only passphrases **and
-enforce a proper length passcode.**"* Clause 1 shipped as #554; the CA plane of clause 2
+The rule, in two parts: whitespace-only passphrases are denied **and
+enforce a proper length passcode.** Clause 1 shipped as #554; the CA plane of clause 2
 landed in `b50bc9e` (merged `37e414c`); these cells are the Argon2id half the ruling calls
 "same number for BOTH KDFs" (decisions.md:282), enforced at the two doors this plane has:
 
@@ -178,7 +178,7 @@ class TestFloorUnit:
     def test_the_sentence_carries_the_ruled_digits_and_no_library_voice(self):
         message = short_passphrase_refusal()
         assert f"at least {MIN_PASSPHRASE_CODE_POINTS} characters" in message
-        # #675 AC3: the ceiling is a documented PERMIT (owner OPTION 1 / clause C2), so the
+        # #675 AC3: the ceiling is a documented PERMIT (option 1 / clause C2), so the
         # sentence must read as an allowance and not as a limit. The old cell asserted
         # "up to 64 characters", which is the wording the row calls inaccurate about its own
         # enforcement; this asserts the ruled replacement instead.

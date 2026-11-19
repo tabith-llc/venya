@@ -8,7 +8,7 @@
 private site identities.
 
 Regression guard for ticket installer-default-egress-allowlist-dev-subnet
-(owner ruling 2026-09-23, options (a)+(c)): the executor installer once
+(options (a)+(c)): the executor installer once
 seeded the DEV-fleet subnet 10.27.28.0/24 into every customer's egress
 allowlist, and the literal shipped in every whole-tree tarball plus the
 standalone venya-common.sh release asset. The default is now teaching-empty
@@ -206,7 +206,7 @@ class TestInstallerNoPrivateLiterals:
                 offenders.append(f"{cls}: {path.name}:{lineno}: {line.strip()}")
         assert not offenders, (
             "private-range literals in shipped installer artifacts — the "
-            "egress default is teaching-empty by owner ruling "
+            "egress default is teaching-empty by rule "
             "(installer-default-egress-allowlist-dev-subnet):\n" + "\n".join(offenders)
         )
 
@@ -379,7 +379,7 @@ class TestOneVocabularyAndNarrowExclusions:
 
         assert pre_tag_scrub.PRIVATE_CLASSES is PRIVATE_CLASSES, (
             "scripts/pre_tag_scrub.py and this interlock hold DIFFERENT pattern tables; "
-            "one owner rule now has two vocabularies that can drift, which is the #689 "
+            "one rule now has two vocabularies that can drift, which is the #689 "
             "mechanism reproduced inside the guard written to stop it"
         )
         # And the SCAN, not just the table. This used to pin `offending_lines`; the

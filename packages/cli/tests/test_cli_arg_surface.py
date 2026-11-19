@@ -329,7 +329,7 @@ class TestSuppressedSkipMigrations:
 class TestRemovedPlatformModeArg:
     """`admin enroll` / `admin configure-user` `--mode`: HARD-REMOVED (b1).
 
-    Ticket cli-admin-enroll-platform-mode-surface, owner ruling 2026-09-23:
+    Ticket cli-admin-enroll-platform-mode-surface, ruled shape:
     the flag advertised a platform-authenticator enrollment mode that was
     stored-but-inert end-to-end (no WebAuthn path read auth_mode; enrollment
     completion overwrote it to "webauthn"), and platform authenticators are

@@ -14,8 +14,8 @@ no shipped path that recreates the two rows, and three doors fail three differen
 while doing it (`400 Role '<name>' not found` at `routes/admin.py:465`, `403 Admin role
 not found` at `dependencies.py`, `503` at `routes/recovery.py`) — see the ticket body.
 
-The ruled remedy is shape (a): an idempotent re-apply at boot. Owner's condition, verbatim:
-"yes, but must be in the setup documenation!" — so the doc rows are part of this changeset
+The ruled remedy is shape (a): an idempotent re-apply at boot, and it belongs in the
+setup documentation, not only in the code — so the doc rows are part of this changeset
 (`docs/installation.md` + a `README.md` pointer), verified by cells below rather than by
 prose.
 
@@ -38,7 +38,7 @@ Claims, each with its paired negative (the repo's truth-table law):
      setup documentation names the boot behavior — docs a customer reads.
 
 Nothing here touches a guest or a fleet VM; the physical half is ticket AC10 and is barred
-to an owner-present fleet session.
+to an on-site fleet session.
 """
 
 from __future__ import annotations
@@ -426,7 +426,7 @@ class TestGrantDoor:
     def test_after_boot_reapply_the_grant_succeeds(self, env):
         """Same door, same body, after one boot re-apply: 201, and the membership landed.
         This is ticket AC10's unit face; the physical face (machine-plane cert on a served
-        core) is barred to an owner-present fleet session."""
+        core) is barred to an on-site fleet session."""
         assert env.boot() == ["admin", "user"]
         resp = env.post_as_role("newbie")
         assert resp.status_code == 201, resp.text
@@ -467,7 +467,7 @@ class TestDocsAndComment:
         assert "inserts no rows" in src
 
     def test_installation_doc_has_the_section(self):
-        """The owner's condition, as a check: `docs/installation.md` carries the substantive
+        """The condition, as a check: `docs/installation.md` carries the substantive
         row. A leg that ships the boot write without this section does not satisfy the
         ruling, so the ruling is gated here rather than trusted."""
         text = (REPO_ROOT / "docs/installation.md").read_text(encoding="utf-8")

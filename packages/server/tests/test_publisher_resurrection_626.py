@@ -431,7 +431,7 @@ class TestTTETheDoorIsUntouched:
         The plane is armed with a real population and nothing further is published — exactly what a
         run of escaped ticks looks like from the reader's side. Inside the ceiling the population is
         served; AT the ceiling the poll refuses with the shipped detail and carries no population at
-        all. That door is #603's, ruled ``>=`` by the owner; this cell says this row did not move it.
+        all. That door is #603's, ruled ``>=``; this cell says this row did not move it.
         """
         client, SessionLocal = env
         _seed_revocation(SessionLocal, "0000000000006264")
@@ -452,7 +452,7 @@ class TestTTETheDoorIsUntouched:
 
 class TestTTFDeadPublisherAnswersCurrent:
     def test_a_publisher_that_is_gone_answers_the_current_live_population(self, env):
-        """TT-F (#626 AC2): the owner's accepted reading — degrade to the SHIPPED live read.
+        """TT-F (#626 AC2): the accepted reading — degrade to the SHIPPED live read.
 
         A revocation seeded AFTER the publisher let go must still appear. That is what makes the
         fallback safe, and it is the property a "fix" that kept serving the last snapshot instead
@@ -569,7 +569,7 @@ class TestTTINumbersAndPoolsStayApart:
     def test_the_pair_603_owns_and_the_pair_this_row_owns_are_pinned_apart(self):
         """TT-I first half: four numbers, two owners, one cell.
 
-        45/10 is the ruled freshness contract (#603 AC2, the owner's boundary ruling); 1.0/30.0 is
+        45/10 is the ruled freshness contract (#603 AC2, the boundary ruling); 1.0/30.0 is
         this row's retry cost. Both are pinned here because a later leg that "tidied" the ceiling
         while touching the publisher would pass every behavioural cell in this file and still break
         the gate.

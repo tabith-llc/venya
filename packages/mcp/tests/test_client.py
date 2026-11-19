@@ -153,7 +153,7 @@ def _publish_boundary(monkeypatch) -> dict:
 def test_config_update_token_pins_0600_before_publish(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, umask: int
 ) -> None:
-    """The custody guard for the MCP config write (owner commission, s147 release).
+    """The custody guard for the MCP config write (s147 release).
 
     ``update_token`` stages the token in a temp file, pins it 0o600 with
     ``os.fchmod``, then publishes with ``os.replace``. **The order is the whole

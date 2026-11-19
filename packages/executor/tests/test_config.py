@@ -85,7 +85,7 @@ class TestCertificateRotationConfig:
     @pytest.mark.parametrize("value", [1001, 100_000], ids=["just-over", "typo-sized"])
     def test_above_ceiling_refuses_naming_field_and_ceiling(self, value):
         """THE ABSENT-CEILING END (#660): a huge value silently disables the
-        ruled outage stop the owner's #442 posture depends on. Refused at load,
+        ruled outage stop the #442 posture depends on. Refused at load,
         never clamped, and the field is named so an operator can find the knob."""
         with pytest.raises(ValidationError, match="less than or equal to 1000") as excinfo:
             CertificateRotationConfig(max_revocation_failures=value)
@@ -140,7 +140,7 @@ class TestCertificateRotationConfig:
 
 class TestConcurrencyKnob:
     """RF-3 admission knob: `[executor] max_concurrent_commands` / env
-    `VENYA_EXECUTOR__MAX_CONCURRENT_COMMANDS` — both spellings the owner pinned,
+    `VENYA_EXECUTOR__MAX_CONCURRENT_COMMANDS` — both spellings pinned,
     one truth, shipped default 1.
 
     These cells are the pin for the resolver behaviour measured on the shipped
@@ -181,7 +181,7 @@ class TestConcurrencyKnob:
         assert ExecutorConfig.from_file(toml_path).executor.max_concurrent_commands == 12
 
     def test_save_round_trip_keeps_the_section_name(self, tmp_path):
-        """The knob must survive a write-back under the SAME header the owner
+        """The knob must survive a write-back under the SAME header as the one
         pinned — this is why the field is named `executor`."""
         saved = tmp_path / "executor.toml"
         cfg = ExecutorConfig()
@@ -195,7 +195,7 @@ class TestConcurrencyKnob:
     def test_no_third_env_spelling_resolves(self, monkeypatch):
         """NEGATIVE half of "one knob, one truth": the two spellings the house
         convention would have produced are ignored, so no lane can configure the
-        knob by accident through a form the owner did not pin."""
+        knob by accident through a form that was never pinned."""
         monkeypatch.setenv("VENYA_EXECUTOR_MAX_CONCURRENT_COMMANDS", "8")
         assert ExecutorConfig().executor.max_concurrent_commands == 1
         monkeypatch.setenv("VENYA_EXECUTOR_EXECUTOR__MAX_CONCURRENT_COMMANDS", "8")

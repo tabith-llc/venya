@@ -1789,7 +1789,7 @@ async def admin_enroll_executor(
 
         db.flush()
 
-        # #301 Q5-class migration to the single writer; the owner extension
+        # #301 Q5-class migration to the single writer; the extension
         # (2026-10-01 ruling note) DROPS token_hash_preview — no hash
         # material in audit fields.
         audit_lifecycle(

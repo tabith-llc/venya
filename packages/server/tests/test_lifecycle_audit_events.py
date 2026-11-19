@@ -6,7 +6,7 @@
 
 """Lifecycle audit events (ticket admin-lifecycle-audit-events, A3 truth table).
 
-Owner ruling batch 2026-09-30: 16 lifecycle sites emit value-free audit rows
+The ruled batch: 16 lifecycle sites emit value-free audit rows
 in the SAME TRANSACTION as the action (complete-or-nothing); refresh emits
 ZERO rows; login_failed is variant-B (no username, no user id, no IP — ever);
 the mTLS/session principal lands in user_id verbatim (migration-022
@@ -59,7 +59,7 @@ LIFECYCLE_EVENT_STRINGS = [
     "member_removed",
     "credential_added",
     "credential_removed",
-    # ticket adjacent-lifecycle-audit-families #301 (A2, owner rulings Q1-Q7)
+    # ticket adjacent-lifecycle-audit-families #301 (A2, rulings Q1-Q7)
     "key_version_rotated",
     "key_version_rolled_back",
     "key_version_deactivated",
@@ -1163,7 +1163,7 @@ class TestEnrollCompleteEvent:
 
 
 # ---------------------------------------------------------------------------
-# #301 adjacent lifecycle families (A2 — owner rulings Q1-Q7, 2026-10-01)
+# #301 adjacent lifecycle families (A2 — rulings Q1-Q7)
 
 
 def _now():

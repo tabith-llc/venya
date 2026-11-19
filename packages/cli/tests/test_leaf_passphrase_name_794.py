@@ -146,7 +146,7 @@ class TestLeafDoorsMakeNoCAClaim:
     def test_dial_refusal_action_text_carries_no_ca_token(self):
         """RED at base: the dial refusal interpolated the shipped CA setup fragment, whose
         second half is the CA mint — so the operator's action list ended in a command that
-        creates a certificate authority he does not need at a dial."""
+        creates a certificate authority the operator does not need at a dial."""
         msg = _admin_key_no_passphrase_refusal("/home/op/.config/venya/admin.key")
         action = _action_text(msg)
         assert "REFUSED" in msg and "no passphrase is" in msg, msg

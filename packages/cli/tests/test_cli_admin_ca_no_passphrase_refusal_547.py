@@ -6,7 +6,7 @@
 
 """#547 — ``venya admin init-admin-ca`` REFUSES a passphrase-less run (AC2).
 
-Owner ruling on #547: "match server. no passphrase? then no key." The CLI used to
+The #547 rule: no passphrase, no key. The CLI used to
 fall through to ``serialization.NoEncryption()`` and write a plaintext admin CA
 key — where the server (``server/ca.py``, #537) refuses the same case and writes
 nothing. This file is the two-sided half: the refusal cells (N1/N2) plus the
@@ -15,7 +15,7 @@ behave (P1-P4).
 
 #554 moved one of those positive cells, and it is worth saying which and why: P4
 used to pin a whitespace-only value as an ACCEPTED passphrase ("STATE OF THE CODE,
-asserted exactly"), which is the truthiness hole the owner ruled away with the
+asserted exactly"), which is the truthiness hole ruled away by the
 deny-whitespace batch. P4 is now a refusal cell with the same filesystem proof as
 N1/N2, and P4B keeps the positive half — spaces that are CONTENT are still a real
 passphrase, and the value is never trimmed. The refusal text is #547's, imported
@@ -174,7 +174,7 @@ class TestEncryptedPathStillWorks:
 
         This cell used to assert the opposite: a whitespace-only value is truthy, so the
         guard treated it as SET and encrypted the admin CA key with three spaces. That
-        acceptance is the defect the owner ruled away in the deny-whitespace batch
+        acceptance is the defect ruled away in the deny-whitespace batch
         (s85, verbatim: "whitespace-only passphrase should not be acceptable"), and the
         server closed its half of it in #554. The two paths must not answer "is a
         passphrase set?" differently — that divergence is exactly what #547 was filed to

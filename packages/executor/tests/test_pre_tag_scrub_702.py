@@ -10,7 +10,7 @@ Leg 298 scrubbed the identifiers and widened the pytest interlock. This leg make
 rule FIRE WITHOUT BEING REMEMBERED: `scripts/pre_tag_scrub.py` is wired into
 `.pre-commit-config.yaml`, so every commit is judged, and it runs with `--stage pre-tag
 --ref <rev>` against the tag candidate before `git tag`. That is the honest substitute
-for the "CI gates the expanded guard" clause in the owner's #689 plan, which describes a
+for the "CI gates the expanded guard" clause in the #689 plan, which describes a
 mechanism this repo does not have (measured at `af6775a`: zero CI config files of any
 kind; the only automated gate is the pre-commit chain, and a pytest cell is voluntary).
 

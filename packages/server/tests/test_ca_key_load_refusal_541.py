@@ -13,7 +13,7 @@ ignore anything: it raises ``TypeError: Password was given but private key is
 not encrypted.``, and ``_deserialize_key`` catches only ``ValueError``, so the
 ``TypeError`` escaped the manager, the boot path and the health check.
 
-The owner ruled this case (the AC2 fork, 2026-10-09): *"REFUSE LOUDLY, NO
+This case is ruled (the AC2 fork): *"REFUSE LOUDLY, NO
 REWRAP"* — "alpha, no customer is upgrading, so no legacy form exists to wrap."
 So a legacy plaintext key at rest is not loaded, not re-wrapped, not migrated
 and not silently accepted; the manager raises the refusal #537 already approved

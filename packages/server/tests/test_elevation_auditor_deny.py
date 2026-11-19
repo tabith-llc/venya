@@ -10,7 +10,7 @@ secrets_get unmask chokepoint; issuance refusal is the last gate before the
 token exists).
 
 Both assert endpoints are covered (browser twin the original ticket missed).
-BLANKET consequence pinned here by comment per the owner ruling: the same
+BLANKET consequence pinned here by comment per the ruling: the same
 token gates self-service credential-add (credentials._verify_elevation),
 so an auditor-only user CANNOT add their own security key — release-notes
 wording in CHANGELOG.

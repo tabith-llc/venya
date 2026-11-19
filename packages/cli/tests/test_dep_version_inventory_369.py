@@ -6,8 +6,8 @@
 
 """Leg 369 interlock — a version in the shipped docs must be derivable, or the suite is RED.
 
-**Owner order 2026-10-22, verbatim:** *"add to our release mechanism: we need to re-determine every
-dependency version being used and update documentation properly!"*
+**The release-mechanism rule:** every dependency version in use is re-determined and the
+documentation is updated with it.
 
 The defect: `THIRD-PARTY-NOTICES.md` declared `docker-sbx 0.38.0`, typed in September and never
 re-checked, while the executor installer pulls that package from Docker's floating apt repo and

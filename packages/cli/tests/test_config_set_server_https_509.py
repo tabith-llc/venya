@@ -6,7 +6,7 @@
 
 """#509 pins — ``venya config set-server`` must refuse a plaintext URL at the counter.
 
-This is the PERSIST half of the owner's plaintext ruling (sec-sweep-low-informational
+This is the PERSIST half of the plaintext-secret ruling (sec-sweep-low-informational
 #17, 2026-09-21: REJECTED, not downgraded; re-affirmed on #509, note 3971355156:
 "refuse at the counter"). ``config set-server`` writes ``server_url`` into
 config.json, and that stored value becomes the ``base_url`` of every later API

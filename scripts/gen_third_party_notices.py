@@ -6,8 +6,8 @@
 
 """Generator for the dependency-version inventory in THIRD-PARTY-NOTICES.md (refs leg 369).
 
-**Owner order 2026-10-22, verbatim:** *"add to our release mechanism: we need to re-determine every
-dependency version being used and update documentation properly!"*
+**The release-mechanism rule:** every dependency version in use is re-determined and the
+documentation is updated with it.
 
 **The defect this closes.** `docker-sbx` was declared `0.38.0` in the shipped notices page, a string
 hand-typed at `54d10713` (2026-09-15) and never re-checked, while the executor installer pulls the

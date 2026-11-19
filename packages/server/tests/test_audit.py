@@ -1121,7 +1121,7 @@ class TestAuditNonAdmin:
 
 
 class TestAuditAuditorTierVisibility:
-    """Auditor-tier FULL audit-log visibility (owner ruling 2026-09-30:
+    """Auditor-tier FULL audit-log visibility (ruled shape:
     'THAT IS NOT A TRUE AUDITOR!' — the pre-ruling non-admin self-filter
     left an auditor seeing only their OWN events, which is not an auditor.
     Auditor-tier memberships see the full log; every other non-admin tier

@@ -13,7 +13,7 @@ in ``packages/core/tests/test_liveness_reserved_pool_603.py`` and is not restate
 No cell opens a database connection or boots a guest: the supplies below are
 ``Backend`` subclasses whose session methods return doubles, so the assertion is about
 WHICH SUPPLY THE ROUTE CHOOSES, which is the whole defect. The physical exhaustion proof
-on a deployed core stays an owner-window cell.
+on a deployed core stays an on-site cell.
 """
 
 from __future__ import annotations

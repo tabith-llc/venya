@@ -1,12 +1,12 @@
 # Copyright (c) 2026 Tabith LLC. All rights reserved.
 """#673 guard — the revoked executor's 200 ``{revoked: true}`` beat is a ruled channel.
 
-Owner ruling **B1 (2026-09-20)** makes the heartbeat's ``reject_revoked=False`` the fast
+The **B1** ruling makes the heartbeat's ``reject_revoked=False`` the fast
 cooperative-stop signal: a revoked-but-verified executor gets **HTTP 200 with
 ``revoked: true``** and writes nothing. The enforcing control lives elsewhere (the dial-gate
 refusal, ruling 4). So a future seat reading "revoked executor gets 200" as a bug and
 "hardening" it — ``reject_revoked=True``, or a 401/403 in the route — does not fix a
-vulnerability, it KILLS a channel the owner ruled, and the executor loses its stop signal.
+vulnerability, it KILLS a channel the ruling protects, and the executor loses its stop signal.
 
 The pins that already exist each cover ONE tier, and that is the gap:
 

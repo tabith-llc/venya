@@ -8,7 +8,7 @@
 
 The other half of this row lives in
 ``packages/server/tests/test_relay_503_relay_697.py`` and holds the ROUTE: a relay 503 whose detail
-opens with the operational-fault prefix is forwarded verbatim. This file holds what the owner
+opens with the operational-fault prefix is forwarded verbatim. This file holds what was
 actually asked for — that the sentence the executor chose is what the MCP caller READS — so it
 drives the real client error path and the real tool wrapper, and asserts the literal survives both.
 

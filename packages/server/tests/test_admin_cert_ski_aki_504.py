@@ -112,7 +112,7 @@ class TestAdminCertSkiAki504:
         two-plane marker as a CRITICAL extension, so a stock OpenSSL CLI —
         which does not know the Venya OID — refused the leaf with error 34
         (unhandled critical extension). That refusal property was RETIRED by
-        owner ruling at s98 (#588 option A): the marker is carried
+        ruled at s98 (#588 option A): the marker is carried
         NON-CRITICAL because our own front door — nginx, verifying with
         stock OpenSSL — is a verifier the admin leaf must not fail. The
         given-up insurance (an external verifier that does not know the OID

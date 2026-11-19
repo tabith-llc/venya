@@ -4,7 +4,7 @@
 # Change Date listed there, the work is available under MPL 2.0.
 # SPDX-License-Identifier: BUSL-1.1
 
-"""Migration 034 — sessions.access_token_expires_at (#342, owner ruling A).
+"""Migration 034 — sessions.access_token_expires_at (#342, ruled shape A).
 
 Follows the 033-test pattern: the real upgrade()/downgrade() run through
 alembic Operations on a live SQLite connection seeded with the pre-034

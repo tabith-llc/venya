@@ -7,7 +7,7 @@
 """#615 interlock: the installer's DB-passphrase floor gate must stay the SAME gate
 the core enforces at boot — same number, same words, asked earlier.
 
-`install-venya-core.sh` re-embeds the owner-blessed refusal block shipped at
+`install-venya-core.sh` re-embeds the approved refusal block shipped at
 ``core.engine.backend.short_passphrase_refusal`` (function declaration, backend.py:126)
 as a quoted heredoc, because a bash string cannot interpolate the two constants. That
 re-embedment is exactly the class of copy that drifts: an edit to the python sentence,

@@ -21,7 +21,7 @@ is the VOICE. #541 ruled this posture "refuses loudly in OUR words", and until n
 command answered in OpenSSL's. The fix refuses on the ``is_encrypted`` fact that the
 read path already computes, so the loader is never reached with the mismatched shape, and
 the lines the operator reads are picked out of the shipped #547 refusal — located, not
-re-typed and not rewritten (the WORDING is the owner's call per #569, so this leg authors
+re-typed and not rewritten (the WORDING is ruled per #569, so this leg authors
 no new sentence).
 
 Which lines, and why those: the shipped block is 13 lines, and its middle is the

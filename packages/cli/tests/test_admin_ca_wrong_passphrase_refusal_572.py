@@ -4,7 +4,7 @@
 # Change Date listed there, the work is available under MPL 2.0.
 # SPDX-License-Identifier: BUSL-1.1
 
-"""#572 — a wrong passphrase on the admin CA key answers in the owner's words, and only when the
+"""#572 — a wrong passphrase on the admin CA key answers in the ruled words, and only when the
 file really is an intact encrypted key.
 
 Before this leg, `venya admin generate-admin-cert` with an encrypted `admin-ca.key` and the wrong
@@ -188,7 +188,7 @@ def test_wrong_passphrase_answers_in_the_owners_words(tmp_path, monkeypatch, cap
     first_line = captured.err.splitlines()[0]
     assert first_line == _pathed_headline(ca_dir), (
         f"the refusal opens with {first_line!r}, not the named home rendered with the key path "
-        f"{_pathed_headline(ca_dir)!r} — the owner approved THOSE bytes plus the #576 path element"
+        f"{_pathed_headline(ca_dir)!r} — THOSE bytes plus the #576 path element are the approved refusal"
     )
     written = list(out_dir.iterdir()) if out_dir.exists() else []
     assert not written, f"a refused passphrase wrote {written} while saying 'Nothing was written.'"
@@ -445,7 +445,7 @@ def test_reference_locator_refuses_any_count_but_one(monkeypatch) -> None:
     assert _admin_ca_wrong_passphrase_refusal().splitlines()[1] == commands.REFERENCE_LINE_PREFIX + " padded"
 
 
-# --- the single-home pin (#568's discipline, on the owner's bytes) ---
+# --- the single-home pin (#568's discipline, on the approved bytes) ---
 
 
 def test_the_approved_sentence_has_exactly_one_hand_written_home() -> None:

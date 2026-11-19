@@ -19,7 +19,7 @@ suite could see it, because nothing read the page: `git grep -l 'beta-known-limi
 - **Durable assertion (always on):** every coordinate on the page names a tracked file that exists,
   and the symbol the surrounding prose names for that cite **exists in that file**. This survives any
   merge, because it never claims a line number is current.
-- **Not asserted today:** that each number sits on the line its symbol names. The owner ruled
+- **Not asserted today:** that each number sits on the line its symbol names. It is ruled
   *"claim-truth now, numbers re-pinned at the cut commit with a checked assertion"*
   (2026-10-18), and `dev` moved twice while the page was being corrected — so a hand-pinned number is
   a number re-dug at every merge. The **generator** (`packages/server/scripts/gen_beta_terms_pins.py`)

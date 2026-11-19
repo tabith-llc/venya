@@ -258,7 +258,7 @@ def _revocation_db():
 def test_run_maintenance_revocation_purge_pass_runs():
     """RE-PAIRED (was: "5th pass RUNS when ca_manager is wired ... Default retention 90").
 
-    #685 (owner ruling 2026-10-20) removed the pass AND the parameter that carried it: a
+    #685 removed the pass AND the parameter that carried it: a
     required `ca_manager` whose only documented purpose was the purge, left in place calling
     nothing, is exactly the silent no-op the 2026-09-21 ruling was written to prevent. So the
     guarantee is now structural — the cycle takes no CA manager, and there is nothing on it
@@ -378,7 +378,7 @@ def test_run_maintenance_takes_no_crl_knob_for_the_revocation_table():
 
 # --- #787 (O1354 implement): the pass is audited, and the audit copy keeps the join -----------
 #
-# The owner's two riders on the retention pass. Rider 1: the pass writes its own counted,
+# Two riders on the retention pass. Rider 1: the pass writes its own counted,
 # value-free row, so "origin data is destroyed on schedule" is readable from the trail.
 # Rider 2: nullifying the TOKEN row's `created_by_session_id` does not sever the correlation —
 # the `executor_enrollment_token_created` audit row carries its own copy independently, and a

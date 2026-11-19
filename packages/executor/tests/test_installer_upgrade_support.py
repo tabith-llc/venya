@@ -6,7 +6,7 @@
 
 """Interlock: core installer upgrade support (tickets
 installer-upgrade-version-guard-and-backup, installer-rerun-env-custom-keys-clobbered,
-installer-rerun-db-password-no-reuse — owner-commissioned 2026-09-26).
+installer-rerun-db-password-no-reuse).
 
 Text pins on install-venya-core.sh: the downgrade guard + escape knob, the
 conditional pre-migration backup (abort-on-failure, retention), the

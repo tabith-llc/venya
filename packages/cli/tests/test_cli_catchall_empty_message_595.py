@@ -19,7 +19,7 @@ Truth table (per AC2/AC3/AC4/AC6/AC8):
   the six getpass sites -> prompt failure leaves ZERO bytes behind (AC4)
   argv carrying a secret -> the new line never echoes a value (AC8)
 AC5 (a real operator at a real terminal pressing Ctrl-D on a served core) is NOT RUN here:
-it needs an owner-present fleet lane.
+it needs an on-site fleet lane.
 """
 
 import queue

@@ -144,8 +144,8 @@ class TestAgentPromptsDocPinned:
         block = _block()
         assert "http" not in block, (
             "paste-block contains a URL — the block is self-contained by design; "
-            "agents must never need a web fetch to operate (owner ruling "
-            "2026-09-25, live-cell evidence: the brief-fetch line cost a webfetch "
+            "agents must never need a web fetch to operate (live-cell evidence: "
+            "the brief-fetch line cost a webfetch "
             "of GitHub navigation chrome)"
         )
 

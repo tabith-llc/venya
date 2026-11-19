@@ -174,7 +174,7 @@ class TestReservedPathTruthTable:
     """The gate, both halves, on the reserved connections."""
 
     def test_positive_serial_on_list_revocation_still_403(self, tmp_path, cert_material):
-        """TRUTH TABLE 1 (the half the owner required in this changeset): a genuine
+        """TRUTH TABLE 1 (the half required in this changeset): a genuine
         serial-on-list revocation on the RESERVED path still answers the shipped 403
         — same status, same byte-for-byte body. A reservation that stopped refusing
         would be a fail-open, and this cell is what catches it."""
@@ -213,7 +213,7 @@ class TestReservedPathTruthTable:
     def test_starved_reservation_refuses_and_never_claims_revocation(self, tmp_path, cert_material):
         """TRUTH TABLE 4: no connection on the reserved pool → FAIL CLOSED.
 
-        Asserts both directions of the owner's condition: the request is NOT allowed
+        Asserts both directions of the condition: the request is NOT allowed
         (no 2xx, no auth_user), and the refusal is NOT the 403 revocation class —
         ``daemon.py:319`` treats 403 as permanent, so a 403 here would turn a
         capacity blip into a credential kill and assert a revocation that never

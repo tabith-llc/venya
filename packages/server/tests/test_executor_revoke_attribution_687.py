@@ -6,7 +6,7 @@
 
 """#687 — a duplicate serial-form revoke is attributed to the revocation ROW's owner.
 
-The defect (owner assessment 2026-10-21, `wave34-specs-20261021/owner-687-assessment-fix-s155.md`):
+The defect, as assessed on #687:
 `admin_revoke_executor`'s serial arm answers the already-revoked case at the idempotency lookup,
 which sits BEFORE the #685 population/pairing gate. So the `executor_id` it wrote into
 `EXECUTOR_CERT_REVOKED` was the caller's path value, checked against nothing — and `audit_events` is

@@ -6,8 +6,8 @@
 
 """Truth table for admin executor-row removal — #391 arm (b) remove-implies-revoke.
 
-Ruled design (ticket admin-executor-row-removal-missing #391, owner ruling
-2026-10-03): single DELETE /admin/executors/{executor_id}; guards before any
+Ruled design (ticket admin-executor-row-removal-missing #391, ruled shape)
+single DELETE /admin/executors/{executor_id}; guards before any
 write — unknown id 404; executor WITH execution-session history refused loud
 (409, sessions are append-only audit evidence, never deleted or cascaded);
 otherwise revoke the current record serial via the shared helper (reason

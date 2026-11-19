@@ -9,8 +9,8 @@
 ``CAManager.initialize`` / ``AdminCAManager.initialize`` used to log
 "CA key will be stored UNENCRYPTED — set <env> in production" and write a
 plaintext root CA key whenever the passphrase env var was unset, while the READ
-side refused the same situation outright. The owner ruled the design:
-"if there is no passphrase set, no key should be created/written to begin with."
+side refused the same situation outright. The design is ruled:
+"With no passphrase set, no key is created or written."
 
 The refusal now lands in two places:
 
@@ -43,7 +43,7 @@ _ROOT_ENV = "VENYA_CA_KEY_PASSPHRASE"
 _ADMIN_ENV = "VENYA_ADMIN_CA_KEY_PASSPHRASE"
 _TEST_PASSPHRASE = "test-ca-passphrase-537"
 
-#: Every element of the owner-approved refusal text (approved as drafted).
+#: Every element of the approved refusal text (approved as drafted).
 _APPROVED_ELEMENTS = (
     "REFUSED:",
     "Nothing was written.",
@@ -224,7 +224,7 @@ class TestReadSideUnchanged537:
 
 
 class TestRefusalText537:
-    """AC3 — the owner-approved wording, and proof that a stub cannot pass."""
+    """AC3 — the approved wording, and proof that a stub cannot pass."""
 
     def test_ac3_message_carries_every_approved_element(self):
         """Root CA renders the approved text byte-for-byte, incl. step 1's var name."""

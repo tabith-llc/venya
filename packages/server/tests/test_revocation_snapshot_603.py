@@ -17,7 +17,7 @@ Cell IDs are the spec's, so the row's acceptance can be checked by name:
 
 * TT1  stale → 503, never a 403, no stale population served
 * TT1b stale + matching ``If-None-Match`` → 503, NOT 304 (staleness before ETag)
-* TT1c age == ceiling → refuse (the owner's ``>=`` boundary, literally pinned)
+* TT1c age == ceiling → refuse (the ``>=`` boundary, literally pinned)
 * TT1d age == ceiling − ε → still serves (the anti-"refuse everything" half)
 * TT2  armed publisher, nothing published yet → refuse, never 200/304
 * TT3  publisher read fails → last snapshot served until the ceiling, then refuse,
@@ -250,7 +250,7 @@ class TestTT1bStaleBeforeEtag:
 
 class TestTT1cBoundaryRefuses:
     def test_age_exactly_at_the_ceiling_refuses(self, env, clock):
-        """TT1c: ``age == ceiling`` REFUSES — the owner's ``>=`` (2026-10-15).
+        """TT1c: ``age == ceiling`` REFUSES — the ruled ``>=``.
 
         Pinned on the fake clock so the age is exactly 45.0 s, not 45.000001 s: with a
         strict ``>`` this cell would serve, which is the whole difference between the
@@ -492,7 +492,7 @@ class TestTT4Vocabulary:
 
 class TestTT5PositiveGuardRail:
     def test_fresh_snapshot_with_the_serial_on_list_still_refuses_byte_identically(self, env, clock):
-        """TT5 (owner condition 2): the true-revocation 403 is untouched, byte for byte.
+        """TT5 (condition 2): the true-revocation 403 is untouched, byte for byte.
 
         Two doors, both asserted on the SAME fresh population:
         1. the poll names the serial, so the executor can see it (availability moved);
