@@ -32,12 +32,16 @@ side: nothing ships today.
 One worked example (values illustrative; the field set is normative):
 
 ```
-<13>1 2026-11-15T09:31:49.123456+00:00 core-1 venya-core audit - - {"id":4821,"event_type":"command_executed","user_id":"u-7f3a","fields":{"secret":"db/prod/password","executor":"venya-exec-2"},"timestamp":"2026-11-15T09:31:49.123456+00:00"}
+<14>1 2026-11-15T09:31:49.123456+00:00 core-1 venya-core - - - {"id":4821,"event_type":"command_executed","user_id":"u-7f3a","fields":{"secret":"db/prod/password","executor":"venya-exec-2"},"timestamp":"2026-11-15T09:31:49.123456+00:00"}
 ```
 
 Header fields follow RFC 5424: PRI, VERSION (`1`), TIMESTAMP, HOSTNAME, APP-NAME, PROCID, MSGID,
 STRUCTURED-DATA (here `-` — remember, no fields ride in structured-data). The MSG part is exactly one
-JSON object.
+JSON object. Of the header, only three parts vary: the timestamp, the hostname, and the MSG. PRI is
+the constant `14`, APP-NAME is the constant `venya-core` (`APP_NAME`), and PROCID and MSGID are always
+`-` — `packages/core/src/core/siem_stream.py`, `serialize_event`, and the two suite cells that pin the
+prefix (`packages/core/tests/test_siem_emitter_1381.py`, `test_siem_class_map_1402.py`). A collector
+rule should not key on a PROCID value, because nothing sets one.
 
 **Transport framing is RFC 5425 octet-counting (`R-2955`): `MSG-LEN SP MSG`, the length prefix
 being the delimiter — no trailer/newline ("non-transparent") framing is implemented, and none is
@@ -365,8 +369,19 @@ distinctly, so the distinction is recoverable from the wire bytes.
 
 The three recipes state the **convention this document pins**: the emitter writes `null` for absent
 and `""` for empty in every recipe's input, and each recipe names how to test which one you got.
-Version-pinned physical captures of these three faces are emitter-leg work, barred until
-`R-2674` cl.6 lifts; until then these are the reading rules, not tested artifacts.
+They answer one question: how the JSON gets out of the MSG part.
+The other half of receiving this stream is deciding where a message ends — the octet-count framing of
+section 2 — and the three collectors are not equal there. Worked configurations for each, with their
+framing lines and their verification states named file by file, are in
+[`docs/siem/collectors/`](siem/collectors/README.md): fluentd frames the count natively
+(`frame_type octet_count`), Logstash needs a count-aware stage in front of it because no shipped
+Logstash plugin can express a byte count as a delimiter, and Splunk frames by regular expression and
+therefore has to re-check the declared length per event.
+
+The sentence this one replaces barred physical captures of these faces while `R-2674` cl.6 stood; that
+clause was discharged on 2026-11-15, and legs 1379 and 1388 have since run real Logstash and real
+fluentd instances. What those runs fed the collectors was newline-framed, so they hold as evidence for
+the parse recipes above and not for the framing, and the collector directory says which is which.
 
 ## 7. Delivery semantics — ruled by `R-2950` (answer B), closed 2026-11-15
 
