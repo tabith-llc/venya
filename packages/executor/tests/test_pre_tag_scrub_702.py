@@ -26,6 +26,7 @@ fixture cannot pass by exercising a friendlier code path than production takes.
 from __future__ import annotations
 
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -290,11 +291,22 @@ class TestHookIsWiredAndAffordable:
     _ENTRY_ID = re.compile(r"^\s*-\s+id:\s*pre-tag-scrub\s*$")
     _ANY_ENTRY_ID = re.compile(r"^\s*-\s+id:\s*\S+\s*$")
 
-    def _hook_entry(self) -> dict[str, str]:
+    def _hook_window(self) -> tuple[list[str], int, int]:
+        """(lines, start, end) for the guard's OWN block: from its `- id:` line to the next one.
+
+        `end` is the bound the window is judged by, so it is returned rather than kept private —
+        a cell that only reads the dict cannot tell a bounded window from one that ran to the end
+        of the file (F-1661-a was that gap). A window that swallows a neighbour is a window whose
+        verdict belongs to another hook.
+        """
         lines = (_REPO_ROOT / ".pre-commit-config.yaml").read_text().splitlines()
         start = next((i for i, line in enumerate(lines) if self._ENTRY_ID.match(line)), None)
         assert start is not None, "the guard is NOT wired into the pre-commit chain"
         end = next((i for i in range(start + 1, len(lines)) if self._ANY_ENTRY_ID.match(lines[i])), len(lines))
+        return lines, start, end
+
+    def _hook_entry(self) -> dict[str, str]:
+        lines, start, end = self._hook_window()
         entry: dict[str, str] = {}
         for line in lines[start:end]:
             stripped = line.strip()
@@ -310,18 +322,50 @@ class TestHookIsWiredAndAffordable:
         assert entry.get("always_run") == "true", entry
         command = entry.get("entry", "")
         assert _SCRIPT.name in command and "--stage pre-commit" in command, command
+        # The window must be ONE hook wide, and that has to be asserted, not merely parsed: with the
+        # bound read as `len(lines)` the four claims above can still pass on a neighbour's fields, so
+        # the anchor would be load-bearing by accident. Counted in hook entries, never in lines — a
+        # comment added inside the block is not a defect and must not fail this.
+        lines, start, end = self._hook_window()
+        entries_in_window = sum(1 for line in lines[start:end] if self._ANY_ENTRY_ID.match(line))
+        assert (
+            entries_in_window == 1
+        ), f"the parsed window spans {entries_in_window} hook entries, so it reached a neighbour: " + "\n".join(
+            lines[start:end]
+        )
+
+    def _run_entry(self, command: str) -> subprocess.CompletedProcess[str]:
+        """Run a config `entry:` string the way the `language: system` runner does: shlex-split, the
+        first token resolved on PATH, repo root as cwd. No interpreter substitution, no hardcoded
+        script — see this file's own rule that a fixture may not take a friendlier path than
+        production does."""
+        argv = shlex.split(command)
+        assert argv, f"the hook advertises no command: {command!r}"
+        return subprocess.run(argv, cwd=str(_REPO_ROOT), capture_output=True, text=True, check=False)
 
     def test_the_wired_command_actually_runs(self):
-        """Not a config-file assertion — the real entry, in a subprocess, on this tree."""
-        proc = subprocess.run(
-            [sys.executable, str(_SCRIPT), "--stage", "pre-commit"],
-            cwd=str(_REPO_ROOT),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        """The command the config advertises, in a subprocess, on this tree — not the module path."""
+        command = self._hook_entry().get("entry", "")
+        proc = self._run_entry(command)
         assert proc.returncode == 0, f"the hook as configured fails at the tip: {proc.stdout}{proc.stderr}"
         assert "shipped files scanned" in proc.stdout
+
+    def test_an_entry_wired_to_a_missing_script_fails_the_cell(self):
+        """Paired negative (R-3025). The cell above is only worth what its returncode assertion can
+        refuse: point the same entry at a script that is not there and the run must come back non-zero,
+        which is what a wired-but-dead path would look like."""
+        command = self._hook_entry()["entry"].replace("scripts/pre_tag_scrub.py", "scripts/no_such_guard.py")
+        proc = self._run_entry(command)
+        assert proc.returncode != 0, f"a missing guard script ran clean: {proc.stdout}"
+        assert "shipped files scanned" not in proc.stdout
+
+    def test_an_entry_wired_to_a_neighbouring_script_fails_the_cell(self):
+        """Paired negative, the F-1661-a shape: the neighbouring census hook exits 0 in 0.03 s, so only
+        the output claim tells a wired-neighbour config from a wired-guard one. A cell that ran
+        `_SCRIPT` directly would have passed on either."""
+        command = self._hook_entry()["entry"].replace("pre_tag_scrub.py", "check_httpx2_bound_census.py")
+        proc = self._run_entry(command)
+        assert "shipped files scanned" not in proc.stdout, proc.stdout
 
     def test_run_cost_is_stated_not_assumed(self):
         """Every seat pays this on every commit. Bound it, and print the number."""
