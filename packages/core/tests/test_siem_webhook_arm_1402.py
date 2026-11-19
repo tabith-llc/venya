@@ -82,6 +82,7 @@ from pydantic import ValidationError
 REPO = Path(__file__).resolve().parents[3]
 EXECUTOR_CONFIG = REPO / "packages" / "executor" / "src" / "executor" / "config.py"
 EXECUTOR_AUDIT = REPO / "packages" / "executor" / "src" / "executor" / "audit.py"
+SCHEMA_DOC = REPO / "docs" / "siem-audit-stream-schema.md"
 
 TS = datetime(2026, 11, 19, 12, 0, 0, tzinfo=UTC)
 
@@ -240,6 +241,62 @@ class TestSettingsAreReadLive:
 
         env[SIEM_ENV_KEYS["backoff_cap_seconds"]] = "12"
         assert drain.next_wait_seconds("webhook") == 12.0, "the cap is not the ceiling it claims to be"
+
+    def test_SIEM_ARM_the_cycle_hands_out_the_wait_it_just_read(self):
+        """F-1719-b under ruling (i): base and cap are read AT the drain's loop and handed out.
+
+        `cycle()` performs no sleeping — the number it puts on the outcome is the whole of its side of
+        the cadence, and sleeping it is the caller's act — so what makes the schema row true is that the
+        handed-out value moves with the block on a drain nobody rebuilds. The page is read in the same
+        cell: a refactor that drops the read reddens the value assertions, and a page that goes back to
+        crediting some other loop with the read reddens these.
+        """
+        env: dict[str, str] = {}
+        drain = new_drain(
+            new_emitter([row(51), row(52), row(53), row(54)]),
+            {"webhook": _ScriptedTransport([_conn_fail(), _conn_fail(), _conn_fail(), _conn_fail()])},
+            env,
+        )
+
+        # the default path an existing install sees, unchanged: the inherited base, then the doubling
+        assert drain.cycle().outcomes[0].next_wait_seconds == 2.0, "the cycle did not hand out the base"
+        assert drain.cycle().outcomes[0].next_wait_seconds == 4.0, "the doubling the method claims is absent"
+        env[SIEM_ENV_KEYS["backoff_base_seconds"]] = "9"
+        assert drain.cycle().outcomes[0].next_wait_seconds == 36.0, "the base was read at construction, not here"
+
+        page = SCHEMA_DOC.read_text()
+        assert "read at the loop" not in page, "the page credits a loop that performs no wait"
+        assert "SiemDeliveryOutcome.next_wait_seconds" in page, "the row no longer names the field it means"
+
+    def test_SIEM_ARM_a_lapsed_destination_is_handed_the_cap_and_the_clamp_holds(self):
+        """The lapse wait and the ceiling, because both are settings with an observable consequence.
+
+        A lapsed destination is handed the cap, not a doubling of a base — that is what makes the lapse
+        quiet instead of busy — and the cap must still be the ceiling when a configured base runs past
+        it. Neither number is captured at construction: the second drain re-reads the block live.
+        """
+        env = {SIEM_ENV_KEYS["delivery_attempt_bound"]: "2"}
+        drain = new_drain(
+            new_emitter([row(61), row(62), row(63)]),
+            {"webhook": _ScriptedTransport([_conn_fail(), _conn_fail(), _conn_fail()])},
+            env,
+        )
+        drain.cycle()
+        lapsed = drain.cycle()
+        assert lapsed.outcomes[0].lapsed, "the bound of 2 did not lapse the destination"
+        assert lapsed.outcomes[0].next_wait_seconds == 300.0, "a lapsed arm was not handed the cap"
+
+        env[SIEM_ENV_KEYS["backoff_cap_seconds"]] = "45"
+        assert drain.cycle().outcomes[0].next_wait_seconds == 45.0, "the cap was read once and kept"
+
+        tight = {SIEM_ENV_KEYS["backoff_base_seconds"]: "5", SIEM_ENV_KEYS["backoff_cap_seconds"]: "7"}
+        clamp = new_drain(
+            new_emitter([row(71), row(72), row(73)]),
+            {"webhook": _ScriptedTransport([_conn_fail(), _conn_fail(), _conn_fail()])},
+            tight,
+        )
+        waits = [clamp.cycle().outcomes[0].next_wait_seconds for _ in range(3)]
+        assert waits == [5.0, 7.0, 7.0], f"the configured cap did not clamp the doubling: {waits}"
 
     def test_SIEM_ARM_the_request_timeout_reaches_the_transport_every_cycle(self):
         """The timeout is handed to the dial at the call, so the next dial uses the new value."""

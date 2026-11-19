@@ -515,9 +515,9 @@ constant. Four settings and their shipped defaults, with the names held in the p
 
 | Setting | Default | Source of the number |
 |---|---|---|
-| backoff base | read at the loop | `AuditForwarderConfig.retry_base_delay` — inherited, Q3(a) |
-| backoff cap | read at the loop | `AuditForwarderConfig.retry_max_delay` — inherited, Q3(a) |
-| request timeout | read at the loop | `AuditForwarderConfig.request_timeout_seconds` — inherited, Q3(a) |
+| backoff base | read by `SiemDrain.cycle()` on every pass and handed out as `SiemDeliveryOutcome.next_wait_seconds`; performing the sleep is the caller's act | `SiemDeliverySettings.backoff_base_seconds` — its default EQUALS `AuditForwarderConfig.retry_base_delay` (Q3(a) inherits the number, never the read; the arm's own suite asserts the two still agree) |
+| backoff cap | as the base, and it is also the wait handed to a destination while it is lapsed | `SiemDeliverySettings.backoff_cap_seconds` — default EQUALS `AuditForwarderConfig.retry_max_delay`, matched, not read |
+| request timeout | read by `SiemDrain.cycle()` on every pass and handed to each transport call | `SiemDeliverySettings.request_timeout_seconds` — default EQUALS `AuditForwarderConfig.request_timeout_seconds`, matched, not read |
 | delivery attempt bound | 5 attempts | ruled default, unmeasured, Q3(b) |
 
 The names themselves are in `packages/core/src/core/siem_stream.py::SIEM_ENV_KEYS`, and the values are the

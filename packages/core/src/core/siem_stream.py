@@ -1182,13 +1182,19 @@ class SiemDestinationState:
 
 @dataclass(frozen=True)
 class SiemDeliveryOutcome:
-    """What one destination saw in one drain cycle, and what the cycle has to say about it."""
+    """What one destination saw in one drain cycle, and what the cycle has to say about it.
+
+    `next_wait_seconds` is the wait this destination should see before its next attempt, computed here,
+    at the cycle that just ran, from the settings that cycle read. The drain performs no sleeping: handing
+    the number out is the whole of its side of the cadence, and sleeping it is the caller's act.
+    """
 
     destination: str
     delivered: int
     attempts: int
     lapsed: bool
     last_error_class: str | None
+    next_wait_seconds: float
     announcements: tuple[dict[str, Any], ...] = ()
 
 
@@ -1252,7 +1258,9 @@ class SiemDrain:
 
         Computed from the settings passed IN — which the caller read at this decision point — never
         from a snapshot taken at construction. That is what makes the cap and the base observable
-        instead of decorative.
+        instead of decorative. `cycle()` is that caller for every destination on every pass and carries
+        the number out on `SiemDeliveryOutcome.next_wait_seconds`; a caller that sleeps what the cycle
+        handed it is obeying the configuration without reading it a second time.
         """
         s = settings or self._settings_provider()
         state = self._state[name]
@@ -1266,7 +1274,9 @@ class SiemDrain:
         """One take, one confirm, one clear, over every destination (`R-2972`, `R-3040` Q1=A).
 
         The settings are read HERE, at this decision point, so a bound an operator changes is a bound
-        the running drain obeys on its next cycle (`R-3040` cl.4).
+        the running drain obeys on its next cycle (`R-3040` cl.4). Each destination's next wait is
+        computed here from that same read and handed out on its outcome — the base and the cap are read
+        at this loop; sleeping them belongs to the caller.
         """
         settings = self._settings_provider()
         rows = self._emitter.take_pending()
@@ -1327,6 +1337,7 @@ class SiemDrain:
                         attempts=state.attempts,
                         lapsed=state.lapsed,
                         last_error_class=state.last_error_class,
+                        next_wait_seconds=self.next_wait_seconds(name, settings),
                         announcements=tuple(announced),
                     )
                 )
@@ -1377,6 +1388,7 @@ class SiemDrain:
                     attempts=state.attempts,
                     lapsed=state.lapsed,
                     last_error_class=state.last_error_class,
+                    next_wait_seconds=self.next_wait_seconds(name, settings),
                     announcements=tuple(announced),
                 )
             )
