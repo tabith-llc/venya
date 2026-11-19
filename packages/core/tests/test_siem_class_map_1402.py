@@ -320,6 +320,22 @@ class TestSelectionControlPairedNegatives:
         assert off.offer(_row(2, name)) is None, f"{name} produced bytes with `security` unselected"
         assert off.pending_lines() == [], f"{name} left bytes in an unselected buffer"
 
+    def test_T1402_the_retention_count_ships_only_under_security(self):
+        """A new event type owes the same pair on the day it lands (`R-2963` cl.1: assignment and reason
+        together, and `R-2943` cl.2 keeps the control honest).
+
+        `enrollment_token_origins_nullified` arrived with this changeset (#787) on the shipped-on class, so
+        the destruction record is visible to a collector by default — and an operator who does not select
+        `security` still gets zero bytes for it, which is the arm that stops a new name widening the default.
+        """
+        name = "enrollment_token_origins_nullified"
+        assert classify_event_type(name) == "security"
+        on = _emitter(selected_classes=("administrative", "security"))
+        assert on.offer(_row(1, name, {"rows_nullified": 2, "retention_days": 90})) is not None
+        off = _emitter(selected_classes=("administrative",))
+        assert off.offer(_row(2, name)) is None, "the retention row shipped with `security` unselected"
+        assert off.pending_lines() == []
+
 
 class TestSuppressionSummary:
     def test_T1402_fires_once_on_a_real_suppression_and_then_stays_quiet(self):
