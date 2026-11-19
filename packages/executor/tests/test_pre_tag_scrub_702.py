@@ -25,6 +25,7 @@ fixture cannot pass by exercising a friendlier code path than production takes.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -282,12 +283,20 @@ class TestSuppliedFilesAreJudgedToo:
 class TestHookIsWiredAndAffordable:
     """A hook nobody installed, or one that costs a minute per commit, is not enforcement."""
 
+    #: Open the window at the entry's own `- id:` line and close it at the next one, never at the
+    #: first substring hit for the script's filename: a comment above the hook used to redefine what
+    #: this read, so the cell could pass against prose or fail on a neighbouring hook (F-1661-a).
+    #: Same reader shape as `packages/core/tests/test_pip_audit_hook_lock_safety_627.py`.
+    _ENTRY_ID = re.compile(r"^\s*-\s+id:\s*pre-tag-scrub\s*$")
+    _ANY_ENTRY_ID = re.compile(r"^\s*-\s+id:\s*\S+\s*$")
+
     def _hook_entry(self) -> dict[str, str]:
-        text = (_REPO_ROOT / ".pre-commit-config.yaml").read_text()
-        assert "pre_tag_scrub.py" in text, "the guard is NOT wired into the pre-commit chain"
-        block = text[text.index("pre_tag_scrub.py") :]
-        entry = {}
-        for line in block.splitlines()[:12]:
+        lines = (_REPO_ROOT / ".pre-commit-config.yaml").read_text().splitlines()
+        start = next((i for i, line in enumerate(lines) if self._ENTRY_ID.match(line)), None)
+        assert start is not None, "the guard is NOT wired into the pre-commit chain"
+        end = next((i for i in range(start + 1, len(lines)) if self._ANY_ENTRY_ID.match(lines[i])), len(lines))
+        entry: dict[str, str] = {}
+        for line in lines[start:end]:
             stripped = line.strip()
             if ":" in stripped and not stripped.startswith("#"):
                 key, _, value = stripped.partition(":")
@@ -299,6 +308,8 @@ class TestHookIsWiredAndAffordable:
         assert entry.get("language") == "system", entry
         assert entry.get("pass_filenames") == "false", entry
         assert entry.get("always_run") == "true", entry
+        command = entry.get("entry", "")
+        assert _SCRIPT.name in command and "--stage pre-commit" in command, command
 
     def test_the_wired_command_actually_runs(self):
         """Not a config-file assertion — the real entry, in a subprocess, on this tree."""
