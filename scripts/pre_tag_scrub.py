@@ -66,6 +66,8 @@ from private_literals import (
     BASELINE_STALE,
     BUNDLE_SCAN_ROOT_GLOBS,
     CITE_CENSUS_ERE,
+    EXCLUDED_DIRS,
+    EXCLUDED_SUFFIXES,
     INTERLOCK_FILENAME,
     PRIVATE_CLASSES,
     PRIVATE_LITERALS_FILENAME,
@@ -347,11 +349,20 @@ def _in_surface(rel: str) -> bool:
     (iid 717, F-1659-a): a private identifier in one of them reddened at pre-commit and at
     ``--stage scan`` and then printed ``zero private identifiers`` at ``--stage pre-tag`` — the one
     stage a release passes through, and two of those nine are the installer a customer runs.
+
+    Same rule, same home, for the two lists beside it. This function used to carry its own six
+    directory names and its own ``.lock`` test while ``is_excluded()`` on the disk side asked
+    ``EXCLUDED_DIRS`` (nine members) and ``EXCLUDED_SUFFIXES`` — so the three cache directories
+    ``.pytest_cache``/``.mypy_cache``/``.ruff_cache`` were refused on disk and admitted by the ref
+    walk (F-1669-a). The reachable shape is a cache directory NESTED under a surface root: a
+    top-level one is already rejected by the allow-list below, which is why this never showed up as
+    a missing file rather than an extra one. It inflated the counted surface and let two readers of
+    one policy disagree; it did not weaken detection.
     """
     parts = rel.split("/")
-    if any(part in {"target", "build", ".venv", "__pycache__", ".git", "node_modules"} for part in parts):
+    if any(part in EXCLUDED_DIRS for part in parts):
         return False
-    if rel.endswith(".lock"):
+    if any(rel.endswith(suffix) for suffix in EXCLUDED_SUFFIXES):
         return False
     if len(parts) == 1:
         return any(fnmatch.fnmatch(parts[0], glob) for glob in BUNDLE_SCAN_ROOT_GLOBS)
