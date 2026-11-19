@@ -49,11 +49,6 @@ import private_literals
 BLIND_REF = "614e9418"
 
 
-def _md_in_surface(rel: str) -> bool:
-    """Is this path a shipped Markdown page, on the ref's own face?"""
-    return pre_tag_scrub._in_surface(rel) and rel.endswith(".md")
-
-
 #: One cite, in the dominant changelog spelling — parenthesised, because a lookahead
 #: that excludes ``)`` misses it and reports green while protecting nothing.
 NEW_CITE = "the boundary was ruled in (#999) before the release.\n"
@@ -227,7 +222,12 @@ class TestTheCureOnTheFacesThatWereBlind:
         ).stdout.splitlines()
         seen = blind_sawn = 0
         for rel in listing:
-            if not rel.endswith(".md") or not _md_in_surface(rel):
+            # The `.md` term is this cell's own subject — the shipped Markdown residual at the pinned
+            # ref — and the surface question is asked of production alone. This line used to call a
+            # local helper that AND-ed `rel.endswith(".md")` onto the surface predicate, which is the
+            # same rule refs #717 removes, restated in a test: every cell stayed green while the
+            # guard's own suite kept dropping the nine root installer scripts.
+            if not rel.endswith(".md") or not pre_tag_scrub._in_surface(rel):
                 continue
             text = subprocess.run(
                 ["git", "show", f"{BLIND_REF}:{rel}"], cwd=str(_REPO_ROOT), capture_output=True, text=True, check=True
