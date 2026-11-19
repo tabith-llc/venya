@@ -335,7 +335,12 @@ OWNER_ATTRIBUTION = re.compile(
     # time someone widens that sense. `the owner held` is a different act and is read.
     rf"(?<![\w./-])owner(?:['\u2019]s)?[- ](?:{_FIAT_ALT})s?\b"
     rf"|(?<![\w./-])owner['\u2019]s [^ ]{{1,14}} (?:{_DECISION_ALT})s?\b"
-    rf"|(?<![\w./-])owner['\u2019]s \d{{1,4}}\b"
+    # The number he set is a citation, so it appears alone or as a date; a number that qualifies a
+    # following word is a count or a measure and belongs to the row, not to the person. Bare `\d{1,4}`
+    # here reddened `the owner's 2 rows` and `the owner's 30-day retention window` — a row count and a
+    # duration, both senses this class must never touch — so the tail is bounded to a date, a `#`-cite,
+    # or digits that carry no noun after them. All three strings are pinned in LOOKALIKE_EXAMPLES.
+    rf"|(?<![\w./-])owner['\u2019]s (?:\d{{4}}-\d{{2}}-\d{{2}}|#\d+|\d{{1,4}}(?!\s*[\w-]))"
     # The article-anchored verbs, and the two compound forms the prefix cannot carry.
     rf"|(?<![\w./-])the owner (?:{_VERB_ALT})\b"
     r"|(?<![\w./-])owner-denied\b"
@@ -486,7 +491,9 @@ DETECTION_FIXTURES: dict[str, str] = {
     "unreachable-issue-ref": "the shape was ruled in (#565) and shipped in the beta3 notes",
     # Built FROM the vocabulary, not hand-typed beside it: a fixture copied by hand drifts
     # away from the pattern it is supposed to prove, and the cell would then guard nothing.
-    "owner-attribution": f"refused per owner {OWNER_FIAT_NOUNS[0]}, and the words shipped unchanged",
+    # The tail carries the numeric-citation shape too, so the class's own fixture proves both the
+    # fiat noun and the bounded number branch each time the guard is exercised.
+    "owner-attribution": f"refused per owner {OWNER_FIAT_NOUNS[0]}, the shipped value is the owner's 15",
 }
 
 #: The prose this class must NOT touch. Every line here is ordinary Markdown or shell
@@ -574,6 +581,11 @@ LOOKALIKE_EXAMPLES: tuple[str, ...] = (
     # A refusal between two roles, not a fiat: the measured instance behind the `deny`
     # boundary above, and the reason that word is not a bare bigram in the noun list.
     "the shape the cross-owner deny imitates",
+    # A quantity beside the possessive is a count, a duration, or a workload — the numeric tail reads
+    # citations only, and these three are the sentences that made that boundary worth drawing.
+    "the owner's 2 rows are the only ones it may purge",
+    "the owner's 30-day retention window is the default",
+    "raise it and the owner's 3 tickets move to clerk",
 )
 
 # --------------------------------------------------------------------------
