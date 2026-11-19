@@ -340,7 +340,15 @@ OWNER_ATTRIBUTION = re.compile(
     # here reddened `the owner's 2 rows` and `the owner's 30-day retention window` — a row count and a
     # duration, both senses this class must never touch — so the tail is bounded to a date, a `#`-cite,
     # or digits that carry no noun after them. All three strings are pinned in LOOKALIKE_EXAMPLES.
-    rf"|(?<![\w./-])owner['\u2019]s (?:\d{{4}}-\d{{2}}-\d{{2}}|#\d+|\d{{1,4}}(?!\s*[\w-]))"
+    #
+    # Three tails close the remaining measure shapes (F-1713-a), each refusing the match only when the
+    # digits CONTINUE into something that is not a number he set: `12:30` is a clock (a `:` followed by
+    # a digit, so `the owner's 15:` introducing his words still reads), `50%` is a unit, and `2 #312`
+    # is a count OF the citation that follows it rather than the citation itself. The date and
+    # lone-`#NNN` arms above are untouched, and `the owner's #689 scrub plan` still reads through the
+    # `#\d+` arm — the three green pins and the three red ones are in NUMERIC_POSSESSIVE_KEEPS_RED and
+    # NUMERIC_POSSESSIVE_READS_GREEN beside this pattern.
+    rf"|(?<![\w./-])owner['\u2019]s (?:\d{{4}}-\d{{2}}-\d{{2}}|#\d+|\d{{1,4}}(?!\s*[\w-])(?!:\d)(?!\s*%)(?!\s*#\d))"
     # The article-anchored verbs, and the two compound forms the prefix cannot carry.
     rf"|(?<![\w./-])the owner (?:{_VERB_ALT})\b"
     r"|(?<![\w./-])owner-denied\b"
@@ -491,9 +499,14 @@ DETECTION_FIXTURES: dict[str, str] = {
     "unreachable-issue-ref": "the shape was ruled in (#565) and shipped in the beta3 notes",
     # Built FROM the vocabulary, not hand-typed beside it: a fixture copied by hand drifts
     # away from the pattern it is supposed to prove, and the cell would then guard nothing.
-    # The tail carries the numeric-citation shape too, so the class's own fixture proves both the
-    # fiat noun and the bounded number branch each time the guard is exercised.
-    "owner-attribution": f"refused per owner {OWNER_FIAT_NOUNS[0]}, the shipped value is the owner's 15",
+    # The tail carries the numeric-citation shape too, so the class's own fixture proves the fiat noun,
+    # the bare number AND `#NNN` before his noun each time the guard is exercised — the last of those is
+    # the arm that had to survive the measure-shape cure, and it is here rather than only in a test so a
+    # hand-run of the guard proves it.
+    "owner-attribution": (
+        f"refused per owner {OWNER_FIAT_NOUNS[0]}, the shipped value is the owner's 15, "
+        'and the owner\'s #689 scrub plan part 3 read: "Release workflow hook"'
+    ),
 }
 
 #: The prose this class must NOT touch. Every line here is ordinary Markdown or shell
@@ -588,6 +601,35 @@ LOOKALIKE_EXAMPLES: tuple[str, ...] = (
     "the owner's 2 rows are the only ones it may purge",
     "the owner's 30-day retention window is the default",
     "raise it and the owner's 3 tickets move to the backlog",
+    # A clock and a unit are measures the row carries, not a number he set. The third measure shape
+    # from the same finding — `the owner's 2 #312 tickets`, a count whose next token is a citation —
+    # cannot sit on this list: `#312` reddens `unreachable-issue-ref` on the Markdown surface, which is
+    # that class doing its job, and it is pinned against THIS class in NUMERIC_POSSESSIVE_READS_GREEN.
+    "the owner's 12:30 deadline stands",
+    "the owner's 50% cache target is the default",
+)
+
+#: The digits-branch boundary, both directions, judged by this class alone (F-1713-a).
+#:
+#: `NUMERIC_POSSESSIVE_READS_GREEN` is what a measure looks like to the digits arm: a clock time, a
+#: percentage, and a count of a citation that follows it. `NUMERIC_POSSESSIVE_KEEPS_RED` is what the
+#: arm exists for: a bare number he set, one carried into a parenthetical, a date, and a citation
+#: spelled `#NNN` before his noun. The last is the one this leg could have eaten while curing the third
+#: green shape — the count arm looks only at what follows DIGITS, so `owner's #689 plan` still reads —
+#: and a cell that asserts both lists is the only way that stays visible.
+NUMERIC_POSSESSIVE_READS_GREEN: tuple[str, ...] = (
+    "the owner's 12:30 deadline stands",
+    "the owner's 50% cache target",
+    "the owner's 2 #312 tickets",
+    "the owner's 3 #442 rows are all he left",
+)
+
+NUMERIC_POSSESSIVE_KEEPS_RED: tuple[str, ...] = (
+    "the shipped value is the owner's 15 (or a wider number, at his word)",
+    "the owner's 15",
+    "the owner's 2026-11-19 note",
+    'the owner\'s #689 scrub plan part 3 read: "Release workflow hook"',
+    "as the owner's #442 has it",
 )
 
 # --------------------------------------------------------------------------
