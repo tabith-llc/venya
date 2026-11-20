@@ -112,20 +112,45 @@ $UvVersion = if ($env:VENYA_UV_VERSION) { $env:VENYA_UV_VERSION } else { '0.12.1
 # and matches existing repo precedent (tests/e2e/test_rbac_secrets.py).
 $UvSha256  = 'a252121d5b59398fcb137c6ea448176459a44010f33f67e0072305a637119ca7'  # pragma: allowlist secret
 
-$tarballUrl = if ($env:VENYA_TARBALL) { $env:VENYA_TARBALL } else {
-    'https://github.com/tabith-llc/venya/releases/latest/download/venya-cli-install.tar.gz'
-}
+$DefaultTarballUrl = 'https://github.com/tabith-llc/venya/releases/latest/download/venya-cli-install.tar.gz'
+$tarballUrl = if ($env:VENYA_TARBALL) { $env:VENYA_TARBALL } else { $DefaultTarballUrl }
+
+# --- CLI tarball stamp: one embed site, the #368 house form ------------------------------------
+# A serve run that builds the tarball substitutes this placeholder with the hash it just computed,
+# the same value it writes beside the tarball, so a served copy carries its own integrity anchor.
+# The operator pin wins over the stamp. An unstamped copy — a raw checkout, or a ref that predates
+# this site — keeps the placeholder, and the next line reads that as NO STAMP. The comparison is
+# spelled in two pieces on purpose: the serve-time substitution is anchored to the contiguous form
+# at the assignment site, so this line stays invisible to it and the stamp can never write itself
+# into the guard that judges it.
+$CliSha256 = if ($env:VENYA_TARBALL_SHA256) { $env:VENYA_TARBALL_SHA256 } else { '__VENYA_CLI_SHA256__' }
+if ($CliSha256 -eq ('__VENYA_' + 'CLI_SHA256__')) { $CliSha256 = '' }
+$CliSha256IsHash = [bool]($CliSha256 -match '^[0-9a-fA-F]{64}$')
 
 # --- #375/#328 integrity boundary: the same-origin sidecar is trusted ONLY over
 # https. On file:/// or plain-http sources the .sha256 would be fetched from the
 # SAME (unauthenticated or attacker-writable) origin - self-attesting, not
 # integrity. Require the operator-pinned hash out-of-band. Guard runs BEFORE the
 # confirmation prompt, workDir creation, and any download: zero-state abort.
-if (($tarballUrl -notmatch '^https://') -and (-not $env:VENYA_TARBALL_SHA256)) {
+# One pass-side widening, nothing else in the predicate moves: a plain-http source is also accepted
+# when it IS the default URL of this copy and this copy carries a substituted stamp. The anchor then
+# is the script the operator staged, not the server answering the fetch, so no hash crossed the
+# unauthenticated origin this guard exists to refuse.
+$StampedDefaultSource = ($tarballUrl -eq $DefaultTarballUrl) -and $CliSha256IsHash
+$StampWitness = if ($CliSha256IsHash) {
+    "This copy is stamped for '$DefaultTarballUrl', and that stamp does not vouch for a different source."
+} else {
+    'This copy carries no substituted stamp, so an unstamped checkout refuses its own plain-http path.'
+}
+if (($tarballUrl -notmatch '^https://') -and (-not $env:VENYA_TARBALL_SHA256) -and (-not $StampedDefaultSource)) {
     Fail @"
-Tarball source '$tarballUrl' is not an https URL and VENYA_TARBALL_SHA256 is not set.
+Tarball source '$tarballUrl' is not an https URL and no integrity anchor came with it.
 The .sha256 sidecar would be fetched from the SAME origin (self-attesting, #375/#328).
-Set VENYA_TARBALL_SHA256 to the operator-pinned hash, or use an https:// source.
+$StampWitness
+Two ways through:
+  1. set VENYA_TARBALL_SHA256 to the operator-pinned hash - the pin wins over any stamp, or
+  2. run the copy a serve run staged: it stamps its own default URL with the hash of the tarball
+     it built, and that path needs no pin.
 
 To get the value from where you are: read the sidecar yourself -
   curl -fsSL "$tarballUrl.sha256"
@@ -198,16 +223,26 @@ Refusing to run an unverified binary. Aborting.
     Invoke-Native -Exe $curl -Arguments @('-fsSL', '-o', $tarballFile, $tarballUrl) -What "Download of $tarballUrl"
 
     $expected = $env:VENYA_TARBALL_SHA256
+    $anchor = 'the operator pin'
     if (-not $expected) {
-        Info 'VENYA_TARBALL_SHA256 not set - fetching checksum sidecar from origin...'
-        $sidecarFile = Join-Path $workDir 'tarball.sha256'
-        Invoke-Native -Exe $curl -Arguments @('-fsSL', '-o', $sidecarFile, "$tarballUrl.sha256") -What "Sidecar fetch ${tarballUrl}.sha256 - refusing to install without integrity verification (set VENYA_TARBALL_SHA256 to pin)"
-        $line = Get-Content -LiteralPath $sidecarFile -TotalCount 1
-        $expected = ($line -split '\s+')[0]
-        if (-not $expected) { Fail "Sidecar ${tarballUrl}.sha256 contained no hash. Aborting." }
+        if ($CliSha256IsHash) {
+            # The stamp is the decision here: the origin is not consulted for integrity, so the
+            # same-origin sidecar cannot attest to what it also delivered.
+            $expected = $CliSha256
+            $anchor = 'the stamp carried by this script'
+            Info 'VENYA_TARBALL_SHA256 not set - verifying against the stamp in this script; the origin sidecar takes no part in this decision.'
+        } else {
+            $anchor = 'the same-origin sidecar (this copy carries no stamp)'
+            Info 'VENYA_TARBALL_SHA256 not set and this copy carries no stamp - fetching checksum sidecar from origin...'
+            $sidecarFile = Join-Path $workDir 'tarball.sha256'
+            Invoke-Native -Exe $curl -Arguments @('-fsSL', '-o', $sidecarFile, "$tarballUrl.sha256") -What "Sidecar fetch ${tarballUrl}.sha256 - refusing to install without integrity verification (set VENYA_TARBALL_SHA256 to pin)"
+            $line = Get-Content -LiteralPath $sidecarFile -TotalCount 1
+            $expected = ($line -split '\s+')[0]
+            if (-not $expected) { Fail "Sidecar ${tarballUrl}.sha256 contained no hash. Aborting." }
+        }
     }
 
-    Info 'Verifying tarball SHA-256...'
+    Info "Verifying tarball SHA-256 against $anchor..."
     # Get-FileHash emits uppercase and the sidecar is lowercase; normalise both.
     $actual = (Get-FileHash -LiteralPath $tarballFile -Algorithm SHA256).Hash.ToLowerInvariant()
     $expectedNorm = $expected.Trim().ToLowerInvariant()
