@@ -9,8 +9,8 @@ template nobody has watched fail is a support ticket waiting for an incident.
 |---|---|---|---|
 | [`fluentd/venya-audit.conf`](fluentd/venya-audit.conf) | Fluentd | `in_syslog` TLS listener on 6514, `frame_type octet_count`, rfc5424 parse, JSON lift, error routing | transport+parse stanzas run against real fluentd 1.19.4 (legs 1379, 1388); **the octet-count framing line has not been re-run** — see the table below |
 | [`logstash/venya-audit.conf`](logstash/venya-audit.conf) | Logstash | TLS input, grok-then-json recipe (schema §6.1), dead-letter routing | filter/output recipe run against real Logstash 9.0.4 (legs 1379, 1388) on newline-framed input; not re-run in this shape |
-| [`relay-rsyslog.conf`](relay-rsyslog.conf) | rsyslog, in front of Logstash **and** Splunk | RFC 5425 octet-counted listener on 6514, byte-preserving forward to the collector's own input | **NOT RUN** — names and values read out of the vendor's imtcp/omfwd/gtls references; a lane cannot start rsyslogd on this fleet's harness box (AppArmor), so it needs the collector guest |
-| [`splunk/inputs.conf`](splunk/inputs.conf) + [`splunk/props.conf`](splunk/props.conf) | Splunk | `[tcp-ssl:6515]` listener fed by the relay, envelope extraction, the size bound, the two alerts | **NOT RUN** against any Splunk instance; names read out of the inputs.conf and props.conf reference, and the extraction exercised against the recorded envelope only |
+| [`relay-rsyslog.conf`](relay-rsyslog.conf) | rsyslog, in front of Logstash **and** Splunk | RFC 5425 octet-counted listener on 6514, byte-preserving forward to the collector's own input | **Run on rsyslog 8.2512.0 at leg 1685**, which returned five corrections to the names, scopes and sizes this file had read out of the vendor references; four of them are carried in this change. The file as it now stands has not been re-started — see the Splunk row and "What this directory does not promise" |
+| [`splunk/inputs.conf`](splunk/inputs.conf) + [`splunk/props.conf`](splunk/props.conf) + [`splunk/indexes.conf`](splunk/indexes.conf) | Splunk | `[tcp-ssl:6515]` listener fed by the relay, the index it writes into, envelope extraction, the size bound, the two alerts | The listener **was put in front of a real Splunk 9.4.0 at leg 1685**: the daemon refused four of its keys as shipped and opened no SSL port, and once the input was opened by hand every event was discarded for want of a declared index — which is why `indexes.conf` is now part of the set. `props.conf` has still not been run inside Splunk. **The corrected bytes have not been started** |
 
 ## The frame, byte-shaped
 
@@ -45,9 +45,11 @@ One line as the shipped emitter writes it, and one frame as it goes out — meas
   serialisations at this pen: typical `command_executed` 262 B; `role_created` with 200 permissions
   2328 B; `command_executed` with an 8 KB command **8201 B**; `command_policy_changed` with 500+500
   list entries **9012 B**. Every one of the three collectors has a default below "largish": fluentd's
-  `message_length_limit` is 8192, Splunk's `TRUNCATE` is 10000, rsyslog's `MaxFrameSize` bounds the
-  frame. Size them from your own widest event — that is why the number is in each file and not left
-  to a default.
+  `message_length_limit` is 8192, Splunk's `TRUNCATE` is 10000, and rsyslog's `global(maxMessageSize)`
+  is what bounds the record it forwards — measured at leg 1685, an 8388-byte frame arrived as 8096
+  bytes under the shipped settings, truncated and forwarded, because the frame-size parameter on the
+  input does not raise that cap. Size them from your own widest event — that is why the number is in
+  each file and not left to a default.
 
 ## Why two arms share one count-aware stage, and it is not taste
 
@@ -185,28 +187,43 @@ cd /tabith/work5 && git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 
    paths are literal and need editing or a config manager.
 2. Point the *sender*-CA parameter at the CA that signed the certificate the **core** presents:
    `ssl_certificate_authorities` (Logstash), `ca_path` (fluentd — measured trap: `ca_cert_path` is not
-   read for peer verification and every legitimate sender gets refused), `sslRootCAPath` (Splunk),
-   `StreamDriver.CAFile` with `StreamDriver.AuthMode="x509/name"` (the relay stage).
+   read for peer verification and every legitimate sender gets refused), `rootCA` in the `[tcp-ssl:<port>]`
+   stanza (Splunk — `sslRootCAPath` is refused in that stanza on 9.4.0, and `inputs.conf` quotes what the
+   daemon says about both), `StreamDriver.CAFile` with `StreamDriver.AuthMode="x509/name"` on the relay's
+   input and `StreamDriverCAFile` with `StreamDriverAuthMode="x509/name"` on its forward (the two objects
+   spell the family differently).
 3. Confirm the listener is on **6514 over TLS** and that a client presenting nothing is refused. The
-   last row of the table in §5 is that test, from the sender's side.
-4. **Size the frame bound deliberately** — fluentd `message_length_limit`, Splunk `TRUNCATE`, rsyslog
-   `MaxFrameSize` — from the widest event your deployment can produce, not from a default. The
-   measured serialisations are in "The frame, byte-shaped".
-5. Wire the dead-letter destination and both alerts into something that pages. An alert nobody receives
+   last row of the table in §5 is that test, from the sender's side. On the Splunk arm, check that the SSL
+   port opened at all: `splunkd` logs a refusal and carries on running.
+4. **Create the index `splunk/inputs.conf` names.** `index = venya_audit` is a destination, not a
+   declaration, and an undeclared index does not exist: the events are discarded, one WARN line in
+   `splunkd.log` is all you get, and a search over the index returns nothing. `splunk/indexes.conf`
+   declares `venya_audit` for the file-based route; the Manager UI or `POST /services/data/indexes` does
+   the same, and either route wants a restart and a count before you believe it.
+5. **Size the frame bound deliberately** — fluentd `message_length_limit`, Splunk `TRUNCATE`, rsyslog
+   `global(maxMessageSize)` — from the widest event your deployment can produce, not from a default. The
+   measured serialisations are in "The frame, byte-shaped", and the rsyslog parameter is one this set
+   did not name at all until the leg 1685 run.
+6. Wire the dead-letter destination and both alerts into something that pages. An alert nobody receives
    is documentation, and the silent class in §4 cannot be caught any other way.
-6. Do not "temporarily" set any of these to accept anonymous or unverified peers: `insecure` (fluentd),
+7. Do not "temporarily" set any of these to accept anonymous or unverified peers: `insecure` (fluentd),
    `ssl_client_authentication => "none"` (Logstash), `requireClientCert = false` (Splunk),
    `StreamDriver.AuthMode="anon"` (rsyslog). Each is a documented knob; none is a Venya audit input.
-7. Pin versions when you upgrade. The Logstash option names in these files are input-tcp 7.x; the 6.x
+8. Pin versions when you upgrade. The Logstash option names in these files are input-tcp 7.x; the 6.x
    spellings (`ssl_enable`, `ssl_cert`, `ssl_verify`) are obsolete there and the instance refuses them
-   by name. The fluentd framing parameter arrived in 1.3.0.
+   by name. The fluentd framing parameter arrived in 1.3.0. The Splunk names are 9.4.0's, and that build
+   disagrees with the reference page about two of them — see `splunk/inputs.conf`.
 
 ## What this directory does not promise
 
-* **No product path has been run end to end since the framing correction.** The wire contract in
-  "The frame, byte-shaped" was produced by the shipped emitter and sender; the three collectors have
-  not received it. That needs a collector guest and its packages, which is an install ask, not a lane
-  act.
+* **Nothing has been re-run since these corrections.** Leg 1685 did put the shipped sender's frames in
+  front of real collectors on a guest — fluentd 1.19.4 took them on its own octet-count listener, Logstash
+  9.0.4 took them behind the real rsyslog relay, and a Splunk 9.4.0 input accepted the session and then
+  discarded the events — so the wire contract in "The frame, byte-shaped" is no longer an unexercised
+  claim. What has not happened is a run of *these* bytes: the Splunk stanza as corrected, the relay as
+  corrected, and the new `splunk/indexes.conf` have not been started anywhere, and the collector guest is
+  where that happens. The measurement this section describes is the run that produced the findings, not a
+  proof of the fix.
 * **No gap visibility you have to infer.** `audit_gap` and `audit_suppressed` are on the wire by
   ruling, and the sender that calls them has no caller in the tree yet (`R-2962` settled the seam and
   built nothing) — so `docs/controls.md` still says nothing ships, and this directory changes no
