@@ -232,6 +232,7 @@ Refusing to run an unverified binary. Aborting.
             $anchor = 'the stamp carried by this script'
             Info 'VENYA_TARBALL_SHA256 not set - verifying against the stamp in this script; the origin sidecar takes no part in this decision.'
         } else {
+            $anchor = 'the same-origin sidecar (this copy carries no stamp)'
             Info 'VENYA_TARBALL_SHA256 not set and this copy carries no stamp - fetching checksum sidecar from origin...'
             $sidecarFile = Join-Path $workDir 'tarball.sha256'
             Invoke-Native -Exe $curl -Arguments @('-fsSL', '-o', $sidecarFile, "$tarballUrl.sha256") -What "Sidecar fetch ${tarballUrl}.sha256 - refusing to install without integrity verification (set VENYA_TARBALL_SHA256 to pin)"
