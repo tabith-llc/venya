@@ -174,6 +174,26 @@ class TestDetectionAndGreenForms:
         rc, output = pre_tag_scrub.run("scan", root)
         assert rc == 0, f"the boundaries are decoration and ordinary prose burns: {output[:400]}"
 
+    def test_the_digits_branch_reads_measures_green_and_his_number_red(self):
+        """F-1713-a's boundary, both directions, in one cell.
+
+        Four shapes the digits arm must now read as the row's own measures — a clock time, a
+        percentage, and two counts of a citation that follows the number — and five it must still read
+        as a fiat: the number he set, that number inside a parenthetical, a date, and his citation
+        before a noun. They live in ``private_literals`` beside the pattern they exercise, because a
+        fixture retyped here drifts away from the rule.
+
+        The count shapes are judged against ``OWNER_ATTRIBUTION`` by name rather than through
+        ``test_lookalikes_stay_green``: a ``#312`` in a shipped page reddens ``unreachable-issue-ref``,
+        which is that class doing its job and nothing this leg was asked to change. Pinning the pair
+        here is what keeps the cure from being traded away later — deleting one of the four lookaheads
+        reddens a green shape, and widening the cure greens a red one, and either way this cell says so.
+        """
+        for line in private_literals.NUMERIC_POSSESSIVE_READS_GREEN:
+            assert private_literals.OWNER_ATTRIBUTION.search(line) is None, f"read as a fiat: {line!r}"
+        for line in private_literals.NUMERIC_POSSESSIVE_KEEPS_RED:
+            assert private_literals.OWNER_ATTRIBUTION.search(line) is not None, f"missed a fiat: {line!r}"
+
     def test_the_shipped_cn_shape_reds_and_the_replacement_greens(self):
         """Both directions of the `(?![\\w])` choice in one cell.
 

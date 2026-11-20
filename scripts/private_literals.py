@@ -150,6 +150,214 @@ UNREACHABLE_ISSUE_REF = re.compile(r"(?<![\w#])#[1-9][0-9]{1,3}(?![\w-])")
 CITE_CENSUS_ERE = re.compile(r"(?<![A-Za-z0-9_/#])#[0-9]{2,4}\b")
 
 
+#:
+#: Shipped text never names the person the product belongs to and never cites his decision
+#: as the reason a rule exists — `R-3010`. The class fires on FIAT ATTRIBUTION (a ruling,
+#: word, blessing, order or instruction attributed to him) and never on a role, a mode bit,
+#: a grant or a stored value, so the vocabulary is ENUMERATED twice below rather than
+#: matching `owner's <anything>`: the generic possessive is the shape that reddens
+#: `the owner's row`, `the owner's session` and `the owner's uid`, and a guard that reddens
+#: correct prose is a guard that gets switched off. A missed line is the smaller failure.
+OWNER_FIAT_NOUNS: tuple[str, ...] = (
+    "ruling",
+    "rule",
+    "ruled",
+    "order",
+    "ordered",
+    "word",
+    "call",
+    "decision",
+    "decided",
+    "directive",
+    "fiat",
+    "mandate",
+    "approval",
+    "approve",
+    "approved",
+    "blessing",
+    "blessed",
+    "commission",
+    "commissioned",
+    "posture",
+    "stance",
+    "say",
+    "says",
+    "chose",
+    "sentence",
+    "condition",
+    "option",
+    "batch",
+    "assessment",
+    "reversal",
+    "denial",
+    "sign-off",
+    "keystroke",
+    "hand",
+    "machine",
+    "board",
+    "window",
+    "desk",
+    "workstation",
+    "terminal",
+    "byte",
+    "acceptance",
+    "accepted",
+    "bar",
+    "plaintext",
+    "scope",
+    "standing",
+    "eye",
+    "caveat",
+    "naming",
+    "reading",
+    "boundary",
+    "split",
+    "plan",
+    "pin",
+    "pinned",
+    "retained",
+    "require",
+    "required",
+    "ask",
+    "asked",
+    "named",
+    "want",
+    "wants",
+    "reworded",
+    "picked",
+    "declined",
+    "barred",
+    "withdrew",
+    "scheduled",
+    "ok",
+    "okay",
+    "gated",
+    "present",
+    "sitting",
+    "extension",
+    "wording",
+    "rider",
+    "part",
+    "constraint",
+    "exact",
+)
+
+#: The verbs that appear after the bare article — `the owner pinned`, `the owner ruled`.
+#: `did`, `does` and `never` are deliberately absent: `the owner does not have the bit` is
+#: filesystem prose, and the one real line that shape would have caught is already covered
+#: by the noun list beside it. Past tense is the safe dress for a refusal: `deny` is NOT in
+#: the noun list, because `cross-owner deny` names a relationship between two roles and the
+#: bare bigram would redden it; the person-shaped forms stay covered by this list and by
+#: `owner-denied` in the pattern below.
+OWNER_FIAT_VERBS: tuple[str, ...] = (
+    "rules",
+    "ruled",
+    "withdrew",
+    "scheduled",
+    "picked",
+    "declined",
+    "barred",
+    "approved",
+    "ran",
+    "runs",
+    "gave",
+    "said",
+    "asked",
+    "named",
+    "wants",
+    "holds",
+    "held",
+    "retained",
+    "pinned",
+    "required",
+    "reworded",
+    "denied",
+)
+
+#: The subset that names a DECISION and nothing else, for the one shape where his citation
+#: sits between the possessive and the noun (`the owner's RF-2 ruling`, `the owner's #442
+#: posture`). The wider list above cannot be used here: with an intervening word in play it
+#: reads `the owner's meta byte-identical` and `two owners may hold the same key` as
+#: attributions, and both are shipped text that is correct as it stands.
+OWNER_FIAT_DECISIONS: tuple[str, ...] = (
+    "ruling",
+    "rule",
+    "order",
+    "word",
+    "call",
+    "decision",
+    "directive",
+    "fiat",
+    "mandate",
+    "approval",
+    "approved",
+    "blessing",
+    "commission",
+    "posture",
+    "stance",
+    "sentence",
+    "condition",
+    "option",
+    "batch",
+    "assessment",
+    "reversal",
+    "denial",
+    "acceptance",
+    "accepted",
+    "plan",
+    "scope",
+    "standing",
+    "wording",
+    "extension",
+    "constraint",
+    "boundary",
+    "reading",
+    "naming",
+    "caveat",
+    "bar",
+    "split",
+    "exact",
+)
+
+_FIAT_ALT = "|".join(sorted(OWNER_FIAT_NOUNS))
+_DECISION_ALT = "|".join(OWNER_FIAT_DECISIONS)
+_VERB_ALT = "|".join(OWNER_FIAT_VERBS)
+OWNER_ATTRIBUTION = re.compile(
+    # Prefix-factored, because this runs on every commit and a flat six-branch spelling
+    # costs about double over the same surface. Three shapes hang off `owner`: the fiat
+    # word beside it (`owner ruling`, `owner-approved`, `owner part 2`), the fiat word
+    # after his citation (`the owner's RF-2 ruling`, `the owner's #442 posture`), or a
+    # bare number he set (`the owner's 15`).
+    #
+    # Finite verbs are NOT hung off the bare prefix: they keep the article. `owner holds`,
+    # `owner runs` and `owner says` are things a record owner, a process owner and an
+    # operator do in ordinary shipped prose, and the corpus cannot be re-checked every
+    # time someone widens that sense. `the owner held` is a different act and is read.
+    rf"(?<![\w./-])owner(?:['\u2019]s)?[- ](?:{_FIAT_ALT})s?\b"
+    rf"|(?<![\w./-])owner['\u2019]s [^ ]{{1,14}} (?:{_DECISION_ALT})s?\b"
+    # The number he set is a citation, so it appears alone or as a date; a number that qualifies a
+    # following word is a count or a measure and belongs to the row, not to the person. Bare `\d{1,4}`
+    # here reddened `the owner's 2 rows` and `the owner's 30-day retention window` — a row count and a
+    # duration, both senses this class must never touch — so the tail is bounded to a date, a `#`-cite,
+    # or digits that carry no noun after them. All three strings are pinned in LOOKALIKE_EXAMPLES.
+    #
+    # Three tails close the remaining measure shapes (F-1713-a), each refusing the match only when the
+    # digits CONTINUE into something that is not a number he set: `12:30` is a clock (a `:` followed by
+    # a digit, so `the owner's 15:` introducing his words still reads), `50%` is a unit, and `2 #312`
+    # is a count OF the citation that follows it rather than the citation itself. The date and
+    # lone-`#NNN` arms above are untouched, and `the owner's #689 scrub plan` still reads through the
+    # `#\d+` arm — the three green pins and the three red ones are in NUMERIC_POSSESSIVE_KEEPS_RED and
+    # NUMERIC_POSSESSIVE_READS_GREEN beside this pattern.
+    rf"|(?<![\w./-])owner['\u2019]s (?:\d{{4}}-\d{{2}}-\d{{2}}|#\d+|\d{{1,4}}(?!\s*[\w-])(?!:\d)(?!\s*%)(?!\s*#\d))"
+    # The article-anchored verbs, and the two compound forms the prefix cannot carry.
+    rf"|(?<![\w./-])the owner (?:{_VERB_ALT})\b"
+    r"|(?<![\w./-])owner-denied\b"
+    r"|\bpending owner\b"
+    r"|\bby (?:the )?owner\b",
+    re.IGNORECASE,
+)
+
+
 #
 #: Every class shipped text must be free of, NAMED so a failure says WHICH hole
 #: reopened rather than just printing a line. This table is the single vocabulary.
@@ -161,6 +369,7 @@ PRIVATE_CLASSES: dict[str, re.Pattern[str]] = {
     "bare-operator-name": BARE_OPERATOR_NAME,
     "lane-identity": LANE_IDENTITY,
     "unreachable-issue-ref": UNREACHABLE_ISSUE_REF,
+    "owner-attribution": OWNER_ATTRIBUTION,
 }
 
 # --------------------------------------------------------------------------
@@ -288,6 +497,16 @@ DETECTION_FIXTURES: dict[str, str] = {
     "bare-operator-name": 'user_id="' + OPERATOR_LOCAL_PARTS[1] + '", auth_mode="security-key"',
     "lane-identity": "the failure `flash5` explicitly guarded against on the sibling class",
     "unreachable-issue-ref": "the shape was ruled in (#565) and shipped in the beta3 notes",
+    # Built FROM the vocabulary, not hand-typed beside it: a fixture copied by hand drifts
+    # away from the pattern it is supposed to prove, and the cell would then guard nothing.
+    # The tail carries the numeric-citation shape too, so the class's own fixture proves the fiat noun,
+    # the bare number AND `#NNN` before his noun each time the guard is exercised — the last of those is
+    # the arm that had to survive the measure-shape cure, and it is here rather than only in a test so a
+    # hand-run of the guard proves it.
+    "owner-attribution": (
+        f"refused per owner {OWNER_FIAT_NOUNS[0]}, the shipped value is the owner's 15, "
+        'and the owner\'s #689 scrub plan part 3 read: "Release workflow hook"'
+    ),
 }
 
 #: The prose this class must NOT touch. Every line here is ordinary Markdown or shell
@@ -351,6 +570,13 @@ SANCTIONED_EXAMPLES: tuple[str, ...] = (
     "ssh bot@venya-core-1",
     "/tmp/tabichat/leg306/report.md",
     'dns_resolver = "<your resolver IP>"',
+    # The four senses `owner-attribution` must never touch. Each is a boundary choice in
+    # that pattern, pinned here so a widening gets caught rather than shipped.
+    "An owner exec bit (0700) grants read to NOBODY but the owner",  # POSIX mode bits
+    "migrations run as the owner role, and default privileges follow it",  # PostgreSQL role
+    "the duplicate is attributed to the owner the revocation row names",  # a stored value
+    "a memoryview is not the owner of the buffer it views",  # the owning object
+    "the saving setter consumed the owner's session, and no ruling was named",  # the role's own
 )
 
 #: Lookalikes: a word that merely CONTAINS a name, or a name inside a longer word.
@@ -362,6 +588,48 @@ LOOKALIKE_EXAMPLES: tuple[str, ...] = (
     "austin@example.com",
     "version 1.10.27",
     "wyomingish",
+    # ``owner`` inside ``ownership``: the word that matched a phrase-grep and means
+    # something else entirely.
+    "CA material left with the ownership and modes intact",
+    # A refusal between two roles, not a fiat: the measured instance behind the `deny`
+    # boundary above, and the reason that word is not a bare bigram in the noun list.
+    "the shape the cross-owner deny imitates",
+    # A quantity beside the possessive is a count, a duration, or a workload — the numeric tail reads
+    # citations only, and these three are the sentences that made that boundary worth drawing. The last
+    # one is reworded from the review's example because a lookalike must stay green under EVERY class
+    # and the review's sentence named a lane, which `lane-identity` is right to refuse.
+    "the owner's 2 rows are the only ones it may purge",
+    "the owner's 30-day retention window is the default",
+    "raise it and the owner's 3 tickets move to the backlog",
+    # A clock and a unit are measures the row carries, not a number he set. The third measure shape
+    # from the same finding — `the owner's 2 #312 tickets`, a count whose next token is a citation —
+    # cannot sit on this list: `#312` reddens `unreachable-issue-ref` on the Markdown surface, which is
+    # that class doing its job, and it is pinned against THIS class in NUMERIC_POSSESSIVE_READS_GREEN.
+    "the owner's 12:30 deadline stands",
+    "the owner's 50% cache target is the default",
+)
+
+#: The digits-branch boundary, both directions, judged by this class alone (F-1713-a).
+#:
+#: `NUMERIC_POSSESSIVE_READS_GREEN` is what a measure looks like to the digits arm: a clock time, a
+#: percentage, and a count of a citation that follows it. `NUMERIC_POSSESSIVE_KEEPS_RED` is what the
+#: arm exists for: a bare number he set, one carried into a parenthetical, a date, and a citation
+#: spelled `#NNN` before his noun. The last is the one this leg could have eaten while curing the third
+#: green shape — the count arm looks only at what follows DIGITS, so `owner's #689 plan` still reads —
+#: and a cell that asserts both lists is the only way that stays visible.
+NUMERIC_POSSESSIVE_READS_GREEN: tuple[str, ...] = (
+    "the owner's 12:30 deadline stands",
+    "the owner's 50% cache target",
+    "the owner's 2 #312 tickets",
+    "the owner's 3 #442 rows are all he left",
+)
+
+NUMERIC_POSSESSIVE_KEEPS_RED: tuple[str, ...] = (
+    "the shipped value is the owner's 15 (or a wider number, at his word)",
+    "the owner's 15",
+    "the owner's 2026-11-19 note",
+    'the owner\'s #689 scrub plan part 3 read: "Release workflow hook"',
+    "as the owner's #442 has it",
 )
 
 # --------------------------------------------------------------------------
