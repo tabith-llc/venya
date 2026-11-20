@@ -145,11 +145,24 @@ so the absence is legible rather than implied.
 - **Hardware attestation of FIDO2 authenticators.** Not claimed anywhere on this page. Registration
   requests `"attestation": "none"`, so possession of a registered credential ships and device
   genuineness does not — roadmap, and it is a *missing* capability, not an unverified one.
-- **Audit export, SIEM or alerting integration.** Nothing ships. The trail is queryable and forwarded
-  to the core over CA-mandatory HTTPS; no notifier, webhook or collector format exists in the tree.
-  *Missing (planned)*, and no row here implies otherwise. The planned collector format is documented
-  as a schema contract in `docs/siem-audit-stream-schema.md` (beta4; delivery-semantics section
-  pending).
+- **Audit export, SIEM or alerting integration.** Nothing is **deployed**. The trail is queryable and
+  forwarded to the core over CA-mandatory HTTPS, and the customer-facing collector arms exist as ruled
+  code in `packages/core/src/core/siem_stream.py` — the syslog stream arm and, on `beta4`'s feature
+  branch, the webhook arm. No released collector run has been performed against them, so no row above
+  cites one, and shipping remains `beta4`'s act. The collector format is documented as a schema
+  contract in `docs/siem-audit-stream-schema.md`, whose delivery-semantics section is closed
+  (`R-2950`) and whose webhook arm is section 9.
+- **SIEM delivery failures are announced as two separate event types, not one.** The two names are
+  `audit_delivery_handshake_failure` (our client certificate was refused, the trust chain is unknown, or
+  the negotiation itself failed — the customer is being told to register) and
+  `audit_delivery_connection_failure` (the endpoint is down, unreachable, or the dial timed out — the
+  customer is being told to wait). Announcing them identically would tell neither the truth, so a single
+  name for both is the defect, and the destination's state is tracked per destination inside the one
+  drain rather than on a forwarder-wide flag. Mechanism:
+  `packages/core/src/core/siem_stream.py::classify_delivery_error` and
+  `packages/core/src/core/siem_stream.py::SiemDrain`; the bound that ends the retrying is
+  `SiemDeliverySettings.delivery_attempt_bound`, read at each decision point and never under the dead
+  `max_retries` name.
 - **The pre-deploy gate as a product control.** This is an operator procedure, not a product
   control: no enforcement symbol exists in `packages/`, so it is not a control this page can cite.
   Searching for one at `564583eb` returned nothing to hang a command on.

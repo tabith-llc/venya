@@ -4,17 +4,27 @@
 # Change Date listed there, the work is available under MPL 2.0.
 # SPDX-License-Identifier: BUSL-1.1
 
-"""SIEM audit stream — the one emitter (`R-2940`, `R-2941`, `R-2942`, `R-2943`, `R-2950`).
+"""SIEM audit stream — the one emitter and the one sender, over two transports.
+
+(`R-2940`, `R-2941`, `R-2942`, `R-2943`, `R-2950`, `R-2958`, `R-2972`, `R-3040`.)
 
 Shape, all of it ruled and none of it invented here:
 
 * **Envelope**: RFC 5424 with one canonical JSON object inside the MSG part — the structured-data
   parameters carry none of our fields (`R-2940` cl.1). Over TLS the MSG travels RFC 5425
   octet-counted framing, the framing the standard defines for the 6514 TLS transport `R-2941` chose.
-* **Transport**: TLS 6514 ONLY (`R-2941`) — the port is a constant, not a config key, so there is
-  no UDP face, no plaintext TCP face, and no escape hatch to configure away. CA verification is
-  mandatory at config load (the shipped precedent is ``AuditForwarderConfig``,
+* **Transport**: TLS 6514 ONLY for the syslog arm (`R-2941`) — the port is a constant, not a config
+  key, so there is no UDP face, no plaintext TCP face, and no escape hatch to configure away. CA
+  verification is mandatory at config load (the shipped precedent is ``AuditForwarderConfig``,
   packages/executor/src/executor/config.py: a remote with no CA path refuses to load).
+* **Second transport**: the webhook arm (`R-3040` Q1=A) — **one sender, two transports, one cleared
+  decision per row**. HTTPS with mutual authentication only (`R-3040` Q2: no per-destination auth
+  choice, the HMAC destination type is off the menu for this tranche), the same mandatory CA anchor
+  file as the syslog arm, and the same canonical event object — **one serializer, two framings**
+  (`R-3040` Q4=A): content type and headers live at the transport, never as a fork of the object.
+  A delivery failure is announced **per destination** inside the single drain, never as a
+  forwarder-wide flag (`R-3040` cl.7): a collector that is down and a webhook that is broken are two
+  destination states on one sender, and a shared flag lets one sink's failure silence the other's.
 * **Correlation id**: the core ledger primary key, **carried, never re-minted** (`R-2942` cl.1).
 * **Class control**: per-class suppression at the emitter (`R-2943` cl.1), allowlist evaluated at
   the export point. Shipped default: administrative + security selected, informational OFF and
@@ -26,6 +36,11 @@ Shape, all of it ruled and none of it invented here:
   (``counter_scope="process"``); the durable half of the promise is the id span, not the counter —
   a counter that resets on restart cannot be a retention promise (`R-2950` operative 1).
 
+* **Retry bound**: a genuinely-read attempt counter under its own name (`R-3040` Q3(b)). The dead
+  ``max_retries`` field in ``packages/executor/src/executor/audit.py`` is NOT revived and NOT reused;
+  ``delivery_attempt_bound`` is read at every decision point, which is the property whose absence
+  left the old knob inert.
+
 Claim vocabulary is fixed by `R-2942` cl.5 / `R-2674` cl.5: **at-least-once, id-keyed, duplicates
 documented, gaps named**. No end-to-end exactly-once wording may appear in this module or its tests.
 """
@@ -35,14 +50,18 @@ from __future__ import annotations
 import errno as _errno
 import json
 import logging
+import os
 import socket
 import ssl
 from collections import deque
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+import httpx2
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 logger = logging.getLogger("venya.siem.emitter")
 
@@ -77,6 +96,31 @@ SUPPRESSION_EVENT_TYPE = "audit_suppressed"
 #: The gap event's type (`R-2950`, answer B). It enters the ledger like any other event, so its
 #: correlation id is minted at insert by the ledger and carried here — this module mints no ids.
 GAP_EVENT_TYPE = "audit_gap"
+
+#: The sender's own delivery statements (`R-3040` Q2, ruled both halves). The two failure classes are
+#: **separately announced event types** and the two names below are the ruling's own words —
+#: "handshake-failure" and "connection-failure", spelled the way this ledger spells every other name —
+#: carried here rather than invented at the parser. A customer whose collector rejects our client
+#: certificate is being told to register; one whose collector is down is being told to wait, and one
+#: announcement for both tells neither the truth.
+#: Their home is docs/siem-audit-stream-schema.md §5, like every other name on this surface.
+HANDSHAKE_FAILURE_EVENT_TYPE = "audit_delivery_handshake_failure"
+CONNECTION_FAILURE_EVENT_TYPE = "audit_delivery_connection_failure"
+
+#: The bound-exhaustion statement (`R-3040` Q3(b)): when a destination's attempts reach the bound,
+#: the drain says so, carrying destination, span, attempt count, last error class and the
+#: lapsed-and-resume destination state. One row, both transitions, distinguished by
+#: `destination_state` — the lapse is the give-up, the second row is its closure.
+DELIVERY_GAVE_UP_EVENT_TYPE = "audit_delivery_gave_up"
+
+#: The error classes `last_error_class` takes. `delivery_refusal` is the endpoint answering with a
+#: status that is not an acceptance; `R-3040` cl.9 ruled exactly TWO announced failure event types, so
+#: a refusal gets no new name of its own here — it is counted, logged, and named on the give-up row.
+#: Widening the announced pair is a ruling, not an edit.
+ERROR_CLASS_HANDSHAKE = "handshake_failure"
+ERROR_CLASS_CONNECTION = "connection_failure"
+ERROR_CLASS_REFUSAL = "delivery_refusal"
+DESTINATION_STATES = ("lapsed", "resumed")
 
 #: Membership per class, in the grouping the schema document uses (its §5 is the enumeration's
 #: home; this map is exactly that list). Built from tuples so the event NAMES are grouped by class
@@ -113,6 +157,9 @@ _CLASS_MEMBERSHIP: tuple[tuple[str, tuple[str, ...]], ...] = (
             "admin_cert_registered",
             "admin_cert_revoked",
             "admin_lockout_denied",
+            "audit_delivery_connection_failure",
+            "audit_delivery_gave_up",
+            "audit_delivery_handshake_failure",
             "audit_gap",
             "audit_suppressed",
             "auditor_elevation_denied",
@@ -182,12 +229,27 @@ def classify_event_type(event_type: str) -> str | None:
 class SiemStreamConfig(BaseModel):
     """The emitter's transport configuration. HTTPS-precedent shape (``AuditForwarderConfig``):
     a remote without a CA path is refused at load, and a CA path that does not exist is refused too.
+
+    Unknown keys are REFUSED, not ignored. A destination or a bound that lands in `model_extra` reads
+    to its author as a configuration they set, which is the distance between a documented knob and a
+    live parser that `R-3040` cl.3 forbids and the iid 771 class records.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     collector_host: str = Field(min_length=1)
     ca_cert_path: str = Field(description="CA that signed the collector's leaf — mandatory (`R-2941`)")
     client_cert_path: str | None = None
     client_key_path: str | None = None
+    #: The webhook destination (`R-3040` Q1=A: one sender, two transports). HTTPS only — a plaintext
+    #: endpoint is refused at config load, the same shape as the shipped
+    #: ``AuditForwarderConfig::_require_verified_https_remote`` (root §4, `R-3040` Q2: mTLS only, no
+    #: per-destination auth choice: the HMAC destination type is off the menu for this tranche).
+    webhook_url: str | None = None
+    #: Trust anchor for the webhook endpoint. Unset means ``ca_cert_path``: Q2 removed the per-
+    #: destination AUTH choice, not the per-destination CA anchor, and a customer whose webhook runs
+    #: on a different CA than their collector needs the second file, not a second auth mode.
+    webhook_ca_cert_path: str | None = None
     selected_classes: tuple[str, ...] = DEFAULT_SELECTED_CLASSES
     # Model default, never a number in prose (`R-2950` operative sub-clause): the buffer bound is
     # this field's default, and the gap event names what a drop above it cost.
@@ -212,6 +274,38 @@ class SiemStreamConfig(BaseModel):
             raise ValueError("siem.ca_cert_path is mandatory — refusing to verify nothing (R-2941)")
         if not Path(v).expanduser().exists():
             raise ValueError(f"siem.ca_cert_path does not exist: {v} — refusing to start")
+        return v
+
+    @field_validator("webhook_url")
+    @classmethod
+    def _require_verified_https_webhook(cls, v: str | None) -> str | None:
+        """The webhook arm is https or nothing (`R-3040` Q2, root §4).
+
+        Refusing here rather than downgrading later is the shipped precedent for the same decision:
+        an audit sink that can be configured to travel in the clear is not a configuration, it is a
+        disclosure bug waiting for a typo.
+        """
+        if v is None:
+            return None
+        if not v.strip():
+            raise ValueError("siem.webhook_url is empty — name an https:// endpoint or leave it unset")
+        if not v.startswith("https://"):
+            raise ValueError(
+                f"siem.webhook_url must use the https:// scheme, got {v!r} — the webhook arm carries "
+                "the audit trail and refuses to send it unencrypted (R-3040 Q2)"
+            )
+        return v
+
+    @field_validator("webhook_ca_cert_path")
+    @classmethod
+    def _webhook_ca_exists(cls, v: str | None) -> str | None:
+        """Same refusal as the mandatory anchor: a named CA file that is not there would verify nothing."""
+        if v is None:
+            return None
+        if not v.strip():
+            raise ValueError("siem.webhook_ca_cert_path is empty — set it to a CA file or leave it unset")
+        if not Path(v).expanduser().exists():
+            raise ValueError(f"siem.webhook_ca_cert_path does not exist: {v} — refusing to start")
         return v
 
     @field_validator("selected_classes")
@@ -239,6 +333,22 @@ class SiemStreamConfig(BaseModel):
             ctx.load_cert_chain(self.client_cert_path, self.client_key_path)
         return ctx
 
+    def build_webhook_tls_context(self) -> ssl.SSLContext:
+        """The webhook arm's client context: same posture, only the anchor may differ.
+
+        One context carries both directions (the shipped precedent is
+        ``packages/executor/src/executor/audit.py::_build_forward_ssl_context``, `R-3040` cl.8), and
+        there is NO parameter here that can turn verification off.
+        """
+        anchor = self.webhook_ca_cert_path or self.ca_cert_path
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        ctx.load_verify_locations(cafile=str(Path(anchor).expanduser()))
+        if self.client_cert_path and self.client_key_path:
+            ctx.load_cert_chain(self.client_cert_path, self.client_key_path)
+        return ctx
+
 
 def utc_iso(ts: datetime) -> str:
     """Offset-aware UTC or refuse (root §13; the property survives the wire because the shape
@@ -246,6 +356,48 @@ def utc_iso(ts: datetime) -> str:
     if ts.tzinfo is None or ts.tzinfo.utcoffset(ts) is None:
         raise ValueError("SIEM stream timestamps must be offset-aware (root §13) — refusing to emit")
     return ts.astimezone(UTC).isoformat()
+
+
+def serialize_event_object(
+    *,
+    event_id: int,
+    event_type: str,
+    user_id: str | None,
+    fields: dict[str, Any] | None,
+    timestamp: datetime,
+) -> str:
+    """The one canonical event object — **the serializer**, called once per row (`R-3040` Q4=A).
+
+    Both transports frame THIS string and nothing else: the syslog arm puts it in the RFC 5424 MSG
+    part, the webhook arm posts it as one ndjson line. That is what "one serializer, two framings"
+    buys, and the property the paired cell proves: the object a collector parses out of a syslog line
+    is byte-identical to the object the same customer's webhook endpoint is handed. There is no second
+    schema, no per-transport field set, and nothing at a transport that can fork the object.
+
+    The id is the ledger primary key **carried through** (`R-2942`) — this function takes it as an
+    argument and mints nothing. Absent optional values are JSON ``null``; present-but-empty is
+    ``""`` — the distinction the schema document's three recipes key on.
+    """
+    return json.dumps(
+        {
+            "id": event_id,
+            "event_type": event_type,
+            "user_id": user_id,
+            "fields": fields,
+            "timestamp": utc_iso(timestamp),
+        },
+        separators=(",", ":"),
+    )
+
+
+def frame_syslog_line(*, source_host: str, timestamp: datetime, event_object: str) -> str:
+    """The SYSLOG FRAMING of one canonical object (`R-2940` cl.1–2, `R-3040` Q4=A).
+
+    RFC 5424 header, `-` in PROCID, MSGID and STRUCTURED-DATA, the object verbatim in MSG. Nothing
+    here re-serializes the object: it arrives as a string and leaves inside the envelope, which is
+    what makes the two framings provably the same event rather than two renderings of it.
+    """
+    return f"<14>1 {utc_iso(timestamp)} {source_host} {APP_NAME} - - - {event_object}"
 
 
 def serialize_event(
@@ -257,26 +409,20 @@ def serialize_event(
     timestamp: datetime,
     source_host: str,
 ) -> str:
-    """One RFC 5424 line: JSON in the MSG, `-` in every structured-data slot (`R-2940` cl.1–2).
-
-    The id is the ledger primary key **carried through** (`R-2942`) — this function takes it as an
-    argument and mints nothing. Absent optional values are JSON ``null``; present-but-empty is
-    ``""`` — the distinction the schema document's three recipes key on.
+    """One RFC 5424 line: the canonical object in the MSG, `-` in every structured-data slot
+    (`R-2940` cl.1–2). This is the SYSLOG FRAMING of `serialize_event_object`, not a second serializer.
     """
-    msg = json.dumps(
-        {
-            "id": event_id,
-            "event_type": event_type,
-            "user_id": user_id,
-            "fields": fields,
-            "timestamp": utc_iso(timestamp),
-        },
-        separators=(",", ":"),
+    return frame_syslog_line(
+        source_host=source_host,
+        timestamp=timestamp,
+        event_object=serialize_event_object(
+            event_id=event_id,
+            event_type=event_type,
+            user_id=user_id,
+            fields=fields,
+            timestamp=timestamp,
+        ),
     )
-    ts = utc_iso(timestamp)
-    procid = "-"
-    msgid = "-"
-    return f"<14>1 {ts} {source_host} {APP_NAME} {procid} {msgid} - {msg}"
 
 
 def frame_octet_count(line: str) -> bytes:
@@ -287,6 +433,20 @@ def frame_octet_count(line: str) -> bytes:
     a trailer character inside a JSON body is the ambiguity this framing ends."""
     raw = line.encode("utf-8")
     return f"{len(raw)} ".encode("ascii") + raw
+
+
+def frame_webhook_batch(objects: list[str]) -> bytes:
+    """The webhook FRAMING of the same canonical objects: ndjson, one object per line (`R-3040` Q4=A).
+
+    The framing is not a schema. ndjson is the shape this product already posts to an audit sink
+    (`Content-Type: application/x-ndjson` at `packages/executor/src/executor/audit.py::AuditLogger._forward_once`),
+    so the house pattern is followed rather than a second convention invented beside it. No wrapper
+    object, no per-transport field set, no compression: a customer endpoint that cannot read a line of
+    JSON is not served by making the body stranger.
+    """
+    if not objects:
+        return b""
+    return "".join(f"{obj}\n" for obj in objects).encode("utf-8")
 
 
 def parse_frames(data: bytes) -> list[str]:
@@ -364,6 +524,19 @@ def build_suppression_summary_fields(*, suppressed_count: int, suppressed_types:
     }
 
 
+@dataclass(frozen=True)
+class SiemRow:
+    """One buffered event carried in BOTH framings, because the serializer ran once (`R-3040` Q4=A).
+
+    `syslog_line` is the RFC 5424 envelope, `event_object` is the canonical JSON inside it. A transport
+    takes the one it frames and cannot reach the other: there is no second serializer here to fork.
+    """
+
+    event_id: int
+    syslog_line: str
+    event_object: str
+
+
 class SiemEmitter:
     """Buffer + selection control + serializer: the emitter face, nothing transport-bound.
 
@@ -377,7 +550,7 @@ class SiemEmitter:
         self._selected = frozenset(selected_classes)
         self._max = max_buffer_size
         self._source_host = source_host
-        self._buf: deque[tuple[int, str]] = deque()  # (ledger id, wire line)
+        self._buf: deque[SiemRow] = deque()  # buffered rows in both framings, oldest first
         self.dropped_total = 0  # PROCESS-lifetime, like the shipped spool counter it mirrors
         self._last_dropped_id: int | None = None
         #: PROCESS-lifetime count of rows the selection control suppressed — for EITHER reason, an
@@ -436,10 +609,22 @@ class SiemEmitter:
             source_host=self._source_host,
         )
         if len(self._buf) >= self._max:
-            dropped_id, _ = self._buf.popleft()
+            dropped = self._buf.popleft()
             self.dropped_total += 1
-            self._last_dropped_id = dropped_id
-        self._buf.append((row["id"], line))
+            self._last_dropped_id = dropped.event_id
+        self._buf.append(
+            SiemRow(
+                event_id=row["id"],
+                syslog_line=line,
+                event_object=serialize_event_object(
+                    event_id=row["id"],
+                    event_type=row["event_type"],
+                    user_id=row.get("user_id"),
+                    fields=wire_fields,
+                    timestamp=row["timestamp"],
+                ),
+            )
+        )
         return line
 
     def gap_event_row(self, first_id_after: int) -> dict[str, Any] | None:
@@ -498,7 +683,36 @@ class SiemEmitter:
 
     def pending_lines(self) -> list[str]:
         """The buffered lines, oldest first — order preserved regardless of selection."""
-        return [line for _, line in self._buf]
+        return [row.syslog_line for row in self._buf]
+
+    def take_pending(self) -> list[SiemRow]:
+        """The buffered rows, oldest first, WITHOUT clearing them (`R-2972` cl.1).
+
+        This is the take half of take-and-confirm-and-clear: a caller that sends and then clears by a
+        count it computed before the send is the shape that charges un-forwarded lines for a batch it
+        never delivered (`packages/executor/src/executor/audit.py`, `_remove_sent_lines`, #310). Nothing
+        is removed here.
+        """
+        return list(self._buf)
+
+    def confirm_clear(self, rows: Iterable[SiemRow]) -> int:
+        """Drop the LEADING buffered rows whose ids are in `rows` — the clear half, on confirmation only.
+
+        Matching happens at the front of the buffer and by id, never by a count, so a row offered while
+        a send was in flight stays buffered and is charged to the next cycle. Returns how many left the
+        buffer, which is what a caller compares against what it sent.
+        """
+        wanted = {row.event_id for row in rows}
+        kept: deque[SiemRow] = deque()
+        clearing = True
+        for row in self._buf:
+            if clearing and row.event_id in wanted:
+                continue
+            clearing = False
+            kept.append(row)
+        removed = len(self._buf) - len(kept)
+        self._buf = kept
+        return removed
 
 
 def _is_refusal_shape(exc: BaseException) -> bool:
@@ -640,3 +854,574 @@ class SiemSender:
             # is named HERE and must stay ahead of `send_lines`' refusal test, or a patient healthy
             # collector gets reported as one that rejected us.
             return
+
+
+# -------------------------------------------------------------------------------------------
+# The webhook arm: ONE sender, two transports, delivery state kept PER DESTINATION (`R-3040`).
+#
+# Q1=A (seq landed `1a2dae453`): the drain reads the ledger once and every configured destination
+# receives the same event, so "cleared" is one decision per row and never a per-arm cursor. Q2
+# (`ca14ebea0`): mutual TLS only — no per-destination auth choice, and the HMAC destination type is
+# off the menu for this tranche. Q3(a): this arm INHERITS the three values the shipped loop actually
+# reads (`packages/executor/src/executor/config.py` `AuditForwarderConfig`: ``retry_base_delay``,
+# ``retry_max_delay``, ``request_timeout_seconds``). Q3(b): the dead ``max_retries`` stays dead under
+# its own name and is replaced by a distinct, genuinely-read bound. Q4=A: one serializer, two
+# framings. Q5=A: one redaction policy, evaluated at the emitter — nothing here selects a class.
+# -------------------------------------------------------------------------------------------
+
+#: The prefix every SIEM arm setting is read under (`R-3040` cl.3, binding rider: these are
+#: CONFIGURABLE SETTINGS, documented as defaults, never as constants). The rider's own spelling is
+#: `VENYA_SIEM_*` — one underscore, and it is the spelling used here on purpose.
+#:
+#: These keys must stay OUT of the `VENYA_SIEM__*` namespace, which is the config section's, not the
+#: arm's: `env_nested_delimiter="__"` routes `VENYA_SIEM__<NAME>` into `SiemStreamConfig`, and that
+#: model forbids unknown keys, so a live-arm name written in the section namespace would refuse the
+#: whole config load as soon as the section is mounted. This block is read fresh from the environment
+#: at each decision point, so it is not a section field and does not travel in the section namespace.
+#:
+#: The block is re-read **at each decision point** from a live mapping — never once at import and
+#: never snapshotted into ``__init__``. That is the clause with the class-killing test attached to it
+#: (`R-3040` cl.4): a config value read only at import is exactly how ``max_retries`` went inert, and
+#: a knob nobody consults twice is a knob that lies.
+SIEM_ENV_PREFIX = "VENYA_SIEM_"
+
+#: Settings this arm reads, in the spelling the environment carries. Values live as `Field` defaults on
+#: `SiemDeliverySettings` — this table maps names, it holds no numbers (`R-2950`'s discipline).
+SIEM_ENV_KEYS: dict[str, str] = {
+    "backoff_base_seconds": SIEM_ENV_PREFIX + "BACKOFF_BASE_SECONDS",
+    "backoff_cap_seconds": SIEM_ENV_PREFIX + "BACKOFF_CAP_SECONDS",
+    "request_timeout_seconds": SIEM_ENV_PREFIX + "REQUEST_TIMEOUT_SECONDS",
+    "delivery_attempt_bound": SIEM_ENV_PREFIX + "DELIVERY_ATTEMPT_BOUND",
+}
+
+
+@dataclass(frozen=True)
+class SiemDeliverySettings:
+    """The webhook arm's bound and timings, and the defaults they ship with.
+
+    Every number here is a documented DEFAULT that an operator can change, read fresh from the
+    environment at each decision point (`R-3040` cl.3). Three of the four are INHERITED values,
+    measured out of the shipped forwarder loop rather than chosen here (`R-3040` Q3(a)): base 2 s,
+    cap 300 s, request timeout 10 s.
+
+    ``delivery_attempt_bound`` is the fifth-attempt counter Q3(b) rules into existence. It is a
+    DISTINCT name from ``max_retries`` on purpose: the shipped ``max_retries`` is clamped to 3 on the
+    shutdown path (`packages/executor/src/executor/audit.py`, ``AuditLogger.shutdown``) and is never
+    read by the running loop at all, so reusing its name would put a live knob on a word whose docs
+    already describe a dead one. Its default of 5 is recorded as an UNMEASURED DEFAULT FOR CONTINUITY
+    with that never-enforced value, not as a tuned constant — the bound's job is not to be optimal,
+    it is to end the silence.
+    """
+
+    backoff_base_seconds: float = 2.0
+    backoff_cap_seconds: float = 300.0
+    request_timeout_seconds: float = 10.0
+    delivery_attempt_bound: int = 5
+
+    def __post_init__(self) -> None:
+        """A malformed setting REFUSES, it is not ignored.
+
+        The inert-knob class this leg exists to close is a value that is read and then thrown away;
+        the second-worst is a value that is read, fails to parse, and silently falls back to the
+        default while the operator believes they changed something. Both are refused here, by name.
+        """
+        if self.backoff_base_seconds <= 0:
+            raise ValueError(f"{SIEM_ENV_KEYS['backoff_base_seconds']} must be > 0, got {self.backoff_base_seconds!r}")
+        if self.backoff_cap_seconds < self.backoff_base_seconds:
+            raise ValueError(
+                f"{SIEM_ENV_KEYS['backoff_cap_seconds']} must be >= the base "
+                f"{self.backoff_base_seconds}, got {self.backoff_cap_seconds!r}"
+            )
+        if self.request_timeout_seconds <= 0:
+            raise ValueError(
+                f"{SIEM_ENV_KEYS['request_timeout_seconds']} must be > 0, got {self.request_timeout_seconds!r} "
+                "— a zero request timeout is the silent-success escape hatch R-2958 cl.1 refuses"
+            )
+        if self.delivery_attempt_bound < 1:
+            raise ValueError(
+                f"{SIEM_ENV_KEYS['delivery_attempt_bound']} must be >= 1, got {self.delivery_attempt_bound!r}"
+            )
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> SiemDeliverySettings:
+        """Read the block from a LIVE mapping (default: this process's environment).
+
+        Called at each decision point, not once at import. A key that is absent leaves the default in
+        force; a key that is present and unparseable raises with the key named.
+        """
+        env = os.environ if environ is None else environ
+        raw: dict[str, Any] = {}
+        for field_name, env_key in SIEM_ENV_KEYS.items():
+            value = env.get(env_key)
+            if value is None or not value.strip():
+                continue
+            try:
+                raw[field_name] = int(value) if field_name == "delivery_attempt_bound" else float(value)
+            except ValueError:
+                raise ValueError(
+                    f"{env_key}={value!r} is not a number — refusing to fall back to a default the "
+                    "operator would read as their own setting"
+                ) from None
+        return cls(**raw)
+
+
+#: TLS-shape markers in an error string, the register `packages/executor/src/executor/daemon.py`
+#: already uses for the same decision (`_TLS_ERROR_KEYWORDS`). An HTTP client wraps an `ssl.SSLError`
+#: in its own connect error and the cause chain is not always deep enough to reach the original, so
+#: the same two tests are applied here: chain first, then the words. This package cannot import the
+#: executor's constant, so the register is restated with its source named beside it.
+_TLS_ERROR_KEYWORDS = ("ssl", "tls", "certificate", "handshake", "alert", "unknown ca", "wrong version")
+
+
+def classify_delivery_error(exc: BaseException) -> str:
+    """Which of the two announced failure classes a transport error belongs to (`R-3040` Q2).
+
+    Handshake-failure is the TLS verdict — our client certificate was rejected, the trust chain is
+    unknown, the negotiation itself was refused. Connection-failure is the endpoint not being there —
+    host down, unreachable, the dial timed out. The two are announced SEPARATELY because they tell a
+    customer different things: one is being told to register, the other to wait. Collapsing them
+    satisfies "announced, never silent" in form while violating it in substance.
+
+    The walk is the shipped one (`packages/executor/src/executor/daemon.py::_is_tls_handshake_failure`):
+    an HTTPS client wraps ``ssl.SSLError`` in its own connect error, so the CAUSE chain is consulted
+    rather than the outermost class.
+    """
+    node: BaseException | None = exc
+    seen: set[int] = set()
+    while node is not None and id(node) not in seen:
+        seen.add(id(node))
+        if isinstance(node, ssl.SSLError):
+            return ERROR_CLASS_HANDSHAKE
+        if isinstance(node, TimeoutError):
+            return ERROR_CLASS_CONNECTION
+        node = node.__cause__ or node.__context__
+    if _TLS_ERROR_KEYWORDS and any(k in str(exc).lower() for k in _TLS_ERROR_KEYWORDS):
+        return ERROR_CLASS_HANDSHAKE
+    return ERROR_CLASS_CONNECTION
+
+
+def build_delivery_failure_fields(*, destination: str, attempt_count: int, last_error_class: str) -> dict[str, Any]:
+    """The fields of one announced delivery-failure statement (`R-3040` Q2, cl.7).
+
+    No address rides this row: the destination is named as the ARM (`syslog`, `webhook`), not as a
+    host, because the address-bearing fields on this surface are the three the owner adopted onto
+    `security` (`R-3027`) and adding a fourth is a ruling, not an edit.
+    """
+    if not destination:
+        raise ValueError("a delivery failure names the destination it happened at")
+    if attempt_count < 1:
+        raise ValueError(f"an attempt count below one describes no attempt: {attempt_count}")
+    if last_error_class not in (ERROR_CLASS_HANDSHAKE, ERROR_CLASS_CONNECTION, ERROR_CLASS_REFUSAL):
+        raise ValueError(f"unknown delivery error class {last_error_class!r}")
+    return {
+        "destination": destination,
+        "attempt_count": attempt_count,
+        "last_error_class": last_error_class,
+        "counter_scope": "lapse",
+    }
+
+
+def build_delivery_state_fields(
+    *,
+    destination: str,
+    destination_state: str,
+    attempt_count: int,
+    last_error_class: str,
+    span_first_id: int,
+    span_last_id: int,
+) -> dict[str, Any]:
+    """The fields of the give-up statement and of its closure (`R-3040` Q3(b) cl.2, cl.7).
+
+    Four things the ruling names, then the state: destination, span, attempt count, last error class,
+    and `destination_state` ∈ {`lapsed`, `resumed`} — the ruled "lapsed-and-resume as destination
+    state". The span is `R-2950` vocabulary (the first and last ledger ids the destination did not
+    receive); a count that resets and says so is a measurement, and a span a receiver can query is the
+    half that survives a restart.
+    """
+    if destination_state not in DESTINATION_STATES:
+        raise ValueError(f"destination_state must be one of {DESTINATION_STATES}, got {destination_state!r}")
+    if span_last_id < span_first_id:
+        raise ValueError(
+            f"span boundary is ordered: span_last_id {span_last_id} precedes span_first_id {span_first_id}"
+        )
+    fields = build_delivery_failure_fields(
+        destination=destination, attempt_count=attempt_count, last_error_class=last_error_class
+    )
+    fields["destination_state"] = destination_state
+    fields["span_first_id"] = span_first_id
+    fields["span_last_id"] = span_last_id
+    return fields
+
+
+class SiemHandshakeFailure(RuntimeError):
+    """The TLS layer refused us: our client certificate was rejected, the chain is unknown, or the
+    negotiation itself failed. Announced as `HANDSHAKE_FAILURE_EVENT_TYPE` (`R-3040` Q2)."""
+
+
+class SiemConnectionFailure(RuntimeError):
+    """The endpoint was not reachable or the dial timed out. Announced as
+    `CONNECTION_FAILURE_EVENT_TYPE` (`R-3040` Q2) — a different sentence to a customer than a
+    handshake failure, which is the whole reason the two are separate."""
+
+
+class SiemWebhookTransport:
+    """The second transport on the one sender: HTTPS POST of the canonical objects, mutually authenticated.
+
+    `send_objects` frames what the serializer produced (`R-3040` Q4=A) and adds only what belongs to a
+    transport: the method, the target, and the content type. Verification is mandatory and cannot be
+    turned off from here (root §4); the request timeout is a value the caller READ AT THIS DECISION
+    POINT and passed in, never one captured at import (`R-3040` cl.4).
+
+    Three outcomes, and they are not collapsed into one another: an accepted request returns the count,
+    a refused one raises `SiemDeliveryRefused` (the shipped name for "the peer rejected what it
+    received", `R-2958` cl.1), and a transport that could not be completed raises
+    `SiemHandshakeFailure` or `SiemConnectionFailure`. At-least-once is the claim, as everywhere here:
+    a returned count is what the transport saw, not proof the endpoint persisted it.
+    """
+
+    #: Content type lives at the transport (`R-3040` Q4=A). ndjson is the shape this product already
+    #: posts to an audit sink (`packages/executor/src/executor/audit.py`, the forward batch headers).
+    CONTENT_TYPE = "application/x-ndjson"
+
+    def __init__(self, config: SiemStreamConfig):
+        if not config.webhook_url:
+            raise ValueError("SiemWebhookTransport needs siem.webhook_url — the webhook arm has no destination to dial")
+        self._config = config
+        self.url = config.webhook_url
+
+    def send_rows(self, rows: list[SiemRow], *, timeout_seconds: float) -> int:
+        """POST the batch. `timeout_seconds` is read by the CALLER at this decision point (`R-3040` cl.4).
+
+        The rows arrive in both framings and this transport takes the object half — the framing that
+        belongs to a transport, from the one serializer (`R-3040` Q4=A).
+        """
+        if not rows:
+            return 0
+        body = frame_webhook_batch([row.event_object for row in rows])
+        ctx = self._config.build_webhook_tls_context()
+        try:
+            with httpx2.Client(verify=ctx, timeout=timeout_seconds) as client:
+                response = client.post(self.url, content=body, headers={"Content-Type": self.CONTENT_TYPE})
+        except httpx2.TimeoutException as exc:
+            raise SiemConnectionFailure(f"SIEM webhook dial timed out after {timeout_seconds}s: {exc}") from exc
+        except httpx2.TransportError as exc:
+            # MEASURED at leg 1700, not assumed: a REFUSED CLIENT CERTIFICATE does not arrive as
+            # `httpx2.ConnectError`. It arrives as `httpx2.ReadError` whose cause chain bottoms out in
+            # ``ssl.SSLError`` (`[SSL: TLSV1_ALERT_UNKNOWN_CA]`), while a reset on a session nobody
+            # refused arrives as the same ReadError over a bare ConnectionResetError. So the two ruled
+            # classes are told apart by walking the chain, not by matching the wrapper class.
+            kind = classify_delivery_error(exc)
+            if kind == ERROR_CLASS_HANDSHAKE:
+                raise SiemHandshakeFailure(
+                    f"SIEM webhook refused our client certificate or the TLS negotiation failed: {exc}"
+                ) from exc
+            raise SiemConnectionFailure(f"SIEM webhook endpoint unreachable: {exc}") from exc
+        if response.status_code >= 400:
+            raise SiemDeliveryRefused(
+                f"SIEM webhook refused the batch of {len(rows)} object(s) with HTTP "
+                f"{response.status_code}; no delivery is claimed for them"
+            )
+        return len(rows)
+
+
+class SiemSyslogTransport:
+    """The first transport, wrapped so one drain can speak to both arms alike.
+
+    It adds nothing to `SiemSender` — the envelope, the port, the confirm bound and the refusal shape
+    are the shipped ones (`R-2941`, `R-2955`, `R-2958`) — it only classifies what that sender raises
+    into the two announced failure names, so a collector that is down and a collector that rejects our
+    cert are told apart in the same vocabulary the webhook arm uses (`R-3040` Q2).
+    """
+
+    def __init__(self, sender: SiemSender):
+        self._sender = sender
+
+    @property
+    def sender(self) -> SiemSender:
+        """The shipped sender, still reachable: this wrapper adds classification and nothing else."""
+        return self._sender
+
+    def send_rows(self, rows: list[SiemRow], *, timeout_seconds: float) -> int:
+        """`timeout_seconds` is INHERITED BY THE WEBHOOK ARM, not applied here: the syslog arm's bounds
+        are the shipped ones and `R-2958` cl.1 rules its confirm bound a constant, not a knob."""
+        try:
+            return self._sender.send_lines([row.syslog_line for row in rows])
+        except (SiemHandshakeFailure, SiemConnectionFailure, SiemDeliveryRefused):
+            raise  # already in the announced vocabulary
+        except ssl.SSLError as exc:
+            # The shipped fault table's own three states — expired leaf, wrong CA, hostname mismatch —
+            # arrive here as the `ssl.SSLError` they are (`R-2958` cl.1 says so explicitly), and that is
+            # the handshake half of the ruled pair.
+            raise SiemHandshakeFailure(f"SIEM collector refused the TLS handshake: {exc}") from exc
+        except (ConnectionError, TimeoutError, OSError) as exc:
+            # MEASURED at leg 1700, and it is why this wrapper does NOT re-run `_is_refusal_shape`:
+            # `SiemSender.send_lines` has already made that discrimination, and it raises
+            # `SiemDeliveryRefused` itself for the post-write refusal. What reaches THIS branch is a
+            # dial that never completed — `[Errno 111] Connection refused` is a `ConnectionError`, and
+            # treating it as a refusal would announce "the collector rejected our bytes" when nobody was
+            # home, which is the substance of the defect Q2 exists to keep apart.
+            raise SiemConnectionFailure(f"SIEM collector unreachable: {exc}") from exc
+
+
+@dataclass
+class SiemDestinationState:
+    """Delivery state for ONE destination (`R-3040` cl.7, binding).
+
+    Never a forwarder-wide flag: a shared flag lets one sink's failure silence the other's, and that
+    is the defect this shape exists to prevent. Each arm carries its own attempt count, its own
+    lapse, its own last error class and its own skipped span.
+    """
+
+    name: str
+    attempts: int = 0
+    lapsed: bool = False
+    last_error_class: str | None = None
+    span_first_id: int | None = None
+    span_last_id: int | None = None
+
+
+@dataclass(frozen=True)
+class SiemDeliveryOutcome:
+    """What one destination saw in one drain cycle, and what the cycle has to say about it.
+
+    `next_wait_seconds` is the wait this destination should see before its next attempt, computed here,
+    at the cycle that just ran, from the settings that cycle read. The drain performs no sleeping: handing
+    the number out is the whole of its side of the cadence, and sleeping it is the caller's act.
+    """
+
+    destination: str
+    delivered: int
+    attempts: int
+    lapsed: bool
+    last_error_class: str | None
+    next_wait_seconds: float
+    announcements: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class SiemDrainResult:
+    """One cycle of the single drain: per-destination outcomes, what cleared, what to announce."""
+
+    cleared_rows: int
+    outcomes: tuple[SiemDeliveryOutcome, ...]
+
+    @property
+    def announcements(self) -> list[dict[str, Any]]:
+        return [row for outcome in self.outcomes for row in outcome.announcements]
+
+
+class SiemDrain:
+    """The single drain `R-2972` defined, widened to two transports and kept per destination.
+
+    One take, one confirm, one clear (`R-3040` Q1=A): the buffered rows are read once and cleared once
+    per cycle, so a row cannot be cleared by one arm while still pending for the other. The cleared
+    decision is therefore made over the ARMED destinations together — a row leaves the buffer only when
+    every armed arm confirmed it, which is what makes at-least-once mean the same thing on both arms
+    (duplicates are documented; divergence is not).
+
+    A destination that exhausts its attempts LAPSES: it stops holding the shared buffer back and it is
+    still dialed on every cycle, because that dial is how its recovery gets seen. The surviving arm keeps
+    flowing, and the ids the lapsed arm missed are recorded as a span. The first cycle in which it accepts
+    again RESUMES it and announces the span it skipped — so the lapse is a named hole, never a silence, on
+    either side of it.
+
+    The bound and the timings are read from `settings_provider` AT EVERY CYCLE, which is the property
+    the acceptance test varies (`R-3040` cl.4). Redaction is not this class's subject: selection was
+    evaluated once at the emitter and both arms see the same rows (`R-3040` Q5=A).
+    """
+
+    def __init__(
+        self,
+        *,
+        emitter: SiemEmitter,
+        transports: Mapping[str, Any],
+        settings_provider: Any = SiemDeliverySettings.from_env,
+    ):
+        if not transports:
+            raise ValueError("SiemDrain needs at least one destination — a drain with nowhere to send is a buffer")
+        self._emitter = emitter
+        self._transports = dict(transports)
+        self._settings_provider = settings_provider
+        self._state: dict[str, SiemDestinationState] = {
+            name: SiemDestinationState(name=name) for name in self._transports
+        }
+
+    @property
+    def destinations(self) -> tuple[str, ...]:
+        return tuple(self._transports)
+
+    def state(self, name: str) -> SiemDestinationState:
+        return self._state[name]
+
+    def next_wait_seconds(self, name: str, settings: SiemDeliverySettings | None = None) -> float:
+        """How long this destination should wait before its next attempt.
+
+        Computed from the settings passed IN — which the caller read at this decision point — never
+        from a snapshot taken at construction. That is what makes the cap and the base observable
+        instead of decorative. `cycle()` is that caller for every destination on every pass and carries
+        the number out on `SiemDeliveryOutcome.next_wait_seconds`; a caller that sleeps what the cycle
+        handed it is obeying the configuration without reading it a second time.
+        """
+        s = settings or self._settings_provider()
+        state = self._state[name]
+        if state.lapsed:
+            return s.backoff_cap_seconds
+        if state.attempts == 0:
+            return 0.0
+        return min(s.backoff_base_seconds * (2 ** (state.attempts - 1)), s.backoff_cap_seconds)
+
+    def cycle(self) -> SiemDrainResult:
+        """One take, one confirm, one clear, over every destination (`R-2972`, `R-3040` Q1=A).
+
+        The settings are read HERE, at this decision point, so a bound an operator changes is a bound
+        the running drain obeys on its next cycle (`R-3040` cl.4). Each destination's next wait is
+        computed here from that same read and handed out on its outcome — the base and the cap are read
+        at this loop; sleeping them belongs to the caller.
+        """
+        settings = self._settings_provider()
+        rows = self._emitter.take_pending()
+        if not rows:
+            return SiemDrainResult(cleared_rows=0, outcomes=())
+
+        outcomes: list[SiemDeliveryOutcome] = []
+        confirmed: set[str] = set()
+
+        for name, transport in self._transports.items():
+            state = self._state[name]
+            announced: list[dict[str, Any]] = []
+
+            try:
+                delivered = transport.send_rows(rows, timeout_seconds=settings.request_timeout_seconds)
+            except SiemHandshakeFailure as exc:
+                delivered, kind = None, ERROR_CLASS_HANDSHAKE
+                logger.warning("SIEM drain: destination %r handshake failure: %s", name, exc)
+            except SiemConnectionFailure as exc:
+                delivered, kind = None, ERROR_CLASS_CONNECTION
+                logger.warning("SIEM drain: destination %r connection failure: %s", name, exc)
+            except SiemDeliveryRefused as exc:
+                # A refused batch is counted and logged, and it is NOT announced under a third name:
+                # `R-3040` cl.9 ruled exactly two announced failure event types. It reaches the
+                # customer inside the give-up row's `last_error_class` instead.
+                delivered, kind = None, ERROR_CLASS_REFUSAL
+                logger.warning("SIEM drain: destination %r refused a batch: %s", name, exc)
+
+            if delivered is not None:
+                if state.lapsed:
+                    # The hole closes. The span named is the ids it missed while it was lapsed; if
+                    # nothing cleared without it, the closure names the batch that proved it alive, so
+                    # the resume is announced either way and is never a silent flag flip.
+                    first = state.span_first_id if state.span_first_id is not None else rows[0].event_id
+                    last = state.span_last_id if state.span_last_id is not None else rows[-1].event_id
+                    announced.append(
+                        _announcement(
+                            DELIVERY_GAVE_UP_EVENT_TYPE,
+                            build_delivery_state_fields(
+                                destination=name,
+                                destination_state="resumed",
+                                attempt_count=state.attempts,
+                                last_error_class=state.last_error_class or ERROR_CLASS_CONNECTION,
+                                span_first_id=first,
+                                span_last_id=last,
+                            ),
+                        )
+                    )
+                    state.span_first_id = state.span_last_id = None
+                state.lapsed = False
+                state.attempts = 0
+                state.last_error_class = None
+                confirmed.add(name)
+                outcomes.append(
+                    SiemDeliveryOutcome(
+                        destination=name,
+                        delivered=delivered,
+                        attempts=state.attempts,
+                        lapsed=state.lapsed,
+                        last_error_class=state.last_error_class,
+                        next_wait_seconds=self.next_wait_seconds(name, settings),
+                        announcements=tuple(announced),
+                    )
+                )
+                continue
+
+            state.last_error_class = kind
+            if not state.lapsed:
+                # Armed and failing: count it, say what kind of failure it was, and give up at the bound.
+                state.attempts += 1
+                if kind != ERROR_CLASS_REFUSAL:
+                    announced.append(
+                        _announcement(
+                            (
+                                HANDSHAKE_FAILURE_EVENT_TYPE
+                                if kind == ERROR_CLASS_HANDSHAKE
+                                else CONNECTION_FAILURE_EVENT_TYPE
+                            ),
+                            build_delivery_failure_fields(
+                                destination=name, attempt_count=state.attempts, last_error_class=kind
+                            ),
+                        )
+                    )
+                if state.attempts >= settings.delivery_attempt_bound:
+                    state.lapsed = True
+                    announced.append(
+                        _announcement(
+                            DELIVERY_GAVE_UP_EVENT_TYPE,
+                            build_delivery_state_fields(
+                                destination=name,
+                                destination_state="lapsed",
+                                attempt_count=state.attempts,
+                                last_error_class=kind,
+                                span_first_id=rows[0].event_id,
+                                span_last_id=rows[-1].event_id,
+                            ),
+                        )
+                    )
+                    logger.warning(
+                        "SIEM drain: destination %r gave up after %d attempt(s) and is lapsed — it no "
+                        "longer holds the buffer, and the span it misses is announced when it resumes.",
+                        name,
+                        state.attempts,
+                    )
+            outcomes.append(
+                SiemDeliveryOutcome(
+                    destination=name,
+                    delivered=0,
+                    attempts=state.attempts,
+                    lapsed=state.lapsed,
+                    last_error_class=state.last_error_class,
+                    next_wait_seconds=self.next_wait_seconds(name, settings),
+                    announcements=tuple(announced),
+                )
+            )
+
+        # ONE cleared decision per row: the batch leaves the buffer only when every destination that
+        # is still armed has confirmed it. A lapsed destination is not armed — it no longer holds the
+        # other arm back, and the rows that clear without it are recorded as its skipped span, which is
+        # what the resume announcement names (`R-3040` Q1=A, cl.7).
+        armed = [name for name, state in self._state.items() if not state.lapsed]
+        cleared = 0
+        # `armed` must be non-empty: with every destination lapsed nothing is confirmed, so nothing may
+        # clear. An empty `all()` would read as success and forget rows nobody delivered.
+        if armed and all(name in confirmed for name in armed):
+            cleared = self._emitter.confirm_clear(rows)
+            for name, state in self._state.items():
+                if name in confirmed:
+                    continue
+                first, last = rows[0].event_id, rows[-1].event_id
+                state.span_first_id = first if state.span_first_id is None else min(state.span_first_id, first)
+                state.span_last_id = last if state.span_last_id is None else max(state.span_last_id or last, last)
+        return SiemDrainResult(cleared_rows=cleared, outcomes=tuple(outcomes))
+
+
+def _announcement(event_type: str, fields: dict[str, Any]) -> dict[str, Any]:
+    """A ledger-shaped statement row: this module mints no ids (`R-2942`), the caller writes the row.
+
+    Same discipline as `SiemEmitter.gap_event_row` and `suppression_summary_row` — the row goes back
+    through the ledger, the ledger mints the correlation id at insert, and the stream carries it out on
+    whichever arm is alive. That is how a lapse on one sink becomes news on the other.
+    """
+    return {
+        "event_type": event_type,
+        "user_id": None,
+        "fields": fields,
+        "timestamp": datetime.now(UTC),
+    }

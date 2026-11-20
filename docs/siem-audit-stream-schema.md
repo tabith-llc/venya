@@ -149,7 +149,7 @@ address (`R-2963`'s pinned pair).
 | `user_reenrolled` | `administrative` | target user_id plus credentials_deactivated and tokens_revoked counts |
 | `user_updated` | `administrative` | an account edited: target user_id and which fields changed |
 
-**security** — 39 names, shipped on
+**security** — 42 names, shipped on
 
 | Event type | Class | What it discloses (the one-line reason, `R-2963` cl.1) |
 |---|---|---|
@@ -157,6 +157,9 @@ address (`R-2963`'s pinned pair).
 | `admin_cert_registered` | `security` | a serial added to the administrator-allowed set: serial, common name, created flag |
 | `admin_cert_revoked` | `security` | an administrator certificate revoked: serial and the admin's free-text reason |
 | `admin_lockout_denied` | `security` | a lockout action refused: admin identity and target |
+| `audit_delivery_connection_failure` | `security` | a destination could not be reached: which arm, which attempt, and the failure class — no endpoint address and no batch content |
+| `audit_delivery_gave_up` | `security` | a destination lapsed at the attempt bound and later resumed: arm, attempt count, last error class, and the ledger id span it missed |
+| `audit_delivery_handshake_failure` | `security` | a destination refused our client certificate or the TLS negotiation: which arm and which attempt — a registration problem named as one, never as an outage |
 | `audit_gap` | `security` | the emitter's own drop: count and id span, no line content |
 | `audit_suppressed` | `security` | the suppression summary: a count and the NAMES of suppressed event types, never payloads |
 | `auditor_elevation_denied` | `security` | an auditor step-up refused: actor id and endpoint |
@@ -285,7 +288,11 @@ serves: a ledger name that arrives with no class lands here as a bullet, named, 
 direction.
 
 The `audit_gap` and `audit_suppressed` types are the emitter's own statements and no ledger writer produces them, so
-they appear in the tables above and not in the ledger's vocabulary.
+they appear in the tables above and not in the ledger's vocabulary. The three `audit_delivery_*` types join them
+there: the webhook arm's announcements (`R-3040` Q2 and Q3(b)), and no ledger writer produces them either. The two
+failure names are the ruling's own words — handshake-failure and connection-failure — spelled the way this ledger
+spells every other name, and they are NOT collapsed into one statement because they tell a customer different
+things: one is being told to register a certificate, the other to wait for an endpoint.
 
 The control's two obligations (`R-2943` cl.2), pinned by paired cells in
 `packages/core/tests/test_siem_emitter_1381.py`: an unselected class produces **ZERO bytes** — its lines are
@@ -455,6 +462,75 @@ ships — a product posture, not a lane's editorial.
   `max_buffer_size = Field(default=10_000)` (`packages/executor/src/executor/config.py:209–211`, read
   at the tip below) — a configuration value with a default, not a constant, and the documented figure
   is that default, never a promise about someone's deployed config.
+
+## 9. The webhook arm — one sender, two transports (`R-3040`)
+
+Webhook push is a **second transport on the one sender**, not a second sender (Q1=A, `O1376`): the drain
+reads the ledger once, every configured destination receives the same event, and **one row carries one
+cleared decision** so a row can never be cleared by one arm and left pending for the other. Delivery
+semantics are inherited from `R-2972` unchanged — take, confirm, clear — and the claim stays
+at-least-once, id-keyed, duplicates documented, gaps named.
+
+**Authentication is mutual TLS, and there is no per-destination choice to make** (Q2, `O1377`). One
+context carries both directions, exactly as the shipped executor→core forwarder does; the anchor is the
+mandatory CA file and a webhook endpoint whose leaf does not chain to it is refused at the handshake. A
+route-scoped or per-destination **redaction** demand is refused in the same shape as the HMAC destination
+type: not this tranche, and if it is ever wanted it arrives as a named requirement with its own leg
+(Q5=A — **one redaction policy for all arms, evaluated once at the emitter**, so a pack, a syslog line
+and a webhook body can never disagree about what left the building).
+
+**One serializer, two framings** (Q4=A). The canonical event object is serialized once
+(`serialize_event_object`) and each transport frames *that string*: the syslog arm wraps it in the RFC
+5424 MSG and octet-counts it (section 2), the webhook arm posts it newline-delimited, one object per
+line. The content type and the headers belong to the transport, never to the object, so there is no
+second schema page and no per-transport field set. A webhook body line is byte-identical to the MSG part
+of the syslog line carrying the same event — that equality is a cell, not a claim.
+
+**Failures are announced per destination, never as one forwarder-wide flag** (cl.7, binding). A collector
+that is down and a webhook that is broken are two destination states on one sender, and a shared flag
+lets one sink's failure silence the other's. Three statements carry the state, all in the `security`
+class so the shipped defaults always ship them:
+
+| Statement | When | Fields |
+|---|---|---|
+| `audit_delivery_handshake_failure` | an attempt failed at the TLS layer | `destination`, `attempt_count`, `last_error_class` |
+| `audit_delivery_connection_failure` | an attempt failed to reach the endpoint | `destination`, `attempt_count`, `last_error_class` |
+| `audit_delivery_gave_up` | the bound was reached (`destination_state: "lapsed"`), and again when that destination takes batches once more (`destination_state: "resumed"`) | `destination`, `destination_state`, `attempt_count`, `last_error_class`, `span_first_id`, `span_last_id` |
+
+The span is `R-2950` vocabulary: the first and last ledger ids the destination did not receive. A lapsed
+destination stops holding the shared buffer back — that is what the give-up *buys* — and every batch that
+clears without it widens the span, so its resume names the hole instead of pretending it filled itself.
+These rows enter the ledger as rows to write, so their correlation ids are minted at insert like every
+other event (`R-2942`); this surface mints none. A batch an endpoint answered with a refusal status is
+counted and logged and is **not** announced under a third name — the two failure types above are the
+ruled vocabulary, and a refusal reaches a receiver inside `last_error_class` on the give-up row.
+
+**These are configurable settings, never constants** (cl.3, binding rider). The bound and the timings are
+read as a `VENYA_SIEM_*` block **at each decision point** — re-read from the environment on every drain
+cycle, not captured at import and not frozen at construction. That is the property whose absence left the
+shipped `max_retries` dead: it is clamped on the shutdown path and never read by the running loop, so it
+stays dead under its own name and is **not** revived by this arm. The live replacement is a distinctly
+named attempt bound whose default is recorded as an **unmeasured default for continuity**, not a tuned
+constant. Four settings and their shipped defaults, with the names held in the parser:
+
+| Setting | Default | Source of the number |
+|---|---|---|
+| backoff base | read by `SiemDrain.cycle()` on every pass and handed out as `SiemDeliveryOutcome.next_wait_seconds`; performing the sleep is the caller's act | `SiemDeliverySettings.backoff_base_seconds` — its default EQUALS `AuditForwarderConfig.retry_base_delay` (Q3(a) inherits the number, never the read; the arm's own suite asserts the two still agree) |
+| backoff cap | as the base, and it is also the wait handed to a destination while it is lapsed | `SiemDeliverySettings.backoff_cap_seconds` — default EQUALS `AuditForwarderConfig.retry_max_delay`, matched, not read |
+| request timeout | read by `SiemDrain.cycle()` on every pass and handed to each transport call | `SiemDeliverySettings.request_timeout_seconds` — default EQUALS `AuditForwarderConfig.request_timeout_seconds`, matched, not read |
+| delivery attempt bound | 5 attempts | ruled default, unmeasured, Q3(b) |
+
+The names themselves are in `packages/core/src/core/siem_stream.py::SIEM_ENV_KEYS`, and the values are the
+`Field` defaults on `SiemDeliverySettings` — this page states **where** a number lives rather than
+repeating it, per `R-2950`'s discipline. The key spellings route to the owner before they enter the
+configuration reference, so he can confirm the docs match what the parser actually reads; until that
+word, no document on this surface lists a key name.
+
+Implementation: `packages/core/src/core/siem_stream.py` (`SiemWebhookTransport`, `SiemSyslogTransport`,
+`SiemDrain`, `SiemDeliverySettings`, `SIEM_ENV_KEYS`, `build_delivery_failure_fields`,
+`build_delivery_state_fields`, `classify_delivery_error`); cells in
+`packages/core/tests/test_siem_webhook_arm_1402.py`, which drive a real HTTPS listener with real
+certificates for every claim about what the transport accepts or refuses.
 
 ## Sources
 
