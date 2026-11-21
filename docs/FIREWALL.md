@@ -1,12 +1,5 @@
 # Venya Firewall & Network Requirements
 
-> **BETA DOCUMENTATION — UNTESTED.** This guide describes the venya beta and has
-> **not** been validated end-to-end against a hardened production deployment. The ports,
-> paths, and directions below are derived from the beta source tree (installer templates,
-> the relay listener, and `docs/architecture.md`) and may change. Verify every rule in your
-> own environment before relying on it. Where this document and a live `nginx -T` /
-> `ss -ltnp` on your host disagree, the host wins — re-derive, do not trust this page.
-
 This page lists the ports and protocols each type of venya host needs, and the direction
 of each connection. Venya is **default-deny friendly**: with the rules below, nothing else
 needs to be open. For the component overview see [architecture.md](architecture.md); for
