@@ -1,0 +1,233 @@
+# Collector configs for the Venya audit stream — what was measured, and what was not
+
+Worked configurations for forwarding the Venya audit stream to a customer SIEM, against the schema
+contract in [`../../siem-audit-stream-schema.md`](../../siem-audit-stream-schema.md). `R-2674` cl.3 names
+this set as a deliverable — Logstash, Fluentd and Splunk, each carrying its paired negative — because a
+template nobody has watched fail is a support ticket waiting for an incident.
+
+| file | collector | what it configures | state |
+|---|---|---|---|
+| [`fluentd/venya-audit.conf`](fluentd/venya-audit.conf) | Fluentd | `in_syslog` TLS listener on 6514, `frame_type octet_count`, rfc5424 parse, JSON lift, error routing | transport+parse stanzas run against real fluentd 1.19.4 (legs 1379, 1388); **the octet-count framing line has not been re-run** — see the table below |
+| [`logstash/venya-audit.conf`](logstash/venya-audit.conf) | Logstash | TLS input, grok-then-json recipe (schema §6.1), dead-letter routing | filter/output recipe run against real Logstash 9.0.4 (legs 1379, 1388) on newline-framed input; not re-run in this shape |
+| [`relay-rsyslog.conf`](relay-rsyslog.conf) | rsyslog, in front of Logstash **and** Splunk | RFC 5425 octet-counted listener on 6514, byte-preserving forward to the collector's own input | **Run on rsyslog 8.2512.0 at leg 1685**, which returned five corrections to the names, scopes and sizes this file had read out of the vendor references; four of them are carried in this change. The file as it now stands has not been re-started — see the Splunk row and "What this directory does not promise" |
+| [`splunk/inputs.conf`](splunk/inputs.conf) + [`splunk/props.conf`](splunk/props.conf) + [`splunk/indexes.conf`](splunk/indexes.conf) | Splunk | `[tcp-ssl:6515]` listener fed by the relay, the index it writes into, envelope extraction, the size bound, the two alerts | The listener **was put in front of a real Splunk 9.4.0 at leg 1685**: the daemon refused four of its keys as shipped and opened no SSL port, and once the input was opened by hand every event was discarded for want of a declared index — which is why `indexes.conf` is now part of the set. `props.conf` has still not been run inside Splunk. **The corrected bytes have not been started** |
+
+## The frame, byte-shaped
+
+One line as the shipped emitter writes it, and one frame as it goes out — measured at this pen at
+`06ba0a69bf47341eeebb47a108fd69c850ef5dee` by importing `core.siem_stream` from that tree and calling
+`SiemEmitter.offer` → `SiemSender.send_lines` against a TLS listener on 127.0.0.1:6514:
+
+```
+279 <14>1 2026-11-19T15:56:12.123456+00:00 core-1 venya-core - - - {"id":1,"event_type":"command_executed",… }
+└┬┘ └──────────────────────── MSG-LEN says 279 bytes follow the single space ────────────────────────┘
+```
+
+* **Framing is RFC 5425 octet counting** (`R-2955`): `MSG-LEN SP MSG`, no trailer. The four-line batch
+  is 1037 bytes and contains **zero newline bytes** — `frame_octet_count` appends none, and the JSON
+  serializer escapes control characters, so a command text carrying a real newline arrives as `\n`
+  inside the count. The whole batch arrived at the listener byte-identical to what the emitter built,
+  and `parse_frames` read it back as 4 messages.
+* **PRI is the constant `<14>`**, APP-NAME is `venya-core`, and PROCID, MSGID and STRUCTURED-DATA are
+  each `-` — `packages/core/src/core/siem_stream.py`, `serialize_event`, and pinned by
+  `packages/core/tests/test_siem_emitter_1381.py` and `test_siem_class_map_1402.py`. The schema
+  document's illustrative example in §2 shows `<13>` and a PROCID of `audit`; the example says the
+  values are illustrative and the code is the contract, so nothing in these files keys on either.
+* **Transport is TLS on 6514 only** (`R-2941`). The port is a module constant, not a setting, and the
+  sender's `SSLContext` is built with `check_hostname = True` and `verify_mode = CERT_REQUIRED` with
+  no parameter that turns either off. `ca_cert_path` is mandatory and the file must exist, or the
+  config object refuses to construct.
+* **One connection per send batch**: `send_lines` connects, writes the whole batch, half-closes, and
+  reads until the collector closes or `SIEM_CONFIRM_TIMEOUT_SECONDS` expires. A collector will see
+  repeated short sessions, not one long one, and must flush what it buffered at each close.
+* **Frame sizes are not bounded by the product.** The `fields` column is free-form and command text,
+  role permission lists and command-policy lists ship verbatim (schema §5, disclosure). Measured
+  serialisations at this pen: typical `command_executed` 262 B; `role_created` with 200 permissions
+  2328 B; `command_executed` with an 8 KB command **8201 B**; `command_policy_changed` with 500+500
+  list entries **9012 B**. Every one of the three collectors has a default below "largish": fluentd's
+  `message_length_limit` is 8192, Splunk's `TRUNCATE` is 10000, and rsyslog's `global(maxMessageSize)`
+  is what bounds the record it forwards — measured at leg 1685, an 8388-byte frame arrived as 8096
+  bytes under the shipped settings, truncated and forwarded, because the frame-size parameter on the
+  input does not raise that cap. Size them from your own widest event — that is why the number is in
+  each file and not left to a default.
+
+## Why two arms share one count-aware stage, and it is not taste
+
+Receivers disagree about where a message ends, and venya's answer is a byte count.
+
+| collector | reads the count? | what the arm does |
+|---|---|---|
+| fluentd | **yes** — `in_syslog` `frame_type octet_count` (since 1.3.0; `delimiter` is ignored under it, and a bad prefix closes the connection rather than resynchronising) | one file, framing stated explicitly |
+| rsyslog | **yes** — `SupportOctetCountedFraming` on `imtcp` | the count-aware stage in front of Logstash, and it preserves the line byte for byte (`%RAWMSG%`) |
+| Logstash | **no** — `logstash-input-tcp` 7.x has no framing option; `logstash-codec-line` 3.1.1 declares `delimiter` as a **string** (`config :delimiter, :validate => :string, :default => "\n"`); `logstash-input-syslog` 3.7.1 has no TLS at all and and its RFC 6587 support is upstream pull request 83 in logstash-plugins/logstash-input-syslog, unmerged as this was read | so the count is enforced one hop upstream. The digits sit immediately before `<14>1 `, which means **no literal delimiter can mark a frame boundary** without eating the RFC 5424 header or gluing the next frame's count onto the previous JSON — a one-file Logstash config is not a thing today |
+| Splunk | **no** — events are broken by `LINE_BREAKER`, a regular expression, and no length-counted framing appears in the inputs.conf or props.conf reference | so it shares the relay stage above. `props.conf` ships no custom breaker: the relay's one-line-per-record output makes the documented default the correct one, and a second, weaker answer to a settled question is how two answers drift |
+
+The limit has a concrete shape, measured rather than argued. `command_executed` carries the full
+command text, so a user can type a frame boundary into their own audit row: the row this rig sent
+carries `echo 42 <14>1 forged-boundary`, and
+
+* a count-aware read returns **4 messages**, the forged text intact inside one JSON string;
+* a regex reader breaking on the frame head returns **5**, splitting that row in two — and it is not
+  even a stable 5: the same pattern with no `(?<!\d)` guard, which reads as if it were anchored,
+  returned **14** events from the same 1037 bytes, most of them one byte long.
+
+That is why the relay is the answer for both arms rather than an explanation attached to each. A
+count-keeping breaker plus a per-event length comparison can make the split *visible* (279 read
+against 148 bytes, 42 against 128, where every honest frame reads equal) — and the count-aware stage
+makes it impossible, which is the difference the ruling in `R-2674` cl.3 is pointing at.
+
+Rsyslog's own forwarding reference states the situation without embarrassment: *"few syslog
+implementations support 'octet-counted' framing. As such, 'traditional' framing is the default,
+despite its defects."* That is the fact a customer should learn here rather than during an incident.
+
+## What the measurement settled (and who measured it)
+
+Legs 1379 and 1388 ran real Logstash 9.0.4 and real fluentd 1.19.4 on a disposable guest with
+throwaway certificates and recorded the following. Their rig fed the collectors a **newline-framed**
+stream, which is what the relay stage emits and not what a bare venya sender emits, so read each row
+for the face it describes.
+
+1. **Absent versus empty survives, on both collectors, identically.** The emitter writes JSON `null`
+   for an absent optional value and `""` (or `{}`) for a present-but-empty one; both collectors keep
+   the two states apart. A rule keyed on "no principal on this record" is a **null test, never an
+   emptiness test**. Splunk is the documented exception — `spath` collapses the two — which is why
+   section 4 of `splunk/props.conf` exists. Re-measured at this pen with the shipped sender: ids 2 and
+   3 of the batch arrive as `user_id:null` and `user_id:""` and read back as `None` and `''`.
+2. **A duplicate is kept, not collapsed — on both.** Neither collector deduplicates (Logstash retained
+   4 arrivals for 1 distinct id; fluentd 2 for 1). That is the at-least-once, id-keyed face of
+   `R-2942` seen from the receiving end: deduplication is the SIEM's duty, and a rule that counts
+   events double-counts until it keys on `id`.
+3. **Event-time resolution differs from the wire's.** Logstash `@timestamp` is millisecond-resolution,
+   so microseconds survive only inside `[venya_event][timestamp]`; fluentd is configured above to take
+   event time from the JSON field with `%N`. Order by the JSON field.
+4. **The mis-typed config that fails loudly, and the one that cannot.** Three behaviours, measured:
+   * *Loud and retained* — a typo in the parsed field's name puts records in the dead-letter file with
+     a tag that names the fault (Logstash `_venya_no_parsed_event`; fluentd dumps to
+     `venya-audit.error`). Fluentd's `filter_parser` error events keep their tag, so a failed record
+     lands in **both** files — nothing is lost, and the parsed file is not a clean stream, which is
+     why the pairing alert is written as a pair.
+   * *Loud at start* — Logstash with `ssl_verification_mode` set in **server** mode refuses at register
+     (`must not be configured when mode is server, use ssl_client_authentication instead`), while
+     `--config.test_and_exit` reports `Configuration OK` for the same file. **The only trustworthy
+     check is a start.** A missing certificate file is likewise refused at start, by name.
+   * *Silent, and no collector config catches it* — renaming both sides of a field consistently
+     (`inject_key_prefix venya_evt.`, `target => "venya_evt"`) parses cleanly, lands normally, raises
+     nothing, and leaves every existing rule keyed on `venya_event.*` matching nothing. The floor is
+     the paired alert: *records received > 0* **and** *zero records with `venya_event.id` set*.
+5. **TLS refusals, verification ON in every arm.** Re-measured at this pen with the **shipped**
+   `SiemStreamConfig`/`SiemSender` (legs 1379/1388 used a test emitter and left the sender's own face
+   open). Verbatim, each against a live TLS peer, each with a valid-pair control in the same run:
+
+   | face | what the sender says | bytes the collector kept |
+   |---|---|---|
+   | collector leaf from an unknown CA | `SSLCertVerificationError: certificate verify failed: self-signed certificate in certificate chain` | 0 |
+   | collector leaf expired | `SSLCertVerificationError: certificate verify failed: certificate has expired` | 0 |
+   | collector leaf for the wrong hostname | `SSLCertVerificationError: certificate verify failed: Hostname mismatch, certificate is not valid for 'localhost'.` | 0 |
+   | collector listening without TLS | `SSLEOFError: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol` — and the plaintext peer received only a ClientHello, no audit bytes | 0 |
+   | nothing listening on 6514 (a collector bound elsewhere) | `ConnectionRefusedError: [Errno 111] Connection refused` | — |
+   | sender with no client certificate vs a `requireClientCert` collector | `SiemDeliveryRefused: SIEM collector refused the session after 4 line(s) were written; no delivery is claimed for them` | 0 |
+   | valid pair (control) | `send_lines` returns 4 | 1037 |
+
+   A config object that would weaken any of that cannot be constructed: an empty `ca_cert_path` raises
+   `siem.ca_cert_path is mandatory — refusing to verify nothing (R-2941)`, a path that does not exist
+   raises `refusing to start`, and a `collector_host` carrying a scheme or a port is refused, because
+   a URL in that field is how a plaintext endpoint smuggles itself back in.
+6. **The last row above is the sentence a runbook has to carry.** Under TLS 1.2 a collector that
+   refuses the sender's certificate fails the handshake and the sender says so; under TLS 1.3 the
+   client half completes before the peer judges the certificate, so the same refusal may or may not
+   surface at the sender — leg 1387 measured ten refused runs, six returning a count and four raising,
+   with **0 bytes kept in all ten**. Read a returned count as an attempt, never as a delivery
+   (`R-2958` cl.1). No arm of either protocol band proves your SIEM has the event.
+7. **A length prefix that lies stops the stream, loudly.** `parse_frames` — the read face of the same
+   ruling — refuses rather than skipping ahead: `frame at offset 0: declared 9999, only 7 available —
+   refusing to resynchronise`, and the same for a non-numeric or missing prefix. Fluentd's
+   octet_count framing behaves the same way (it closes the connection). A receiver that *did*
+   resynchronise would be resuming mid-record, which is the ambiguity `R-2955` exists to end.
+8. **A suppressed class is visible, not merely absent.** `R-2964` cl.2: the stream carries an
+   `audit_suppressed` row with a count and the *names* of what was suppressed and never a payload, and
+   an unenumerated event type produces zero bytes plus a counted WARNING naming the type. Measured at
+   this pen: five rows offered, four lines on the wire, `suppressed_total=2`, and the summary row
+   arrives as `{"id":900,"event_type":"audit_suppressed",… }`. A collector that receives nothing can
+   therefore be told apart from a stream that had nothing to say — except by a rule that reads that
+   row, so write one.
+9. **And a buffer drop tells you so.** Above `max_buffer_size` the emitter drops the oldest lines and
+   the stream carries an `audit_gap` row with `dropped_count`, `last_id_before`, `first_id_after` and
+   `counter_scope:"process"`. Measured at this pen with a bound of 2:
+
+   ```
+   {"id":901,"event_type":"audit_gap","user_id":null,"fields":{"dropped_count":1,"last_id_before":1,"first_id_after":3,"counter_scope":"process"},…}
+   ```
+
+   The counter is process-lifetime and forgotten at a restart; the durable half of the promise is the
+   **id span**, so an alert on `audit_gap` should record the span and a retention claim must not quote
+   the counter.
+
+## Lineage
+
+These files are the forward correction of `docs/siem/collectors/` as authored on
+the branch `feature/siem-collector-configs` (this fleet's product remote) at tip
+`7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669` (legs 1379, 1388, 1392) — a branch that carries real Logstash 9.0.4 and real fluentd 1.19.4 measurements and was never
+merged to `dev`. Nothing measured there is re-typed as this leg's own finding: the absent-versus-empty
+table, the duplicate face, the millisecond-resolution face, the three mis-typed-config behaviours, the
+`ca_path`-not-`ca_cert_path` trap, the rename-both-sides silent class, and the TLS-band asymmetry are
+their readings, cited by leg and sha. What this leg added is the wire contract re-derived from the shipped
+sender at `06ba0a69` (which closed the question those legs left open: whether the product's own sender
+produces the bytes a test emitter had been feeding them), the framing corrections that follow from it, the
+relay stage, and the Splunk arm leg 1379 withheld. The instrument that shows one against the other, line
+by line:
+
+```bash
+cd /tabith/work5 && git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collectors
+```
+
+## Deploy-time checklist
+
+1. Replace the certificate paths. Logstash honours `${ENV}` defaults in its config; **fluentd does
+   not expand them in a `.conf`** (measured at leg 1379 — the placeholder resolves as text), so those
+   paths are literal and need editing or a config manager.
+2. Point the *sender*-CA parameter at the CA that signed the certificate the **core** presents:
+   `ssl_certificate_authorities` (Logstash), `ca_path` (fluentd — measured trap: `ca_cert_path` is not
+   read for peer verification and every legitimate sender gets refused), `rootCA` in the `[tcp-ssl:<port>]`
+   stanza (Splunk — `sslRootCAPath` is refused in that stanza on 9.4.0, and `inputs.conf` quotes what the
+   daemon says about both), `StreamDriver.CAFile` with `StreamDriver.AuthMode="x509/name"` on the relay's
+   input and `StreamDriverCAFile` with `StreamDriverAuthMode="x509/name"` on its forward (the two objects
+   spell the family differently).
+3. Confirm the listener is on **6514 over TLS** and that a client presenting nothing is refused. The
+   last row of the table in §5 is that test, from the sender's side. On the Splunk arm, check that the SSL
+   port opened at all: `splunkd` logs a refusal and carries on running.
+4. **Create the index `splunk/inputs.conf` names.** `index = venya_audit` is a destination, not a
+   declaration, and an undeclared index does not exist: the events are discarded, one WARN line in
+   `splunkd.log` is all you get, and a search over the index returns nothing. `splunk/indexes.conf`
+   declares `venya_audit` for the file-based route; the Manager UI or `POST /services/data/indexes` does
+   the same, and either route wants a restart and a count before you believe it.
+5. **Size the frame bound deliberately** — fluentd `message_length_limit`, Splunk `TRUNCATE`, rsyslog
+   `global(maxMessageSize)` — from the widest event your deployment can produce, not from a default. The
+   measured serialisations are in "The frame, byte-shaped", and the rsyslog parameter is one this set
+   did not name at all until the leg 1685 run.
+6. Wire the dead-letter destination and both alerts into something that pages. An alert nobody receives
+   is documentation, and the silent class in §4 cannot be caught any other way.
+7. Do not "temporarily" set any of these to accept anonymous or unverified peers: `insecure` (fluentd),
+   `ssl_client_authentication => "none"` (Logstash), `requireClientCert = false` (Splunk),
+   `StreamDriver.AuthMode="anon"` (rsyslog). Each is a documented knob; none is a Venya audit input.
+8. Pin versions when you upgrade. The Logstash option names in these files are input-tcp 7.x; the 6.x
+   spellings (`ssl_enable`, `ssl_cert`, `ssl_verify`) are obsolete there and the instance refuses them
+   by name. The fluentd framing parameter arrived in 1.3.0. The Splunk names are 9.4.0's, and that build
+   disagrees with the reference page about two of them — see `splunk/inputs.conf`.
+
+## What this directory does not promise
+
+* **Nothing has been re-run since these corrections.** Leg 1685 did put the shipped sender's frames in
+  front of real collectors on a guest — fluentd 1.19.4 took them on its own octet-count listener, Logstash
+  9.0.4 took them behind the real rsyslog relay, and a Splunk 9.4.0 input accepted the session and then
+  discarded the events — so the wire contract in "The frame, byte-shaped" is no longer an unexercised
+  claim. What has not happened is a run of *these* bytes: the Splunk stanza as corrected, the relay as
+  corrected, and the new `splunk/indexes.conf` have not been started anywhere, and the collector guest is
+  where that happens. The measurement this section describes is the run that produced the findings, not a
+  proof of the fix.
+* **No gap visibility you have to infer.** `audit_gap` and `audit_suppressed` are on the wire by
+  ruling, and the sender that calls them has no caller in the tree yet (`R-2962` settled the seam and
+  built nothing) — so `docs/controls.md` still says nothing ships, and this directory changes no
+  shipping claim.
+* **No exactly-once, and no delivery proof from a send count** (`R-2942` cl.5, `R-2958` cl.1).
+* **No deduplication, retention, or alert design.** Those are yours; these files only keep the
+  vocabulary honest and the failures visible.
