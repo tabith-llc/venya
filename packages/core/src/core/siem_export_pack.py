@@ -50,7 +50,7 @@ import json
 import os
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .siem_stream import (
@@ -67,6 +67,21 @@ from .version import build_identity
 #: The pack's one index file. A reader gets this name from the fetch of the pack directory; nothing
 #: else in the pack points at it, so a pack without a manifest is an incomplete pack, not a valid one.
 MANIFEST_NAME = "manifest.json"
+
+#: The detached signature over `manifest.json`'s canonical bytes. It is exempt from the digest walk
+#: by necessity — a file cannot cover its own list — and it is the ONLY exempt name besides the
+#: manifest itself, so no other artifact rides the pack unindexed (`verify_export_pack` still refuses
+#: an undeclared file anywhere in the tree, at any depth).
+MANIFEST_SIGNATURE_NAME = "manifest.sig"
+
+#: Custody modes, stated rather than inherited (`R-2950`'s discipline; F-1823-a). `mkdir(mode=…)` and
+#: `open()` both answer to the process umask, so a build that happens to run under `umask 002` would
+#: otherwise ship a group-writable pack. The posture matches the shipped audit-spool writes
+#: (`packages/executor/src/executor/audit.py`: the spool file at 0600, its directory 0700) and the
+#: deployment CA's own `0700`/`0600` pair — a pack carries the anchor and a signature, so it gets the
+#: same stated modes whatever the machine it was built on believes.
+PACK_DIR_MODE = 0o700
+PACK_FILE_MODE = 0o600
 
 #: One ndjson file per class (`R-3040` Q6). The class name is the whole file name: it carries no id,
 #: no timestamp and no machine, so a pack directory holds nothing a `R-3020` cl.4 sweep would flag.
@@ -126,6 +141,27 @@ class SiemExportPackSettings:
 #: `SiemEmitter.offer` documents (id, event_type, user_id, fields, timestamp). The audit review route's
 #: own query is the shipped caller's answer; this module asks for rows and never builds a query.
 RowFetch = Callable[[int | None, int], Sequence[Mapping[str, Any]]]
+
+
+@dataclass(frozen=True)
+class ExportArtifacts:
+    """What a signing step hands the renderer to carry inside the pack (`O1473`, drafter §1–§2).
+
+    `files` is the pack material — the anchor copy, the captured CRL, the leaf — keyed by the relative
+    name it is written under (`anchor/ca.crt`, `certs/crl-at-T.der`). Every one of them joins the
+    existing per-file digest walk, so a signature over the manifest covers them exactly as it covers a
+    class file, and `verify_export_pack` refuses any of them missing, altered, or present but undeclared.
+
+    `manifest` is the set of extra manifest fields (`anchor_cert_sha256`, `anchor_generation`, the
+    capture instant, and so on). It cannot overwrite a ruled key and cannot collide with a file name:
+    the four keys `R-3040` Q6 owns stay the renderer's, and a signing step adds beside them.
+
+    This is the whole hook. The renderer still does no crypto and reads no key: it writes bytes it was
+    given and states their digests.
+    """
+
+    files: Mapping[str, bytes]
+    manifest: Mapping[str, Any]
 
 
 def class_file_name(event_class: str) -> str:
@@ -189,6 +225,7 @@ def render_export_pack(
     first_id: int | None = None,
     last_id: int | None = None,
     environ: Mapping[str, str] | None = None,
+    artifacts: ExportArtifacts | None = None,
 ) -> dict[str, Any]:
     """Write the pack — one ndjson file per selected class, plus `manifest.json` — and return the manifest.
 
@@ -212,6 +249,10 @@ def render_export_pack(
 
     dest = Path(out_dir)
     dest.mkdir(parents=True, exist_ok=True)
+    # The mode is stated after the mkdir because `mkdir(mode=…)` is masked by the process umask, and a
+    # umask the build never chose is not a security decision (F-1823-a).
+    os.chmod(dest, PACK_DIR_MODE)
+    artifact_files = _checked_artifacts(artifacts, selected_classes)
 
     # The emitter is the ONLY place a row is selected, decoded and serialized (R-3040 Q5=A). Its
     # constructor wants the syslog framing host, which frames a string a pack never writes; APP_NAME is
@@ -239,6 +280,8 @@ def render_export_pack(
         for c in selected_classes
     }
     handles = {c: (dest / class_file_name(c)).open("w", encoding="utf-8") for c in selected_classes}
+    for handle in handles.values():
+        os.chmod(handle.name, PACK_FILE_MODE)
     try:
         for row in iter_id_range(fetch, first_id=first_id, last_id=last_id, environ=environ):
             if emitter.offer(dict(row)) is None:
@@ -268,6 +311,17 @@ def render_export_pack(
             "last_id": entry["last_id"],
         }
         for entry in files.values()
+    ] + [
+        # A carried artifact has no ledger span: it is not a rendering of rows, it is pack material, and
+        # it is declared here so the digest walk — and so the signature over the manifest — cover it.
+        {
+            "class": None,
+            "name": name,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "first_id": None,
+            "last_id": None,
+        }
+        for name, data in artifact_files.items()
     ]
     # The pack-wide span is the span of the ids rendered, taken across every class file: the walk is
     # id-ascending, so the earliest first_id and the latest last_id bound it.
@@ -278,8 +332,57 @@ def render_export_pack(
         "total": span_total(min(bounds) if bounds else None, max(bounds) if bounds else None),
         "files": per_class,
     }
-    (dest / MANIFEST_NAME).write_bytes(export_pack_manifest_bytes(manifest))
+    for name, value in (artifacts.manifest if artifacts else {}).items():
+        if name in manifest:
+            raise ValueError(
+                f"export pack: a signing step tried to overwrite the ruled manifest key {name!r} — the "
+                "four keys R-3040 Q6 owns stay the renderer's answer, and extra fields ride beside them"
+            )
+        manifest[name] = value
+    for name, data in artifact_files.items():
+        _pack_file(dest, name, data)
+    _pack_file(dest, MANIFEST_NAME, export_pack_manifest_bytes(manifest))
     return manifest
+
+
+def _checked_artifacts(
+    artifacts: ExportArtifacts | None,
+    selected_classes: tuple[str, ...],
+) -> dict[str, bytes]:
+    """Accept only pack material that can be named, written and verified — refuse the rest by name.
+
+    The four refusals are the ways a signing step could otherwise write outside the pack or hide a
+    file from the digest walk: an absolute or traversing name, a name that shadows the index or a class
+    file, a duplicate name after normalisation, and an empty name.
+    """
+    if artifacts is None:
+        return {}
+    reserved = {class_file_name(c) for c in selected_classes} | {MANIFEST_NAME, MANIFEST_SIGNATURE_NAME}
+    checked: dict[str, bytes] = {}
+    for name, data in artifacts.files.items():
+        rel = PurePosixPath(name)
+        if not name or rel.is_absolute() or ".." in rel.parts or "." in rel.parts:
+            raise ValueError(f"export pack artifact {name!r} is not a relative path inside the pack")
+        normalised = rel.as_posix()
+        if normalised in reserved:
+            raise ValueError(f"export pack artifact {name!r} would shadow a ruled pack name")
+        if normalised in checked:
+            raise ValueError(f"export pack artifact {name!r} is named twice")
+        if not isinstance(data, bytes):
+            raise TypeError(f"export pack artifact {name!r} must be bytes, got {type(data).__name__}")
+        checked[normalised] = data
+    return checked
+
+
+def _pack_file(dest: Path, name: str, data: bytes) -> Path:
+    """Write one pack file at the stated mode, never inheriting an incumbent inode (`#381` idiom)."""
+    path = dest / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, PACK_DIR_MODE)
+    path.unlink(missing_ok=True)
+    path.write_bytes(data)
+    os.chmod(path, PACK_FILE_MODE)
+    return path
 
 
 def _drain(
@@ -324,6 +427,17 @@ def export_pack_manifest_bytes(manifest: Mapping[str, Any]) -> bytes:
     return (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
 
 
+def write_pack_signature(pack_dir: Path | str, signature: bytes) -> Path:
+    """Write the detached signature over the manifest's canonical bytes, at the pack's own mode.
+
+    This is the signing step's only file-write hook into the renderer, and it exists so the custody
+    modes stay in one place: a signature written by hand at the caller's mercy would inherit whatever
+    umask the build ran under (F-1823-a). The name is reserved in `_checked_artifacts`, so a signature
+    can never arrive disguised as an artifact and be skipped by the digest walk it is meant to cover.
+    """
+    return _pack_file(Path(pack_dir), MANIFEST_SIGNATURE_NAME, signature)
+
+
 def read_manifest(pack_dir: Path | str) -> dict[str, Any]:
     """The pack's own index, as written. Raises if the pack has none — an absent manifest is a refusal."""
     path = Path(pack_dir) / MANIFEST_NAME
@@ -357,7 +471,10 @@ def verify_export_pack(pack_dir: Path | str) -> list[str]:
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         if digest != entry["sha256"]:
             problems.append(f"{name}: sha256 {digest} does not match the manifest's {entry['sha256']}")
-    present = {p.name for p in root.iterdir() if p.is_file() and p.name != MANIFEST_NAME}
+    present = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()} - {
+        MANIFEST_NAME,
+        MANIFEST_SIGNATURE_NAME,
+    }
     for name in sorted(present - set(declared)):
         problems.append(f"{name}: present in the pack and named by no manifest entry")
     return problems

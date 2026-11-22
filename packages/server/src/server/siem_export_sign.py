@@ -1,0 +1,504 @@
+# Copyright (c) 2026 Tabith LLC.
+# Use of this source code is governed by the Business Source License 1.1
+# included in the LICENSE file at the root of this repository. As of the
+# Change Date listed there, the work is available under MPL 2.0.
+# SPDX-License-Identifier: BUSL-1.1
+
+"""Governance Export Pack — the signing step at close, and the offline verifier at the capture instant.
+
+(`O1473` placement word, `O1384` = A, `R-3040` cl.12, the drafter's §§1–3, leg 1822's capture-and-replay
+design; the pack half of `R-2951`/`R-3040` Q6 stays as leg 1821 built it.)
+
+The one idea: **a pack states what was true at its own close, and carries everything needed to re-check
+that statement without the deployment.** The verifier is handed two things — the pack directory, and one
+fingerprint it obtained out-of-band — and nothing else. No fetch, no system trust store, no root on the
+host that made the pack, no live CA. That is what makes the five-years-later auditor possible, and it is
+the #531 ruling (the configured CA is the ONLY anchor, never anything the local store believes) extended
+to an artifact instead of to a transport.
+
+Four rules this module exists to keep, each with a cell:
+
+1. **The anchor is compared, never possessed** (drafter §1). A certificate is public material, so a copy
+   inside the pack proves only that *some* CA signed it; the trusted value is the auditor's own SHA-256
+   fingerprint of the DER, recorded at install time when the operator controlled the channel. Verification
+   fails closed unless the embedded cert hashes to the fingerprint it was given. `CAManager.compute_finger‐
+   print` is the one computation, imported rather than restated, so the installer's printed number and the
+   manifest's number cannot drift apart.
+2. **The generation roster is append-only** (drafter §3). Each pack names the `anchor_generation` it was
+   signed under, and a rotation mints a generation rather than replacing one, so a pack already in an
+   auditor's hands keeps verifying after the deployment moves on. Nothing here deletes or rewrites a
+   generation, and no host state is consulted.
+3. **The revocation answer is captured, and a partial answer is refused** (leg 1822 §1.1). The pack embeds
+   one CRL minted at close by the deployment's own `CAManager.generate_crl`, read through that method's
+   own bounded-seam query at one slot past the ceiling, and the build refuses the pack when the signed
+   list comes back that long, because absence from a truncated list is not absence of revocation. The
+   manifest then names the capture instant `T` as the CRL's own `lastUpdate` — one source, so a claim and
+   its evidence cannot disagree, and the population count is read off the DER the CA signed rather than
+   from a second query. The pre-fetched `revocations=` hand-off that #337 ruled for the shared CRL
+   endpoint is deliberately NOT used here: that form exists to pair a body with an ETag, and stepping
+   around `bounded_read` on a lockable table is the #603 freeze shape (#656 site 1 bound that very read).
+4. **A historic CRL is not a live one** (1822 §1.3, named there as the likeliest build trap). Every
+   shipped CRL carries `nextUpdate = lastUpdate + 1 h`, so a verifier that asked today's clock would
+   reject a sound pack tomorrow morning. The verifier pins the **embedded** DER, replays validity at `T`,
+   and never freshness-checks, re-mints or replaces it.
+
+What this module deliberately is not: no RFC 3161 TSA and no OCSP (1822 declined both for beta4 — a TSA
+costs a build-time network dependency and a second anchor to govern, and there is no responder anywhere
+in the tree), no new CA, no new key class, no long-lived private material. The signing keypair is created
+at close, signs the manifest's canonical bytes once, is never serialized, and dies with the call. And no
+permission is ever widened: the `0700` CA directory guards `ca.key`, and the copy-out is made by reading
+(drafter §6).
+
+Claim vocabulary is `R-2942` cl.5 / `R-2674` cl.5 as everywhere on this surface: at-least-once, id-keyed,
+duplicates documented, gaps named. A signature is a proof of what was signed, never a proof of delivery.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from core.siem_export_pack import (
+    DEFAULT_SELECTED_CLASSES,
+    MANIFEST_SIGNATURE_NAME,
+    SIEM_ENV_PREFIX,
+    ExportArtifacts,
+    export_pack_manifest_bytes,
+    read_manifest,
+    render_export_pack,
+    verify_export_pack,
+    write_pack_signature,
+)
+from core.siem_stream import utc_iso
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+from cryptography.x509 import load_der_x509_certificate, load_der_x509_crl, load_pem_x509_certificate
+
+from .ca import CAManager, accepted_csr_curve_names
+from .middleware.auth import _cert_signature_verifies
+from .revocation_snapshot import REVOCATION_SNAPSHOT_MAX_AGE_SECONDS
+
+#: Where the pack carries each piece of crypto material. The names are relative paths inside the pack
+#: and they are declared in the manifest's own `files` list, so the digest walk — and therefore the
+#: signature — covers them exactly like a class file (`verify_export_pack` also refuses a file at any
+#: depth that no entry declares).
+ANCHOR_FILE = "anchor/ca.crt"
+CRL_FILE = "certs/crl-at-T.der"
+LEAF_FILE = "certs/leaf.der"
+
+#: The CN prefix of the per-pack signing leaf. The leaf is an issuance under the deployment CA's one
+#: existing path (`CAManager.sign_csr`, `O1384` = A: no new CA, no new key class), so it carries that
+#: path's executor-plane extensions; the prefix is what makes one identifiable in a pack as a pack leaf
+#: and nothing else. Named here, never invented at a call site.
+PACK_LEAF_CN_PREFIX = "siem-export-pack"
+
+#: The manifest fields an anchored pack must state. A pack missing any one of them is refused by the
+#: verifier rather than judged from whatever else is there (drafter §1's "fails LOUDLY").
+ANCHORED_MANIFEST_FIELDS = (
+    "anchor_cert_sha256",
+    "anchor_generation",
+    "capture_instant",
+    "crl_sha256",
+    "crl_last_update",
+    "revoked_population",
+    "revoked_population_complete",
+)
+
+#: The signing step's one bound, spelled in the arm's namespace. It is a setting because `R-3040`
+#: cl.3's rider says a new bound or timing is one, and it is read fresh at every close so a value
+#: captured at import could not go inert the way `max_retries` did.
+SIEM_EXPORT_SIGN_ENV_KEYS: dict[str, str] = {
+    "capture_window_seconds": SIEM_ENV_PREFIX + "EXPORT_CAPTURE_WINDOW_SECONDS"
+}
+
+
+@dataclass(frozen=True)
+class SiemExportSignSettings:
+    """The capture window: how old the CRL the build just minted may be before the build refuses.
+
+    Its default is the shipped freshness ceiling, `REVOCATION_SNAPSHOT_MAX_AGE_SECONDS`, **imported**
+    rather than restated — the same number the revocation-liveness snapshot refuses at, because two
+    freshness ceilings in one product is the split-brain that ticket #603 exists to prevent.
+    """
+
+    capture_window_seconds: float = float(REVOCATION_SNAPSHOT_MAX_AGE_SECONDS)
+
+    def __post_init__(self) -> None:
+        key = SIEM_EXPORT_SIGN_ENV_KEYS["capture_window_seconds"]
+        if self.capture_window_seconds <= 0:
+            raise ValueError(
+                f"{key} must be > 0, got {self.capture_window_seconds!r} — a zero window refuses every pack"
+            )
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> SiemExportSignSettings:
+        env = os.environ if environ is None else environ
+        raw: dict[str, Any] = {}
+        for field_name, env_key in SIEM_EXPORT_SIGN_ENV_KEYS.items():
+            value = env.get(env_key)
+            if value is None or not value.strip():
+                continue
+            try:
+                raw[field_name] = float(value)
+            except ValueError:
+                raise ValueError(
+                    f"{env_key}={value!r} is not a number — refusing to fall back to a default the "
+                    "operator would read as their own setting"
+                ) from None
+        return cls(**raw)
+
+
+@dataclass(frozen=True)
+class ExportAnchor:
+    """The deployment CA's public certificate, read for copying — the key is never touched here."""
+
+    cert_pem: bytes
+    cert: x509.Certificate
+    sha256: str
+
+
+@dataclass(frozen=True)
+class RevocationCapture:
+    """One CRL as minted at close, with the population it asserts is the whole list."""
+
+    der: bytes
+    crl: x509.CertificateRevocationList
+    last_update: datetime
+    population_count: int
+
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(self.der).hexdigest()
+
+
+@dataclass(frozen=True)
+class EphemeralSigningLeaf:
+    """A leaf minted under the deployment CA and the private half that goes with it.
+
+    `der` is what the pack carries; the key is held only in this object, is never serialized by this
+    module, and stops existing when the close returns. `destroy()` drops the reference and states the
+    bound in code, so a caller cannot hand the pair to someone else by accident.
+    """
+
+    der: bytes
+    cert: x509.Certificate
+    _key: Any
+
+    def sign(self, payload: bytes) -> bytes:
+        if self._key is None:
+            raise RuntimeError(
+                "this pack signing half was destroyed at close; a leaf that outlives its pack build is "
+                "the long-lived key class O1384 and O1373 both refuse"
+            )
+        return self._key.sign(payload, ec.ECDSA(hashes.SHA256()))
+
+    def destroy(self) -> None:
+        object.__setattr__(self, "_key", None)
+
+
+#: Curve name → curve object, keyed by the shipped acceptance list. `ca.ACCEPTED_CSR_CURVE_LABELS` is
+#: the one source of which names the CA will sign for; this map says how to make a key on each. A cell
+#: holds the two key sets equal, so the day the accepted list grows this refuses to be the stale half.
+_LEAF_CURVES: dict[str, ec.EllipticCurve] = {
+    "secp256r1": ec.SECP256R1(),
+    "secp384r1": ec.SECP384R1(),
+    "secp521r1": ec.SECP521R1(),
+}
+
+
+def _leaf_curve() -> ec.EllipticCurve:
+    """The first curve the CA accepts, as a curve the key generator can use."""
+    name = accepted_csr_curve_names()[0]
+    try:
+        return _LEAF_CURVES[name]
+    except KeyError:  # pragma: no cover — reached only if the accepted list grows past this map
+        raise ValueError(
+            f"the CA accepts curve {name!r}, which _LEAF_CURVES cannot build a key on; add it there — "
+            "refusing to pick a curve the CA would reject"
+        ) from None
+
+
+def capture_export_anchor(ca: CAManager) -> ExportAnchor:
+    """Read the CA certificate out for the pack. Reading is the whole act — nothing is chmod'd.
+
+    `get_ca_cert_pem` reads the file the deployment already publishes at `0644` inside a `0700`
+    directory; the copy-out that `O1473` places here deliberately does not need, and must not cause, a
+    mode change anywhere (drafter §6: the directory guards `ca.key` and keeps doing it).
+    """
+    pem = ca.get_ca_cert_pem()
+    cert = load_pem_x509_certificate(pem)
+    return ExportAnchor(cert_pem=pem, cert=cert, sha256=CAManager.compute_fingerprint(cert))
+
+
+def capture_export_revocations(
+    ca: CAManager,
+    db_session: Any,
+    *,
+    settings: SiemExportSignSettings | None = None,
+    now: datetime | None = None,
+    max_entries: int | None = None,
+) -> RevocationCapture:
+    """Mint the pack's CRL once, and refuse rather than capture a partial answer.
+
+    The cap is `MAX_CRL_ENTRIES`, the shipped served-population ceiling (#337), imported from its one
+    home. It is deliberately NOT an operator key: raising it here would let a pack assert completeness
+    over a population the deployment's own CRL endpoint refuses to serve, which is a second ceiling
+    beside the ruled one rather than a setting under it.
+
+    The read is `generate_crl`'s own, at `cap + 1`, and this function does not pre-fetch. That is
+    deliberate twice over. (1) `CAManager.generate_crl` runs its self-queried fetch inside
+    `revocation_read.bounded_read` (`ca.py:758`, #656 site 1), which is the ruled posture for reading
+    `executor_cert_revocations`: a held `ACCESS EXCLUSIVE` there refuses inside the lock deadline
+    instead of parking the single core event loop, which is the #603 AC1 freeze shape. A pre-fetched
+    `revocations=` hand-off — the form #337 ruled for the SHARED endpoint's ETag pairing — would step
+    around that seam for a caller that has no ETag to pair, and a pack build on a busy core would
+    reproduce the freeze the seam exists to end. (2) The population is then counted from the DER the CA
+    actually signed, so the number the manifest states and the list the pack carries are the same
+    reading, which is the #337 law kept for the artifact instead of borrowed from the endpoint.
+
+    `cap + 1` is the discriminant: a list that long proves history exists past the ceiling, and absence
+    from a truncation is not absence of revocation, so the pack is refused and nothing is embedded.
+    A lock-deadline refusal propagates as `RevocationReadUnavailable` — no pack, no partial claim.
+    """
+    from .routes.executors import MAX_CRL_ENTRIES
+
+    cap = MAX_CRL_ENTRIES if max_entries is None else max_entries
+    window = (settings or SiemExportSignSettings.from_env()).capture_window_seconds
+    der = ca.generate_crl(db_session, max_entries=cap + 1)
+    crl = load_der_x509_crl(der)
+    if len(crl) > cap:
+        raise ValueError(
+            f"export pack refused: the CA signed a CRL listing {len(crl)} serials against the {cap}-entry "
+            "ceiling, so the population is larger than a pack may carry and the list would be a "
+            "truncation — and absence from a truncation is not absence of revocation (leg 1822 §1.1). "
+            "This is a ceiling on the artifact, not a knob: the pack either states the whole population "
+            "or states nothing."
+        )
+    last_update = crl.last_update_utc
+    if last_update.tzinfo is None:
+        last_update = last_update.replace(tzinfo=UTC)
+    instant = now or datetime.now(UTC)
+    if instant - last_update > timedelta(seconds=window):
+        raise ValueError(
+            f"export pack refused: the captured CRL is {instant - last_update} old, past the "
+            f"{window}-second window, and a stale list embedded as current is the defaulting this build "
+            "refuses rather than works around (leg 1822 §1.2, the same law "
+            "REVOCATION_SNAPSHOT_MAX_AGE_SECONDS states)."
+        )
+    return RevocationCapture(der=der, crl=crl, last_update=last_update, population_count=len(crl))
+
+
+def mint_ephemeral_signing_leaf(ca: CAManager, *, anchor_generation: int) -> EphemeralSigningLeaf:
+    """One keypair and one leaf for one pack, issued under the CA path the product already has.
+
+    `sign_csr` is the existing issuance under the deployment CA (`O1384` = A — no sub-CA, no new key
+    class), so the leaf arrives with that path's 30-day validity and executor-plane EKU. Both are named
+    as findings in the leg 1825 report rather than quietly accepted: a pack leaf that carries
+    clientAuth/serverAuth is the shipped path's shape, and changing that shape is a ruling, not an edit
+    a builder makes on the side.
+
+    The private half never leaves this process: it is never serialized, never written to a file, and no
+    argument on this function would ask for either.
+    """
+    # `bool` is an `int` subclass, so `True` would otherwise mint as generation 1 while
+    # `verify_export_pack_at_T` refuses a boolean `anchor_generation` outright: the build side and the
+    # verifier side must state the same rule, or a pack ships that cannot be verified.
+    if isinstance(anchor_generation, bool) or not isinstance(anchor_generation, int) or anchor_generation < 1:
+        raise ValueError(f"anchor_generation must be an integer >= 1, got {anchor_generation!r}")
+    cn = f"{PACK_LEAF_CN_PREFIX}-g{anchor_generation}"
+    key = ec.generate_private_key(_leaf_curve())
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, cn)]))
+        .sign(key, hashes.SHA256())
+    )
+    leaf = ca.sign_csr(csr, cn, crl_url=None)
+    return EphemeralSigningLeaf(der=leaf.public_bytes(serialization.Encoding.DER), cert=leaf, _key=key)
+
+
+def sign_export_pack(
+    *,
+    ca: CAManager,
+    db_session: Any,
+    fetch: Any,
+    out_dir: Path | str,
+    anchor_generation: int,
+    selected_classes: tuple[str, ...] = DEFAULT_SELECTED_CLASSES,
+    first_id: int | None = None,
+    last_id: int | None = None,
+    environ: Mapping[str, str] | None = None,
+    settings: SiemExportSignSettings | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Render, capture, sign, destroy — in that order, all at close.
+
+    The leaf is minted BEFORE the CRL so the capture instant `T` (the CRL's own `lastUpdate`) is never
+    earlier than the leaf's `notBefore`; both are DER-second precision and monotonic, so a verifier that
+    replays at `T` cannot catch the leaf as "not yet valid" by an artifact of ordering.
+
+    Returns the manifest it signed. The signature is detached, over exactly
+    `export_pack_manifest_bytes(manifest)`, and lands as `manifest.sig` at the pack's own mode.
+    """
+    dest = Path(out_dir)
+    anchor = capture_export_anchor(ca)
+    leaf = mint_ephemeral_signing_leaf(ca, anchor_generation=anchor_generation)
+    capture = capture_export_revocations(ca, db_session, settings=settings, now=now)
+
+    manifest = render_export_pack(
+        fetch=fetch,
+        out_dir=dest,
+        selected_classes=selected_classes,
+        first_id=first_id,
+        last_id=last_id,
+        environ=environ,
+        artifacts=ExportArtifacts(
+            files={ANCHOR_FILE: anchor.cert_pem, CRL_FILE: capture.der, LEAF_FILE: leaf.der},
+            manifest={
+                "anchor_cert_sha256": anchor.sha256,
+                "anchor_generation": anchor_generation,
+                "capture_instant": utc_iso(capture.last_update),
+                "crl_sha256": capture.sha256,
+                "crl_last_update": utc_iso(capture.last_update),
+                "revoked_population": capture.population_count,
+                "revoked_population_complete": True,
+            },
+        ),
+    )
+    try:
+        write_pack_signature(dest, leaf.sign(export_pack_manifest_bytes(manifest)))
+    finally:
+        # Destroyed at close, whatever the write did: the module holds the only reference and drops it.
+        leaf.destroy()
+    return manifest
+
+
+def verify_export_pack_at_T(
+    pack_dir: Path | str,
+    *,
+    trusted_anchor_sha256: str,
+) -> list[str]:
+    """Every way this pack fails, read from pack bytes plus the one fingerprint the auditor holds.
+
+    Returns a list of refusals; empty means the pack verified. Runs offline, as a non-root reader, and
+    touches no path outside `pack_dir` — there is no CA directory, no database and no socket on this
+    road, which is the whole point of capture-at-close.
+
+    The order is deliberate: integrity first (the digest walk, so nothing below is read out of a
+    tampered file), then the anchor comparison (trust), then validity at `T`, then the signature
+    (which is only meaningful once the key that made it is known to be the pinned one).
+    """
+    root = Path(pack_dir)
+    problems: list[str] = list(verify_export_pack(root))
+    if problems:
+        return problems  # nothing below is trustworthy until the bytes match their declared digests
+
+    manifest = read_manifest(root)
+    missing = [f for f in ANCHORED_MANIFEST_FIELDS if f not in manifest]
+    if missing:
+        return [f"manifest omits the anchored fields {missing} — an unsigned or unanchored pack is refused"]
+
+    if not (root / MANIFEST_SIGNATURE_NAME).is_file():
+        problems.append(f"{MANIFEST_SIGNATURE_NAME}: an anchored pack carries no detached signature")
+
+    # -- the anchor: compared, never merely possessed ------------------------------------------------
+    anchor_pem = (root / ANCHOR_FILE).read_bytes()
+    anchor_cert = load_pem_x509_certificate(anchor_pem)
+    anchor_sha = CAManager.compute_fingerprint(anchor_cert)
+    if anchor_sha != manifest["anchor_cert_sha256"]:
+        problems.append(
+            f"anchor_cert_sha256: the manifest declares {manifest['anchor_cert_sha256']!r} and the "
+            f"embedded certificate is {anchor_sha!r}"
+        )
+    if anchor_sha != trusted_anchor_sha256:
+        # The fail-closed negative the drafter §5 requires: a pack carrying somebody else's perfectly
+        # valid CA does not verify, however well its own pieces agree.
+        problems.append(
+            f"anchor mismatch: the embedded CA certificate hashes to {anchor_sha!r}, not to the "
+            f"published fingerprint {trusted_anchor_sha256!r}. Possession establishes nothing; the "
+            "fingerprint recorded out-of-band is the anchor (drafter §1)."
+        )
+    if not isinstance(manifest["anchor_generation"], int) or isinstance(manifest["anchor_generation"], bool):
+        problems.append(f"anchor_generation: {manifest['anchor_generation']!r} is not an integer generation")
+
+    # -- the capture instant: one source, and historic rather than live ----------------------------
+    try:
+        instant = datetime.fromisoformat(str(manifest["capture_instant"]))
+        if instant.tzinfo is None or instant.tzinfo.utcoffset(instant) is None:
+            problems.append(f"capture_instant: {manifest['capture_instant']!r} is not offset-aware (root §13)")
+            return problems
+    except ValueError:
+        problems.append(f"capture_instant: {manifest['capture_instant']!r} does not parse")
+        return problems
+
+    crl = load_der_x509_crl((root / CRL_FILE).read_bytes())
+    last_update = crl.last_update_utc if crl.last_update_utc.tzinfo else crl.last_update_utc.replace(tzinfo=UTC)
+    if utc_iso(last_update) != manifest["crl_last_update"] or utc_iso(last_update) != utc_iso(instant):
+        problems.append(
+            f"capture instant {manifest['capture_instant']!r} does not match the embedded CRL's own "
+            f"lastUpdate {utc_iso(last_update)!r} — a claim and its evidence must be one reading"
+        )
+    if hashlib.sha256((root / CRL_FILE).read_bytes()).hexdigest() != manifest["crl_sha256"]:
+        problems.append("crl_sha256 disagrees with the embedded CRL")
+    if manifest.get("revoked_population_complete") is not True:
+        problems.append("the pack does not assert its revocation population is complete")
+    if not _crl_signature_verifies(crl, anchor_cert):
+        problems.append("the embedded CRL is not signed by the pinned anchor")
+    if len(crl) != manifest["revoked_population"]:
+        problems.append(
+            f"revoked_population declares {manifest['revoked_population']} but the embedded CRL lists {len(crl)}"
+        )
+
+    # -- the leaf: valid AT T, issued by the pinned anchor, and not revoked at T --------------------
+    leaf = load_der_x509_certificate((root / LEAF_FILE).read_bytes())
+    not_before = leaf.not_valid_before_utc
+    not_after = leaf.not_valid_after_utc
+    if not (not_before <= instant < not_after):
+        problems.append(
+            f"the signing leaf is not valid at the capture instant {utc_iso(instant)} "
+            f"(leaf runs {utc_iso(not_before)} .. {utc_iso(not_after)})"
+        )
+    anchor_not_after = anchor_cert.not_valid_after_utc
+    if anchor_not_after.tzinfo is None:
+        anchor_not_after = anchor_not_after.replace(tzinfo=UTC)
+    if instant >= anchor_not_after:
+        problems.append(f"the pinned anchor had expired by the capture instant {utc_iso(instant)}")
+    if not _cert_signature_verifies(leaf, anchor_cert):
+        problems.append("the embedded leaf does not chain to the pinned anchor")
+    if crl.get_revoked_certificate_by_serial_number(leaf.serial_number) is not None:
+        problems.append(f"the signing leaf (serial {leaf.serial_number:x}) is revoked in the captured CRL")
+
+    # -- the signature over the manifest's canonical bytes -----------------------------------------
+    signature = (root / MANIFEST_SIGNATURE_NAME).read_bytes()
+    try:
+        leaf.public_key().verify(signature, export_pack_manifest_bytes(manifest), ec.ECDSA(hashes.SHA256()))
+    except Exception as exc:
+        problems.append(f"the detached signature does not verify over the manifest bytes: {type(exc).__name__}")
+
+    return problems
+
+
+def _crl_signature_verifies(crl: x509.CertificateRevocationList, issuer: x509.Certificate) -> bool:
+    """Does this CRL carry the pinned anchor's signature? Fail closed on any miss.
+
+    The same two key-shape branches as the shipped leaf check
+    (`middleware/auth.py::_cert_signature_verifies`), on the CRL's own `tbs_certlist_bytes`: the leaf
+    check is imported, not restated, and this half exists only because that helper is written for
+    certificates and a CRL's signed region is a different object.
+    """
+    try:
+        public_key = issuer.public_key()
+        if isinstance(public_key, ec.EllipticCurvePublicKey):
+            public_key.verify(crl.signature, crl.tbs_certlist_bytes, ec.ECDSA(crl.signature_hash_algorithm))
+            return True
+        if isinstance(public_key, rsa.RSAPublicKey):
+            public_key.verify(crl.signature, crl.tbs_certlist_bytes, padding.PKCS1v15(), crl.signature_hash_algorithm)
+            return True
+    except Exception:
+        return False
+    return False
