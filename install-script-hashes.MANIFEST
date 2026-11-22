@@ -3,9 +3,9 @@
 # (packages/server/tests/test_install_script_hashes_763.py). The SERVED bytes differ from these by
 # design: the build embeds the shared-library hash and rewrites the download base, and it emits the
 # served .sha256 sidecars AFTER those substitutions. Do not hand-edit this file.
-ea74048d7eab7bfcc17e131983c9ae6e0f31a9355aa04b18928b24058d88b6f1  install-venya-cli.ps1  served Windows installer, conditional by ref
+3ae0faccdbc94d6d58a4e020ea7ff1267e2d27aca7fd276653c3af46656656b6  install-venya-cli.ps1  served Windows installer, conditional by ref
 8ce6b0d599b5f7df2537b3c3303eda7330410b4963ecbe4fb6c79266517370bc  install-venya-cli.sh  served installer, workstation
-0703ee63aa139103dd5040f479cc383c83c5ff45d00753d5d5eea5b86766076d  install-venya-core.sh  served installer, root-run
+1a856831fe8372ed4ba16f6978a827b26c9c180a6e54aacb4896df440f9d3fb9  install-venya-core.sh  served installer, root-run
 830cd235a69ce59f51f88fb160f508686e2c3915a36c8fc549ea329beece1f69  install-venya-executor.sh  served installer, root-run
 2ad8c5372e31202ffbdd4d86f14e705979fa142a99617c06546fc2cee14c8dd6  scripts/deploy-record.sh  repo build helper, not served
 6af34d944411831186653b56058f10e36bf09befa04ff3f82ada6cb38d08263f  scripts/pin-requirements.sh  repo build helper, not served
