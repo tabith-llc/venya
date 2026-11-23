@@ -819,40 +819,60 @@ class SiemSender:
 
     @staticmethod
     def _confirm(tls: ssl.SSLSocket) -> None:
-        """Half-close, then read until the peer closes or the bound expires (`R-2958` cl.1).
+        """End the request with a TLS `close_notify`, then take the peer's answer (`R-2958` cl.1).
 
-        The half-close is what lets a well-behaved collector finish: it reads until EOF, so without
-        our ``SHUT_WR`` a collector that closes only on our EOF would sit waiting for a second write
-        we are never going to make. Reading without closing first would hang against exactly the
-        healthy collectors this arm must not break.
+        The alert IS the half-close for anything that speaks TLS: a collector reading until EOF
+        sees `close_notify` the way the standard means it, and a session that delivered everything
+        is then a clean line in its log rather than a parse failure. The raw `shutdown(SHUT_WR)`
+        this arm used to make is what put an error into every healthy batch — measured at leg 1835
+        at both receivers: `GnuTLS error -110 ... non-properly terminated` at the relay and
+        `unexpected eof while reading` at fluentd, one line per batch, forever, and at fluentd the
+        reset that followed it reached the SENDER as a refusal on a delivered session. `unwrap()`
+        is the only stdlib call that sends the alert; it also waits briefly for the peer's own
+        alert, so each answer it can hand back is named here.
 
-        Class order matters here and is not decoration: ``ssl.SSLError``, ``TimeoutError`` and
+        Class order matters and is not decoration: ``ssl.SSLError``, ``TimeoutError`` and
         ``ConnectionError`` are ALL ``OSError`` subclasses, so the specific cases must be caught
         before the general one or a bound expiry gets reported as a refusal.
 
-        The ``shutdown`` call is INSIDE the try for the same reason: on the refused face the peer is
-        already gone, so ``shutdown`` itself can raise ``ENOTCONN`` before the read ever runs. Measured
-        at leg 1387 — that is how the first version of this arm let one bare ``OSError`` escape a cell
-        that asserts a named type. Half-closing is part of confirming, so its failure is part of the
-        answer.
+        The three answers stay distinct:
 
-        This function classifies nothing on its own: it returns (confirmed, or bounded with no
-        objection) or it lets the error reach `send_lines`, which is the single place that decides what
-        a refusal looks like. Two sites naming the same failure is how they drift apart.
+        * the peer completes the exchange (`unwrap` returns) or hangs up without an alert
+          (`SSLEOFError`): it read our close_notify and left — the accepted face, exactly what the
+          old `recv`-to-EOF return meant.
+        * the peer answers a written-and-delivered request with a real alert: that is the refused
+          face, and it keeps its ONE name. `_is_refusal_shape` deliberately excludes
+          `ssl.SSLError` — the 1330 fault-table cells assert that class at the handshake, as
+          itself — so the post-write alert is ANNOUNCED in the shape the existing classifier
+          decides on rather than added to the set.
+        * the peer says nothing within the bound: NOT a refusal and not a confirmation either.
+          RFC 5425 defines no acknowledgement, a healthy collector may keep the session open past
+          our alert, and the claim vocabulary remains at-least-once (`R-2950`, `R-2942` cl.5).
+          `TimeoutError` is an `OSError` subclass, so it is named HERE, ahead of `send_lines`'
+          refusal test, or a patient healthy collector gets reported as one that rejected us.
+
+        A peer that vanished BEFORE the alert goes out still answers `ENOTCONN`/`EPIPE`, and those
+        errno shapes reach `send_lines` untouched, exactly as the ``shutdown`` call raised them
+        when the peer was already gone (measured at leg 1387). This function classifies nothing on
+        its own: it returns, or it lets the error reach `send_lines`, which is the single place
+        that decides what a refusal looks like. Two sites naming the same failure is how they
+        drift apart.
         """
         tls.settimeout(SIEM_CONFIRM_TIMEOUT_SECONDS)
         try:
-            tls.shutdown(socket.SHUT_WR)
+            tls.unwrap()
+        except TimeoutError:
+            return
+        except ssl.SSLEOFError:
+            return
+        except ssl.SSLError as exc:
+            raise ConnectionResetError(f"collector answered our TLS shutdown with an alert: {exc}") from exc
+        # The exchange is done; drain to the peer's TCP close so neither side sits on a half socket.
+        try:
             while True:
                 if not tls.recv(4096):
-                    return  # orderly close from the peer: the write is confirmed
+                    return
         except TimeoutError:
-            # The bound expired with no objection. NOT a refusal, and not a confirmation either:
-            # RFC 5425 has no acknowledgement, so this is as far as this transport can see. The
-            # module's claim vocabulary is at-least-once (`R-2950`, `R-2942` cl.5), which is exactly
-            # the promise that survives this return. `TimeoutError` is an `OSError` subclass, so it
-            # is named HERE and must stay ahead of `send_lines`' refusal test, or a patient healthy
-            # collector gets reported as one that rejected us.
             return
 
 
