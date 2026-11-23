@@ -5,12 +5,27 @@ contract in [`../../siem-audit-stream-schema.md`](../../siem-audit-stream-schema
 this set as a deliverable — Logstash, Fluentd and Splunk, each carrying its paired negative — because a
 template nobody has watched fail is a support ticket waiting for an incident.
 
+**One collector per host.** These examples are alternatives, not a stack, and the ports do not move.
+Fluentd listens on 6514 by itself; Logstash and Splunk each listen on 6515 and each need the relay in
+front of them, and the relay listens on 6514. So every pair of these arms collides on one of those two
+ports — fluentd against the relay on 6514, Logstash against Splunk on 6515 — and running the set means
+choosing one arm, not installing four files. The ports stay where they are written: the sender dials TLS
+6514 as a module constant (`R-2941`; see "Transport is TLS on 6514 only" below), so 6514 is not ours to
+renumber and the relay's input has to keep it. If you start a second arm on a host that already has one,
+what you get is the second daemon's own bind failure — "address already in use" for that port, in words
+the daemon prints as it refuses to take it — while the first arm keeps running and keeps receiving. No
+leg of this fleet has run two arms on one guest to record those lines for you: leg 1725 read the
+collision out of these four files (§6.7) and reported the trio as impossible to demonstrate side by side,
+and leg 1748 accepted that reading and left the triad un-run. So this sentence is the port arithmetic in
+the files, not a measurement, and the plain rule is one collector per host.
+
 | file | collector | what it configures | state |
 |---|---|---|---|
-| [`fluentd/venya-audit.conf`](fluentd/venya-audit.conf) | Fluentd | `in_syslog` TLS listener on 6514, `frame_type octet_count`, rfc5424 parse, JSON lift, error routing | transport+parse stanzas run against real fluentd 1.19.4 (legs 1379, 1388); **the octet-count framing line has not been re-run** — see the table below |
+| [`fluentd/venya-audit.conf`](fluentd/venya-audit.conf) | Fluentd | `in_syslog` TLS listener on 6514, `frame_type octet_count`, rfc5424 parse, JSON lift, error routing | transport+parse stanzas run against real fluentd 1.19.4 (legs 1379, 1388), and these same bytes were booted again on fluentd 1.19.4 at leg 1748: six frames of one batch delivered whole, every `venya_event.*` field present, `null` and `""` kept apart. What that run added is the lied-count face — see the framing table below |
 | [`logstash/venya-audit.conf`](logstash/venya-audit.conf) | Logstash | TLS input, grok-then-json recipe (schema §6.1), dead-letter routing | filter/output recipe run against real Logstash 9.0.4 (legs 1379, 1388) on newline-framed input; not re-run in this shape |
-| [`relay-rsyslog.conf`](relay-rsyslog.conf) | rsyslog, in front of Logstash **and** Splunk | RFC 5425 octet-counted listener on 6514, byte-preserving forward to the collector's own input | **Run on rsyslog 8.2512.0 at leg 1685**, which returned five corrections to the names, scopes and sizes this file had read out of the vendor references; four of them are carried in this change. The file as it now stands has not been re-started — see the Splunk row and "What this directory does not promise" |
-| [`splunk/inputs.conf`](splunk/inputs.conf) + [`splunk/props.conf`](splunk/props.conf) + [`splunk/indexes.conf`](splunk/indexes.conf) | Splunk | `[tcp-ssl:6515]` listener fed by the relay, the index it writes into, envelope extraction, the size bound, the two alerts | The listener **was put in front of a real Splunk 9.4.0 at leg 1685**: the daemon refused four of its keys as shipped and opened no SSL port, and once the input was opened by hand every event was discarded for want of a declared index — which is why `indexes.conf` is now part of the set. `props.conf` has still not been run inside Splunk. **The corrected bytes have not been started** |
+| [`relay-rsyslog.conf`](relay-rsyslog.conf) | rsyslog, in front of Logstash **and** Splunk | RFC 5425 octet-counted listener on 6514, byte-preserving forward to the collector's own input | **Run on rsyslog 8.2512.0 at leg 1685**, which returned five corrections to the names, scopes and sizes this file had read out of the vendor references; four of them were carried into the file at that time. The four `omfwd` parameters leg 1748 refused were corrected by leg 1780, whose committed bytes validate `rsyslogd -N 1` at rc 0 — parse-proven. Not forward-proven: no batch has been sent through these bytes as shipped, and the collector guest is where that happens — see "What this directory does not promise" |
+| [`splunk/inputs.conf`](splunk/inputs.conf) + [`splunk/props.conf`](splunk/props.conf) + [`splunk/indexes.conf`](splunk/indexes.conf) | Splunk | `[tcp-ssl:6515]` listener fed by the relay, the index it writes into, envelope extraction, the size bound, the two alerts | The listener **was put in front of a real Splunk 9.4.0 at leg 1685**: four of its keys came back refused or ignored as shipped and no SSL port opened, and once the input was opened by hand every event was discarded for want of a declared index — which is why `indexes.conf` is now part of the set. Leg 1748 then settled who refuses which of those four: the checker (`splunk btool check --debug`) refuses two of them while `splunkd` at runtime reads them silently and opens the port anyway, so `splunk/inputs.conf` names the face beside each key rather than crediting the daemon with both. **Leg 1748 started the corrected bytes**: `splunkd` booted with `splunk/indexes.conf` in place, `[tcp-ssl:6515]` opened, one batch indexed, and every row read `sourcetype=venya:siem:audit` — see "What this directory does not promise". Unrun still: `splunk/props.conf`'s two alerts, which no leg has ever triggered, and the relay hop as committed |
+| [`splunk/server.conf.example`](splunk/server.conf.example) | Splunk, instance level | the `[sslConfig]` trust anchor for the relay's client certificate | An **example**, inert to `splunkd` by name: it does its job only when its one anchor setting is copied or merged into the instance's own `server.conf`. 1748 measured `rootCA` in the `[tcp-ssl:6515]` stanza, which is what `inputs.conf` ships and what indexed; this file is where the daemon's own deprecation warning says the anchor belongs |
 
 ## The frame, byte-shaped
 
@@ -57,7 +72,7 @@ Receivers disagree about where a message ends, and venya's answer is a byte coun
 
 | collector | reads the count? | what the arm does |
 |---|---|---|
-| fluentd | **yes** — `in_syslog` `frame_type octet_count` (since 1.3.0; `delimiter` is ignored under it, and a bad prefix closes the connection rather than resynchronising) | one file, framing stated explicitly |
+| fluentd | **yes** — `in_syslog` `frame_type octet_count` (since 1.3.0; `delimiter` is ignored under it. A prefix that lies does not resynchronise and does not close either: at fluentd 1.19.4 the frame is dropped and the session stays open, measured at leg 1748 — see item 7 of "What the measurement settled") | one file, framing stated explicitly |
 | rsyslog | **yes** — `SupportOctetCountedFraming` on `imtcp` | the count-aware stage in front of Logstash, and it preserves the line byte for byte (`%RAWMSG%`) |
 | Logstash | **no** — `logstash-input-tcp` 7.x has no framing option; `logstash-codec-line` 3.1.1 declares `delimiter` as a **string** (`config :delimiter, :validate => :string, :default => "\n"`); `logstash-input-syslog` 3.7.1 has no TLS at all and and its RFC 6587 support is upstream pull request 83 in logstash-plugins/logstash-input-syslog, unmerged as this was read | so the count is enforced one hop upstream. The digits sit immediately before `<14>1 `, which means **no literal delimiter can mark a frame boundary** without eating the RFC 5424 header or gluing the next frame's count onto the previous JSON — a one-file Logstash config is not a thing today |
 | Splunk | **no** — events are broken by `LINE_BREAKER`, a regular expression, and no length-counted framing appears in the inputs.conf or props.conf reference | so it shares the relay stage above. `props.conf` ships no custom breaker: the relay's one-line-per-record output makes the documented default the correct one, and a second, weaker answer to a settled question is how two answers drift |
@@ -138,11 +153,20 @@ for the face it describes.
    surface at the sender — leg 1387 measured ten refused runs, six returning a count and four raising,
    with **0 bytes kept in all ten**. Read a returned count as an attempt, never as a delivery
    (`R-2958` cl.1). No arm of either protocol band proves your SIEM has the event.
-7. **A length prefix that lies stops the stream, loudly.** `parse_frames` — the read face of the same
-   ruling — refuses rather than skipping ahead: `frame at offset 0: declared 9999, only 7 available —
-   refusing to resynchronise`, and the same for a non-numeric or missing prefix. Fluentd's
-   octet_count framing behaves the same way (it closes the connection). A receiver that *did*
-   resynchronise would be resuming mid-record, which is the ambiguity `R-2955` exists to end.
+7. **A length prefix that lies stops our stream; it does not stop fluentd's.** `parse_frames` — the
+   read face of the same ruling — refuses rather than skipping ahead: `frame at offset 0: declared 9999,
+   only 7 available — refusing to resynchronise`, and the same for a non-numeric or missing prefix, and
+   that half holds on the transport `R-2941` names. Fluentd's `octet_count` framing does not behave that
+   way. At leg 1748 the product's own `SiemStreamConfig.build_tls_context()` fed fluentd 1.19.4 a frame
+   declaring 9000 over 168 bytes sent: nothing was written, the connection stayed open, the collector
+   logged nothing and the sender saw nothing. The opposite arm — a frame declaring 5 — lost that one
+   record and let the following honest frame through, again with no close. So at fluentd a lying count
+   costs you frames quietly, inside a session that looks alive, and you cannot lean on the transport to
+   announce it. What an operator can do is what the relay stage is for: put the count-aware hop in front
+   (`relay-rsyslog.conf` reads the counts and forwards whole lines), and count arrivals by
+   `venya_event.id` against what the sender returned, so a gap is a number rather than a silence. A
+   receiver that *did* resynchronise would be resuming mid-record, which is the ambiguity `R-2955`
+   exists to end; fluentd 1.19.4 drops rather than resynchronises, and leg 1748 measured the drop.
 8. **A suppressed class is visible, not merely absent.** `R-2964` cl.2: the stream carries an
    `audit_suppressed` row with a count and the *names* of what was suppressed and never a payload, and
    an unenumerated event type produces zero bytes plus a counted WARNING naming the type. Measured at
@@ -188,41 +212,63 @@ cd /tabith/work5 && git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 
 2. Point the *sender*-CA parameter at the CA that signed the certificate the **core** presents:
    `ssl_certificate_authorities` (Logstash), `ca_path` (fluentd — measured trap: `ca_cert_path` is not
    read for peer verification and every legitimate sender gets refused), `rootCA` in the `[tcp-ssl:<port>]`
-   stanza (Splunk — `sslRootCAPath` is refused in that stanza on 9.4.0, and `inputs.conf` quotes what the
-   daemon says about both), `StreamDriver.CAFile` with `StreamDriver.AuthMode="x509/name"` on the relay's
-   input and `StreamDriverCAFile` with `StreamDriverAuthMode="x509/name"` on its forward (the two objects
-   spell the family differently).
-3. Confirm the listener is on **6514 over TLS** and that a client presenting nothing is refused. The
+   stanza (Splunk — `inputs.conf` carries both faces of 9.4.0 and says which program speaks: the runtime
+   daemon takes `rootCA` there with a deprecation warning that points at `server.conf/[sslConfig]`, while
+   `splunk btool check --debug` calls that same accepted line invalid and asks for `sslRootCAPath`, which
+   that stanza refuses and which `splunkd` then reads silently with no anchor in effect),
+   `StreamDriver.CAFile` with `StreamDriver.AuthMode="x509/name"` on the relay's input and
+   `StreamDriverCAFile` with `StreamDriverAuthMode="x509/name"` on its forward (the two objects spell the
+   family differently).
+3. **On the Splunk arm, move the trust anchor where the daemon says it lives.**
+   [`splunk/server.conf.example`](splunk/server.conf.example) is the anchor as an **example**, and its
+   name is why it is safe: `splunkd` never reads a file called `server.conf.example`, and you do not
+   rename it over your instance's real `server.conf` either, because that file holds your
+   admin and management-plane settings and this one holds a single line. Copy or merge its
+   `[sslConfig]` `rootCA` setting into your instance's own `server.conf`, restart, and then either delete
+   the `rootCA` line from `[tcp-ssl:6515]` in `inputs.conf` or keep it and know that the checker will
+   call that per-port line invalid while the runtime takes it. An example nobody applies is not a
+   configuration: the check that it worked is a client that presents no certificate being refused, and a
+   real batch counted at the collector.
+4. Confirm the listener is on **6514 over TLS** and that a client presenting nothing is refused. The
    last row of the table in §5 is that test, from the sender's side. On the Splunk arm, check that the SSL
    port opened at all: `splunkd` logs a refusal and carries on running.
-4. **Create the index `splunk/inputs.conf` names.** `index = venya_audit` is a destination, not a
+5. **Create the index `splunk/inputs.conf` names.** `index = venya_audit` is a destination, not a
    declaration, and an undeclared index does not exist: the events are discarded, one WARN line in
    `splunkd.log` is all you get, and a search over the index returns nothing. `splunk/indexes.conf`
    declares `venya_audit` for the file-based route; the Manager UI or `POST /services/data/indexes` does
-   the same, and either route wants a restart and a count before you believe it.
-5. **Size the frame bound deliberately** — fluentd `message_length_limit`, Splunk `TRUNCATE`, rsyslog
+   the same, and either route wants a restart and a count before you believe it. At leg 1748 this file
+   booted clean and the six rows of one batch counted in, so the count you print should be split by
+   `_indextime` — the index is cumulative, and a bare number describes somebody else's send as well.
+6. **Size the frame bound deliberately** — fluentd `message_length_limit`, Splunk `TRUNCATE`, rsyslog
    `global(maxMessageSize)` — from the widest event your deployment can produce, not from a default. The
    measured serialisations are in "The frame, byte-shaped", and the rsyslog parameter is one this set
    did not name at all until the leg 1685 run.
-6. Wire the dead-letter destination and both alerts into something that pages. An alert nobody receives
+7. Wire the dead-letter destination and both alerts into something that pages. An alert nobody receives
    is documentation, and the silent class in §4 cannot be caught any other way.
-7. Do not "temporarily" set any of these to accept anonymous or unverified peers: `insecure` (fluentd),
+8. Do not "temporarily" set any of these to accept anonymous or unverified peers: `insecure` (fluentd),
    `ssl_client_authentication => "none"` (Logstash), `requireClientCert = false` (Splunk),
    `StreamDriver.AuthMode="anon"` (rsyslog). Each is a documented knob; none is a Venya audit input.
-8. Pin versions when you upgrade. The Logstash option names in these files are input-tcp 7.x; the 6.x
+9. Pin versions when you upgrade. The Logstash option names in these files are input-tcp 7.x; the 6.x
    spellings (`ssl_enable`, `ssl_cert`, `ssl_verify`) are obsolete there and the instance refuses them
    by name. The fluentd framing parameter arrived in 1.3.0. The Splunk names are 9.4.0's, and that build
    disagrees with the reference page about two of them — see `splunk/inputs.conf`.
 
 ## What this directory does not promise
 
-* **Nothing has been re-run since these corrections.** Leg 1685 did put the shipped sender's frames in
-  front of real collectors on a guest — fluentd 1.19.4 took them on its own octet-count listener, Logstash
-  9.0.4 took them behind the real rsyslog relay, and a Splunk 9.4.0 input accepted the session and then
-  discarded the events — so the wire contract in "The frame, byte-shaped" is no longer an unexercised
-  claim. What has not happened is a run of *these* bytes: the Splunk stanza as corrected, the relay as
-  corrected, and the new `splunk/indexes.conf` have not been started anywhere, and the collector guest is
-  where that happens. The measurement this section describes is the run that produced the findings, not a
+* **What has been started since those corrections, and what has not.** Leg 1685 did put the shipped
+  sender's frames in front of real collectors on a guest — fluentd 1.19.4 took them on its own
+  octet-count listener, Logstash 9.0.4 took them behind the real rsyslog relay, and a Splunk 9.4.0 input
+  accepted the session and then discarded the events — so the wire contract in "The frame, byte-shaped"
+  is no longer an unexercised claim. Leg 1748 then started the corrected Splunk bytes and got the cell
+  1685 never did: `splunkd` booted with `splunk/indexes.conf` in place, `[tcp-ssl:6515]` opened on the
+  corrected keys, and one batch was counted into `venya_audit` — 6 rows at that run's own `_indextime`
+  beside 1685's 6, every row `sourcetype=venya:siem:audit`. Two things are still not run. The **relay as
+  committed**: leg 1780 repaired the four `omfwd` parameters and validated these bytes with
+  `rsyslogd -N 1` at rc 0, and left the guest as it found it with the pre-existing relay process still
+  running, so this file is parse-proven and not forward-proven, and the 1748 batch that arrived whole
+  travelled through that leg's scratch four-line copy rather than through these committed bytes.
+  And `splunk/props.conf`'s **two alerts**, which no leg has ever triggered. The collector guest is
+  where both happen. The measurement this section describes is the run that produced the findings, not a
   proof of the fix.
 * **No gap visibility you have to infer.** `audit_gap` and `audit_suppressed` are on the wire by
   ruling, and the sender that calls them has no caller in the tree yet (`R-2962` settled the seam and
