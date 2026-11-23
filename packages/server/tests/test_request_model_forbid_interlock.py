@@ -75,7 +75,12 @@ ORPHANS = {
 # ``serial`` must die at the schema instead of enrolling a serial no certificate holds,
 # which is the precise failure #684 exists to stop. 41 -> 42 defined, 40 -> 41 forbidden;
 # the 2 ruled exemptions are unchanged.
-EXPECTED_DEFINED_REQUEST_MODELS = 42
+#: Leg 1829 (refs #1402) added ONE model on the surface: `AdminExportPackRequest`
+#: (routes/admin.py), shipped with `extra="forbid"` for the same reason the #684 register verb was —
+#: the field this route must NOT accept is `anchor_generation`, and a silent-drop model would let a
+#: caller believe it had steered the pack's generation. 42 -> 43 defined, 41 -> 42 forbidden; the 2
+#: ruled exemptions are unchanged and the count cell below is what makes a new exemption impossible.
+EXPECTED_DEFINED_REQUEST_MODELS = 43
 
 
 def _route_modules():
@@ -176,7 +181,7 @@ def test_inventory_count_pin():
     # ruled exemptions stay exactly SecretMetadata + FilterRequest (2).
     assert len(EXEMPT) == 2, "exemption list grew/shrank — new candidates are STOP-and-report, not list edits"
     forbidden = [n for n, m in defined.items() if m.model_config.get("extra") == "forbid"]
-    assert len(forbidden) == 41, f"forbidden defined models: {len(forbidden)} != 41 (post-#684)"
+    assert len(forbidden) == 42, f"forbidden defined models: {len(forbidden)} != 42 (post-leg 1829)"
 
 
 def test_orphan_flag_still_listed():

@@ -341,7 +341,9 @@ class TestRoute:
             calls.append("reached")
             raise AssertionError("the handler ran behind the door")
 
-        monkeypatch.setattr(admin_routes, "build_export_pack", _spy)
+        # Patched on the SURFACE module, not on `admin_routes`: the handler imports it at call time (see
+        # the note in the pack block), so an attribute on the route module would not be the one reached.
+        monkeypatch.setattr(SURF, "build_export_pack", _spy)
         resp = client.post(
             "/api/v1/admin/export-pack",
             json={"selected_classes": ["administrative"]},

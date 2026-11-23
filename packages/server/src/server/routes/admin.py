@@ -10,12 +10,9 @@ import hashlib
 import hmac
 import json
 import logging
-import pathlib
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from core.siem_export_pack import MANIFEST_NAME
-from core.siem_stream import EVENT_CLASSES
 from core.utils.cert_serial import canonical_serial, serial_match_clause
 from core.utils.entropy import get_secure_token
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request, status
@@ -44,9 +41,6 @@ from ..audit_lifecycle import (
 )
 from ..dependencies import enrollment_manager, get_current_user, get_db, require_admin
 from ..rate_limit import rate_limit_admin_token_gen
-from ..revocation_read import REVOCATION_UNAVAILABLE_DETAIL, RevocationReadUnavailable
-from ..siem_export_pack_surface import build_export_pack, ensure_pack_root, pack_root
-from ..siem_export_sign import SIEM_EXPORT_SIGN_ENV_KEYS, SiemExportSignSettings
 from ..utils.executor_id import validate_executor_id
 from ..utils.token_binding import compute_binding_hash
 from ..utils.user_id import USER_ID_PATTERN
@@ -2495,6 +2489,8 @@ class AdminExportPackRequest(BaseModel):
         its authoritative page); a typo'd class must not reach a build that would create the destination
         directory and then raise mid-flight. The renderer keeps the same refusal for its own callers.
         """
+        from core.siem_stream import EVENT_CLASSES
+
         unknown = [name for name in value if name not in EVENT_CLASSES]
         if unknown:
             raise ValueError(
@@ -2546,18 +2542,21 @@ class AdminExportPackResponse(BaseModel):
     files: list[AdminExportPackFile]
 
 
-def _export_pack_destination(req: AdminExportPackRequest, root: pathlib.Path) -> pathlib.Path:
+def _export_pack_destination(req: AdminExportPackRequest, root):
     """Resolve the request's destination under the pack root, and refuse to rewrite a finished pack.
 
     A directory holding a `manifest.json` is a pack — a signed artifact somebody may already have copied
     off the host — so rebuilding onto it is refused by name instead of silently replacing bytes an auditor
     might hold. A directory with no manifest is an interrupted build, and rewriting it is the repair.
 
-    The name itself is refused at the schema (a single safe path element, `#357`'s `extra="forbid"` plus
-    the field pattern below),
-    and the containment test below is stated rather than leaned on: it is the one place a destination could
+    The name itself is refused at the schema (a single safe path element, #357's `extra="forbid"` plus the
+    field pattern on the model), and the containment test below is stated rather than leaned on: it is the one place a destination could
     aim a build outside the directory the operator chose.
     """
+    # Imported here for the same line-number reason as the handler: this file's citations are pinned by
+    # `scripts/beta_terms_cites.py`, and the pack block is an appendix to it.
+    from core.siem_export_pack import MANIFEST_NAME
+
     name = req.destination or _export_pack_default_destination(req)
     dest = root / name
     if dest == root or root not in dest.parents:
@@ -2616,6 +2615,11 @@ async def admin_export_pack(
     measures that on a real held `ACCESS EXCLUSIVE` the mint refuses inside its deadline and the loop
     keeps answering.
     """
+    from server.revocation_read import REVOCATION_UNAVAILABLE_DETAIL, RevocationReadUnavailable
+
+    from ..siem_export_pack_surface import build_export_pack, ensure_pack_root, pack_root
+    from ..siem_export_sign import SIEM_EXPORT_SIGN_ENV_KEYS, SiemExportSignSettings
+
     # A malformed setting REFUSES by name and is a deployment fault, never a caller error and never a
     # silent default: `R-3040` cl.3's inert-knob class is exactly a value that got read and thrown away.
     try:
