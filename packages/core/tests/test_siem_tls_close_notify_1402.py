@@ -32,6 +32,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from core.siem_stream import (
     SIEM_TLS_PORT,
+    SiemDeliveryRefused,
     SiemSender,
     SiemStreamConfig,
     frame_octet_count,
@@ -110,8 +111,9 @@ class _TappedCollector:
     the client's close was an alert or a bare FIN, and pinning TLS 1.2 lets the record layer answer
     that question directly. `alert_answer` decides what a session gets after it reads everything:
     complete the exchange (`"alert"`, the rsyslog-like face), hang up without an alert (`"noalert"`),
-    or say nothing and stay open (`"silent"`, the healthy-but-open face whose bound must not become
-    a failure).
+    say nothing and stay open (`"silent"`, the healthy-but-open face whose bound must not become
+    a failure), or answer our close with a RECORD instead of an alert (`"peer_alert"`, the review-1841
+    F-A face: the refused sibling that must arrive as `SiemDeliveryRefused`, not as a bare TLS verdict).
     """
 
     def __init__(self, pki, alert_answer="alert"):
@@ -219,6 +221,16 @@ class _TappedCollector:
                     pass  # a peer that FIN-answered needs no second verdict
             elif self.alert_answer == "silent":
                 self._stop.wait(5)
+            elif self.alert_answer == "peer_alert":
+                # The F-A face, produced against a REAL OpenSSL peer at review 1841 §6: the server
+                # writes application data AFTER receiving our close_notify, so the client's
+                # `unwrap()` raises a plain `ssl.SSLError` (APPLICATION_DATA_AFTER_CLOSE_NOTIFY)
+                # instead of completing the exchange. A server-side refusal to speak past a sealed
+                # session is itself the answer arm — the cell asserts the CLIENT's verdict either way.
+                try:
+                    tls.sendall(b"late-application-data-after-close-notify")
+                except (OSError, ssl.SSLError):
+                    pass
         except (OSError, ssl.SSLError):
             pass
         finally:
@@ -372,3 +384,30 @@ class TestTheOtherFacesSurviveTheAlert:
         _fresh(tapped)
         n = _sender(tapped.pki).send_lines(_lines(1))
         assert n == 1
+
+    def test_a_peer_that_answers_our_alert_with_a_record_is_refused_not_swallowed(self, tapped):
+        """Review 1841 F-A, the fourth arm of the answer map. `_confirm` turns a TLS alert received
+        from the peer AFTER our shutdown notice into the refusal shape (arm 2, `except ssl.SSLError
+        as exc: raise ConnectionResetError(...) from exc`); the shipped cells entered it 0 times and
+        deleting it reddened nothing, so this cell is the proof the sentence is a behaviour.
+
+        The face is the reviewer's real-peer one, not a hand-built exception: the server answers our
+        close_notify with APPLICATION DATA (`peer_alert` above), OpenSSL raises
+        `APPLICATION_DATA_AFTER_CLOSE_NOTIFY` out of the client's `unwrap()`, and the module's ONE
+        refusal name must carry it — with the original TLS verdict chained, because R-2958's claim
+        is that the peer objected, and the evidence of what it objected with stays readable. Not
+        re-litigating the classification: the reviewer's §7 checked the drain face against a real
+        peer and recorded it unreachable; this cell asserts only arm 2 as shipped."""
+        tapped.alert_answer = "peer_alert"
+        _fresh(tapped)
+        with pytest.raises(SiemDeliveryRefused) as excinfo:
+            _sender(tapped.pki).send_lines(_lines(1))
+        cause = excinfo.value.__cause__
+        assert isinstance(
+            cause, ConnectionResetError
+        ), f"arm 2 must announce the refusal in the shape `_is_refusal_shape` already decides on, got {type(cause).__name__}"
+        inner = cause.__cause__
+        assert isinstance(
+            inner, ssl.SSLError
+        ), f"the `from exc` chaining must keep the original TLS verdict reachable, got {type(inner).__name__}"
+        assert "APPLICATION_DATA_AFTER_CLOSE_NOTIFY" in str(inner), f"the TLS verdict should name itself, got: {inner}"
