@@ -16,7 +16,7 @@ from typing import Annotated, Literal
 from core.utils.cert_serial import canonical_serial, serial_match_clause
 from core.utils.entropy import get_secure_token
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -2422,3 +2422,279 @@ async def admin_reissue_recovery_code(
 
     logger.info("Recovery code reissued for %s", user_id)
     return RecoveryCodeReissueResponse(user_id=user_id, recovery_code=code)
+
+
+# --- Governance Export Pack (#1402, the operator surface leg 1829) ---------------------
+#
+# The renderer (leg 1821) and the signing close (leg 1825) shipped with nothing able to ask for
+# either; this is the arm's last unbuilt piece (`R-3019`). Two rules shape what follows:
+#
+# * **One signing path.** The build calls `siem_export_pack_surface.build_export_pack`, which calls the
+#   merged `sign_export_pack` — no second render, no second close, no key material in the response
+#   (`R-2951`). A cell greps this block for the absent alternatives rather than trusting the sentence.
+# * **One door.** `require_admin` is the boundary, as it is for every other writer here: no new auth
+#   shape, and nothing on this road is reachable unauthenticated. The paired negative cell proves the
+#   route cannot be reached around the door, not merely that the door answers.
+#
+# The enable knob is read inside the handler, per request (`R-3040` cl.4): a deployment arms the arm by
+# setting `VENYA_SIEM_EXPORT_ENABLED` and the next request behaves differently, with no restart. See
+# `siem_export_sign.SiemExportSignSettings` for the block and `O1480` for the confirmed spellings.
+
+#: One destination directory name, when the request names none. The span is the pack's identity in the
+#: operator's own words, and a directory that already holds a *completed* pack is refused below rather
+#: than rewritten — see `_export_pack_destination`.
+#: Anchored, because pydantic's `pattern` is a SEARCH, not a fullmatch: unanchored, `../escape` passes a
+#: `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` test on its `escape` half — measured, and the reason the house shapes
+#: (`utils/user_id.py:35`) carry both anchors.
+EXPORT_PACK_DESTINATION_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+
+#: The named refusals, in the house shape (a constant per refusal so a cell pins the vocabulary instead of
+#: pattern-matching prose at a call site).
+REFUSE_PACK_DISABLED = "REFUSE_PACK_DISABLED"
+REFUSE_PACK_DESTINATION_TAKEN = "REFUSE_PACK_DESTINATION_TAKEN"
+
+
+class AdminExportPackRequest(BaseModel):
+    """The span to render, and where to put it. No generation field exists on this model (see the cell).
+
+    `anchor_generation` is deliberately absent: it names which CA generation the deployment's fingerprint
+    belongs to, which is history the caller cannot be trusted to know and which the anchor roster beside
+    `ca.key` already answers. A body carrying that key dies at the schema (`extra="forbid"`, #357), so no
+    caller can steer a pack's generation by asking for one.
+    """
+
+    model_config = {"extra": "forbid"}  # #357 sweep: silent-drop dies here (repo-wide extra=forbid ruling)
+
+    selected_classes: list[str] = Field(
+        default_factory=lambda: ["administrative", "security"],
+        description="Event classes to render (administrative, security, informational)",
+        min_length=1,
+    )
+    first_id: int | None = Field(default=None, ge=1, description="Lowest ledger id to render (inclusive)")
+    last_id: int | None = Field(default=None, ge=1, description="Highest ledger id to render (inclusive)")
+    destination: str | None = Field(
+        default=None,
+        # One safe path element: no separator, no leading dot, no traversal. The pack root is the
+        # deployment's choice; a request gets a directory inside it and nothing wider.
+        pattern=EXPORT_PACK_DESTINATION_PATTERN,
+        description="Directory name under the pack root to write into",
+    )
+
+    @field_validator("selected_classes")
+    @classmethod
+    def _refuse_unknown_classes(cls, value: list[str]) -> list[str]:
+        """Refuse a class the enumeration does not name, by name, at the schema.
+
+        The list's home is `core.siem_stream.EVENT_CLASSES` (and `docs/siem-audit-stream-schema.md` §5 is
+        its authoritative page); a typo'd class must not reach a build that would create the destination
+        directory and then raise mid-flight. The renderer keeps the same refusal for its own callers.
+        """
+        from core.siem_stream import EVENT_CLASSES
+
+        unknown = [name for name in value if name not in EVENT_CLASSES]
+        if unknown:
+            raise ValueError(
+                f"unknown event class(es) {unknown}; the classes are {list(EVENT_CLASSES)} "
+                "(docs/siem-audit-stream-schema.md §5)"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _refuse_reversed_span(self) -> AdminExportPackRequest:
+        """An id span is ordered, and the renderer refuses a backwards one (`span_total`).
+
+        Refusing here means the caller is told before a destination directory is created and a CRL is
+        minted, which is the `#289`/`#334` posture this file already follows: a bad request dies at the
+        schema, not partway through the work.
+        """
+        if self.first_id is not None and self.last_id is not None and self.last_id < self.first_id:
+            raise ValueError(f"last_id {self.last_id} precedes first_id {self.first_id}: an export span is ordered")
+        return self
+
+
+class AdminExportPackFile(BaseModel):
+    """One pack entry as the manifest states it — a body for the renderer's `files[]` element."""
+
+    name: str
+    sha256: str
+    event_class: str | None = None
+    first_id: int | None = None
+    last_id: int | None = None
+
+
+class AdminExportPackResponse(BaseModel):
+    """What the pack asserts, and where it is. Digests and a path: no certificate and no key material.
+
+    `first_id`/`last_id` are the pack-wide span bounds the manifest's `total` is derived from, read off the
+    same per-file entries the manifest carries — the renderer keeps the four `R-3040` Q6 keys as its own
+    answer and this response states them at the face an operator reads.
+    """
+
+    pack_path: str
+    total: int
+    first_id: int | None = None
+    last_id: int | None = None
+    anchor_cert_sha256: str
+    anchor_generation: int
+    capture_instant: str
+    revoked_population: int
+    revoked_population_complete: bool
+    files: list[AdminExportPackFile]
+
+
+def _export_pack_destination(req: AdminExportPackRequest, root):
+    """Resolve the request's destination under the pack root, and refuse to rewrite a finished pack.
+
+    A directory holding a `manifest.json` is a pack — a signed artifact somebody may already have copied
+    off the host — so rebuilding onto it is refused by name instead of silently replacing bytes an auditor
+    might hold. A directory with no manifest is an interrupted build, and rewriting it is the repair.
+
+    The name itself is refused at the schema (a single safe path element, #357's `extra="forbid"` plus the
+    field pattern on the model), and the containment test below is stated rather than leaned on: it is the one place a destination could
+    aim a build outside the directory the operator chose.
+    """
+    # Imported here for the same line-number reason as the handler: this file's citations are pinned by
+    # `scripts/beta_terms_cites.py`, and the pack block is an appendix to it.
+    from core.siem_export_pack import MANIFEST_NAME
+
+    name = req.destination or _export_pack_default_destination(req)
+    dest = root / name
+    if dest == root or root not in dest.parents:
+        # Unreachable for a validated single-segment name, and kept because a destination that escaped the
+        # pack root is the one failure here that would write somewhere nobody asked for.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                f"destination {req.destination!r} does not name one directory under the pack root "
+                f"{root}: a build writes into a single element the operator chose, never a path"
+            ),
+        )
+    if (dest / MANIFEST_NAME).is_file():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"{REFUSE_PACK_DESTINATION_TAKEN}: {dest} already holds a completed pack "
+                f"(its {MANIFEST_NAME} is on disk), and a pack is a signed artifact someone may have "
+                "already copied off this host. Name another destination, or remove that directory "
+                "yourself if you are sure no auditor holds it."
+            ),
+        )
+    return dest
+
+
+def _export_pack_default_destination(req: AdminExportPackRequest) -> str:
+    """The span in directory form: `span-<first>-<last>`, with open ends spelled `head` and `tail`."""
+    first = "head" if req.first_id is None else req.first_id
+    last = "tail" if req.last_id is None else req.last_id
+    return f"span-{first}-{last}"
+
+
+@router.post(
+    "/admin/export-pack",
+    response_model=AdminExportPackResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def admin_export_pack(
+    req: AdminExportPackRequest,
+    request: Request,
+    auth_user: dict = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminExportPackResponse:
+    """Render and sign a Governance Export Pack over the requested ledger span (admin only).
+
+    Reads at this decision, never at import (`R-3040` cl.4): the enable knob and the capture window are
+    both re-read from the live environment per request, so arming the arm is a systemd env change and the
+    next request, not a restart. The refusal when it is disabled is `REFUSE_PACK_DISABLED` at 409 with the
+    key named — a clean, reasoned 4xx, never a 500 and never an empty pack (`R-2943` cl.1: zero bytes is
+    not an answer).
+
+    Every database read this performs is a shipped bounded path: the renderer's keyset page walk over
+    `audit_events` (`siem_export_pack_surface.ledger_row_source`) and `CAManager.generate_crl`'s own
+    `bounded_read` under the `siem/export-pack-mint` site label (`siem_export_sign`'s scope, F-1826-e).
+    The route adds no query of its own and no `COUNT(*)`; the lock-convoy probe in the leg 1829 report
+    measures that on a real held `ACCESS EXCLUSIVE` the mint refuses inside its deadline and the loop
+    keeps answering.
+    """
+    from server.revocation_read import REVOCATION_UNAVAILABLE_DETAIL, RevocationReadUnavailable
+
+    from ..siem_export_pack_surface import build_export_pack, ensure_pack_root, pack_root
+    from ..siem_export_sign import SIEM_EXPORT_SIGN_ENV_KEYS, SiemExportSignSettings
+
+    # A malformed setting REFUSES by name and is a deployment fault, never a caller error and never a
+    # silent default: `R-3040` cl.3's inert-knob class is exactly a value that got read and thrown away.
+    try:
+        settings = SiemExportSignSettings.from_env()
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    if not settings.enabled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"{REFUSE_PACK_DISABLED}: the Governance Export Pack arm is off on this deployment, so no "
+                "pack was rendered and no bytes were written. Arm it deliberately: the pack carries the "
+                "ledger rows of every class it selects (docs/siem-audit-stream-schema.md §5, §9), so set "
+                f"{SIEM_EXPORT_SIGN_ENV_KEYS['enabled']}=true in the core's environment and re-send."
+            ),
+        )
+
+    ca_manager = getattr(request.app.state, "ca_manager", None)
+    if ca_manager is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CA not initialized",
+        )
+    config = getattr(request.app.state, "config", None)
+    if config is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No server config — cannot locate the pack root",
+        )
+
+    root = ensure_pack_root(pack_root(config.ca_dir))
+    dest = _export_pack_destination(req, root)
+    try:
+        manifest = build_export_pack(
+            ca=ca_manager,
+            db_session=db,
+            out_dir=dest,
+            selected_classes=tuple(req.selected_classes),
+            first_id=req.first_id,
+            last_id=req.last_id,
+        )
+    except RevocationReadUnavailable as exc:
+        # The bounded seam refused: same shipped stale class as every other revocation-road refusal, no
+        # pack, and no revocation asserted by an absent list.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=REVOCATION_UNAVAILABLE_DETAIL,
+        ) from exc
+    except ValueError as exc:
+        # Every refusal the shipped build already states verbatim — the over-ceiling population (leg 1822
+        # §1.1), a capture older than the window, an unknown class, a roster that would not be guessed at.
+        # The product's words reach the operator unchanged; the route invents no softer sentence.
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    bounds = [
+        bound for entry in manifest["files"] for bound in (entry["first_id"], entry["last_id"]) if bound is not None
+    ]
+    return AdminExportPackResponse(
+        pack_path=str(dest),
+        total=manifest["total"],
+        first_id=min(bounds) if bounds else None,
+        last_id=max(bounds) if bounds else None,
+        anchor_cert_sha256=manifest["anchor_cert_sha256"],
+        anchor_generation=manifest["anchor_generation"],
+        capture_instant=manifest["capture_instant"],
+        revoked_population=manifest["revoked_population"],
+        revoked_population_complete=manifest["revoked_population_complete"],
+        files=[
+            AdminExportPackFile(
+                name=entry["name"],
+                sha256=entry["sha256"],
+                event_class=entry["class"],
+                first_id=entry["first_id"],
+                last_id=entry["last_id"],
+            )
+            for entry in manifest["files"]
+        ],
+    )

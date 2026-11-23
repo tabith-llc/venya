@@ -958,14 +958,53 @@ class TestDocsAgreeWithParser:
         assert "constant" in page.lower(), "the page must state it is a default an operator can change"
 
     def test_the_documented_spelling_is_what_the_parser_reads(self):
-        """The drift this pair exists to prevent: docs naming a key the code never reads."""
+        """The drift this pair exists to prevent: docs naming a key the code never reads.
+
+        The read set is BOTH arm tables since leg 1829 armed the surface: `SIEM_EXPORT_PACK_ENV_KEYS`
+        carries the render page bound and `SIEM_EXPORT_SIGN_ENV_KEYS` carries the two `O1480` names
+        (`VENYA_SIEM_EXPORT_ENABLED`, `VENYA_SIEM_EXPORT_CAPTURE_WINDOW_SECONDS`). Widening the set is the
+        act the guard was built to require, not a loosening of it — a third spelling the parser does not
+        read still lands red, and `test_the_guard_still_refuses_a_name_no_parser_reads` next door proves
+        that by planting one.
+        """
         from core.siem_export_pack import SIEM_EXPORT_PACK_ENV_KEYS, SiemExportPackSettings
+        from server.siem_export_sign import SIEM_EXPORT_SIGN_ENV_KEYS
 
         page = DEPLOYMENT_CONFIG.read_text()
         documented = set(re.findall(r"VENYA_SIEM_[A-Z][A-Z_]*", page))
-        read = set(SIEM_EXPORT_PACK_ENV_KEYS.values())
+        read = set(SIEM_EXPORT_PACK_ENV_KEYS.values()) | set(SIEM_EXPORT_SIGN_ENV_KEYS.values())
         assert documented <= read, f"the page lists names no parser reads: {sorted(documented - read)}"
-        assert SiemExportPackSettings.from_env({next(iter(read)): "7"}).page_rows == 7
+        assert SiemExportPackSettings.from_env({SIEM_EXPORT_PACK_ENV_KEYS["page_rows"]: "7"}).page_rows == 7
+
+    def test_the_guard_still_refuses_a_name_no_parser_reads(self):
+        """Positive control for the cell above, and the reason it is a guard rather than a list.
+
+        The predicate must be able to return nonzero: a name that exists in no table is refused even
+        though the read set now spans two tables. Proving only the accepting half is how a widening turns
+        into a switch-off.
+        """
+        from core.siem_export_pack import SIEM_EXPORT_PACK_ENV_KEYS
+        from server.siem_export_sign import SIEM_EXPORT_SIGN_ENV_KEYS
+
+        read = set(SIEM_EXPORT_PACK_ENV_KEYS.values()) | set(SIEM_EXPORT_SIGN_ENV_KEYS.values())
+        planted = {"VENYA_SIEM_EXPORT_ENABLED", "VENYA_SIEM_EXPORT_NOT_A_KEY"}
+        assert planted - read == {"VENYA_SIEM_EXPORT_NOT_A_KEY"}
+
+    def test_the_enable_knob_ships_off_and_both_names_are_the_owners_spelling(self):
+        """`O1480`: the two approved spellings, and the default that makes the arm an opt-in.
+
+        The pack renders audit rows on request, so it is not armed by an installer; a deployment turns it
+        on with its eyes open. A default of `True` here would be the arm shipping enabled on every host
+        that upgrades, which is a disclosure decision nobody made.
+        """
+        from server.siem_export_sign import SIEM_EXPORT_SIGN_ENV_KEYS, SiemExportSignSettings
+
+        assert SIEM_EXPORT_SIGN_ENV_KEYS["enabled"] == "VENYA_SIEM_EXPORT_ENABLED"
+        assert SIEM_EXPORT_SIGN_ENV_KEYS["capture_window_seconds"] == "VENYA_SIEM_EXPORT_CAPTURE_WINDOW_SECONDS"
+        assert SiemExportSignSettings().enabled is False
+        assert SiemExportSignSettings.from_env({SIEM_EXPORT_SIGN_ENV_KEYS["enabled"]: "true"}).enabled is True
+        with pytest.raises(ValueError, match="VENYA_SIEM_EXPORT_ENABLED"):
+            SiemExportSignSettings.from_env({SIEM_EXPORT_SIGN_ENV_KEYS["enabled"]: "perhaps"})
 
     def test_the_anchor_section_states_the_three_surfaces_and_the_crl_at_T_law(self):
         # Whitespace-folded: the reference is line-wrapped prose, and a sentence required to be present

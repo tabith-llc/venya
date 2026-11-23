@@ -279,6 +279,12 @@ does not expect from a line that reads "audit export":
 - `admin_cert_revoked`, `core_relay_cert_revoked` and `role_deleted`/`user_deleted` carry admin-supplied
   **free-text reason** and counts, which is your own operators' prose on someone else's collector.
 
+The same classes govern the **Governance Export Pack**: `POST /api/v1/admin/export-pack` renders the ledger
+over an id span you name, selects classes through this emitter and serializes each row through
+`serialize_event_object`, so a pack line is byte-identical to the syslog MSG and the webhook body carrying
+that event. It is one more way the selected rows leave the building, and it is off until you arm it
+(`VENYA_SIEM_EXPORT_ENABLED`, `docs/deployment-config.md`).
+
 ### The names this section does not map
 
 No ledger name is parked at this tip. Three names sat here — `relay_refused`, `egress_denied` and

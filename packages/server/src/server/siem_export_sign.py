@@ -120,23 +120,41 @@ ANCHORED_MANIFEST_FIELDS = (
     "revoked_population_complete",
 )
 
-#: The signing step's one bound, spelled in the arm's namespace. It is a setting because `R-3040`
-#: cl.3's rider says a new bound or timing is one, and it is read fresh at every close so a value
+#: The arm's settings block, spelled in its own namespace. Both names carry the owner's confirmed
+#: spelling (`O1480`): the enable knob the operator surface reads at every request, and the capture
+#: window the close reads at every build. Each is a setting because `R-3040` cl.3's rider says a new
+#: bound, timing or on/off choice is one, and each is read fresh where the decision is made so a value
 #: captured at import could not go inert the way `max_retries` did.
 SIEM_EXPORT_SIGN_ENV_KEYS: dict[str, str] = {
-    "capture_window_seconds": SIEM_ENV_PREFIX + "EXPORT_CAPTURE_WINDOW_SECONDS"
+    "enabled": SIEM_ENV_PREFIX + "EXPORT_ENABLED",
+    "capture_window_seconds": SIEM_ENV_PREFIX + "EXPORT_CAPTURE_WINDOW_SECONDS",
 }
+
+#: The spellings `VENYA_SIEM_EXPORT_ENABLED` accepts. A value outside these two sets REFUSES, naming
+#: the key: an operator who writes `VENYA_SIEM_EXPORT_ENABLED=maybe` and gets a pack (or gets none)
+#: because a parser guessed at their intent is the inert-knob class `R-3040` cl.3 was raised to end.
+TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
+FALSY_VALUES = frozenset({"0", "false", "no", "off"})
 
 
 @dataclass(frozen=True)
 class SiemExportSignSettings:
-    """The capture window: how old the CRL the build just minted may be before the build refuses.
+    """The pack arm's two operator knobs: whether it is armed, and how fresh its capture must be.
 
-    Its default is the shipped freshness ceiling, `REVOCATION_SNAPSHOT_MAX_AGE_SECONDS`, **imported**
-    rather than restated — the same number the revocation-liveness snapshot refuses at, because two
-    freshness ceilings in one product is the split-brain that ticket #603 exists to prevent.
+    `enabled` is the arm's enable knob and it ships **off** — a deployment gets a Governance Export
+    Pack only after it asks for one, because the pack is an audit-disclosure artifact: it carries the
+    ledger rows of every class it selects. `capture_window_seconds` is the capture bound: how old the
+    CRL the build just minted may be before the build refuses. Its default is the shipped freshness
+    ceiling, `REVOCATION_SNAPSHOT_MAX_AGE_SECONDS`, **imported** rather than restated — the same number
+    the revocation-liveness snapshot refuses at, because two freshness ceilings in one product is the
+    split-brain that ticket #603 exists to prevent.
+
+    Neither number is a constant and neither is read at import: the surface reads this block per
+    request (`R-3040` cl.4), so flipping `VENYA_SIEM_EXPORT_ENABLED` on a running core changes what the
+    next request answers — which is the property the surface's own cell observes, not a claim here.
     """
 
+    enabled: bool = False
     capture_window_seconds: float = float(REVOCATION_SNAPSHOT_MAX_AGE_SECONDS)
 
     def __post_init__(self) -> None:
@@ -154,6 +172,9 @@ class SiemExportSignSettings:
             value = env.get(env_key)
             if value is None or not value.strip():
                 continue
+            if field_name == "enabled":
+                raw[field_name] = _parse_bool(env_key, value)
+                continue
             try:
                 raw[field_name] = float(value)
             except ValueError:
@@ -162,6 +183,21 @@ class SiemExportSignSettings:
                     "operator would read as their own setting"
                 ) from None
         return cls(**raw)
+
+
+def _parse_bool(env_key: str, value: str) -> bool:
+    """One of the two accepted spellings, or a refusal that names the key and prints both sets."""
+    spelled = value.strip().lower()
+    if spelled in TRUTHY_VALUES:
+        return True
+    if spelled in FALSY_VALUES:
+        return False
+    spelled_true = ", ".join(sorted(TRUTHY_VALUES))
+    spelled_false = ", ".join(sorted(FALSY_VALUES))
+    raise ValueError(
+        f"{env_key}={value!r} is not one of the accepted spellings ({spelled_true} for on, "
+        f"{spelled_false} for off) — refusing to guess which setting the operator meant"
+    )
 
 
 @dataclass(frozen=True)
