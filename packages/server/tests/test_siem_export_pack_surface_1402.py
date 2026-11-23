@@ -71,6 +71,51 @@ SCHEMA_DOC = REPO / "docs" / "siem-audit-stream-schema.md"
 ENABLE_KEY = S.SIEM_EXPORT_SIGN_ENV_KEYS["enabled"]
 WINDOW_KEY = S.SIEM_EXPORT_SIGN_ENV_KEYS["capture_window_seconds"]
 
+#: `R-2951` leaves `sign_export_pack` the product's one signing path, so neither the route nor the surface
+#: may reach the step itself. Every entry is a bare identifier, because that is the shape `ast` stores:
+#: `ast.Attribute.attr` and `ast.Name.id` hold one dot-free name, so the dotted literal `".sign("` this
+#: guard used to carry could not match a single legal Python file (F-1830-1).
+BANNED_SIGNING_NAMES = (
+    "write_pack_signature",
+    "export_pack_manifest_bytes",
+    "generate_private_key",
+    "sign_csr",
+    "mint_ephemeral_signing_leaf",
+)
+#: The signing METHOD, matched only where it is called off an object. `EphemeralSigningLeaf.sign` is
+#: shipped in `siem_export_sign.py`, so `leaf.sign(payload)` is the bypass this refuses; a `manifest.sig`
+#: or `pack.signature` read is a digest field, not a call, and stays legal.
+BANNED_SIGNING_METHODS = ("sign",)
+
+#: One plant per entry — the reach as a later leg would really write it — plus the vocabulary the guard
+#: must leave alone. F-1830-1 is what six entries with zero plant proofs looks like (root §2).
+PLANTED_SIGNING_REACHES = (
+    ("write_pack_signature", "def _trap(manifest, leaf):\n    return write_pack_signature(manifest, leaf)\n"),
+    ("export_pack_manifest_bytes", "def _trap(manifest):\n    return export_pack_manifest_bytes(manifest)\n"),
+    ("generate_private_key", "def _trap(keys):\n    return keys.generate_private_key()\n"),
+    ("sign_csr", "def _trap(ca, request):\n    return ca.sign_csr(request)\n"),
+    ("mint_ephemeral_signing_leaf", "def _trap(ca, anchor):\n    return mint_ephemeral_signing_leaf(ca, anchor)\n"),
+    ("sign", "def _trap(leaf):\n    return leaf.sign(b'planted')\n"),
+)
+PLANTED_LEGAL_VOCABULARY = (
+    ("the shipped close, by name", "def _close(manifest, leaf):\n    return sign_export_pack(manifest, leaf)\n"),
+    ("public digest fields", "def _digest(manifest, pack):\n    return manifest.sig, pack.signature\n"),
+    ("the banned words as prose", "def _prose():\n    return \"leaf.sign(b'x') is prose here\"\n"),
+)
+
+
+def _signing_reaches(source: str) -> list[str]:
+    """Which banned signing reaches `source` makes, read off its AST and never off its prose."""
+    tree = ast.parse(source)
+    names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    called_attrs = {
+        n.func.attr for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+    }
+    hits = [name for name in BANNED_SIGNING_NAMES if name in names or name in attrs]
+    return hits + [method for method in BANNED_SIGNING_METHODS if method in called_attrs]
+
+
 CA_PASSPHRASE = "test-pack-surface-passphrase-" + "x" * 24  # synthetic dev-test literal, never a live value
 TS = datetime(2026, 11, 23, 1, 0, 0, tzinfo=UTC)
 
@@ -442,25 +487,41 @@ class TestRoute:
         """`R-2951`: one close. Grepped, because the claim is exactly the kind a later leg quietly breaks.
 
         The route and the surface may READ the anchor (it is public) and must not sign, mint a key, or
-        write a signature; `sign_export_pack` stays the product's only signing path.
+        write a signature; `sign_export_pack` stays the product's only signing path. F-1830-1 moved the
+        refusal onto the AST shapes those steps actually have, and every entry answers for itself in
+        `test_each_banned_word_reddens_when_planted` — an entry nobody has reddened is not a guard.
         """
-        banned = (
-            "write_pack_signature",
-            "export_pack_manifest_bytes",
-            "generate_private_key",
-            "sign_csr",
-            "mint_ephemeral_signing_leaf",
-            ".sign(",
-        )
         for path in (SURFACE_SRC, ADMIN_SRC):
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
-            names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
-            hits = [b for b in banned if b.rstrip("(") in attrs or b.rstrip("(") in names]
+            hits = _signing_reaches(path.read_text(encoding="utf-8"))
             assert not hits, f"{path.name} reached for the signing step directly: {hits}"
         surface = SURFACE_SRC.read_text(encoding="utf-8")
         assert "sign_export_pack(" in surface, "the surface stopped calling the shipped close at all"
         assert "render_export_pack(" not in surface, "a second render call would be a second pipeline"
+
+    @pytest.mark.parametrize("scanned", ("surface", "route"))
+    @pytest.mark.parametrize(("entry", "plant"), PLANTED_SIGNING_REACHES)
+    def test_each_banned_word_reddens_when_planted(self, entry, plant, scanned):
+        """The can-fail proof, one row per banned word — and one row per scanned file, as the cell runs.
+
+        Nothing here writes to the venue: the plant is appended to the file's own text in memory and
+        judged by the same function the cell above runs, which is what makes "it reddens" a measurement
+        rather than an intention.
+        """
+        path = SURFACE_SRC if scanned == "surface" else ADMIN_SRC
+        planted = path.read_text(encoding="utf-8") + plant
+        assert _signing_reaches(planted) == [entry], f"{entry} planted in {path.name} stayed green"
+
+    @pytest.mark.parametrize(("label", "plant"), PLANTED_LEGAL_VOCABULARY)
+    def test_the_guard_leaves_the_shipped_vocabulary_alone(self, label, plant):
+        """The other direction, so the repair is a call match and not a prose grep.
+
+        `sign_export_pack` is the close the surface MUST call (asserted above), `sig` and `signature` are
+        public digest fields, and a banned word named in a sentence is documentation. Reddening any of
+        these would trade one dead entry for a dead file, which is how guards get deleted.
+        """
+        for path in (SURFACE_SRC, ADMIN_SRC):
+            planted = path.read_text(encoding="utf-8") + plant
+            assert _signing_reaches(planted) == [], f"{label} reddened {path.name}: {plant!r}"
 
     def test_the_pack_the_route_writes_is_the_pack_the_verifier_reads(self, core, monkeypatch):
         """End-to-end at the face a customer gets: route → bytes → offline verification, then a tamper."""
@@ -794,6 +855,23 @@ class TestDocsAgreeWithParser:
         documented = set(re.findall(r"VENYA_SIEM_[A-Z][A-Z_]*", page))
         read = set(SIEM_EXPORT_PACK_ENV_KEYS.values()) | set(S.SIEM_EXPORT_SIGN_ENV_KEYS.values())
         assert documented - read == {"VENYA_SIEM_EXPORT_NOT_A_KEY"}
+
+    def test_both_pack_refusals_are_named_on_the_reference(self):
+        """`F-1830-3`: the arm has two refusals and an operator meets both on one page.
+
+        The census reads the shipped constants rather than retyping them, and the planted name beside them
+        is the paired negative: a row nobody wrote still shows up as missing, so the page cannot drift back
+        to half its vocabulary.
+        """
+        page = DEPLOYMENT_CONFIG.read_text()
+        named = set(re.findall(r"REFUSE_PACK_[A-Z_]+", page))
+        assert named == {admin_routes.REFUSE_PACK_DISABLED, admin_routes.REFUSE_PACK_DESTINATION_TAKEN}, named
+        # And the predicate can come back short: the same census over a page with the sibling row deleted
+        # names one refusal, which is exactly the state F-1830-3 was booked for.
+        stripped = "\n".join(
+            line for line in page.splitlines() if admin_routes.REFUSE_PACK_DESTINATION_TAKEN not in line
+        )
+        assert set(re.findall(r"REFUSE_PACK_[A-Z_]+", stripped)) == {admin_routes.REFUSE_PACK_DISABLED}
 
     def test_the_page_states_the_two_defaults_as_defaults_not_constants(self):
         page = " ".join(DEPLOYMENT_CONFIG.read_text().lower().split())

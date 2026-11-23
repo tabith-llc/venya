@@ -64,6 +64,15 @@ ANCHOR_ROSTER_CLAIM_NAME = "anchor-roster.json.claim"
 #: The claim is held across two local file writes, so the wait is milliseconds in the working case; the
 #: staleness bound exists so a build killed mid-write cannot wedge every later pack forever — the `#478`
 #: lesson about an exclusive temp that outlives its writer, applied to a lock instead.
+#: What it guarantees, stated exactly: the sidecar's age is its own `mtime` (the create's stamp, which no
+#: code here rewrites) measured against the READING process's wall clock by `_claim_is_stale`, so a live
+#: claim is honoured and a claim abandoned by a dead build is retired after this many seconds, after which
+#: the pack still lands. Where that stops holding: the two clocks have to be the same clock. If one CA
+#: directory were ever shared between hosts whose clocks disagree, a reader far behind would never break a
+#: dead claim (the caller gets the bounded refusal, and removing the file is the repair), and a reader far
+#: ahead could break a live one and lose an append. The shipped posture is a CA directory on its own host,
+#: so one clock stamps and reads and neither case is reachable; a shared-CA deployment shape would need the
+#: storage's clock or a lock id carried in the claim, which is a ruling to make, not a number to raise.
 ROSTER_CLAIM_POLL_SECONDS = 0.005
 ROSTER_CLAIM_ATTEMPTS = 40
 ROSTER_CLAIM_STALE_SECONDS = 30.0
@@ -270,6 +279,7 @@ def _take_claim(claim: Path) -> int | None:
 
 
 def _claim_is_stale(claim: Path) -> bool:
+    """The claim's age on THIS process's clock: `time.time()` minus its `mtime`, against the bound above."""
     try:
         return (time.time() - claim.stat().st_mtime) > ROSTER_CLAIM_STALE_SECONDS
     except OSError:
