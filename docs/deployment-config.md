@@ -245,7 +245,7 @@ scope boundary (#653 AC5), pinned by that same test, not an oversight to fill in
 
 ---
 
-## Governance Export Pack — `VENYA_SIEM_EXPORT_PAGE_ROWS`, and the anchor an auditor holds
+## Governance Export Pack — the enable knob, the page bound, the capture window, and the anchor an auditor holds
 
 ### `VENYA_SIEM_EXPORT_PAGE_ROWS` — how many ledger rows one page of a pack render answers
 
@@ -263,6 +263,33 @@ environment at every page decision (`SIEM_EXPORT_PACK_ENV_KEYS` in
 | Read | Once per page of the id-range walk, from the live environment — so a value raised between two pages changes the size of the second fetch. A key captured at import is the failure class this posture exists to prevent. |
 | Malformed value | Refuses, naming the key. A present-but-unparseable value that quietly fell back to 500 would leave an operator believing they had changed something. |
 | Absent value | The default stands, silently and correctly. |
+
+### `VENYA_SIEM_EXPORT_ENABLED` — whether this deployment answers a pack request at all
+
+**Config key:** none — same placement rule as `VENYA_SIEM_EXPORT_PAGE_ROWS` just above: these are the
+arm's own `VENYA_SIEM_*` names, read off the live process environment, not `[siem]`-section fields.
+
+| | |
+|---|---|
+| Field | `SiemExportSignSettings.enabled` (`packages/server/src/server/siem_export_sign.py`) |
+| Shipped default | **`enabled = false`** — a default an operator changes, not a constant, and the change is theirs to make. The arm is off at install because a pack is an audit-disclosure artifact: it renders every ledger row of each class the request selects. |
+| Read | **At the decision**: the route reads the block on every request, so setting the key and re-sending is the whole act — no restart, and no value snapshotted at import sitting inert behind a green suite (`R-3040` cl.4). A cell flips the key between two requests on one running core and requires both answers. |
+| Accepted spellings | `1` / `true` / `yes` / `on` to arm, `0` / `false` / `no` / `off` to stand down. Anything else REFUSES with the key named: a typo that silently meant the default is the inert-knob class this table exists to end. |
+| While off | `POST /api/v1/admin/export-pack` answers `409` with `REFUSE_PACK_DISABLED` and the key name, and writes **no bytes at all** — not an empty pack, not a destination directory. |
+| Reachability | The route rides the existing admin door (`require_admin`) at `/api/v1/admin/export-pack`; it is a human-admin endpoint and nothing on this road is unauthenticated. |
+
+### `VENYA_SIEM_EXPORT_CAPTURE_WINDOW_SECONDS` — how fresh the CRL a pack embeds must be
+
+**Config key:** none, same reason as above.
+
+| | |
+|---|---|
+| Field | `SiemExportSignSettings.capture_window_seconds` |
+| Shipped default | The value of `REVOCATION_SNAPSHOT_MAX_AGE_SECONDS`, **imported** rather than restated — the same freshness ceiling the revocation-liveness snapshot refuses at. Two freshness ceilings in one product is the split-brain ticket 603 exists to prevent, so this default
+is inherited and auditable against its source. |
+| Read | At every pack close, from the live environment. |
+| Effect | The build mints one CRL at close and refuses the pack when that list is older than the window: a stale list embedded as current is the defaulting this arm refuses rather than works around. A value ≤ 0 refuses at the settings layer, naming the key, because a zero window would reject every pack while reading like a tuning knob. |
+| Malformed value | Refuses, naming the key. |
 
 ### The pack's anchor: what the auditor holds, and what a pack carries
 
@@ -293,9 +320,10 @@ the artifact carries its own evidence and the trust comes from one number record
   manifest once, and is destroyed at close — no key file, no directory-mode change anywhere. The
   deployment CA's `0700` directory keeps guarding `ca.key`, and the copy-out is done by reading.
 
-The signing step's capture-window bound is likewise read from the environment, and its spelling has not
-yet been confirmed against the parser's own key table, so it is not listed here: this page names only the
-keys whose spellings the parser and the reference have both been confirmed to share.
+Both names in the two tables above carry the owner's confirmed spelling (`O1480`, ticket 1402), and the
+documentation guard reads the arm's two key tables — `SIEM_EXPORT_PACK_ENV_KEYS` and
+`SIEM_EXPORT_SIGN_ENV_KEYS` — so a reference row that no parser reads fails the suite instead of shipping
+as a knob nobody honours.
 
 ---
 

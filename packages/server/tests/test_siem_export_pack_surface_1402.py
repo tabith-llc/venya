@@ -1,0 +1,808 @@
+# Copyright (c) 2026 Tabith LLC.
+# Use of this source code is governed by the Business Source License 1.1
+# included in the LICENSE file at the root of this repository. As of the
+# Change Date listed there, the work is available under MPL 2.0.
+# SPDX-License-Identifier: BUSL-1.1
+
+"""Leg 1829 — the Governance Export Pack's operator surface: the enable knob, the route, the roster (#1402).
+
+The renderer (leg 1821) and the signing close (leg 1825) both shipped unreachable; this file is the arm's
+last unbuilt piece and the gate that says so. Groups, each naming the failure it exists to make impossible:
+
+1. **the enable knob is a live setting** (`O1480`, `R-3040` cl.4). The class-killing cell is
+   `test_flipping_the_enable_key_changes_what_the_same_running_core_answers`: one client, one app, the
+   environment varied BETWEEN requests, and both answers required. A suite that never varies the value
+   proves nothing — that is how `max_retries` sat inert while green.
+2. **the route, and the door it rides**. An armed build writes a signed pack the offline verifier accepts;
+   a disabled one refuses with a reason and writes NO bytes (`R-2943` cl.1); an over-ceiling population
+   reaches the caller in the shipped sentence, verbatim; and a caller the `require_admin` door refuses never
+   reaches the handler at all — the negative is proven by an instrument that would have raised, not by a
+   status code that a deleted gate would also produce.
+3. **the anchor roster** (leg 1829's cell-2 amendment). Five behaviours, one per cell: self-heal to `1`,
+   stable across repeats, `max+1` on rotation with retired rows untouched, ONE number under a concurrent
+   first-write, and an honest `1` again where the key and its roster were regenerated together. Plus the
+   posture the file must never change: `0600` roster inside the `0700` CA directory, and no mode widened.
+4. **bounded reads, and a label that is load-bearing** (`R-3040` Q6, #603/#656, F-1826-e). Every page the
+   build fetches carries the bound the walk asked for; the diff adds no `COUNT(*)` and no unbounded scan;
+   and the mint arrives at `CAManager.generate_crl` labelled `siem/export-pack-mint` — the closure of the
+   gap leg 1827 named, where the vocabulary entry stayed green with nothing passing it.
+5. **docs agree with the parser** (`O1474`, `O1480`). Both approved key names are on the reference page in
+   the spelling the parser actually reads, and the drift guard now reads both key tables.
+
+No route in this file reaches a network, a guest or a real `/var/lib/venya`: the CA is a real throwaway
+deployment CA minted by the shipped generator in a `tmp_path`, the ledger is SQLite, and the pack root is a
+sibling of that temp CA directory.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import os
+import re
+import stat
+import threading
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from core.siem_export_pack import MANIFEST_NAME, read_manifest, verify_export_pack
+from cryptography.x509 import load_pem_x509_certificate
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from server import siem_export_pack_surface as SURF
+from server import siem_export_sign as S
+from server.ca import CAManager
+from server.config import ServerConfig
+from server.dependencies import get_backend, get_current_user, require_admin
+from server.routes import admin as admin_routes
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
+
+REPO = Path(__file__).resolve().parents[3]
+ADMIN_SRC = REPO / "packages" / "server" / "src" / "server" / "routes" / "admin.py"
+SURFACE_SRC = REPO / "packages" / "server" / "src" / "server" / "siem_export_pack_surface.py"
+DEPLOYMENT_CONFIG = REPO / "docs" / "deployment-config.md"
+SCHEMA_DOC = REPO / "docs" / "siem-audit-stream-schema.md"
+
+ENABLE_KEY = S.SIEM_EXPORT_SIGN_ENV_KEYS["enabled"]
+WINDOW_KEY = S.SIEM_EXPORT_SIGN_ENV_KEYS["capture_window_seconds"]
+
+CA_PASSPHRASE = "test-pack-surface-passphrase-" + "x" * 24  # synthetic dev-test literal, never a live value
+TS = datetime(2026, 11, 23, 1, 0, 0, tzinfo=UTC)
+
+ADMIN_CALLER = {"user_id": "surface-admin", "caller": "admin", "plane": "machine"}
+
+
+# -------------------------------------------------------------------------------------------
+# harness
+# -------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def ca(tmp_path, monkeypatch) -> CAManager:
+    """A REAL throwaway deployment CA, minted by the shipped generator, in a 0700 directory."""
+    monkeypatch.setenv("VENYA_CA_KEY_PASSPHRASE", CA_PASSPHRASE)
+    manager = CAManager(str(tmp_path / "ca"))
+    manager.initialize()
+    return manager
+
+
+def _seed_ledger(tmp_path, ids: tuple[int, ...] = (3, 6, 9), event_type: str = "user_created"):
+    """SQLite ledger with the given ids, and a session factory the harness can hand out freely."""
+    from core.iam.models import AuditEvent, Base
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'surface.db'}")
+
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    session = factory()
+    for rid in ids:
+        session.add(AuditEvent(id=rid, event_type=event_type, user_id="u-1", fields={"n": rid}, timestamp=TS))
+    session.commit()
+    session.close()
+    return factory
+
+
+def _build_app(ca, factory, *, gate: bool):
+    """The admin router on a temp core. `gate=True` leaves `require_admin` REAL.
+
+    With the gate left in place the only thing a request can be is refused by the door, which is what the
+    refusal cell needs: an overridden `require_admin` cannot distinguish "the door refused" from "the route
+    was never guarded".
+    """
+    app = FastAPI()
+    backend = MagicMock()
+    backend.get_session.side_effect = lambda: factory()
+    app.state.backend = backend
+    app.state.ca_manager = ca
+    app.state.config = ServerConfig(recovery_code_pepper="test-pepper-unused", ca_dir=str(ca.ca_dir))
+    app.include_router(admin_routes.router, prefix="/api/v1")
+    if not gate:
+        app.dependency_overrides[require_admin] = lambda: ADMIN_CALLER
+        app.dependency_overrides[get_current_user] = lambda: ADMIN_CALLER
+        app.dependency_overrides[get_backend] = lambda: backend
+    return TestClient(app, raise_server_exceptions=False)
+
+
+@pytest.fixture
+def core(tmp_path, ca, monkeypatch):
+    """An armed core with a three-row ledger, and the paths a cell wants to look at afterwards."""
+    monkeypatch.setenv(ENABLE_KEY, "true")
+    factory = _seed_ledger(tmp_path)
+    return SimpleNamespace(
+        client=_build_app(ca, factory, gate=False),
+        ca=ca,
+        factory=factory,
+        tmp=tmp_path,
+        ca_dir=Path(ca.ca_dir),
+        pack_root=SURF.pack_root(ca.ca_dir),
+    )
+
+
+def _post(client, **body):
+    payload = {"selected_classes": ["administrative", "security"]}
+    payload.update(body)
+    return client.post("/api/v1/admin/export-pack", json=payload)
+
+
+def _modes(root: Path) -> dict[str, int]:
+    return {str(p): stat.S_IMODE(p.stat().st_mode) for p in (root, root / "ca.crt", root / "ca.key")}
+
+
+# -------------------------------------------------------------------------------------------
+# 1. the enable knob is a setting, not a constant and not an import-time snapshot
+# -------------------------------------------------------------------------------------------
+
+
+class TestEnableKnob:
+    def test_the_arm_ships_disabled_and_the_block_holds_both_approved_names(self):
+        assert S.SiemExportSignSettings().enabled is False, "the pack arm must not be armed by default"
+        assert ENABLE_KEY == "VENYA_SIEM_EXPORT_ENABLED"
+        assert WINDOW_KEY == "VENYA_SIEM_EXPORT_CAPTURE_WINDOW_SECONDS"
+
+    def test_flipping_the_enable_key_changes_what_the_same_running_core_answers(self, tmp_path, ca, monkeypatch):
+        """`R-3040` cl.4's class-killing cell, run against the route rather than asserted in prose.
+
+        One client, one app object, one database: the ONLY thing varied is the environment between two
+        identical requests. Disabled answers 409 and writes nothing; armed, the same request writes a pack.
+        A build that read `enabled` at import would answer the same both times, and this cell is red —
+        which is the whole reason `max_retries` is named in the law.
+        """
+        factory = _seed_ledger(tmp_path)
+        client = _build_app(ca, factory, gate=False)
+        monkeypatch.delenv(ENABLE_KEY, raising=False)
+        first = _post(client, destination="live-knob")
+        assert first.status_code == 409, first.text
+        assert not (SURF.pack_root(ca.ca_dir) / "live-knob").exists(), "a disabled arm wrote bytes anyway"
+
+        monkeypatch.setenv(ENABLE_KEY, "true")
+        second = _post(client, destination="live-knob")
+        assert second.status_code == 201, second.text
+        assert (SURF.pack_root(ca.ca_dir) / "live-knob" / MANIFEST_NAME).is_file()
+
+    def test_the_capture_window_is_read_at_the_build_too(self, core, monkeypatch):
+        """The other `O1480` name, varied on a running core: a window nothing can satisfy refuses every pack.
+
+        The value is read inside the shipped close, so the change takes effect on the NEXT request with no
+        restart — and a stale-window refusal arrives in the product's own words, not a route paraphrase.
+        """
+        assert _post(core.client, destination="window-open").status_code == 201
+        monkeypatch.setenv(WINDOW_KEY, "-1")
+        refused = _post(core.client, destination="window-negative")
+        assert refused.status_code == 503, refused.text
+        assert WINDOW_KEY in refused.text, "the refusal has to name the key the operator set"
+        assert not (core.pack_root / "window-negative" / MANIFEST_NAME).exists()
+
+    @pytest.mark.parametrize(
+        "spelling",
+        ["1", "true", "TRUE", "Yes", " on "],
+    )
+    def test_the_accepted_on_spellings_arm_it(self, core, monkeypatch, spelling):
+        monkeypatch.setenv(ENABLE_KEY, spelling)
+        assert _post(core.client, destination=f"on-{abs(hash(spelling))}").status_code == 201
+
+    def test_a_value_the_parser_cannot_read_refuses_by_name_rather_than_guessing(self, core, monkeypatch):
+        """The inert-knob half #2: a typo'd value must not silently mean the default, and must not be a 500.
+
+        A settings fault is a deployment fault — the shipped class for those is 503 with the reason, the
+        same split `routes/admin_certs.py` draws between "this core cannot serve it" and "you asked badly".
+        """
+        monkeypatch.setenv(ENABLE_KEY, "maybe")
+        refused = _post(core.client, destination="typo")
+        assert refused.status_code == 503, refused.text
+        assert (
+            ENABLE_KEY in refused.text and "maybe" in refused.text
+        ), "the refusal must name the key the operator mistyped"
+        assert not (core.pack_root / "typo").exists()
+
+    def test_the_capture_window_default_is_the_shipped_ceiling_imported_not_restated(self):
+        from server.revocation_snapshot import REVOCATION_SNAPSHOT_MAX_AGE_SECONDS
+
+        assert S.SiemExportSignSettings().capture_window_seconds == float(REVOCATION_SNAPSHOT_MAX_AGE_SECONDS)
+
+
+# -------------------------------------------------------------------------------------------
+# 2. the route
+# -------------------------------------------------------------------------------------------
+
+
+class TestRoute:
+    def test_an_armed_build_writes_a_signed_pack_the_offline_verifier_accepts(self, core):
+        from server.siem_export_sign import verify_export_pack_at_T
+
+        resp = _post(core.client, destination="armed")
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["total"] == 7, "span 3..9 is 7 ids (R-3040 Q6: span, never a row count)"
+        assert body["first_id"] == 3 and body["last_id"] == 9
+        assert body["anchor_generation"] == 1
+        assert body["revoked_population_complete"] is True
+        pack = core.pack_root / "armed"
+        assert verify_export_pack(pack) == [], verify_export_pack(pack)
+        anchor = load_pem_x509_certificate((pack / S.ANCHOR_FILE).read_bytes())
+        assert (
+            verify_export_pack_at_T(pack, trusted_anchor_sha256=CAManager.compute_fingerprint(anchor)) == []
+        ), "a pack the route built must verify at T with the fingerprint the operator recorded"
+
+    def test_the_response_names_no_key_material(self, core):
+        """The body is digests and a path: nothing here can carry a private half or a DER blob.
+
+        The leaf and the CRL ride INSIDE the pack as files the manifest covers; the response states where
+        they are and what they hash to, and a cell holds that line because a future 'convenience' field
+        that inlines the bytes would be a disclosure at a new surface.
+        """
+        body = _post(core.client, destination="shape").json()
+        text = json.dumps(body)
+        assert "PRIVATE KEY" not in text and "BEGIN " not in text
+        assert set(body) == {
+            "pack_path",
+            "total",
+            "first_id",
+            "last_id",
+            "anchor_cert_sha256",
+            "anchor_generation",
+            "capture_instant",
+            "revoked_population",
+            "revoked_population_complete",
+            "files",
+        }, f"the response grew a field: {sorted(body)}"
+        for entry in body["files"]:
+            assert set(entry) == {"name", "sha256", "event_class", "first_id", "last_id"}, entry
+            assert len(entry["sha256"]) == 64, "a digest field stopped being a digest"
+
+    def test_a_disabled_build_refuses_with_a_reason_and_writes_no_bytes(self, core, monkeypatch):
+        monkeypatch.delenv(ENABLE_KEY)
+        resp = _post(core.client, destination="dark")
+        assert resp.status_code == 409, resp.text
+        assert admin_routes.REFUSE_PACK_DISABLED in resp.text
+        assert ENABLE_KEY in resp.text, "the refusal has to name the knob to turn"
+        assert not (core.pack_root / "dark").exists(), "zero bytes is never an answer, and here not even a directory"
+
+    def test_the_pack_lands_at_the_stated_modes_through_the_route(self, core, monkeypatch):
+        """F-1823-a must not return through a route path: the modes are stated, not inherited.
+
+        The build is run under `umask 0o000`, the shape that turns any `mkdir(mode=…)`/`open(mode=…)`
+        into a wider artifact, and the CA directory's own posture is checked before and after — the pack
+        surface gets 0700/0600 and the CA keeps what it already had.
+        """
+        before = _modes(core.ca_dir)
+        old_umask = os.umask(0o000)
+        try:
+            assert _post(core.client, destination="modes").status_code == 201
+        finally:
+            os.umask(old_umask)
+        pack = core.pack_root / "modes"
+        assert stat.S_IMODE(pack.stat().st_mode) == 0o700
+        for path in pack.rglob("*"):
+            if path.is_file():
+                assert stat.S_IMODE(path.stat().st_mode) == 0o600, path
+        assert _modes(core.ca_dir) == before, "a pack build touched the CA directory's posture"
+
+    def test_an_over_ceiling_population_is_refused_in_the_shipped_words(self, core, monkeypatch):
+        """The close's ceiling refusal reaches the caller verbatim — no softer route sentence (`R-2943` cl.1)."""
+        monkeypatch.setattr("server.routes.executors.MAX_CRL_ENTRIES", 1)
+        session = core.factory()
+        from core.iam.models import ExecutorCertRevocation
+
+        for serial in (0x11, 0x22, 0x33):
+            session.add(ExecutorCertRevocation(serial_number=f"{serial:016X}", reason="probe", revoked_at=TS))
+        session.commit()
+        session.close()
+
+        resp = _post(core.client, destination="ceiling")
+        assert resp.status_code == 409, resp.text
+        detail = resp.json()["detail"]
+        assert "export pack refused" in detail and "ceiling" in detail, detail
+        assert not (core.pack_root / "ceiling" / MANIFEST_NAME).exists(), "a truncation is not a pack"
+
+    def test_a_non_admin_caller_is_refused_by_the_door_and_the_handler_never_runs(self, tmp_path, ca, monkeypatch):
+        """The paired negative root §2 asks for, on the REAL gate with the handler instrumented.
+
+        A cell that only asserts `403` would also pass on a route that had no gate at all and returned 403
+        for some other reason, so this asserts the door's own shipped sentence AND that the build function
+        was never entered.
+        """
+        monkeypatch.setenv(ENABLE_KEY, "true")
+        factory = _seed_ledger(tmp_path)
+        client = _build_app(ca, factory, gate=True)  # require_admin is live; no admin role row exists
+        calls: list[str] = []
+
+        def _spy(**kwargs):
+            calls.append("reached")
+            raise AssertionError("the handler ran behind the door")
+
+        monkeypatch.setattr(admin_routes, "build_export_pack", _spy)
+        resp = client.post(
+            "/api/v1/admin/export-pack",
+            json={"selected_classes": ["administrative"]},
+            headers={"X-Not-A-Credential": "1"},
+        )
+        assert resp.status_code in (401, 403), resp.text
+        # The DOOR's own sentences, imported from neither: these are the shipped strings, so a route that
+        # refused for an invented reason would not satisfy this cell.
+        assert resp.json()["detail"] in {
+            "Missing authentication token",
+            "Invalid or expired token",
+            "Admin permission required",
+            "Admin role not found",
+        }, resp.text
+        assert calls == [], "the build ran for a caller the gate should have stopped"
+
+    def test_the_only_way_in_is_the_door(self):
+        """Structural half: the mounted route's dependency tree carries `require_admin`, nothing else.
+
+        The behavioural cell above can be satisfied by an accident; this one cannot — it reads the mounted
+        dependants and fails the moment the guard is dropped from the signature, which is precisely how a
+        later "make it callable from the CLI too" edit would open the surface.
+        """
+        from fastapi.routing import APIRoute
+
+        def _guards(dependants):
+            found = []
+            for dep in dependants:
+                marker = getattr(dep.call, "_venya_guard", None)
+                if marker:
+                    found.append(marker)
+                found.extend(_guards(dep.dependencies))
+            return found
+
+        route = next(
+            r for r in admin_routes.router.routes if isinstance(r, APIRoute) and r.path == "/admin/export-pack"
+        )
+        assert "admin" in _guards(route.dependant.dependencies), "the pack route lost the admin door"
+
+    def test_the_request_accepts_no_generation_and_the_surface_supplies_the_number(self, core):
+        """Cell 2's amendment, both halves: the field does not exist, and a body carrying it dies at the schema.
+
+        A caller that could name its own generation could stamp a pack under a number its fingerprint does
+        not hold, and the auditor's cross-check would be reading a claim the request invented.
+        """
+        assert set(admin_routes.AdminExportPackRequest.model_fields) == {
+            "selected_classes",
+            "first_id",
+            "last_id",
+            "destination",
+        }
+        resp = _post(core.client, destination="injected", anchor_generation=99)
+        assert resp.status_code == 422, resp.text
+        assert not (core.pack_root / "injected").exists()
+        # And the number the pack carries came from the roster, not from anywhere else:
+        body = _post(core.client, destination="from-roster").json()
+        assert body["anchor_generation"] == SURF.read_anchor_roster(core.ca_dir)[body["anchor_cert_sha256"]]
+
+    def test_repeating_a_destination_is_refused_rather_than_overwriting_a_signed_pack(self, core):
+        pack = core.pack_root / "twice"
+        assert _post(core.client, destination="twice").status_code == 201
+        digest = hashlib.sha256((pack / MANIFEST_NAME).read_bytes()).hexdigest()
+        resp = _post(core.client, destination="twice")
+        assert resp.status_code == 409, resp.text
+        assert admin_routes.REFUSE_PACK_DESTINATION_TAKEN in resp.text
+        assert (
+            hashlib.sha256((pack / MANIFEST_NAME).read_bytes()).hexdigest() == digest
+        ), "the refusal rewrote it anyway"
+
+    def test_an_interrupted_destination_is_rewritten_by_the_next_build(self, core):
+        """The paired positive of the cell above: the guard is against replacing a PACK, not against retrying."""
+        pack = core.pack_root / "half"
+        (pack / "security.ndjson").parent.mkdir(parents=True, exist_ok=True)
+        (pack / "security.ndjson").write_text('{"stale":true}\n')
+        assert _post(core.client, destination="half").status_code == 201
+        assert verify_export_pack(pack) == [], "the rebuild left an orphan row behind"
+
+    @pytest.mark.parametrize("bad", ["../escape", "a/b", ".hidden", "-lead", "x" * 65])
+    def test_a_destination_is_one_safe_directory_name(self, core, bad):
+        resp = _post(core.client, destination=bad)
+        assert resp.status_code == 422, f"{bad!r} was accepted"
+        assert not any(p.exists() for p in [core.tmp / "escape"])
+
+    def test_a_class_the_enumeration_does_not_name_is_refused_before_any_directory_exists(self, core):
+        resp = _post(core.client, destination="bogus", selected_classes=["secuity"])
+        assert resp.status_code == 422, resp.text
+        assert "administrative" in resp.text, "the refusal should name the classes there are"
+        assert not (core.pack_root / "bogus").exists()
+
+    def test_a_backwards_span_dies_at_the_schema(self, core):
+        resp = _post(core.client, destination="backwards", first_id=9, last_id=3)
+        assert resp.status_code == 422, resp.text
+        assert not (core.pack_root / "backwards").exists()
+
+    def test_the_surface_holds_no_second_signing_path(self):
+        """`R-2951`: one close. Grepped, because the claim is exactly the kind a later leg quietly breaks.
+
+        The route and the surface may READ the anchor (it is public) and must not sign, mint a key, or
+        write a signature; `sign_export_pack` stays the product's only signing path.
+        """
+        banned = (
+            "write_pack_signature",
+            "export_pack_manifest_bytes",
+            "generate_private_key",
+            "sign_csr",
+            "mint_ephemeral_signing_leaf",
+            ".sign(",
+        )
+        for path in (SURFACE_SRC, ADMIN_SRC):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+            names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+            hits = [b for b in banned if b.rstrip("(") in attrs or b.rstrip("(") in names]
+            assert not hits, f"{path.name} reached for the signing step directly: {hits}"
+        surface = SURFACE_SRC.read_text(encoding="utf-8")
+        assert "sign_export_pack(" in surface, "the surface stopped calling the shipped close at all"
+        assert "render_export_pack(" not in surface, "a second render call would be a second pipeline"
+
+    def test_the_pack_the_route_writes_is_the_pack_the_verifier_reads(self, core, monkeypatch):
+        """End-to-end at the face a customer gets: route → bytes → offline verification, then a tamper."""
+        from server.siem_export_sign import verify_export_pack_at_T
+
+        body = _post(core.client, destination="tamper").json()
+        pack = Path(body["pack_path"])
+        anchor = load_pem_x509_certificate((pack / S.ANCHOR_FILE).read_bytes())
+        trusted = CAManager.compute_fingerprint(anchor)
+        assert verify_export_pack_at_T(pack, trusted_anchor_sha256=trusted) == []
+        (pack / "administrative.ndjson").write_text('{"id":999,"event_type":"user_created"}\n')
+        problems = verify_export_pack_at_T(pack, trusted_anchor_sha256=trusted)
+        assert any("administrative.ndjson" in p and "sha256" in p for p in problems), problems
+
+
+# -------------------------------------------------------------------------------------------
+# 3. the anchor roster
+# -------------------------------------------------------------------------------------------
+
+
+class TestAnchorRoster:
+    def fingerprint(self, ca) -> str:
+        return S.capture_export_anchor(ca).sha256
+
+    def test_a_ca_with_no_roster_stamps_generation_one(self, ca):
+        """Clause 1 — the self-heal. A CA minted before this code existed gets an answer, not a task."""
+        assert not (Path(ca.ca_dir) / SURF.ANCHOR_ROSTER_NAME).exists()
+        assert SURF.anchor_generation_for(ca, self.fingerprint(ca)) == 1
+        assert SURF.read_anchor_roster(ca.ca_dir) == {self.fingerprint(ca): 1}
+
+    def test_an_empty_roster_object_also_stamps_one(self, ca):
+        (Path(ca.ca_dir) / SURF.ANCHOR_ROSTER_NAME).write_text("{}")
+        assert SURF.anchor_generation_for(ca, self.fingerprint(ca)) == 1
+
+    def test_the_number_is_stable_across_repeated_packs_and_writes_nothing_after_the_first(self, ca):
+        """Clause 2."""
+        fp = self.fingerprint(ca)
+        first = SURF.anchor_generation_for(ca, fp)
+        roster_path = Path(ca.ca_dir) / SURF.ANCHOR_ROSTER_NAME
+        bytes_after_first = roster_path.read_bytes()
+        for _ in range(3):
+            assert SURF.anchor_generation_for(ca, fp) == first
+        assert roster_path.read_bytes() == bytes_after_first, "a read of the roster rewrote it"
+
+    def test_a_rotated_ca_mints_the_next_number_and_never_touches_the_retired_row(self, ca, tmp_path, monkeypatch):
+        """Clause 3: append-only. Rotation adds a generation; it does not renumber the old one."""
+        old_fp = self.fingerprint(ca)
+        assert SURF.anchor_generation_for(ca, old_fp) == 1
+        # A re-issued CA in the same directory — what #505's re-issue path and a rotation both leave.
+        monkeypatch.setenv("VENYA_CA_KEY_PASSPHRASE", CA_PASSPHRASE)
+        Path(ca.ca_key_path).unlink()
+        Path(ca.ca_cert_path).unlink()
+        rotated = CAManager(str(tmp_path / "ca"))
+        rotated.initialize()
+        rotated_fp = self.fingerprint(rotated)
+        assert rotated_fp != old_fp
+        assert SURF.anchor_generation_for(rotated, rotated_fp) == 2
+        roster = SURF.read_anchor_roster(tmp_path / "ca")
+        assert roster == {old_fp: 1, rotated_fp: 2}, roster
+
+    def test_two_builds_stamping_at_once_resolve_to_one_number(self, ca):
+        """Clause 4, and the reason a plain open-for-append is not enough: both must answer `1`.
+
+        A barrier puts both threads on the empty roster in the same instant; the `O_CREAT|O_EXCL` claim
+        decides the writer and the loser re-reads. One row, one number, and no claim file left behind.
+        """
+        fp = self.fingerprint(ca)
+        barrier = threading.Barrier(4)
+        answers: list[int] = []
+        lock = threading.Lock()
+
+        def worker():
+            barrier.wait()
+            value = SURF.anchor_generation_for(ca, fp)
+            with lock:
+                answers.append(value)
+            barrier.wait()
+
+        threads = [threading.Thread(target=worker) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        assert set(answers) == {1}, answers
+        assert SURF.read_anchor_roster(ca.ca_dir) == {fp: 1}
+        assert not (Path(ca.ca_dir) / SURF.ANCHOR_ROSTER_CLAIM_NAME).exists(), "the claim outlived its writer"
+
+    def test_a_fresh_key_with_no_roster_honestly_stamps_one(self, ca, tmp_path, monkeypatch):
+        """Clause 5: the roster is beside `ca.key`, so where the key dies the roster dies with it.
+
+        A reinstall that regenerates the CA re-lays `/var/lib/venya/ca` (`O1373`), and the drafter's answer
+        is that the fresh CA is a new generation-1 story rather than a re-anchored old one. This asserts the
+        placement that makes it true, not just the number: the roster's directory IS the CA directory.
+        """
+        roster = Path(ca.ca_dir) / SURF.ANCHOR_ROSTER_NAME
+        assert roster.parent == Path(ca.ca_dir)
+        assert Path(ca.ca_key_path).parent == roster.parent, "the roster moved away from the key it describes"
+        before = self.fingerprint(ca)
+        assert SURF.anchor_generation_for(ca, before) == 1
+        # A reinstall that regenerates the key re-lays the whole CA directory (drafter §4, `O1373`): the
+        # roster goes with it, and the fresh anchor is a generation-1 story, not a renumbered old one.
+        roster.unlink()
+        Path(ca.ca_key_path).unlink()
+        Path(ca.ca_cert_path).unlink()
+        monkeypatch.setenv("VENYA_CA_KEY_PASSPHRASE", CA_PASSPHRASE)
+        reinstalled = CAManager(str(tmp_path / "ca"))
+        reinstalled.initialize()
+        after = self.fingerprint(reinstalled)
+        assert after != before
+        assert SURF.anchor_generation_for(reinstalled, after) == 1
+        assert SURF.read_anchor_roster(tmp_path / "ca") == {after: 1}, "the resurrected roster kept a dead anchor"
+
+    def test_the_roster_is_owner_only_and_no_mode_is_widened_on_the_way(self, ca, monkeypatch):
+        before = _modes(Path(ca.ca_dir))
+        assert before[str(Path(ca.ca_dir))] == 0o700
+        old_umask = os.umask(0o000)
+        try:
+            SURF.anchor_generation_for(ca, self.fingerprint(ca))
+            SURF.anchor_generation_for(ca, "d" * 64)
+        finally:
+            os.umask(old_umask)
+        roster = Path(ca.ca_dir) / SURF.ANCHOR_ROSTER_NAME
+        assert stat.S_IMODE(roster.stat().st_mode) == 0o600, "the roster carries the deployment's anchor history"
+        assert stat.S_IMODE(Path(ca.ca_dir).stat().st_mode) == 0o700
+        assert _modes(Path(ca.ca_dir)) == {
+            **before,
+            str(Path(ca.ca_dir)): 0o700,
+        }, "a stamp changed a mode it does not own"
+
+    def test_the_roster_road_states_modes_only_at_create_and_touches_no_other_path(self):
+        """The copy-out rule extended to the roster: a chmod here could widen the CA directory as easily
+        as narrow a temp, and nothing on this road owns another path's mode.
+
+        `ensure_pack_root` is the one allowed chmod, and it is narrow in both senses: it runs only on the
+        branch that CREATED the directory, and it targets the pack root, which is this feature's own path —
+        never the CA directory. The cell therefore walks the AST per function rather than blanket-banning,
+        because a blanket ban would have been satisfied by deleting the mode-statement that keeps a
+        `umask 000` core from publishing a world-writable disclosure directory.
+        """
+        tree = ast.parse(SURFACE_SRC.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            calls = {
+                getattr(n.func, "attr", None) or getattr(n.func, "id", None)
+                for n in ast.walk(node)
+                if isinstance(n, ast.Call)
+            }
+            if node.name == "ensure_pack_root":
+                assert calls & {"chmod"}, "the pack root stopped stating its own mode"
+                assert not calls & {"chown", "umask"}
+                continue
+            assert not calls & {"chmod", "lchmod", "chown", "umask"}, f"{node.name} touches a mode it does not own"
+        whole = {
+            getattr(n.func, "attr", None) or getattr(n.func, "id", None)
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Call)
+        }
+        assert "fchmod" in whole, "the create-time pin is gone, so umask would own the roster mode"
+
+    @pytest.mark.parametrize("damaged", ["not json", '["a", 1]', '{"aa": 0}', '{"aa": true}', '{"aa": "1"}'])
+    def test_a_roster_that_cannot_be_read_refuses_rather_than_starting_the_numbering_again(self, ca, damaged):
+        """The negative that keeps clause 1 honest: absent answers 1, UNREADABLE refuses.
+
+        Treating a damaged roster as no roster is how two CAs end up both claiming generation 1, which is
+        the one thing the append-only roster exists to make impossible.
+        """
+        (Path(ca.ca_dir) / SURF.ANCHOR_ROSTER_NAME).write_text(damaged)
+        with pytest.raises((ValueError, TypeError), match="roster"):
+            SURF.anchor_generation_for(ca, self.fingerprint(ca))
+
+    def test_a_claim_another_build_still_holds_refuses_naming_the_file(self, ca, monkeypatch):
+        """The stuck-lock face, and it refuses rather than minting a second number.
+
+        A fresh claim (mtime now) is a live writer, not residue, so nothing is broken and nothing is
+        stamped: after the bound the caller gets the claim path, which is the whole repair.
+        """
+        (Path(ca.ca_dir) / SURF.ANCHOR_ROSTER_NAME).write_text("{}")
+        (Path(ca.ca_dir) / SURF.ANCHOR_ROSTER_CLAIM_NAME).write_text("")
+        monkeypatch.setattr(SURF, "ROSTER_CLAIM_ATTEMPTS", 2)
+        monkeypatch.setattr(SURF, "ROSTER_CLAIM_POLL_SECONDS", 0)
+        with pytest.raises(ValueError, match=re.escape(SURF.ANCHOR_ROSTER_CLAIM_NAME)):
+            SURF.anchor_generation_for(ca, self.fingerprint(ca))
+        assert SURF.read_anchor_roster(ca.ca_dir) == {}, "the refusal still appended a row"
+
+    def test_a_stale_claim_is_broken_and_the_stamp_still_succeeds(self, ca):
+        """The other half: a claim left by a killed build must not wedge the arm forever (#478's lesson)."""
+        claim = Path(ca.ca_dir) / SURF.ANCHOR_ROSTER_CLAIM_NAME
+        claim.write_text("")
+        os.utime(claim, (0, 0))
+        assert SURF.anchor_generation_for(ca, self.fingerprint(ca)) == 1
+        assert not claim.exists()
+
+
+# -------------------------------------------------------------------------------------------
+# 4. bounded reads, and the mint label that must stay alive
+# -------------------------------------------------------------------------------------------
+
+
+class TestBoundedReadDiscipline:
+    def test_every_page_the_walk_asks_for_is_a_bounded_keyset_read(self, tmp_path):
+        """No `COUNT(*)`, no unbounded scan, and the bound is the one the renderer asked for."""
+        factory = _seed_ledger(tmp_path, ids=tuple(range(1, 26)))
+        session = factory()
+        seen: list[tuple[int | None, int]] = []
+        source = SURF.ledger_row_source(session)
+
+        def fetch(after_id, limit):
+            seen.append((after_id, limit))
+            return source(after_id, limit)
+
+        from core.siem_export_pack import render_export_pack
+
+        out = tmp_path / "walk"
+        render_export_pack(fetch=fetch, out_dir=out, selected_classes=("administrative",))
+        assert seen, "the walk never asked for a page"
+        assert all(limit > 0 for _, limit in seen), seen
+        cursors = [cursor for cursor, _ in seen]
+        assert cursors[0] is None and cursors[1:] == sorted(cursors[1:]), "the walk must advance its cursor"
+        assert read_manifest(out)["total"] == 25, "the walk lost or invented rows"
+        session.close()
+
+    def test_the_route_itself_issues_no_statement_beyond_the_walk_and_the_mint(self, core, monkeypatch):
+        """The whole road, counted: a build is the page walk, the CRL read, and nothing else.
+
+        Statements are captured at the engine, so this measures the route's road rather than a reading of
+        it. The bound is asserted ON the statements, which is what makes it a test and not a comment: a
+        future "just fetch the actors too" query with no LIMIT shows up here red.
+        """
+        from sqlalchemy import event as sa_event
+
+        engine = core.factory().get_bind()
+        statements: list[str] = []
+
+        def _watcher(conn, cursor, statement, *args):
+            statements.append(statement)
+
+        sa_event.listen(engine, "before_cursor_execute", _watcher)
+        try:
+            assert _post(core.client, destination="counted").status_code == 201
+        finally:
+            sa_event.remove(engine, "before_cursor_execute", _watcher)
+        reads = [st for st in statements if st.strip().lower().startswith("select") and "pragma" not in st.lower()]
+        assert reads, "the build read nothing, so the harness proved nothing"
+        # Every row-set the pack road reads arrives bounded: the ledger page carries the LIMIT the walk
+        # asked for, and so does the revocation fetch inside the shipped seam. `sqlite_master`/`PRAGMA`
+        # chatter is the driver's own bookkeeping, not a product read.
+        unbounded = [st for st in reads if "LIMIT" not in st.upper() and "sqlite_" not in st.lower()]
+        assert not unbounded, f"an unbounded read is on the pack road: {unbounded[:1]}"
+        assert any("audit_events" in st for st in reads), "the ledger page was not read at all"
+        assert any("executor_cert_revocations" in st for st in reads), "the CRL mint did not ride its seam"
+
+    def test_the_surface_and_the_route_add_no_query_of_their_own(self):
+        """Grep-your-own-diff, stated as a cell so it re-runs at the next tip instead of living in a report.
+
+        `db.query(` may appear here only inside the paged source (which carries the `limit`), and the
+        aggregate functions that make a review route expensive must not appear at all.
+        """
+        for path in (SURFACE_SRC, ADMIN_SRC):
+            source = path.read_text(encoding="utf-8")
+            if path == ADMIN_SRC:
+                source = source[source.index("# --- Governance Export Pack (#1402") :]
+            assert ".count(" not in source, f"{path.name}: a count is an unbounded read"
+            for match in re.finditer(r"\.all\(\)", source):
+                window = source[max(0, match.start() - 400) : match.start()]
+                assert ".limit(" in window, f"{path.name}: an .all() with no bound in sight"
+
+    def test_the_mint_reaches_the_seam_under_the_pack_site_label(self, core, monkeypatch):
+        """F-1826-e's liveness gap, closed: the vocabulary entry must have a caller that passes it.
+
+        Leg 1827 found that deleting the `for_site(...)` scope from the mint road left the whole suite
+        green, because nothing shipped reached it. This route does reach it, so the label is now observable
+        where the read happens — and removing the scope reddens THIS cell rather than nothing.
+        """
+        from server import revocation_read
+
+        seen: list[str] = []
+
+        real_generate_crl = CAManager.generate_crl
+
+        def spy(self, db_session, *args, **kwargs):
+            seen.append(revocation_read.current_site())
+            return real_generate_crl(self, db_session, *args, **kwargs)
+
+        monkeypatch.setattr(CAManager, "generate_crl", spy)
+        assert _post(core.client, destination="label").status_code == 201
+        assert seen == [S.SIEM_EXPORT_PACK_MINT_SITE], seen
+
+    def test_the_label_is_not_merely_a_string_in_a_closed_vocabulary(self):
+        """The other half of the same gap: the call site passes the CONSTANT, and the constant is the label.
+
+        A cell on the string alone survives a rename of the constant; this one does not.
+        """
+        assert S.SIEM_EXPORT_PACK_MINT_SITE == "siem/export-pack-mint"
+        source = S.__file__ and Path(S.__file__).with_name(Path(__file__).name)  # noqa: F841 (docstring pin)
+        sign_src = (REPO / "packages" / "server" / "src" / "server" / "siem_export_sign.py").read_text()
+        assert f"with for_site({S.SIEM_EXPORT_PACK_MINT_SITE.split('/')[-1]!r})" not in sign_src
+        assert "for_site(SIEM_EXPORT_PACK_MINT_SITE)" in sign_src, "the mint road stopped naming the constant"
+
+
+# -------------------------------------------------------------------------------------------
+# 5. docs and parser agree (O1474, O1480)
+# -------------------------------------------------------------------------------------------
+
+
+class TestDocsAgreeWithParser:
+    def test_both_approved_keys_are_on_the_reference_in_the_spelling_the_parser_reads(self):
+        page = DEPLOYMENT_CONFIG.read_text()
+        assert ENABLE_KEY in page, "VENYA_SIEM_EXPORT_ENABLED is not on the configuration reference"
+        assert WINDOW_KEY in page, "VENYA_SIEM_EXPORT_CAPTURE_WINDOW_SECONDS is not on the reference"
+
+    def test_the_reference_names_no_arm_key_the_parser_does_not_read(self):
+        """The widened drift guard, stated as its own cell: the read set now covers BOTH key tables.
+
+        `F-docs-drift-cell-blocks-the-capture-window-naming-act-20261122` is the booked fact this obeys —
+        the guard used to read only `SIEM_EXPORT_PACK_ENV_KEYS`, so naming the capture window reddened it.
+        The check is not weakened: an unknown `VENYA_SIEM_*` name on the page still fails.
+        """
+        from core.siem_export_pack import SIEM_EXPORT_PACK_ENV_KEYS
+
+        page = DEPLOYMENT_CONFIG.read_text()
+        documented = set(re.findall(r"VENYA_SIEM_[A-Z][A-Z_]*", page))
+        read = set(SIEM_EXPORT_PACK_ENV_KEYS.values()) | set(S.SIEM_EXPORT_SIGN_ENV_KEYS.values())
+        assert documented <= read, f"the page lists names no parser reads: {sorted(documented - read)}"
+
+    def test_the_guard_still_fires_on_a_name_nothing_reads(self):
+        """Positive control for the cell above: the predicate can return nonzero, and does on one fake name."""
+        page = DEPLOYMENT_CONFIG.read_text() + "\nVENYA_SIEM_EXPORT_NOT_A_KEY\n"
+        from core.siem_export_pack import SIEM_EXPORT_PACK_ENV_KEYS
+
+        documented = set(re.findall(r"VENYA_SIEM_[A-Z][A-Z_]*", page))
+        read = set(SIEM_EXPORT_PACK_ENV_KEYS.values()) | set(S.SIEM_EXPORT_SIGN_ENV_KEYS.values())
+        assert documented - read == {"VENYA_SIEM_EXPORT_NOT_A_KEY"}
+
+    def test_the_page_states_the_two_defaults_as_defaults_not_constants(self):
+        page = " ".join(DEPLOYMENT_CONFIG.read_text().lower().split())
+        assert "enabled = false" in page or "`false`" in page, "the enable default is missing"
+        assert "default" in page and "constant" in page, "the page lost the defaults-not-constants sentence"
+
+    def test_the_schema_doc_carries_a_factual_pointer_to_the_shipped_route_and_no_release_prose(self):
+        """Cell 4's note: `R-2753` reserves release-note prose, so this line is a pointer, not a pitch."""
+        page = " ".join(SCHEMA_DOC.read_text().split())
+        assert "POST /api/v1/admin/export-pack" in page, "the schema page does not point at the shipped route"
+        changelog = (REPO / "CHANGELOG.md").read_text()
+        assert "export pack" not in changelog.lower().split("[unreleased]")[1][:4000].replace(
+            "-", " "
+        ), "release-note prose about the pack landed in this leg; R-2753 reserves that channel"
