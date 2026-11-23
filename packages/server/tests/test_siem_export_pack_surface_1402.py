@@ -883,7 +883,7 @@ class TestDocsAgreeWithParser:
 
         The planted name lives only in this cell's copy of the module object — nothing is written to the
         venue — and the census over the UNMUTATED page must then fail its equality. A negative that cannot
-        fail is the F-1830-1 shape (root `\u00a7`2).
+        fail is the F-1830-1 shape (root §2).
         """
         monkeypatch.setattr(admin_routes, "REFUSE_PACK_PLANTED", "REFUSE_PACK_PLANTED", raising=False)
         page = DEPLOYMENT_CONFIG.read_text()
