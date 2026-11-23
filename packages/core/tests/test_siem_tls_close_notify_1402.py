@@ -1,0 +1,374 @@
+"""Leg 1838, item 9 (`#1402`): the sender's close must END the TLS session, not just the socket.
+
+The arm that confirmed delivery used to end it with a raw `shutdown(SHUT_WR)`: a FIN arriving
+mid-TLS with no alert. Every receiver then logged one error per HEALTHY batch — measured at leg 1835
+on the collector guest: `GnuTLS error -110 ... non-properly terminated` at the relay and
+`unexpected eof while reading` at fluentd — and fluentd's reset after that made a delivered session
+read as a refusal at the sender. `_confirm` now sends `close_notify` (the only stdlib call that does
+is `SSLSocket.unwrap()`), and these cells prove the alert is actually ON THE WIRE.
+
+Instrument, and why this shape: Python's own server tolerates a raw FIN (`recv` answers `b''`), so
+"no error was raised" cannot distinguish the two closes — the old suite passed with the defect
+always present. The tap below therefore terminates nothing: it relays raw bytes to the real TLS
+server behind it and walks the TLS RECORD headers in the client->server direction. TLS 1.2 keeps
+record types in the clear (the pin below is what makes the probe possible; TLS 1.3 encrypts the
+inner type), and a type-`0x15` record at all IS the close alert after ChangeCipherSpec — the payload
+is encrypted, so a plaintext-byte test would be blind to its own target (measured: the alert
+arrives as a 26-byte sealed record; shipped bytes carried no 0x15 record at all).
+
+Paired negative (`R-2674` cl.3, root section 2): `test_the_probe_fails_on_the_raw_fin_close` drives
+the PRE-FIX close shape through the same tap and asserts the tap sees NO alert record — so a green
+first cell is a measurement, not a tautology.
+"""
+
+import ipaddress
+import socket
+import ssl
+import struct
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from core.siem_stream import (
+    SIEM_TLS_PORT,
+    SiemSender,
+    SiemStreamConfig,
+    frame_octet_count,
+    serialize_event,
+)
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+
+TS = datetime(2026, 11, 15, 18, 40, 0, tzinfo=UTC)
+
+
+def _key():
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def _cert(ca_key=None, ca_cert=None, cn="venya-test", is_ca=False):
+    k = _key()
+    s = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
+    b = (
+        x509.CertificateBuilder()
+        .subject_name(s)
+        .issuer_name(ca_cert.subject if ca_cert else s)
+        .public_key(k.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(datetime.now(UTC) - timedelta(days=1))
+        .not_valid_after(datetime.now(UTC) + timedelta(days=30))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
+    )
+    if is_ca:
+        b = b.add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+    return k, b.sign(ca_key or k, hashes.SHA256())
+
+
+def _write(tag, k, c, d):
+    kp, cp = d / f"{tag}.key", d / f"{tag}.crt"
+    kp.write_bytes(
+        k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    )
+    cp.write_bytes(c.public_bytes(serialization.Encoding.PEM))
+    return str(cp), str(kp)
+
+
+@pytest.fixture(scope="module")
+def pki(tmp_path_factory):
+    d = tmp_path_factory.mktemp("siem-closenotify")
+    ca_k, ca_c = _cert(cn="ca", is_ca=True)
+    srv_k, srv_c = _cert(ca_k, ca_c, "collector")
+    cli_k, cli_c = _cert(ca_k, ca_c, "sender")
+    (d / "ca.crt").write_bytes(ca_c.public_bytes(serialization.Encoding.PEM))
+    return {
+        "server": _write("server", srv_k, srv_c, d),
+        "client": _write("client", cli_k, cli_c, d),
+        "ca": str(d / "ca.crt"),
+    }
+
+
+def _walk_c2s(stream):
+    """TLS record types seen client->server; stops at the last complete record."""
+    buf, types = bytearray(stream), []
+    while len(buf) >= 5:
+        t = buf[0]
+        ln = struct.unpack("!H", buf[3:5])[0]
+        if len(buf) < 5 + ln:
+            break
+        types.append(t)
+        del buf[: 5 + ln]
+    return types
+
+
+class _TappedCollector:
+    """A TLS-1.2 collector behind a raw relay on `SIEM_TLS_PORT`.
+
+    The relay (`Tap`) exists for one reason: nothing inside Python's ssl tells the SERVER whether
+    the client's close was an alert or a bare FIN, and pinning TLS 1.2 lets the record layer answer
+    that question directly. `alert_answer` decides what a session gets after it reads everything:
+    complete the exchange (`"alert"`, the rsyslog-like face), hang up without an alert (`"noalert"`),
+    or say nothing and stay open (`"silent"`, the healthy-but-open face whose bound must not become
+    a failure).
+    """
+
+    def __init__(self, pki, alert_answer="alert"):
+        self.pki = pki
+        self.alert_answer = alert_answer
+        self.received = b""
+        self.rec_types = []  # client->server TLS record types, as the tap saw them
+        self.session_done = threading.Event()
+        self._stop = threading.Event()
+        self._live = []
+
+        self.srv_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.srv_ctx.maximum_version = ssl.TLSVersion.TLSv1_2  # record types stay in the clear
+        self.srv_ctx.load_cert_chain(*pki["server"])
+        self.inner = socket.socket()
+        self.inner.bind(("127.0.0.1", 0))
+        self.inner.listen(4)
+        self.inner_port = self.inner.getsockname()[1]
+
+        self.tap = socket.socket()
+        self.tap.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # Bound retry, not a wish: 6514 is one name shared with every other rig on this box (the
+        # 1387 note names the same trap). A transient sibling bind is waited out; a holder that
+        # survives 10 s is a wiring fault and must surface as one rather than as a failed assert.
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                self.tap.bind(("127.0.0.1", SIEM_TLS_PORT))
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.25)
+        self.tap.listen(4)
+        # BOTH accept loops start last, and both are needed: the hop dials `inner_port`, so the
+        # inner loop must be running or every session dies as an EOF inside the sender's handshake
+        # (measured at this pen — the tap accepted, then closed, and the failure read like a TLS
+        # verdict when it was a missing thread).
+        self._threads = [
+            threading.Thread(target=self._accept_inner, daemon=True),
+            threading.Thread(target=self._accept, daemon=True),
+        ]
+        for t in self._threads:
+            t.start()
+
+    def _accept(self):
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.tap.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._hop, args=(conn,), daemon=True).start()
+
+    def _accept_inner(self):
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.inner.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._session, args=(conn,), daemon=True).start()
+
+    def _hop(self, client):
+        up = socket.create_connection(("127.0.0.1", self.inner_port), timeout=5)
+        self._live.extend([client, up])
+
+        def pump(src, dst, sniff):
+            try:
+                while True:
+                    b = src.recv(65536)
+                    if not b:
+                        break
+                    if sniff:
+                        self.rec_types.extend(t for t in _walk_c2s(b))
+                    dst.sendall(b)
+            except OSError:
+                pass
+            finally:
+                try:
+                    dst.shutdown(socket.SHUT_WR)  # relay the FIN, do not invent an RST
+                except OSError:
+                    pass
+
+        t1 = threading.Thread(target=pump, args=(client, up, True), daemon=True)
+        t2 = threading.Thread(target=pump, args=(up, client, False), daemon=True)
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+        self.session_done.set()
+
+    def _session(self, conn):
+        tls = None
+        try:
+            tls = self.srv_ctx.wrap_socket(conn, server_side=True)
+            self._live.append(tls)
+            while True:
+                chunk = tls.recv(4096)
+                if not chunk:
+                    break
+                self.received += chunk
+            if self.alert_answer == "alert":
+                try:
+                    tls.unwrap()  # the orderly answer: our own close_notify back
+                except (OSError, ssl.SSLError):
+                    pass  # a peer that FIN-answered needs no second verdict
+            elif self.alert_answer == "silent":
+                self._stop.wait(5)
+        except (OSError, ssl.SSLError):
+            pass
+        finally:
+            try:
+                (tls or conn).close()
+            except OSError:
+                pass
+
+    def close(self):
+        """Release port 6514 and WAIT for the release, or the next file's "nothing listens here"
+        precondition gets this rig as its listener. The 1387 file closes its per-cell listener the
+        same way (`assert not thread.is_alive()`); this module holds one listener across cells
+        instead of one per cell, and the wake-connect is how a blocked `accept()` is woken to
+        observe the close rather than linger on the fd."""
+        self._stop.set()
+        for s in [self.tap, self.inner, *self._live]:
+            try:
+                s.close()
+            except OSError:
+                pass
+        self._live.clear()
+        for t in self._threads:
+            try:
+                wake = socket.create_connection(("127.0.0.1", SIEM_TLS_PORT), timeout=1)
+                wake.close()
+            except OSError:
+                pass  # listener already gone: the answer we wanted
+            t.join(timeout=5)
+            assert not t.is_alive(), "accept loop still holds the port"
+        self._port_free = self._wait_port_free()
+
+    def _wait_port_free(self):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            probe = socket.socket()
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind(("127.0.0.1", SIEM_TLS_PORT))
+                return True
+            except OSError:
+                time.sleep(0.1)
+            finally:
+                probe.close()
+        return False
+
+
+@pytest.fixture(scope="module")
+def tapped(pki):
+    """ONE listener for the whole module — the 1387 discipline for sessions, with one addition
+    that file never needed: port 6514 is ALSO the "nothing listens here" precondition of
+    `test_siem_webhook_arm_1402.py`'s refused-transport cell, so this rig must let go VERIFIABLY
+    at module end, not merely intend to. A later file that still finds the port bound gets a named
+    wiring fault here rather than a stranger's mis-classified TLS error there (measured at this
+    pen: the collision read as CERTIFICATE_VERIFY_FAILED inside the webhook cell)."""
+    collector = _TappedCollector(pki)
+    yield collector
+    collector.close()
+    assert collector._port_free, "6514 still claimed after teardown — the next file inherits a listener"
+
+
+def _fresh(tapped):
+    tapped.received = b""
+    tapped.rec_types = []
+    tapped.session_done.clear()
+    return tapped
+
+
+def _sender(pki):
+    return SiemSender(
+        SiemStreamConfig(
+            collector_host="127.0.0.1",
+            ca_cert_path=pki["ca"],
+            client_cert_path=pki["client"][0],
+            client_key_path=pki["client"][1],
+        )
+    )
+
+
+def _lines(count=3):
+    return [
+        serialize_event(
+            event_id=i,
+            event_type="credential_revoked",
+            user_id="u-7f3a",
+            fields=None,
+            timestamp=TS,
+            source_host="core-a",
+        )
+        for i in range(1, count + 1)
+    ]
+
+
+class TestCloseSendsTheAlert:
+    def test_a_successful_batch_closes_with_a_tls_alert(self, tapped):
+        tapped.alert_answer = "alert"
+        _fresh(tapped)
+        n = _sender(tapped.pki).send_lines(_lines())
+        assert n == 3
+        assert tapped.session_done.wait(3)
+        want = b"".join(frame_octet_count(l) for l in _lines())
+        assert tapped.received == want  # the batch really was the last thing on the wire
+        assert 0x15 in tapped.rec_types, f"no alert record; types seen: {tapped.rec_types}"
+
+    def test_the_alert_is_the_last_record_the_sender_writes(self, tapped):
+        tapped.alert_answer = "alert"
+        _fresh(tapped)
+        _sender(tapped.pki).send_lines(_lines(1))
+        assert tapped.session_done.wait(3)
+        assert tapped.rec_types[-1] == 0x15, "the close alert must FOLLOW the data, not hide in the handshake"
+
+    def test_paired_negative_the_probe_fails_on_the_raw_fin_close(self, tapped):
+        """The pre-fix shape, driven directly: handshake, octet-counted write, raw `SHUT_WR`, close.
+
+        Same tap, same pinning, same traffic — and the tap must see NO 0x15 record. If this cell
+        ever goes green, the instrument has stopped telling alert from FIN and every positive cell
+        above is worth nothing.
+        """
+        tapped.alert_answer = "alert"
+        _fresh(tapped)
+        line = frame_octet_count(_lines(1)[0])
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.load_verify_locations(tapped.pki["ca"])
+        ctx.load_cert_chain(*tapped.pki["client"])
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        with socket.create_connection(("127.0.0.1", SIEM_TLS_PORT), timeout=5) as sock:
+            tls = ctx.wrap_socket(sock, server_hostname="127.0.0.1")
+            tls.sendall(line)
+            tls.shutdown(socket.SHUT_WR)  # exactly what `_confirm` used to do
+            tls.recv(4096)
+            tls.close()
+        assert tapped.session_done.wait(3)
+        assert tapped.received == line
+        assert 0x15 not in tapped.rec_types, f"the raw-FIN arm must not show an alert; saw {tapped.rec_types}"
+
+
+class TestTheOtherFacesSurviveTheAlert:
+    def test_a_collector_that_never_answers_is_still_bounded_not_refused(self, tapped):
+        """The healthy, silent, open face (`R-2958`: silence is not a verdict). The bound must still
+        hand back the count, so the fix cannot trade the log line for a hung audit path."""
+        tapped.alert_answer = "silent"
+        _fresh(tapped)
+        t0 = time.monotonic()
+        n = _sender(tapped.pki).send_lines(_lines(1))
+        elapsed = time.monotonic() - t0
+        assert n == 1
+        assert elapsed < 6.0, f"silent-but-open close took {elapsed:.2f}s — the bound is not applied"
+
+    def test_a_collector_that_hangs_up_without_an_alert_is_accepted_not_an_error(self, tapped):
+        tapped.alert_answer = "noalert"
+        _fresh(tapped)
+        n = _sender(tapped.pki).send_lines(_lines(1))
+        assert n == 1
