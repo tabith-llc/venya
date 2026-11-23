@@ -19,8 +19,8 @@ word for it. Every row carries four cells and none of them is optional:
 Run a row's command and it either prints the symbol at that commit, or it does not. A row that could
 not be filled this way was not allowed into the table; it is named in **Not verified here** at the
 bottom, with its reason. No row below cites a command nobody ran: every cell-four command was
-executed at the face named in cell three, and the raw output is preserved with the release leg's
-report (`wave35-specs-20261022/flash3-controls-383-instrument.txt`).
+executed at the face named in cell three, and the raw output is preserved in the vendor's internal
+test record for this release.
 
 `git -c safe.directory='*'` appears in the commands because these repositories are shared by several
 accounts on the build host; without it `git` refuses the repository and returns 128, which is an

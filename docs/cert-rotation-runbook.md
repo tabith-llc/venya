@@ -178,8 +178,8 @@ executor door.
    two listeners, only the registry row changed — before the revoke it drew `403 … peer CN … not
    allowed` (188 bytes, the CN layer answering), after the revoke it drew **zero application bytes
    and no HTTP status**, with the journal line `Relay :8443 refused a new connection … 403 REVOKED
-   — the peer's core relay credential is revoked (registry membership, #597)`. Capture:
-   `wave33-specs-20261020/ultra-676-door2B-capture-s150c-report.md`. **Scope of that proof — read
+   — the peer's core relay credential is revoked (registry membership, #597)`. The raw capture is held in
+   the vendor's internal test record for this release. **Scope of that proof — read
    this before you tell a customer the credential is dead end-to-end: it is the LISTENER door only.**
    The other arm, the core's own **dial-out** verification when it presents a revoked executor leaf
    (`routes/executors.py`, the CRL block inside `_build_relay_ssl_context`, which sets

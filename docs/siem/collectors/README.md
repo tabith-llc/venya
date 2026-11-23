@@ -201,7 +201,7 @@ relay stage, and the Splunk arm leg 1379 withheld. The instrument that shows one
 by line:
 
 ```bash
-cd /tabith/work5 && git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collectors
+git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collectors
 ```
 
 ## Deploy-time checklist

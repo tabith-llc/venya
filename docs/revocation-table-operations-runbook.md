@@ -2,11 +2,11 @@
 
 > **Provenance:** written 2026-10-17 against the working tree at `6044b0a` on the
 > `bug/603-heartbeat-revocation-read-s130` branch, as acceptance criterion 4 of the #603 AC1
-> shape-A ruling (`wave29-specs-20261016/wren-603-shapeA-ruling-flash2-s130.md` §3.4). Every
-> lock-behavior claim below is a MEASUREMENT taken on a live core (PostgreSQL 16.15, `venya-core-3`)
+> shape-A ruling. Every lock-behavior claim below is a MEASUREMENT taken on a live core
+> (PostgreSQL 16.15, `venya-core-3`)
 > at the anchor face `81bf43692a1fe493858090cfa1b455c033d5aa7c2eac7adc4034db165c2fb601`, not a
-> quotation from documentation. The measurement commands and their raw output are mirrored in
-> `wave29-specs-20261016/evidence/`.
+> quotation from documentation. The measurement commands and their raw output are held in the
+> vendor's internal test record for this release.
 
 This document exists because the #603 investigation found that a lock on one small table can stop
 the whole fleet's liveness plane, and that the operations which do that are all **deliberate,
@@ -288,7 +288,7 @@ the outage.
 
 - `cert-rotation-runbook.md` — the credential ceremonies that write to this table (§3, §4 there).
 - `beta-known-limitations.md` — record any window you could not make non-blocking.
-- `wave29-specs-20261016/wren-603-shapeA-ruling-flash2-s130.md` — the ruling that requested this.
+- The shape-A ruling on the heartbeat-read investigation — the ruling that requested this.
 
 ## 9. The revocation epoch counter (PB-597T2, revision `043`)
 
