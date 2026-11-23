@@ -87,7 +87,7 @@ are named in full in section 7.
   (`R-2942` cl.5, wording rule `R-2674` cl.5).
 - Measured duplicate face: at leg 1372, killing a forwarding sender immediately after TCP accept gave
   **80 arrivals / 40 distinct, zero loss** — the duplicate class is real, counted, and bounded by the
-  `id` key (`wave63-specs-20261115/flash3-sender-harness-1372-20261115.md` §row 6A).
+  `id` key (row 6A of the vendor's internal test record for this release).
 - Gaps are named, not hidden: the spool drop face is section 7, and the drop counter's visibility
   limits are stated there with their source.
 
@@ -578,8 +578,8 @@ symbol.
   and no longer hold this surface.
 - Legs: 1330 and 1372 (measured drop/duplicate faces; §4 and §7), 1371 (vendor tooling face,
   referenced only via 1372's rig), 1376 (this document as a bound deliverable), 1381 (the emitter
-  face this document now describes). Spec:
-  `/tabith/wave63-specs-20261115/wren-leg1381-siem-sender-envelope-spec-flash3-20261115.md`.
+  face this document now describes). The specification it was written to is held in the vendor's
+  internal test record for this release.
 - Source files: `packages/core/src/core/iam/models.py` (`AuditEvent`, `:167`), `:172`, `:173`,
   `:174–181`, `:183`, `:184`; `packages/executor/src/executor/config.py:205` (`ca_cert_path`),
   `:209–211` (`max_buffer_size`), `AuditForwarderConfig::_require_verified_https_remote`;

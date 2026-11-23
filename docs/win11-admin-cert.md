@@ -9,7 +9,7 @@
 > RUN AND PASSING.** The only Windows physical this page held when section 6 was written was a
 > read-only guest preflight (section 6 says which reads and when); no install, ceremony, or
 > renewal had run then. Both have since run on the Windows guest and passed — the evidence is
-> commit `8c73fc0c` with its report at `wave27-specs-20261015/ultra-rf8-cells23-s124-report.md`
+> commit `8c73fc0c` with its report held in the vendor's internal test record for this release
 > (named, not restated here), against target **core-3**, identity **`venya-adm3`**. Cell 1 keeps
 > the exception its own row states.
 
@@ -243,7 +243,7 @@ paired rejection it must also prove, and, where it applies, the reason it is out
 | Cell | Status (the preflight reads under Cell 1 are dated `dev` `f0a2c3a` and are no longer a blocker) |
 |---|---|
 | 1 — installer ACL gate on a wildcard path (#493) | **POSITIVE HALF RUN/PASS at `664f267` · ZERO-ENUMERATION ARM RUN/PASS IN HARNESS · PROTECTED-DACL ARM RUN/PASS IN HARNESS (the second rejection line this guard has ever been seen to print) · INCOMPLETE ARM RUN IN HARNESS, NOT PRODUCIBLE FROM AN ELEVATED BODY (measured: the applied deny lands and the walk cannot see it) · COUNT-COVERAGE ANSWERED, NOT A COVERAGE GAP · PAIRED venyastd READABILITY HALF NOT RUN (operator console)** |
-| 2 — the ceremony from an interactive desktop | **RUN AND PASSING (s124, session 2)** — evidence `8c73fc0c`, report `wave27-specs-20261015/ultra-rf8-cells23-s124-report.md`, target **core-3**, identity **`venya-adm3`** |
+| 2 — the ceremony from an interactive desktop | **RUN AND PASSING (s124, session 2)** — evidence `8c73fc0c`, report in the vendor's internal test record for this release, target **core-3**, identity **`venya-adm3`** |
 | 3 — the renewal round trip | **RUN AND PASSING (s124, session 2)** — same evidence, same target and identity |
 
 > **What the guest gives, and what it does not.** The `win11` guest is a domain on a desk
@@ -415,8 +415,8 @@ and the #628 history follow.
 
 ### Cell 2 — the ceremony from an interactive desktop
 
-**RUN, PASS (s124, session 2).** Evidence `8c73fc0c`; report
-`wave27-specs-20261015/ultra-rf8-cells23-s124-report.md`; target **core-3**, identity
+**RUN, PASS (s124, session 2).** Evidence `8c73fc0c`; report in the vendor's internal test record for
+this release; target **core-3**, identity
 **`venya-adm3`**; verdict carried by the lead's scorecard row at `3aaeb169`.
 
 The two blockers this cell carried are **spent, and both were operator acts, not code work**:
@@ -455,8 +455,8 @@ re-image or a new core index puts them back on the list.
 
 ### Cell 3 — the renewal round trip
 
-**RUN, PASS (s124, session 2).** Same evidence as Cell 2 — `8c73fc0c`, report
-`wave27-specs-20261015/ultra-rf8-cells23-s124-report.md`, target **core-3**, identity
+**RUN, PASS (s124, session 2).** Same evidence as Cell 2 — `8c73fc0c`, report in the vendor's internal
+test record for this release, target **core-3**, identity
 **`venya-adm3`** — and the same spent blocker: the read-below-and-renew-above sequence this cell
 measures needs `venya admin cert status`, which the `0.1.0alpha16` build on the guest did not
 carry (parser error quoted under Cell 2). It runs on the current installed CLI.

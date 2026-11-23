@@ -1215,7 +1215,8 @@ identity rewrite moved `dev` while preserving trees, so `54457a6`, `5b0dd31`, `e
 `4543eb5`, `29beb1b`, `7b055e4`, `583d902`, `3268081`, `90f2bcb`, `0467a31`, `1be04da` and `7a003ad`
 all resolve in a clone that still holds the old objects, but **none is an ancestor of the live tip**
 — a reader who clones fresh and `git show`s one of them finds nothing. Their live faces, read from
-`wave29-specs-20261016/moved-sha-map-s129.tsv` (1,835 rows) and each re-proved an ancestor of
+the release's own moved-sha record (1,835 rows, held in the vendor's internal test record for this
+release) and each re-proved an ancestor of
 `b92bb00` in the same turn: `54457a6`→`2760f61dc108d80318b01a2bd127d0886d4bb269`,
 `5b0dd31`→`5e2bff9e9a8b0159fec513cb04370da46ab0c1f7`, `e8d5a22`→`3e6b6743c22964dc2d1da68c4cbb5a76c2c05fa6`,
 `90f2bcb`→`29520ecc6a7237a990bbb2ed7a94cd18e1b9683e`, `2e0e751`→`4609d95593e5662cd8f60d0150caad5fcd1fa9f6`,
