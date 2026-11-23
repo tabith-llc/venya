@@ -23,8 +23,8 @@ the files, not a measurement, and the plain rule is one collector per host.
 |---|---|---|---|
 | [`fluentd/venya-audit.conf`](fluentd/venya-audit.conf) | Fluentd | `in_syslog` TLS listener on 6514, `frame_type octet_count`, rfc5424 parse, JSON lift, error routing | transport+parse stanzas run against real fluentd 1.19.4 (legs 1379, 1388), and these same bytes were booted again on fluentd 1.19.4 at leg 1748: six frames of one batch delivered whole, every `venya_event.*` field present, `null` and `""` kept apart. What that run added is the lied-count face — see the framing table below |
 | [`logstash/venya-audit.conf`](logstash/venya-audit.conf) | Logstash | TLS input, grok-then-json recipe (schema §6.1), dead-letter routing | filter/output recipe run against real Logstash 9.0.4 (legs 1379, 1388) on newline-framed input; not re-run in this shape |
-| [`relay-rsyslog.conf`](relay-rsyslog.conf) | rsyslog, in front of Logstash **and** Splunk | RFC 5425 octet-counted listener on 6514, byte-preserving forward to the collector's own input | **Run on rsyslog 8.2512.0 at leg 1685**, which returned five corrections to the names, scopes and sizes this file had read out of the vendor references; four of them were carried into the file at that time. The four `omfwd` parameters leg 1748 refused were corrected by leg 1780, whose committed bytes validate `rsyslogd -N 1` at rc 0 — parse-proven. Not forward-proven: no batch has been sent through these bytes as shipped, and the collector guest is where that happens — see "What this directory does not promise" |
-| [`splunk/inputs.conf`](splunk/inputs.conf) + [`splunk/props.conf`](splunk/props.conf) + [`splunk/indexes.conf`](splunk/indexes.conf) | Splunk | `[tcp-ssl:6515]` listener fed by the relay, the index it writes into, envelope extraction, the size bound, the two alerts | The listener **was put in front of a real Splunk 9.4.0 at leg 1685**: four of its keys came back refused or ignored as shipped and no SSL port opened, and once the input was opened by hand every event was discarded for want of a declared index — which is why `indexes.conf` is now part of the set. Leg 1748 then settled who refuses which of those four: the checker (`splunk btool check --debug`) refuses two of them while `splunkd` at runtime reads them silently and opens the port anyway, so `splunk/inputs.conf` names the face beside each key rather than crediting the daemon with both. **Leg 1748 started the corrected bytes**: `splunkd` booted with `splunk/indexes.conf` in place, `[tcp-ssl:6515]` opened, one batch indexed, and every row read `sourcetype=venya:siem:audit` — see "What this directory does not promise". Unrun still: `splunk/props.conf`'s two alerts, which no leg has ever triggered, and the relay hop as committed |
+| [`relay-rsyslog.conf`](relay-rsyslog.conf) | rsyslog, in front of Logstash **and** Splunk | RFC 5425 octet-counted listener on 6514, byte-preserving forward to the collector's own input | **Run on rsyslog 8.2512.0 at leg 1685**, which returned five corrections to the names, scopes and sizes this file had read out of the vendor references; four of them were carried into the file at that time. The four `omfwd` parameters leg 1748 refused were corrected by leg 1780, whose committed bytes validate `rsyslogd -N 1` at rc 0. **Forward-proven at leg 1835**: the same daemon started on these parameter lines — the shipped file and the file that run staged differ in comment text only — took one batch end to end and returned `lines_offered=6 send_lines_returned=6`, and all six arrived: six envelope headers read out of the collector's new hot bucket `hot_v1_2` by a `rawdata/0` census, ids 1-6 with their JSON intact. The census form is the point to read: leg 1748 obtained the `search index=venya_audit \| stats count` face and its number was cumulative, while this run counted per-bucket before and after lists, so what it proves is the six records this batch sent and nothing older; the search face was not re-taken by that run, because the interactive credential it needs was asked for and not had. What that run also measured is what this stage does with a count that lies, and it is asymmetric — see item 7 of "What the measurement settled" |
+| [`splunk/inputs.conf`](splunk/inputs.conf) + [`splunk/props.conf`](splunk/props.conf) + [`splunk/indexes.conf`](splunk/indexes.conf) | Splunk | `[tcp-ssl:6515]` listener fed by the relay, the index it writes into, envelope extraction, the size bound, the two alerts | The listener **was put in front of a real Splunk 9.4.0 at leg 1685**: four of its keys came back refused or ignored as shipped and no SSL port opened, and once the input was opened by hand every event was discarded for want of a declared index — which is why `indexes.conf` is now part of the set. Leg 1748 then settled who refuses which of those four: the checker (`splunk btool check --debug`) refuses two of them while `splunkd` at runtime reads them silently and opens the port anyway, so `splunk/inputs.conf` names the face beside each key rather than crediting the daemon with both. **Leg 1748 started the corrected bytes**: `splunkd` booted with `splunk/indexes.conf` in place, `[tcp-ssl:6515]` opened, one batch indexed, and every row read `sourcetype=venya:siem:audit` — see "What this directory does not promise". Unrun still: `splunk/props.conf`'s two alerts in the dispatch sense — leg 1835 had the engine read both stanzas and fed both trigger-data faces, and saw no dispatch line — see "What this directory does not promise" |
 | [`splunk/server.conf.example`](splunk/server.conf.example) | Splunk, instance level | the `[sslConfig]` trust anchor for the relay's client certificate | An **example**, inert to `splunkd` by name: it does its job only when its one anchor setting is copied or merged into the instance's own `server.conf`. 1748 measured `rootCA` in the `[tcp-ssl:6515]` stanza, which is what `inputs.conf` ships and what indexed; this file is where the daemon's own deprecation warning says the anchor belongs |
 
 ## The frame, byte-shaped
@@ -162,10 +162,19 @@ for the face it describes.
    logged nothing and the sender saw nothing. The opposite arm — a frame declaring 5 — lost that one
    record and let the following honest frame through, again with no close. So at fluentd a lying count
    costs you frames quietly, inside a session that looks alive, and you cannot lean on the transport to
-   announce it. What an operator can do is what the relay stage is for: put the count-aware hop in front
-   (`relay-rsyslog.conf` reads the counts and forwards whole lines), and count arrivals by
-   `venya_event.id` against what the sender returned, so a gap is a number rather than a silence. A
-   receiver that *did* resynchronise would be resuming mid-record, which is the ambiguity `R-2955`
+   announce it. What an operator can do is what the relay stage is for, and the hop's own face is now
+   measured at the committed bytes (leg 1835): `relay-rsyslog.conf` reads the counts and forwards whole
+   lines, and it answers a lying count two different ways depending on which way the count lies. An
+   **under**-declared count is loud — the relay logs `imtcp: Framing Error in received TCP message from
+   peer: … delimiter is not SP but has ASCII value 58`, delivers that frame truncated at the length it
+   claimed, and resynchronises on the frames after it. An **over**-declared count is silent: no framing
+   line appears in the relay log at all, the next record's syslog header is appended inside the previous
+   record (so one event survives only as a headerless JSON fragment), the stream resynchronises after
+   it, and the sender sees an orderly close and returns rc 0 — the loss is undetectable from the sending
+   side. So put the count-aware hop in front, and keep counting arrivals by `venya_event.id` against
+   what the sender returned: that census is not belt-and-suspenders, it is the only check that catches
+   the over-declared direction, where a run returns a count and an event is gone. A receiver that *did*
+   resynchronise would be resuming mid-record, which is the ambiguity `R-2955`
    exists to end; fluentd 1.19.4 drops rather than resynchronises, and leg 1748 measured the drop.
 8. **A suppressed class is visible, not merely absent.** `R-2964` cl.2: the stream carries an
    `audit_suppressed` row with a count and the *names* of what was suppressed and never a payload, and
@@ -259,16 +268,34 @@ cd /tabith/work5 && git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 
   sender's frames in front of real collectors on a guest — fluentd 1.19.4 took them on its own
   octet-count listener, Logstash 9.0.4 took them behind the real rsyslog relay, and a Splunk 9.4.0 input
   accepted the session and then discarded the events — so the wire contract in "The frame, byte-shaped"
-  is no longer an unexercised claim. Leg 1748 then started the corrected Splunk bytes and got the cell
-  1685 never did: `splunkd` booted with `splunk/indexes.conf` in place, `[tcp-ssl:6515]` opened on the
+  is no longer an unexercised claim. Leg 1748 started the corrected Splunk bytes and got the cell 1685
+  never did: `splunkd` booted with `splunk/indexes.conf` in place, `[tcp-ssl:6515]` opened on the
   corrected keys, and one batch was counted into `venya_audit` — 6 rows at that run's own `_indextime`
-  beside 1685's 6, every row `sourcetype=venya:siem:audit`. Two things are still not run. The **relay as
-  committed**: leg 1780 repaired the four `omfwd` parameters and validated these bytes with
-  `rsyslogd -N 1` at rc 0, and left the guest as it found it with the pre-existing relay process still
-  running, so this file is parse-proven and not forward-proven, and the 1748 batch that arrived whole
-  travelled through that leg's scratch four-line copy rather than through these committed bytes.
-  And `splunk/props.conf`'s **two alerts**, which no leg has ever triggered. The collector guest is
-  where both happen. The measurement this section describes is the run that produced the findings, not a
+  beside 1685's 6, every row `sourcetype=venya:siem:audit`. Leg 1835 then closed the **relay** question
+  this page used to keep open: the committed `relay-rsyslog.conf` parameter lines were started on the
+  guest — this file and the staged one differ in comment text only — and carried a batch end to end,
+  `lines_offered=6 send_lines_returned=6`, with six envelope headers counted in the collector's new hot
+  bucket `hot_v1_2` and ids 1-6 arriving as whole JSON. That number is a `rawdata/0` census taken as a
+  before-and-after bucket delta, not an interactive `| stats count` — the two faces are different claims
+  and leg 1748 had taken only the cumulative search face, so this run's number describes its own batch
+  and nothing older. So "validated but not forwarded" is no longer a fair
+  disclaimer, and what replaces it is narrower: that same run measured what the hop does with a count
+  that lies, and an over-declared count is absorbed there without a log line (item 7 above), so the
+  check an operator owes is the `venya_event.id` census, not a start.
+* **What is still not proven about the two alerts: that they dispatch.** Leg 1835 put both alert
+  searches from `splunk/props.conf` in as on-disk `savedsearches.conf` stanzas on the guest and the
+  engine read them completely — `btool savedsearches list --debug` prints the schedule, the `logevent`
+  action and the search line verbatim, with no complaint left about those keys in the staged file — and it
+  fed both
+  trigger-data faces into the same index the searches read: three `audit_gap` rows and three
+  envelope-valid non-JSON rows, counted in a hot bucket, so the condition each alert is written to catch
+  was present. The dispatch face did not follow. No dispatch line for either saved search appeared in
+  `splunkd.log` across at least three cron minutes per boot, no `search_state` entry, no `search_name`
+  events in any bucket. On this build an on-disk stanza is read but never scheduler-registered unless the
+  saved search is created through the REST or Manager-UI path, which needs the Splunk admin credential a
+  lane cannot derive. So: read, fed, not registered, not observed firing. Create them through the UI or
+  `POST /services/saved/searches` and check `dispatch` for yourself before you count on either page.
+  The measurement this section describes is the run that produced the findings, not a
   proof of the fix.
 * **No gap visibility you have to infer.** `audit_gap` and `audit_suppressed` are on the wire by
   ruling, and the sender that calls them has no caller in the tree yet (`R-2962` settled the seam and
