@@ -1,0 +1,62 @@
+# Venya audit stream -> Splunk: the instance-level TLS trust anchor, as an EXAMPLE.
+#
+# READ THE NAME FIRST. This file is `server.conf.example`, and `splunkd` does not read a file with that
+# name: it reads `server.conf`. That gap is deliberate. An instance's real
+# `$SPLUNK_HOME/etc/system/local/server.conf` carries its admin and management-plane settings — the
+# `web.conf`-adjacent port and certificate choices, the distributed-search roles, the `[sslConfig]`
+# values the daemon's own management port already depends on — and none of them have anything to do with
+# the audit stream. Dropping this example in place of that file would break things this set has no
+# business touching, so the shipped set stays inert until an operator acts on it, and the act is small:
+#
+#   1. Open the instance's own `server.conf` (create the stanza if it does not exist).
+#   2. Copy or merge the ONE `rootCA` line from the `[sslConfig]` stanza below into that stanza. Keep
+#      every other setting that file already holds; this example brings one line, not a configuration.
+#   3. Point the value at the CA that signed the RELAY's client certificate, as an absolute path —
+#      `splunkd` does not expand `$SPLUNK_HOME` in these values (measured on the same build, same leg,
+#      for `serverCert` in `inputs.conf`).
+#   4. Restart `splunkd`, then prove the anchor is doing its job the only way that counts: send a batch
+#      and count what arrives, and try a client that presents nothing.
+#
+# WHY THE ANCHOR LIVES HERE AND NOT IN THE INPUT STANZA. Leg 1748 put both faces of Splunk 9.4.0
+# (build 6b4ebe426ca6) against the same stanza, on a guest, and they disagree about one line:
+#
+#   * `splunkd` at runtime takes `rootCA` in `[tcp-ssl:6515]` and says only that it is old:
+#         WARN  SSLOptions [65354 TcpListener] - inputs.conf/[tcp-ssl:6515]/rootCA: deprecated; use 'sslRootCAPath' instead in server.conf/[sslConfig]
+#     and opens the port.
+#   * `splunk btool check --debug` calls that same accepted line `Invalid key in stanza
+#     [tcp-ssl:6515] …, line 80: rootCA (value: …)` and asks for `sslRootCAPath` — which the `[tcp-ssl]`
+#     stanza refuses outright (`Invalid key in stanza [tcp-ssl:6515] … sslRootCAPath (value: …). Did you
+#     mean 'serverCert'?`), while `splunkd` at runtime reads it silently, opens 6515 anyway, and writes
+#     nothing to the log.
+#
+# So `inputs.conf` cannot be made checker-clean while the anchor lives inside it, and the spelling the
+# daemon recommends for that stanza is not a key that stanza takes. This file is where the daemon's own
+# warning points instead — the instance-level `[sslConfig]`, which every listener reads — and that is
+# why it ships. Nothing here is a requirement `splunkd` stated: it is the home the daemon names.
+#
+# WHAT THIS KEY DOES, and what it does not. `requireClientCert = true` in `inputs.conf` says a sender
+# must present a certificate. It does not say who may sign one, and this line is the one that says it.
+# Leg 1748 saw the other side of that from the guest: with the anchor spelled `sslRootCAPath` in the
+# `[tcp-ssl]` stanza — the spelling the checker prefers — `splunkd` read nothing, `splunkd.log` said
+# nothing, and port 6515 opened anyway with no anchor named in the stanza. That is a trust-anchor
+# question, not a style nit, and it is why this file exists.
+#
+# WHAT HAS NOT BEEN MEASURED HERE, so this example does not over-claim. Leg 1748 ran the anchor in
+# `[tcp-ssl:6515]`, which is what `inputs.conf` ships and what indexed a batch, and it did not boot a
+# `server.conf/[sslConfig]` root-CA setting against 9.4.0 — its `server.conf` probe in that run was a
+# different key (`supportTLS13`), which this build refuses as invalid and which this file does not
+# carry. So which spelling this build's `[sslConfig]` reads is stated from the daemon's own warning text,
+# not from a run, and the check on your instance is two commands and one send:
+#
+#     splunk btool server list --debug | sed -n '/\[sslConfig\]/,/^$/p'   # what the engine reads
+#     splunk btool check --debug                                           # what the checker agrees with
+#     # then a refused-certificate client and a real batch, counted at the collector
+#
+# If the checker refuses `rootCA` in this stanza on your build, that is the same disagreement this file
+# exists to name, and it is the anchor's spelling — not the audit stream — that you are debugging.
+#
+# The example value is the same CA path `inputs.conf` names today, so moving the anchor here and
+# deleting that line changes which stanza holds the setting and not which certificate is trusted.
+
+[sslConfig]
+rootCA = /opt/splunk/etc/auth/certs/relay-ca.pem
