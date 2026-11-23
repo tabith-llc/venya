@@ -82,9 +82,14 @@ BANNED_SIGNING_NAMES = (
     "sign_csr",
     "mint_ephemeral_signing_leaf",
 )
-#: The signing METHOD, matched only where it is called off an object. `EphemeralSigningLeaf.sign` is
-#: shipped in `siem_export_sign.py`, so `leaf.sign(payload)` is the bypass this refuses; a `manifest.sig`
-#: or `pack.signature` read is a digest field, not a call, and stays legal.
+#: The signing METHOD, matched on any read of that attribute name, whether or not the value is then
+#: called. `EphemeralSigningLeaf.sign` is shipped in `siem_export_sign.py`, so `leaf.sign(payload)` is the
+#: bypass this refuses — and so is `handle = leaf.sign` followed by `handle(payload)`, which hands the
+#: signing step to a name the call site does not show (F-1832-1). A `manifest.sig` or `pack.signature` read
+#: is a digest field under a different name, and stays legal.
+#: Marked residual: a name built from a string, `getattr(leaf, "sign")(b"x")`, is not an attribute read, so
+#: no attribute match sees it. That hole is left open on purpose — the guard is an AST match, not a prose
+#: grep, and a prose grep is the F-1830-1 shape this file exists to avoid.
 BANNED_SIGNING_METHODS = ("sign",)
 
 #: One plant per entry — the reach as a later leg would really write it — plus the vocabulary the guard
@@ -96,6 +101,8 @@ PLANTED_SIGNING_REACHES = (
     ("sign_csr", "def _trap(ca, request):\n    return ca.sign_csr(request)\n"),
     ("mint_ephemeral_signing_leaf", "def _trap(ca, anchor):\n    return mint_ephemeral_signing_leaf(ca, anchor)\n"),
     ("sign", "def _trap(leaf):\n    return leaf.sign(b'planted')\n"),
+    ("sign", "def _trap(leaf):\n    handle = leaf.sign\n    return handle(b'x')\n"),
+    ("sign", "def _trap(key):\n    fn = key.sign\n    return fn(b'y')\n"),
 )
 PLANTED_LEGAL_VOCABULARY = (
     ("the shipped close, by name", "def _close(manifest, leaf):\n    return sign_export_pack(manifest, leaf)\n"),
@@ -109,11 +116,8 @@ def _signing_reaches(source: str) -> list[str]:
     tree = ast.parse(source)
     names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
-    called_attrs = {
-        n.func.attr for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-    }
     hits = [name for name in BANNED_SIGNING_NAMES if name in names or name in attrs]
-    return hits + [method for method in BANNED_SIGNING_METHODS if method in called_attrs]
+    return hits + [method for method in BANNED_SIGNING_METHODS if method in attrs]
 
 
 CA_PASSPHRASE = "test-pack-surface-passphrase-" + "x" * 24  # synthetic dev-test literal, never a live value
@@ -865,13 +869,28 @@ class TestDocsAgreeWithParser:
         """
         page = DEPLOYMENT_CONFIG.read_text()
         named = set(re.findall(r"REFUSE_PACK_[A-Z_]+", page))
-        assert named == {admin_routes.REFUSE_PACK_DISABLED, admin_routes.REFUSE_PACK_DESTINATION_TAKEN}, named
+        in_code = {v for k, v in vars(admin_routes).items() if k.startswith("REFUSE_PACK_")}
+        assert named == in_code, named
         # And the predicate can come back short: the same census over a page with the sibling row deleted
         # names one refusal, which is exactly the state F-1830-3 was booked for.
         stripped = "\n".join(
             line for line in page.splitlines() if admin_routes.REFUSE_PACK_DESTINATION_TAKEN not in line
         )
         assert set(re.findall(r"REFUSE_PACK_[A-Z_]+", stripped)) == {admin_routes.REFUSE_PACK_DISABLED}
+
+    def test_a_third_refusal_in_code_with_no_page_row_reddens_the_census(self, monkeypatch):
+        """Direction A, the way F-1830-3 arrived: code gains a refusal the page does not name.
+
+        The planted name lives only in this cell's copy of the module object — nothing is written to the
+        venue — and the census over the UNMUTATED page must then fail its equality. A negative that cannot
+        fail is the F-1830-1 shape (root `\u00a7`2).
+        """
+        monkeypatch.setattr(admin_routes, "REFUSE_PACK_PLANTED", "REFUSE_PACK_PLANTED", raising=False)
+        page = DEPLOYMENT_CONFIG.read_text()
+        named = set(re.findall(r"REFUSE_PACK_[A-Z_]+", page))
+        in_code = {v for k, v in vars(admin_routes).items() if k.startswith("REFUSE_PACK_")}
+        assert named != in_code, "a third refusal in code with no page row stayed green"
+        assert in_code - named == {"REFUSE_PACK_PLANTED"}, in_code
 
     def test_the_page_states_the_two_defaults_as_defaults_not_constants(self):
         page = " ".join(DEPLOYMENT_CONFIG.read_text().lower().split())
