@@ -126,6 +126,10 @@ _SHIPPED_SITE_LABELS = frozenset(
         # the two this leg adds, one per #656 site
         "dial/crl-mint",
         "poll/fallback-read",
+        # the pack build's one revocation read: `SIEM_EXPORT_PACK_MINT_SITE` in
+        # `server/siem_export_sign.py`, entered around `CAManager.generate_crl`, which opens the seam and
+        # reads the caller's scope. Added with the leg that adds the call site, not after it. #1827.
+        "siem/export-pack-mint",
         # #662's four admin-plane sites: provenanced above, UNMERGED at this base (9208b06)
         "admin/certs-revoke",
         "admin/executor-revoke",

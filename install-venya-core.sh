@@ -1148,8 +1148,21 @@ ca_cert_path = ca_dir / 'ca.crt'
 key_exists = ca_key_path.exists()
 cert_exists = ca_cert_path.exists()
 
+
+def _anchor_fingerprint(path):
+    # The out-of-band anchor (the export-pack anchor answer, drafter section 2.1): the SHA-256 of the CA
+    # certificate's DER, printed at the moment the operator controls the channel. This is the SAME
+    # computation CAManager.compute_fingerprint performs and the same value every Governance Export Pack
+    # declares as anchor_cert_sha256, and a cell in
+    # packages/server/tests/test_siem_export_pack_signing_1402.py holds the two equal, so an operator's
+    # recorded number and an auditor's compared number are one rule rather than two that happen to agree.
+    # Reading the certificate is the whole act: no mode is changed here, and the 0700 directory keeps
+    # guarding ca.key exactly as it does today (drafter section 6, adopted verbatim by the lead).
+    from cryptography.x509 import load_pem_x509_certificate
+    return load_pem_x509_certificate(path.read_bytes()).fingerprint(hashes.SHA256()).hex()
+
 if key_exists and cert_exists:
-    print('CA already exists - preserved')
+    print('CA already exists - preserved; anchor fingerprint (unchanged, no new generation): ' + _anchor_fingerprint(ca_cert_path))
 else:
     passphrase = sys.stdin.readline().rstrip(chr(10)).encode()
     if not passphrase:
@@ -1184,7 +1197,7 @@ else:
     ca_cert_path.unlink(missing_ok=True)
     ca_cert_path.write_bytes(ca_cert.public_bytes(serialization.Encoding.PEM))
     ca_cert_path.chmod(0o644)
-    print('CA certificate re-issued from existing key' if key_exists else 'CA generated (key encrypted)')
+    print(('CA certificate re-issued from existing key' if key_exists else 'CA generated (key encrypted)') + '; anchor fingerprint (record it: this is the value a Governance Export Pack is verified against): ' + _anchor_fingerprint(ca_cert_path))
 " <<<"$CA_KEY_PASSPHRASE"
 
 # Sign server cert with openssl CLI (cryptography 50.0.1 Rust backend bug:

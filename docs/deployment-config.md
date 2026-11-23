@@ -245,6 +245,60 @@ scope boundary (#653 AC5), pinned by that same test, not an oversight to fill in
 
 ---
 
+## Governance Export Pack — `VENYA_SIEM_EXPORT_PAGE_ROWS`, and the anchor an auditor holds
+
+### `VENYA_SIEM_EXPORT_PAGE_ROWS` — how many ledger rows one page of a pack render answers
+
+**Config key:** none. Like `VENYA_METRICS_PORT` above, this name sits deliberately **outside** the
+`[siem]`-style section namespace: `env_nested_delimiter="__"` routes `VENYA_SIEM__<NAME>` into
+`SiemStreamConfig`, which forbids unknown keys, so a one-underscore arm name written into the
+section form would refuse the whole config load. The pack reads its block straight off the process
+environment at every page decision (`SIEM_EXPORT_PACK_ENV_KEYS` in
+`packages/core/src/core/siem_export_pack.py`).
+
+| | |
+|---|---|
+| Field | `SiemExportPackSettings.page_rows` |
+| Shipped default | **`page_rows = 500`** — a default an operator can change, never a constant. The number is inherited, not chosen: it equals `AuditForwarderConfig.max_batch_lines`, the shipped forwarder's own batch bound, and a cell asserts the two still agree. |
+| Read | Once per page of the id-range walk, from the live environment — so a value raised between two pages changes the size of the second fetch. A key captured at import is the failure class this posture exists to prevent. |
+| Malformed value | Refuses, naming the key. A present-but-unparseable value that quietly fell back to 500 would leave an operator believing they had changed something. |
+| Absent value | The default stands, silently and correctly. |
+
+### The pack's anchor: what the auditor holds, and what a pack carries
+
+A Governance Export Pack is verified by someone who may be nowhere near the machine that made it, so
+the artifact carries its own evidence and the trust comes from one number recorded elsewhere.
+
+- **The trusted value is a fingerprint, not a file.** At CA generation, at re-issue, and at a preserved
+  re-install, `install-venya-core.sh` prints the CA certificate's SHA-256 fingerprint. Record it where
+  you keep your recovery material. Anyone can copy a public certificate, so **the pack carries the CA
+  certificate** as the verifiable value while your recorded fingerprint stays the trusted one;
+  verification compares them and fails closed. Possession of a fetched certificate establishes nothing —
+  do not bootstrap the anchor by downloading it from the very host whose signature you are checking.
+- **A generation, not "the current CA".** Each pack names the `anchor_generation` it was signed under,
+  and rotating the CA mints a new generation instead of replacing the old one. Old packs in an
+  auditor's hands keep verifying; retirement of a generation is a published act, never a silent one.
+- **The revocation answer is captured, and only a whole answer ships.** The build mints one CRL at
+  close and embeds it, and it refuses the pack when the revocation population is larger than the list
+  the pack is allowed to carry — absence from a truncated list is not absence of revocation. The
+  manifest names the capture instant `T` as that CRL's own `lastUpdate`, so the claim and the evidence
+  are one reading.
+- **Verify at `T`, and never re-mint the CRL.** Shipped CRLs carry `nextUpdate` one hour after
+  `lastUpdate`, so a verifier that asked today's clock would reject a sound pack tomorrow morning. The
+  verifier replays path validation **at `T`** against the certificate and the list **inside the pack**:
+  it never re-mints, never freshness-checks the embedded list, never consults the deployment's current
+  CA, and never uses the system trust store. Offline, as a non-root reader, with two inputs: the pack
+  directory and the fingerprint you recorded.
+- **Nothing long-lived is left behind.** The signing keypair exists only for one build, signs the
+  manifest once, and is destroyed at close — no key file, no directory-mode change anywhere. The
+  deployment CA's `0700` directory keeps guarding `ca.key`, and the copy-out is done by reading.
+
+The signing step's capture-window bound is likewise read from the environment, and its spelling has not
+yet been confirmed against the parser's own key table, so it is not listed here: this page names only the
+keys whose spellings the parser and the reference have both been confirmed to share.
+
+---
+
 ## Bounded Executor Knobs
 
 ### `cert_rotation.max_revocation_failures` (executor)
