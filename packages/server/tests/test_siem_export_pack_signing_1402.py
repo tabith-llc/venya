@@ -42,6 +42,7 @@ sentence. `O1373`/`iid 751` is untouched by this file: nothing here keeps long-l
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
 import re
 import stat
@@ -509,7 +510,68 @@ class TestVerifyAtTheCaptureInstant:
 
 
 class TestEphemeralKeyAndDeclines:
+    def test_the_pack_mint_names_its_own_site_in_a_lock_refusal(self, tmp_path, ca, monkeypatch):
+        """F-1826-e: an operator reading a refusal must be able to say WHICH path hit it.
+
+        The pack mint enters the bounded seam inside `CAManager.generate_crl`, which takes its label from
+        the caller's `for_site` scope. Unlabelled, a pack-build refusal counted on the core plane under the
+        default `'revocation-plane'` and was indistinguishable from a middleware freeze on the alerting
+        surface. This forces the seam's own refusal at the real call and asserts the sentence names the pack
+        site: the label sitting in the closed vocabulary is necessary and NOT sufficient, because a constant
+        that nothing passes is still vocabulary-valid.
+        """
+        from server import revocation_read
+        from server.revocation_read import RevocationReadUnavailable
+
+        captured: list[str] = []
+
+        @contextlib.contextmanager
+        def refusing_seam(db, *, site: str | None = None):
+            """Seam-shaped: resolves the label the way `bounded_read` does, then raises its refusal class.
+
+            The lock itself is not simulated — a cell cannot park this process's loop — so what this asserts
+            is the NAME an operator would read, which is the whole content of the ruling.
+            """
+            label = site if site is not None else revocation_read.current_site()
+            captured.append(label)
+            raise RevocationReadUnavailable(
+                f"revocation read at '{label}' did not answer inside the 2000 ms lock deadline " "(SQLSTATE 55P03)"
+            )
+            yield  # pragma: no cover — the body above always raises
+
+        # `ca.py:35` binds the name into its own namespace, so that is the face the mint actually calls.
+        monkeypatch.setattr("server.ca.bounded_read", refusing_seam)
+        with pytest.raises(RevocationReadUnavailable, match="siem/export-pack-mint"):
+            S.capture_export_revocations(ca, _FakeSession([]))
+        assert captured == [S.SIEM_EXPORT_PACK_MINT_SITE], captured
+        assert S.SIEM_EXPORT_PACK_MINT_SITE != "revocation-plane", "the default is not a site"
+
+    def test_the_site_label_is_a_constant_the_vocabulary_cell_can_read_off_the_ast(self):
+        """A label only a running process can see is a label the closed-vocabulary check cannot count.
+
+        #662 found that asymmetry for `for_site(NAME)`: the reader resolved `site=Name` but nothing behind
+        `for_site`, so two shipped labels sat outside the vocabulary while the check read green. This pins
+        the pack site as a module constant passed by name, so it resolves statically and lands in the
+        vocabulary instead of the unresolved baseline the 654 interlock keeps a floor under.
+        """
+        tree = ast.parse(SIGN_SRC.read_text(encoding="utf-8"))
+        consts = {t.id for n in tree.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+        assert "SIEM_EXPORT_PACK_MINT_SITE" in consts, "the site stopped being a module constant"
+        calls = [
+            n
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and (getattr(n.func, "id", None) or getattr(n.func, "attr", None)) == "for_site"
+        ]
+        assert calls, "the pack mint left the seam unlabelled again"
+        assert all(isinstance(c.args[0], ast.Name) for c in calls if c.args), "a literal at the call site"
+        source = (REPO / "packages/server/tests/test_revocation_scan_bound_654.py").read_text(encoding="utf-8")
+        assert f'"{S.SIEM_EXPORT_PACK_MINT_SITE}"' in source, (
+            "the label is in the code but not in the closed vocabulary: the interlock reddens for every "
+            "seat until the name is added beside the call site that introduces it"
+        )
+
     def test_no_private_key_material_reaches_any_pack_byte(self, tmp_path, ca):
+        """The private half is never serialized, so it cannot be present in anything the pack carries."""
         out, _ = _close(tmp_path, ca)
         blob = b"".join(p.read_bytes() for p in sorted(out.rglob("*")) if p.is_file())
         for marker in (b"PRIVATE KEY", b"ecPrivateKeys", b"pkcs8"):
@@ -526,6 +588,86 @@ class TestEphemeralKeyAndDeclines:
         leaf.destroy()
         with pytest.raises(RuntimeError, match="destroyed"):
             leaf.sign(b"x")
+
+    def _watch_destroy(self, monkeypatch) -> list[bool]:
+        """Wrap the mint so every leaf this close produces reports whether it was destroyed."""
+        seen: list[bool] = []
+        real_mint = S.mint_ephemeral_signing_leaf
+
+        def spy(*a, **kw):
+            leaf = real_mint(*a, **kw)
+            seen.append(False)
+
+            class _Watched(type(leaf)):
+                def destroy(self):
+                    seen[-1] = True
+
+            object.__setattr__(leaf, "__class__", _Watched)
+            return leaf
+
+        monkeypatch.setattr(S, "mint_ephemeral_signing_leaf", spy)
+        return seen
+
+    @pytest.mark.parametrize(
+        "road",
+        ["over-ceiling", "stale-capture", "render-refusal", "signature-write"],
+    )
+    def test_every_road_out_of_the_close_destroys_the_leaf(self, tmp_path, ca, monkeypatch, road):
+        """F-1826-a: destroy-at-close is a promise about EVERY exit, not about the write alone.
+
+        The leaf exists from the moment the mint returns, and four roads after that raise out of
+        `sign_export_pack`. Each is forced here and each must find the half destroyed. Before this leg the
+        `try` opened at the signature write, so the first three leaked a live private key past a refusal
+        while this cell did not exist at all — the road that was covered was the one nobody needed covered.
+        """
+        seen = self._watch_destroy(monkeypatch)
+        if road == "over-ceiling":
+            # The ceiling is lowered at its one home rather than passed in as an argument: this module has
+            # no knob for it on purpose (#337's ceiling is not a pack setting), so a parameter here would
+            # have tested the cell by weakening the product.
+            monkeypatch.setattr("server.routes.executors.MAX_CRL_ENTRIES", 1)
+            with pytest.raises(ValueError, match="entry \n?ceiling"):
+                S.sign_export_pack(
+                    ca=ca,
+                    db_session=_FakeSession([_Rev(1), _Rev(2)]),
+                    fetch=_fetch(rows_of(1)),
+                    out_dir=tmp_path / "p",
+                    anchor_generation=1,
+                )
+        elif road == "stale-capture":
+            with pytest.raises(ValueError, match="past the"):
+                S.sign_export_pack(
+                    ca=ca,
+                    db_session=_FakeSession([]),
+                    fetch=_fetch(rows_of(1)),
+                    out_dir=tmp_path / "p",
+                    anchor_generation=1,
+                    now=datetime.now(UTC) + timedelta(hours=2),
+                )
+        elif road == "render-refusal":
+            # The renderer's own tripwire, forced below the mint: a class the pack never opened.
+            import core.siem_export_pack as pack
+
+            monkeypatch.setattr(pack, "classify_event_type", lambda _t: "compliance")
+            with pytest.raises(RuntimeError, match="which was not asked for"):
+                S.sign_export_pack(
+                    ca=ca,
+                    db_session=_FakeSession([]),
+                    fetch=_fetch(rows_of(1)),
+                    out_dir=tmp_path / "p",
+                    anchor_generation=1,
+                    selected_classes=("security",),
+                )
+        else:
+            monkeypatch.setattr(S, "write_pack_signature", lambda *a, **kw: (_ for _ in ()).throw(OSError("disk")))
+            with pytest.raises(OSError, match="disk"):
+                _close(tmp_path, ca)
+
+        assert seen, "the close never minted, so this road did not test the teardown"
+        assert all(seen), f"the leaf survived the {road} road out of the close"
+        if road != "signature-write":
+            # The other half of the same promise: a close that refused shipped no index.
+            assert not list(tmp_path.rglob("manifest.json")), f"the {road} road wrote a manifest anyway"
 
     def test_the_close_destroys_the_leaf_even_when_the_signature_write_fails(self, tmp_path, ca, monkeypatch):
         """The `finally` is the whole of destroy-at-close; a failed write must not leave a live key."""
@@ -661,6 +803,54 @@ class TestFailClosedAnchor:
         elsewhere = tmp_path_factory.mktemp("nowhere")
         monkeypatch.chdir(elsewhere)
         assert S.verify_export_pack_at_T(out, trusted_anchor_sha256=held) == []
+
+    def test_a_pack_missing_its_signature_returns_the_refusal_rather_than_raising(self, tmp_path, ca):
+        """F-1826-f: the function promised a list of refusals and, for this one input, raised instead.
+
+        `verify_export_pack_at_T` wrote the missing-`manifest.sig` refusal into its list and then read the
+        same path unconditionally a few lines below, so an auditor got a `FileNotFoundError` where the
+        contract says a reason. It fails CLOSED either way — no pack verifies without its signature — which
+        is why nothing caught it before the 1826 grade: the refusal-shape probe deleted one pack member at a
+        time and `manifest.sig` was the only member that raised rather than answered. The digest walk cannot
+        catch it first either: `verify_export_pack` subtracts this one name from the present set and no
+        `files[]` entry can name it, so the walk is structurally blind at exactly this hole.
+        """
+        out, _ = _close(tmp_path, ca)
+        held = CAManager.compute_fingerprint(ca.load_ca()[0])
+        (out / "manifest.sig").unlink()
+        problems = S.verify_export_pack_at_T(out, trusted_anchor_sha256=held)
+        assert len(problems) == 1, problems  # the sibling roads answer one-item lists; so must this one
+        assert "manifest.sig" in problems[0] and "no detached signature" in problems[0], problems
+
+    def test_the_missing_signature_road_has_a_paired_bar(self, tmp_path, ca):
+        """The same pack WITH its signature verifies clean, so the cell above measured the absence."""
+        out, _ = _close(tmp_path, ca)
+        assert (
+            S.verify_export_pack_at_T(out, trusted_anchor_sha256=CAManager.compute_fingerprint(ca.load_ca()[0])) == []
+        )
+
+    def test_a_boolean_generation_is_refused_on_the_verify_face(self, tmp_path, ca):
+        """F-1826-c: the verify face refuses a boolean generation, and now something in the suite knows.
+
+        `isinstance(True, int)` is true in Python, so the bool term in that condition is the entire refusal;
+        deleting it left every server cell green, which is what "uncelled" means. This pack is assembled
+        rather than closed, because the build face refuses a boolean before anything is minted (F-1825-b),
+        so the verify face has to be handed what a stale or hand-edited manifest can carry. The forged field
+        is one nothing else reads, which keeps this the bool term's verdict rather than a bystander's.
+        """
+        out, manifest = _close(tmp_path, ca)
+        forged = dict(manifest, anchor_generation=True)
+        (out / "manifest.json").write_bytes(export_pack_manifest_bytes(forged))
+        problems = S.verify_export_pack_at_T(out, trusted_anchor_sha256=CAManager.compute_fingerprint(ca.load_ca()[0]))
+        assert any("is not an integer generation" in p for p in problems), problems
+
+    def test_the_verify_face_accepts_a_real_integer_generation(self, tmp_path, ca):
+        """The paired bar: generation `3` answers no refusal, `True` does."""
+        out, manifest = _close(tmp_path, ca, generation=3)
+        assert (
+            S.verify_export_pack_at_T(out, trusted_anchor_sha256=CAManager.compute_fingerprint(ca.load_ca()[0])) == []
+        )
+        assert manifest["anchor_generation"] == 3
 
 
 def _close2(tmp_path, ca):

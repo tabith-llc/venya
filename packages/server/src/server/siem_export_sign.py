@@ -82,7 +82,17 @@ from cryptography.x509 import load_der_x509_certificate, load_der_x509_crl, load
 
 from .ca import CAManager, accepted_csr_curve_names
 from .middleware.auth import _cert_signature_verifies
+from .revocation_read import for_site
 from .revocation_snapshot import REVOCATION_SNAPSHOT_MAX_AGE_SECONDS
+
+#: The refusal label for the pack build's one revocation read. `CAManager.generate_crl` takes the site
+#: from the caller's `for_site` scope (`ca.py:755-758`), so without this the pack mint entered the seam
+#: unlabelled and a pack-build lock refusal counted under the default `'revocation-plane'` — an operator
+#: seeing a core-plane alert for what was a report build, and no way to tell the two apart on the series
+#: (F-1826-e, ruled). Named as a constant in the house form (`POLL_REFUSAL_SITE`,
+#: `ADMIN_MTLS_REVOCATION_SITE`) so the closed-vocabulary cell can resolve it statically: a label that
+#: cannot be read off the AST lands in the unresolved baseline instead of the vocabulary.
+SIEM_EXPORT_PACK_MINT_SITE = "siem/export-pack-mint"
 
 #: Where the pack carries each piece of crypto material. The names are relative paths inside the pack
 #: and they are declared in the manifest's own `files` list, so the digest walk — and therefore the
@@ -270,7 +280,10 @@ def capture_export_revocations(
 
     cap = MAX_CRL_ENTRIES if max_entries is None else max_entries
     window = (settings or SiemExportSignSettings.from_env()).capture_window_seconds
-    der = ca.generate_crl(db_session, max_entries=cap + 1)
+    # The label is set here rather than passed down, because `generate_crl` opens the seam itself and
+    # reads the surrounding scope: this is the one caller of it on the pack road (F-1826-e).
+    with for_site(SIEM_EXPORT_PACK_MINT_SITE):
+        der = ca.generate_crl(db_session, max_entries=cap + 1)
     crl = load_der_x509_crl(der)
     if len(crl) > cap:
         raise ValueError(
@@ -344,37 +357,50 @@ def sign_export_pack(
 
     Returns the manifest it signed. The signature is detached, over exactly
     `export_pack_manifest_bytes(manifest)`, and lands as `manifest.sig` at the pack's own mode.
+
+    The ephemeral half is destroyed on EVERY road out of this call, not only the success and
+    failed-write roads: see the `try` below, which opens before the mint (F-1826-a).
     """
     dest = Path(out_dir)
     anchor = capture_export_anchor(ca)
-    leaf = mint_ephemeral_signing_leaf(ca, anchor_generation=anchor_generation)
-    capture = capture_export_revocations(ca, db_session, settings=settings, now=now)
-
-    manifest = render_export_pack(
-        fetch=fetch,
-        out_dir=dest,
-        selected_classes=selected_classes,
-        first_id=first_id,
-        last_id=last_id,
-        environ=environ,
-        artifacts=ExportArtifacts(
-            files={ANCHOR_FILE: anchor.cert_pem, CRL_FILE: capture.der, LEAF_FILE: leaf.der},
-            manifest={
-                "anchor_cert_sha256": anchor.sha256,
-                "anchor_generation": anchor_generation,
-                "capture_instant": utc_iso(capture.last_update),
-                "crl_sha256": capture.sha256,
-                "crl_last_update": utc_iso(capture.last_update),
-                "revoked_population": capture.population_count,
-                "revoked_population_complete": True,
-            },
-        ),
-    )
+    # The `try` opens BEFORE the mint, not around the write. The leaf exists from the moment
+    # `mint_ephemeral_signing_leaf` returns, and three roads after that raise out of this function — the
+    # over-ceiling and stale-capture refusals in `capture_export_revocations` and anything `render_export_pack`
+    # refuses for (both tripwires, the artifact-name checks, the ruled-key collision). A `finally` bolted to
+    # the signature write alone leaves the private half of a live keypair reachable past every one of those
+    # refusals, which is the long-lived-key class O1384 and O1373 both refuse. `leaf is None` keeps a mint
+    # that itself raised from turning into a NameError inside the teardown and hiding the real reason.
+    leaf: EphemeralSigningLeaf | None = None
     try:
+        leaf = mint_ephemeral_signing_leaf(ca, anchor_generation=anchor_generation)
+        capture = capture_export_revocations(ca, db_session, settings=settings, now=now)
+
+        manifest = render_export_pack(
+            fetch=fetch,
+            out_dir=dest,
+            selected_classes=selected_classes,
+            first_id=first_id,
+            last_id=last_id,
+            environ=environ,
+            artifacts=ExportArtifacts(
+                files={ANCHOR_FILE: anchor.cert_pem, CRL_FILE: capture.der, LEAF_FILE: leaf.der},
+                manifest={
+                    "anchor_cert_sha256": anchor.sha256,
+                    "anchor_generation": anchor_generation,
+                    "capture_instant": utc_iso(capture.last_update),
+                    "crl_sha256": capture.sha256,
+                    "crl_last_update": utc_iso(capture.last_update),
+                    "revoked_population": capture.population_count,
+                    "revoked_population_complete": True,
+                },
+            ),
+        )
         write_pack_signature(dest, leaf.sign(export_pack_manifest_bytes(manifest)))
     finally:
-        # Destroyed at close, whatever the write did: the module holds the only reference and drops it.
-        leaf.destroy()
+        # Destroyed at close whatever the road out was: refusal, failed write, or success. The module holds
+        # the only reference and drops it.
+        if leaf is not None:
+            leaf.destroy()
     return manifest
 
 
@@ -404,7 +430,13 @@ def verify_export_pack_at_T(
         return [f"manifest omits the anchored fields {missing} — an unsigned or unanchored pack is refused"]
 
     if not (root / MANIFEST_SIGNATURE_NAME).is_file():
-        problems.append(f"{MANIFEST_SIGNATURE_NAME}: an anchored pack carries no detached signature")
+        # Returned, not just appended (F-1826-f). The signature read below is unconditional, so appending
+        # this refusal and walking on raised FileNotFoundError out of a function whose whole contract is a
+        # list of refusals — and the digest walk cannot catch it first, because `verify_export_pack`
+        # subtracts this one name from the present set and no `files[]` entry can name it. Same posture as
+        # the missing-anchor-fields road above: an anchored pack that carries no signature has nothing left
+        # for the remaining checks to mean, and the auditor gets the reason rather than a traceback.
+        return [f"{MANIFEST_SIGNATURE_NAME}: an anchored pack carries no detached signature"]
 
     # -- the anchor: compared, never merely possessed ------------------------------------------------
     anchor_pem = (root / ANCHOR_FILE).read_bytes()
