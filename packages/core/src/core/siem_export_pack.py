@@ -334,11 +334,25 @@ def render_export_pack(
         "total": span_total(min(bounds) if bounds else None, max(bounds) if bounds else None),
         "files": per_class,
     }
+    # A disclosure that contradicts the classes just rendered is a manifest claim about files that are
+    # not in the pack, so the merge loop refuse-checks it (leg 1870, F-2). The derivation is the one the
+    # signing step already runs: selected is what the caller asked for, omitted is every class not asked
+    # for. Compared as a sorted list, so the check is about membership and not about how a caller
+    # happened to order or box the tuple.
+    contradiction = {
+        "selected_classes": list(selected_classes),
+        "omitted_classes": [c for c in EVENT_CLASSES if c not in selected_classes],
+    }
     for name, value in (artifacts.manifest if artifacts else {}).items():
         if name in manifest:
             raise ValueError(
                 f"export pack: a signing step tried to overwrite the ruled manifest key {name!r} — the "
                 "four keys R-3040 Q6 owns stay the renderer's answer, and extra fields ride beside them"
+            )
+        if name in contradiction and sorted(value) != sorted(contradiction[name]):
+            raise ValueError(
+                f"export pack: a signing step disclosed {name}={sorted(value)!r} but this render wrote "
+                f"{sorted(contradiction[name])!r} — a pack cannot sign a class list that disagrees with its files"
             )
         manifest[name] = value
     for name, data in artifact_files.items():

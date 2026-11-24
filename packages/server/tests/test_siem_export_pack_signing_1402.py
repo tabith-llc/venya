@@ -58,7 +58,7 @@ from core.siem_export_pack import (
     render_export_pack,
     write_pack_signature,
 )
-from core.siem_stream import utc_iso
+from core.siem_stream import EVENT_CLASSES, utc_iso
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -256,6 +256,38 @@ class TestAnchorFields:
         problems = S.verify_export_pack_at_T(out, trusted_anchor_sha256="0" * 64)
         assert len(problems) == 1 and "omits the anchored fields" in problems[0], problems
         assert "anchor_cert_sha256" in problems[0] and "capture_instant" in problems[0]
+
+
+# -------------------------------------------------------------------------------------------
+# 2b. the disclosure the shipped road writes (leg 1870, F-2)
+# -------------------------------------------------------------------------------------------
+
+
+class TestManifestDisclosureDerived:
+    """The two disclosure keys are asserted at `sign_export_pack` itself, not at a value handed to the
+    renderer. A derivation replaced by a literal, or dropped from the signing step entirely, reddens here."""
+
+    def test_the_signed_pack_discloses_the_classes_it_actually_packed(self, tmp_path, ca):
+        out, manifest = _close(tmp_path, ca, selected_classes=("security",))
+        packed = sorted(e["class"] for e in manifest["files"] if e["class"] is not None)
+        assert packed == ["security"], "the pack wrote a class file the caller did not select"
+        assert sorted(manifest["selected_classes"]) == packed
+        assert sorted(manifest["omitted_classes"]) == sorted(c for c in EVENT_CLASSES if c not in packed)
+        assert sorted(p.name for p in out.glob("*.ndjson")) == ["security.ndjson"]
+
+    def test_the_default_signed_face_discloses_informational_as_omitted(self, tmp_path, ca):
+        """The shipped default: two classes packed, the third named as withheld, no file for it."""
+        out, manifest = _close(tmp_path, ca)
+        assert sorted(manifest["selected_classes"]) == ["administrative", "security"]
+        assert manifest["omitted_classes"] == ["informational"]
+        assert sorted(p.name for p in out.glob("*.ndjson")) == ["administrative.ndjson", "security.ndjson"]
+
+    def test_an_all_classes_pack_discloses_no_omission(self, tmp_path, ca):
+        """Paired negative: nothing withheld means an empty list, not a missing key."""
+        all_classes = tuple(EVENT_CLASSES)
+        _, manifest = _close(tmp_path, ca, selected_classes=all_classes)
+        assert manifest["omitted_classes"] == []
+        assert sorted(manifest["selected_classes"]) == sorted(all_classes)
 
 
 # -------------------------------------------------------------------------------------------
