@@ -780,11 +780,16 @@ class SiemSender:
     line, and then CONFIRMS before it counts (`R-2958` cl.1). The three outcomes are different and
     are not collapsed into one another:
 
-    * a session the collector **refuses** raises `SiemDeliveryRefused` — the bytes were written and
-      the peer rejected them, so **no count is returned**, because a returned count is what a caller
-      reads as delivery. The shipped shape was worse than a consistent wrong answer: leg 1385 measured
+    * a session the collector **refuses with a TLS alert** raises `SiemDeliveryRefused` — the bytes were
+      written and the peer rejected them, so **no count is returned**, because a returned count is what a
+      caller reads as delivery. The shipped shape was worse than a consistent wrong answer: leg 1385 measured
       one refused session returning ``1`` with 0 bytes kept, and leg 1387 re-ran that face ten times and
       got a count back 6 times and a raise 4 times. It was a race, not a rule.
+    * a session the collector **takes and then closes with a bare reset**, no alert in the chain
+      (`_is_tls_alert` is what separates the two), returns the count — leg 1867. The TLS 1.3 refused-
+      certificate face lands here: the client half completes, `sendall` completes, and the reset arrives
+      afterwards, so that arm claims the count while TLS 1.2 still fails inside the handshake and raises.
+      The claim is at-least-once and the receiver deduplicates on the ledger id; it is never a delivery proof.
     * a session the collector **accepts and closes** returns the count.
     * a session the collector **accepts and holds open** also returns the count, after the bound, and
       that is NOT a confirmation: RFC 5425 defines no acknowledgement, so "the peer did not object
@@ -797,8 +802,10 @@ class SiemSender:
     distribution). It makes a refusal observable. It does not make either outcome a proof: a raise
     here can also be a plain network reset on a session nobody refused, and a returned count can come
     from a collector that is healthy, silent and never closes. **Neither direction is deterministic
-    evidence of delivery.** And the bytes of a refused session are gone on every arm, raised or not —
-    so a caller that cannot afford to lose an event needs the ledger and its retry, not this return
+    evidence of delivery.** And the bytes of a session the collector **refused with an alert** are gone on
+    every arm, raised or not — while the bare-reset arm is the face where the collector may well have kept
+    them, which is why that arm claims the count (leg 1867). So a caller that cannot afford to lose an event
+    needs the ledger and its retry, not this return
     value. That is the whole reason the count stopped being the interesting part of this function.
 
     A handshake failure still propagates as the `ssl.SSLError` it is — that half was always true and
