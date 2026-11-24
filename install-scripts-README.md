@@ -72,7 +72,9 @@ the two shapes above put them in a terminal prompt or in a root shell instead. A
 installer reuses what it stored — `VENYA_DB__PASSPHRASE=` in `/opt/venya/.env` (created delete-then-create with
 a final `chmod 600`, root:root, `#381`) and `VENYA_ADMIN_CA_KEY_PASSPHRASE=` / `VENYA_CA_KEY_PASSPHRASE=` in
 `/etc/venya/venya-core.env` (`0640 root:venya`) — and an explicit value that disagrees with the stored one stops
-the run rather than rotating the key quietly. Two things a fresh install does not have today, stated plainly so
+the run rather than rotating the key quietly. Anything else in that file is the operator's and is carried across
+the rewrite, named in the run's summary (ticket 824); a carrier this run cannot read — a symlink, or a line that is
+neither an assignment nor a comment — stops it instead. See `docs/UPGRADE.md`. Two things a fresh install does not have today, stated plainly so
 nobody looks for them: the installers accept no flag that takes a secret (`--yes` and `--env-file` are not
 implemented; the only `_FILE` names they read are paths to cert and key material), and they never read a token
 back from the file they write — that file, `/var/lib/venya/executor/bootstrap-token` (`0600 venya:venya`), is for

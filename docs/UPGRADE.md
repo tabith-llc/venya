@@ -53,7 +53,8 @@ Guaranteed by a version-changing re-run:
   (up or down) takes a compressed `pg_dump` to `/var/backups/venya/` before
   migrations run. Same-version re-runs and fresh installs take none.
 - **Operator config survives.** Keys you added to `/opt/venya/.env` are
-  preserved across the regeneration (see "Operator .env keys").
+  preserved across the regeneration (see "Operator .env keys", and for the
+  core's unit `EnvironmentFile` "Operator keys in the unit EnvironmentFile").
 - **Downgrades are refused** unless explicitly allowed (see "Downgrades").
 - **The service is stopped for the migration window and proven on the new
   bytes before the run claims success.** The re-run halts
@@ -204,6 +205,40 @@ Notes:
 - Precedence is dotenv last-wins within the file: the preserved block sits at
   the end, so a duplicate line there wins over a template line above it —
   until the next re-run drops it if it duplicates a managed key.
+
+## Operator keys in the unit EnvironmentFile
+
+`/etc/venya/venya-core.env` is regenerated on a re-run too, and it holds the two
+CA-key passphrases (`VENYA_CA_KEY_PASSPHRASE`, `VENYA_ADMIN_CA_KEY_PASSPHRASE`).
+Those two names are owned by the installer and follow it; **every other line is
+the operator's and is carried across the rewrite** (ticket 824) — assignment,
+comment and blank line alike, byte-for-byte, under the marker:
+
+```
+# --- operator-added keys preserved across re-run (installer) ---
+```
+
+with the info line `Preserved N operator-added EnvironmentFile key(s) across
+regeneration.` and the count repeated in the run's summary block.
+
+This carrier is a systemd `EnvironmentFile`, not a pydantic `.env`, so it is not
+filtered to the `VENYA_` prefix: a name like `PYTHONHASHSEED` belongs to whoever
+put it there. One spelling is kept but does nothing — a line written
+`export NAME=value` stays in the file exactly as found and the run prints a
+`WARN` naming it, because systemd does not read that prefix; `NAME=value` is the
+form the service receives. Before this rule an in-place re-run wrote only its own
+two passphrases and took the rest with it silently, and the export endpoint then
+told the operator to set the key the install had just deleted.
+
+Two shapes stop the run rather than being rewritten, because losing this file is
+not an acceptable outcome of an upgrade — those two lines are the only things
+that open the CA private keys:
+
+- a **symlink** at that path, or a path that is not a readable regular file;
+- a line that is **neither a `NAME=value` assignment nor a comment** — the
+  refusal names the line number, so the repair is one `sed -n '<N>p'` away.
+
+In both cases the carrier is left exactly as found and the run exits 1.
 
 ## Downgrades
 
