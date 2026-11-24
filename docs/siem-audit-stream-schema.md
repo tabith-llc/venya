@@ -316,9 +316,11 @@ over an id span you name, selects classes through this emitter and serializes ea
 that event. It is one more way the selected rows leave the building, and it is off until you arm it
 (`VENYA_SIEM_EXPORT_ENABLED`, `docs/deployment-config.md`).
 
-The pack manifest states `selected_classes` and `omitted_classes` alongside the ruled `total` and `files` fields,
-and each `files` entry carries a `row_count` (leg 1858). A reader holding the pack bytes and the one anchor
-fingerprint can therefore tell a policy omission from a delivery loss without opening the class files.
+The pack manifest states `selected_classes` and `omitted_classes` alongside the ruled `total` and `files`
+fields, and each **class** entry in `files` carries a `row_count` — the artifact entries (`anchor/ca.crt`,
+`certs/crl-at-T.der`, `certs/leaf.der`) carry none, because they are pack material rather than rendered
+rows (leg 1858). A reader holding the pack bytes and the one anchor fingerprint can therefore tell a policy
+omission from a delivery loss without opening the class files.
 
 ### The names this section does not map
 
