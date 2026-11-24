@@ -74,7 +74,7 @@ from core.siem_export_pack import (
     verify_export_pack,
     write_pack_signature,
 )
-from core.siem_stream import utc_iso
+from core.siem_stream import EVENT_CLASSES, utc_iso
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
@@ -428,6 +428,10 @@ def sign_export_pack(
                     "crl_last_update": utc_iso(capture.last_update),
                     "revoked_population": capture.population_count,
                     "revoked_population_complete": True,
+                    # Leg 1858: disclosure fields so a signed pack states what it left out.
+                    # withheld-by-policy and lost-in-transit are distinguishable from the manifest.
+                    "selected_classes": list(selected_classes),
+                    "omitted_classes": [c for c in EVENT_CLASSES if c not in selected_classes],
                 },
             ),
         )
@@ -446,6 +450,9 @@ def verify_export_pack_at_T(
     trusted_anchor_sha256: str,
 ) -> list[str]:
     """Every way this pack fails, read from pack bytes plus the one fingerprint the auditor holds.
+
+    The manifest also states `selected_classes`, `omitted_classes`, and `row_count` per class file, so a
+    reader can tell a policy omission from a delivery loss without opening the class files. Leg 1858.
 
     Returns a list of refusals; empty means the pack verified. Runs offline, as a non-root reader, and
     touches no path outside `pack_dir` — there is no CA directory, no database and no socket on this
