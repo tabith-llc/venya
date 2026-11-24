@@ -239,6 +239,18 @@ git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collect
    `StreamDriver.CAFile` with `StreamDriver.AuthMode="x509/name"` on the relay's input and
    `StreamDriverCAFile` with `StreamDriverAuthMode="x509/name"` on its forward (the two objects spell the
    family differently).
+
+   **Installed is not trusted.** A copy of the CA sitting in `/etc/ssl/certs`, inside an image, or in any
+   consumer's own database does nothing for a program that was never pointed at it, and each collector here
+   is its own consumer. Two shipped pages already say so, in opposite directions: `docs/installation.md`
+   needs no `-k` on the core host, because `install-venya-core.sh` ran its `Venya CA installed to system
+   trust store` step there; and the same page requires `VENYA_CA_CERT` at startup — fail-closed, in its
+   words, because that CA is "not in the system trust store" — for a consumer that keeps its own trust
+   database. A browser that keeps its own store decides the same way. So the answer to "is it trusted?" is
+   never a listing of what is present. It is the refusals arriving on both sides: our sender's `certificate
+   verify failed: self-signed certificate in certificate chain` for a collector its named anchor does not
+   cover (§5), and the collector's refusal of a client that presents nothing (checklist step 4) — then a real
+   batch counted at the collector (ticket 824).
 3. **On the Splunk arm, move the trust anchor where the daemon says it lives.**
    [`splunk/server.conf.example`](splunk/server.conf.example) is the anchor as an **example**, and its
    name is why it is safe: `splunkd` never reads a file called `server.conf.example`, and you do not
