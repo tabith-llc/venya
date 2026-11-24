@@ -2436,8 +2436,11 @@ async def admin_reissue_recovery_code(
 #   shape, and nothing on this road is reachable unauthenticated. The paired negative cell proves the
 #   route cannot be reached around the door, not merely that the door answers.
 #
-# The enable knob is read inside the handler, per request (`R-3040` cl.4): a deployment arms the arm by
-# setting `VENYA_SIEM_EXPORT_ENABLED` and the next request behaves differently, with no restart. See
+# The enable knob is read inside the handler, per request (`R-3040` cl.4) — once the process holds
+# the key, the next request behaves differently with no further act. Arming it is a deployment act
+# first: this name is not a `ServerConfig` field, so the pydantic env file cannot deliver it, and it
+# has to reach the service environment through a `systemctl edit venya-core` drop-in, then a restart.
+# `docs/deployment-config.md` (`VENYA_SIEM_EXPORT_ENABLED`) carries that road in full; see
 # `siem_export_sign.SiemExportSignSettings` for the block and `O1480` for the confirmed spellings.
 
 #: One destination directory name, when the request names none. The span is the pack's identity in the

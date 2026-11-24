@@ -24,7 +24,7 @@ the files, not a measurement, and the plain rule is one collector per host.
 | [`fluentd/venya-audit.conf`](fluentd/venya-audit.conf) | Fluentd | `in_syslog` TLS listener on 6514, `frame_type octet_count`, rfc5424 parse, JSON lift, error routing | transport+parse stanzas run against real fluentd 1.19.4 (legs 1379, 1388), and these same bytes were booted again on fluentd 1.19.4 at leg 1748: six frames of one batch delivered whole, every `venya_event.*` field present, `null` and `""` kept apart. What that run added is the lied-count face — see the framing table below |
 | [`logstash/venya-audit.conf`](logstash/venya-audit.conf) | Logstash | TLS input, grok-then-json recipe (schema §6.1), dead-letter routing | filter/output recipe run against real Logstash 9.0.4 (legs 1379, 1388) on newline-framed input; not re-run in this shape |
 | [`relay-rsyslog.conf`](relay-rsyslog.conf) | rsyslog, in front of Logstash **and** Splunk | RFC 5425 octet-counted listener on 6514, byte-preserving forward to the collector's own input | **Run on rsyslog 8.2512.0 at leg 1685**, which returned five corrections to the names, scopes and sizes this file had read out of the vendor references; four of them were carried into the file at that time. The four `omfwd` parameters leg 1748 refused were corrected by leg 1780, whose committed bytes validate `rsyslogd -N 1` at rc 0. **Forward-proven at leg 1835**: the same daemon started on these parameter lines — the shipped file and the file that run staged differ in comment text only — took one batch end to end and returned `lines_offered=6 send_lines_returned=6`, and all six arrived: six envelope headers read out of the collector's new hot bucket `hot_v1_2` by a `rawdata/0` census, ids 1-6 with their JSON intact. The census form is the point to read: leg 1748 obtained the `search index=venya_audit \| stats count` face and its number was cumulative, while this run counted per-bucket before and after lists, so what it proves is the six records this batch sent and nothing older; the search face was not re-taken by that run, because the interactive credential it needs was asked for and not had. What that run also measured is what this stage does with a count that lies, and it is asymmetric — see item 7 of "What the measurement settled" |
-| [`splunk/inputs.conf`](splunk/inputs.conf) + [`splunk/props.conf`](splunk/props.conf) + [`splunk/indexes.conf`](splunk/indexes.conf) | Splunk | `[tcp-ssl:6515]` listener fed by the relay, the index it writes into, envelope extraction, the size bound, the two alerts | The listener **was put in front of a real Splunk 9.4.0 at leg 1685**: four of its keys came back refused or ignored as shipped and no SSL port opened, and once the input was opened by hand every event was discarded for want of a declared index — which is why `indexes.conf` is now part of the set. Leg 1748 then settled who refuses which of those four: the checker (`splunk btool check --debug`) refuses two of them while `splunkd` at runtime reads them silently and opens the port anyway, so `splunk/inputs.conf` names the face beside each key rather than crediting the daemon with both. **Leg 1748 started the corrected bytes**: `splunkd` booted with `splunk/indexes.conf` in place, `[tcp-ssl:6515]` opened, one batch indexed, and every row read `sourcetype=venya:siem:audit` — see "What this directory does not promise". Unrun still: `splunk/props.conf`'s two alerts in the dispatch sense — leg 1835 had the engine read both stanzas and fed both trigger-data faces, and saw no dispatch line — see "What this directory does not promise" |
+| [`splunk/inputs.conf`](splunk/inputs.conf) + [`splunk/props.conf`](splunk/props.conf) + [`splunk/indexes.conf`](splunk/indexes.conf) | Splunk | `[tcp-ssl:6515]` listener fed by the relay, the index it writes into, envelope extraction, the size bound, the two alert queries | The listener **was put in front of a real Splunk 9.4.0 at leg 1685**: four of its keys came back refused or ignored as shipped and no SSL port opened, and once the input was opened by hand every event was discarded for want of a declared index — which is why `indexes.conf` is now part of the set. Leg 1748 then settled who refuses which of those four: the checker (`splunk btool check --debug`) refuses two of them while `splunkd` at runtime reads them silently and opens the port anyway, so `splunk/inputs.conf` names the face beside each key rather than crediting the daemon with both. **Leg 1748 started the corrected bytes**: `splunkd` booted with `splunk/indexes.conf` in place, `[tcp-ssl:6515]` opened, one batch indexed, and every row read `sourcetype=venya:siem:audit` — see "What this directory does not promise". Not measured, either way: that a dispatch happens. `props.conf` carries no alert object to dispatch — `grep -c 'alert_condition\|alert_type'` over it returns **0**, and it cannot: Splunk 9.4.0's own `props.conf.spec` has no alert keys and its checker refuses them by name (`Invalid key in stanza … alert_condition`), so alerts live in `savedsearches.conf`, which this set does not ship. What leg 1835 read as stanzas were ones that run staged on the guest, not bytes in this directory — see "What this directory does not promise" |
 | [`splunk/server.conf.example`](splunk/server.conf.example) | Splunk, instance level | the `[sslConfig]` trust anchor for the relay's client certificate | An **example**, inert to `splunkd` by name: it does its job only when its one anchor setting is copied or merged into the instance's own `server.conf`. 1748 measured `rootCA` in the `[tcp-ssl:6515]` stanza, which is what `inputs.conf` ships and what indexed; this file is where the daemon's own deprecation warning says the anchor belongs |
 
 ## The frame, byte-shaped
@@ -55,6 +55,17 @@ One line as the shipped emitter writes it, and one frame as it goes out — meas
 * **One connection per send batch**: `send_lines` connects, writes the whole batch, half-closes, and
   reads until the collector closes or `SIEM_CONFIRM_TIMEOUT_SECONDS` expires. A collector will see
   repeated short sessions, not one long one, and must flush what it buffered at each close.
+* **Some collectors end that close with a reset instead of an alert.** A collector that has already
+  taken the records can answer our `close_notify` with a TCP reset rather than a TLS close alert, and
+  the dogfood run's diagnosis (leg 1855, verdict `R1`, with the intervening-gateway alternative ruled
+  out in the same read) names two ways to get there: a fluentd collector whose Ruby OpenSSL closes with
+  a reset, and an rsyslog relay whose `PermittedPeer` names a certificate it does not recognise — see
+  the comment beside that line in `relay-rsyslog.conf`. Our sender then reports `SiemDeliveryRefused`:
+  the session was refused, and no delivery is claimed for the lines it had already written. That is the
+  at-least-once vocabulary `R-2958` cl.1 names, working as designed, not a proven loss: the records may
+  well be sitting in your collector. Check the collector — count the `venya_event.id` values that
+  arrived — rather than reading the exception as the outcome, and expect a retry to duplicate what the
+  first attempt already stored, because that duplication is the same promised face.
 * **Frame sizes are not bounded by the product.** The `fields` column is free-form and command text,
   role permission lists and command-policy lists ship verbatim (schema §5, disclosure). Measured
   serialisations at this pen: typical `command_executed` 262 B; `role_created` with 200 permissions
@@ -228,6 +239,18 @@ git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collect
    `StreamDriver.CAFile` with `StreamDriver.AuthMode="x509/name"` on the relay's input and
    `StreamDriverCAFile` with `StreamDriverAuthMode="x509/name"` on its forward (the two objects spell the
    family differently).
+
+   **Installed is not trusted.** A copy of the CA sitting in `/etc/ssl/certs`, inside an image, or in any
+   consumer's own database does nothing for a program that was never pointed at it, and each collector here
+   is its own consumer. Two shipped pages already say so, in opposite directions: `docs/installation.md`
+   needs no `-k` on the core host, because `install-venya-core.sh` ran its `Venya CA installed to system
+   trust store` step there; and the same page requires `VENYA_CA_CERT` at startup — fail-closed, in its
+   words, because that CA is "not in the system trust store" — for a consumer that keeps its own trust
+   database. A browser that keeps its own store decides the same way. So the answer to "is it trusted?" is
+   never a listing of what is present. It is the refusals arriving on both sides: our sender's `certificate
+   verify failed: self-signed certificate in certificate chain` for a collector its named anchor does not
+   cover (§5), and the collector's refusal of a client that presents nothing (checklist step 4) — then a real
+   batch counted at the collector (ticket 824).
 3. **On the Splunk arm, move the trust anchor where the daemon says it lives.**
    [`splunk/server.conf.example`](splunk/server.conf.example) is the anchor as an **example**, and its
    name is why it is safe: `splunkd` never reads a file called `server.conf.example`, and you do not
@@ -252,7 +275,9 @@ git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collect
    `global(maxMessageSize)` — from the widest event your deployment can produce, not from a default. The
    measured serialisations are in "The frame, byte-shaped", and the rsyslog parameter is one this set
    did not name at all until the leg 1685 run.
-7. Wire the dead-letter destination and both alerts into something that pages. An alert nobody receives
+7. Wire the dead-letter destination and both alert QUERIES into something that pages — on Splunk that
+   means creating each one as a saved search first, because `props.conf` holds no alert object to enable
+   (see the `splunk/props.conf` row above). An alert nobody receives
    is documentation, and the silent class in §4 cannot be caught any other way.
 8. Do not "temporarily" set any of these to accept anonymous or unverified peers: `insecure` (fluentd),
    `ssl_client_authentication => "none"` (Logstash), `requireClientCert = false` (Splunk),
@@ -282,8 +307,10 @@ git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collect
   disclaimer, and what replaces it is narrower: that same run measured what the hop does with a count
   that lies, and an over-declared count is absorbed there without a log line (item 7 above), so the
   check an operator owes is the `venya_event.id` census, not a start.
-* **What is still not proven about the two alerts: that they dispatch.** Leg 1835 put both alert
-  searches from `splunk/props.conf` in as on-disk `savedsearches.conf` stanzas on the guest and the
+* **What is still not proven about the two alert queries: that they dispatch.** They are queries in
+  comments, not alert objects — `props.conf` cannot hold an alert on this build (see the table row
+  above), and no `savedsearches.conf` ships here. Leg 1835 put both searches from `splunk/props.conf`
+  in as on-disk `savedsearches.conf` stanzas on the guest and the
   engine read them completely — `btool savedsearches list --debug` prints the schedule, the `logevent`
   action and the search line verbatim, with no complaint left about those keys in the staged file — and it
   fed both
