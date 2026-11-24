@@ -1107,6 +1107,7 @@ fi
 CORE_ENV_KEYS_MANAGED="VENYA_CA_KEY_PASSPHRASE VENYA_ADMIN_CA_KEY_PASSPHRASE"
 CORE_ENV_CARRY_HEADER="# --- operator-added keys preserved across re-run (installer) ---"
 CORE_ENV_PRESERVED=""
+CORE_ENV_INERT=""
 CORE_ENV_PRESERVED_COUNT=0
 if [ -L /etc/venya/venya-core.env ]; then
     error "REFUSED: /etc/venya/venya-core.env is a symlink — not reading or replacing a CA passphrase carrier through it (#755)."
@@ -1138,8 +1139,11 @@ if [ -f /etc/venya/venya-core.env ]; then
         exit 1
     fi
     # Carried: every line this script does not own — comments included, so an operator's own
-    # note about a key survives with it. Trimming and the optional export prefix are
-    # read-side only; a carried line is re-emitted byte-for-byte, never rewritten.
+    # note about a key survives with it, and an `export `-prefixed line is kept byte-for-byte
+    # rather than dropped, because dropping it is the defect this block exists to close. It is
+    # named separately below: systemd does not read that spelling (measured on the guest — a
+    # carrier holding `export PYTHONHASHSEED=1` delivered no value at all), so counting it in
+    # the Preserved line would be a promise the unit does not keep.
     CORE_ENV_PRESERVED="$(awk -v managed="$CORE_ENV_KEYS_MANAGED" -v header="$CORE_ENV_CARRY_HEADER" '
         BEGIN { n = split(managed, m, " "); for (i = 1; i <= n; i++) skip[m[i]] = 1 }
         /^[[:space:]]*$/ { next }
@@ -1157,6 +1161,10 @@ if [ -f /etc/venya/venya-core.env ]; then
             print
         }
     ' /etc/venya/venya-core.env)"
+    CORE_ENV_INERT="$(awk '/^[[:space:]]*export[[:space:]]+[A-Za-z_]/ { printf " %s", $0 }' /etc/venya/venya-core.env | sed -e 's/^ //' -e 's/[[:space:]]*$//')"
+    if [ -n "$CORE_ENV_INERT" ]; then
+        warn "Carried as found, but systemd does not read an export-prefixed EnvironmentFile line, so this sets nothing in the service: ${CORE_ENV_INERT} — spell it NAME=value (docs/UPGRADE.md)."
+    fi
 fi
 rm -f /etc/venya/venya-core.env
 printf 'VENYA_CA_KEY_PASSPHRASE=%s\n' "$CA_KEY_PASSPHRASE" > /etc/venya/venya-core.env
@@ -1171,8 +1179,10 @@ if [ -n "$CORE_ENV_PRESERVED" ]; then
         printf '%s\n' "$CORE_ENV_CARRY_HEADER"
         printf '%s\n' "$CORE_ENV_PRESERVED"
     } >> /etc/venya/venya-core.env
-    CORE_ENV_PRESERVED_COUNT=$(printf '%s\n' "$CORE_ENV_PRESERVED" | grep -cE '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=' || true)
-    info "Preserved $CORE_ENV_PRESERVED_COUNT operator-added EnvironmentFile key(s) across regeneration: $(printf '%s\n' "$CORE_ENV_PRESERVED" | sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' | tr '\n' ' ')"
+    CORE_ENV_PRESERVED_COUNT=$(printf '%s\n' "$CORE_ENV_PRESERVED" | grep -cE '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=' || true)
+    if [ "$CORE_ENV_PRESERVED_COUNT" -gt 0 ]; then
+        info "Preserved $CORE_ENV_PRESERVED_COUNT operator-added EnvironmentFile key(s) across regeneration: $(printf '%s\n' "$CORE_ENV_PRESERVED" | sed -nE 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' | tr '\n' ' ')"
+    fi
 fi
 chown root:venya /etc/venya/venya-core.env
 chmod 0640 /etc/venya/venya-core.env

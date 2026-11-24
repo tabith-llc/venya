@@ -223,8 +223,11 @@ regeneration.` and the count repeated in the run's summary block.
 
 This carrier is a systemd `EnvironmentFile`, not a pydantic `.env`, so it is not
 filtered to the `VENYA_` prefix: a name like `PYTHONHASHSEED` belongs to whoever
-put it there. Before this rule an in-place re-run wrote only its own two
-passphrases and took the rest with it silently, and the export endpoint then
+put it there. One spelling is kept but does nothing — a line written
+`export NAME=value` stays in the file exactly as found and the run prints a
+`WARN` naming it, because systemd does not read that prefix; `NAME=value` is the
+form the service receives. Before this rule an in-place re-run wrote only its own
+two passphrases and took the rest with it silently, and the export endpoint then
 told the operator to set the key the install had just deleted.
 
 Two shapes stop the run rather than being rewritten, because losing this file is

@@ -96,6 +96,7 @@ def _carrier_region() -> str:
 _SCRIPT = (
     "set -uo pipefail\n"
     'info()  { echo "[INFO]  $*"; }\n'
+    'warn()  { echo "[WARN]  $*"; }\n'
     'error() { echo "[ERROR] $*"; }\n'
     'ENVF="$1"\n'
     'ADMIN_MTLS_ENABLED="${2:-true}"\n'
@@ -169,11 +170,26 @@ class TestOperatorKeysSurvive:
         proc = _run(tmp_path, INCUMBENT)
         preserved = [ln for ln in proc.stdout.splitlines() if "operator-added EnvironmentFile key(s)" in ln]
         assert len(preserved) == 1, proc.stdout
-        assert "Preserved 3" in preserved[0], preserved[0]  # three carried KEYS, not the comment
-        for name in ("VENYA_SIEM_EXPORT_ENABLED", "PYTHONHASHSEED", "VENYA_SIEM__FLUSH_SECONDS"):
+        assert "Preserved 2" in preserved[0], preserved[0]  # the two lines systemd can read
+        for name in ("VENYA_SIEM_EXPORT_ENABLED", "VENYA_SIEM__FLUSH_SECONDS"):
             assert name in preserved[0], f"{name} is not named in the run's own line: {preserved[0]}"
         named = preserved[0].split(":", 1)[1].split()
-        assert len(named) == 3, f"count and names disagree: {preserved[0]}"
+        assert len(named) == 2, f"count and names disagree: {preserved[0]}"
+        # The `export`-prefixed line is carried but NOT claimed here: systemd ignores that
+        # spelling, so counting it would be a promise the unit does not keep.
+        assert "PYTHONHASHSEED" not in preserved[0], preserved[0]
+
+    def test_the_export_prefixed_line_is_carried_and_named_as_inert(self, tmp_path):
+        """Guest-measured: a carrier holding ``export PYTHONHASHSEED=1`` delivered no value at
+        all through systemd. The line is kept byte-for-byte — dropping it is the defect this
+        block closes — and named as inert, rather than counted as a preserved key."""
+        proc = _run(tmp_path, INCUMBENT)
+        written = (tmp_path / "venya-core.env").read_text(encoding="utf-8")
+        assert "export PYTHONHASHSEED=1" in written, written
+        inert = [ln for ln in proc.stdout.splitlines() if "systemd does not read an export-prefixed" in ln]
+        assert len(inert) == 1, proc.stdout
+        assert "export PYTHONHASHSEED=1" in inert[0], inert[0]
+        assert "NAME=value" in inert[0], "the notice does not name the spelling that works"
 
     def test_the_mode_pin_still_covers_every_carried_line(self, tmp_path):
         """The append lands before chown/chmod, so a carried line is inside the 0640 final
