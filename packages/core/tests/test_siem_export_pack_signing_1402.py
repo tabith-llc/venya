@@ -385,6 +385,38 @@ class TestManifestDisclosure1858:
         assert manifest["selected_classes"] == list(DEFAULT_SELECTED_CLASSES)
         assert "informational" not in manifest["selected_classes"]
 
+    def test_a_disclosure_that_contradicts_the_classes_rendered_is_refused(self, tmp_path):
+        """Leg 1870 (F-2): the renderer refuses a manifest that names classes its files do not carry.
+
+        The reviewer's probe handed `selected_classes=("security",)` a manifest claiming
+        `["administrative"]` and the pack wrote without complaint. The values on today's one caller are
+        derived from the same tuple two lines up, so this is the guard's absence rather than a shipped
+        defect — and a guard nobody can see fail is not a guard.
+        """
+        with pytest.raises(ValueError, match="a class list that disagrees with its files"):
+            _render(
+                tmp_path,
+                [row(1)],
+                selected_classes=("security",),
+                artifacts=ExportArtifacts(
+                    files={},
+                    manifest={"selected_classes": ["administrative"], "omitted_classes": ["security"]},
+                ),
+            )
+
+    def test_the_matching_disclosure_still_writes(self, tmp_path):
+        """Paired negative of the refusal above: an agreeing disclosure is not refused."""
+        manifest = _render(
+            tmp_path,
+            [row(1)],
+            selected_classes=("security",),
+            artifacts=ExportArtifacts(
+                files={},
+                manifest={"selected_classes": ["security"], "omitted_classes": ["administrative", "informational"]},
+            ),
+        )
+        assert manifest["selected_classes"] == ["security"]
+
     def test_row_count_in_files_matches_actual_lines_written(self, tmp_path):
         """row_count must equal the number of lines in the class file — not just be present."""
         rows = [row(1), row(2), row(3)]  # three security rows
