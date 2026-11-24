@@ -81,16 +81,19 @@ SIEM_STREAM_STATEMENT_TYPES: frozenset[str] = frozenset(
     }
 )
 
-#: The destination names an armed deployment writes. `R-3058` cl.1 accepted exactly the four TIMING
-#: spellings, so these two are new names and `R-3040` cl.1 Q7 routes a new key spelling through the
-#: owner: this block is the DRAFT form the `[siem]` section mount produces, and it is held in one place
-#: so his word, when it lands, is a one-line substitution here instead of a hunt through 21 call sites.
-#: `test_the_destination_block_is_what_the_section_mount_derives` fails if this and the mount disagree.
-#: Unapproved text: these names reach no customer document until the acceptance does.
+#: The destination names an armed deployment writes, and they are the accepted spellings:
+#: `O1507`, landed as `R-3098`, which discharged `R-3040` cl.1 Q7 for exactly these four and declined the
+#: flat `VENYA_SIEM_*` destination alternative. They are the section form the mount on `ServerConfig.siem`
+#: produces from the field names already spelled on `SiemStreamConfig`, held in one block so a reader meets
+#: the whole surface at once. `test_the_block_is_what_the_section_mount_derives` fails if the mount and this
+#: block ever disagree, and `test_the_reference_page_lists_the_accepted_names` binds this set to the
+#: configuration reference.
 DESTINATION_ENV_NAMES: frozenset[str] = frozenset(
     {
         "VENYA_SIEM__COLLECTOR_HOST",
         "VENYA_SIEM__CA_CERT_PATH",
+        "VENYA_SIEM__CLIENT_CERT_PATH",
+        "VENYA_SIEM__CLIENT_KEY_PATH",
     }
 )
 

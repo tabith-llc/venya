@@ -62,6 +62,10 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 REPO = Path(__file__).resolve().parents[3]
+# The face the spec pin and the ruling were struck at, in the abbreviated form git resolves.
+# Full sha: read it with `git rev-parse` at the time of use — a 40-hex literal here reads to the
+# secret scanner as a high-entropy string and would have to be baselined for no reason (#550 census).
+BASE = "baf429b9"
 
 # -------------------------------------------------------------------------------------------
 # scaffolding
@@ -91,6 +95,16 @@ def _ledger(tmp_path, name="ledger.db"):
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _rec):
+        # the shipped #634 listener: a test engine without it is a blind engine, and the blind-spot
+        # interlock (test_sqlite_fk_blindspot_interlock_634) reddens on exactly that. This file's
+        # subject is not FK blindness, so the answer is enforcement, not an exemption.
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
     Base.metadata.create_all(engine)
     return engine, sessionmaker(bind=engine)
 
@@ -319,16 +333,33 @@ class TestOneFeedPointAndNoSelfFeeding:
         """
         import subprocess
 
-        out = subprocess.run(
-            ["git", "grep", "-c", "AuditEvent(", "HEAD", "--", "packages/server/src"],
-            capture_output=True,
-            text=True,
-            check=False,
-            cwd=str(REPO),
+        def sites_at(ref):
+            out = subprocess.run(
+                ["git", "grep", "-c", "AuditEvent(", ref, "--", "packages/server/src"],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=str(REPO),
+            )
+            assert out.returncode == 0, f"the instrument failed at {ref}: rc {out.returncode} {out.stderr}"
+            # each line is "<ref>:<path>:<count>"; split from the right twice so paths with colons cannot move it
+            # keyed by basename: the dict is compared across refs, and the paths are identical anyway
+            return {
+                line.rsplit(":", 2)[1].rsplit("/", 1)[1]: int(line.rsplit(":", 2)[2])
+                for line in out.stdout.splitlines()
+            }
+
+        base = sites_at(BASE)
+        assert sum(base.values()) == 21, f"the ruling named 21 writer sites; {BASE} reads {sum(base.values())}"
+        assert "siem_stream_runtime.py" not in base, "the seam existed before the seam was built"
+
+        tip = sites_at("HEAD")
+        assert tip.get("siem_stream_runtime.py") == 2, (
+            "the seam should add its write-back site and the count in its own docstring, read "
+            f"{tip.get('siem_stream_runtime.py')}"
         )
-        assert out.returncode == 0, f"the instrument itself failed: rc {out.returncode} {out.stderr}"
-        total = sum(int(line.rsplit(":", 1)[1]) for line in out.stdout.splitlines())
-        assert total == 21, f"the seam was ruled against 21 writer sites; this face reads {total}"
+        # every pre-existing writer is untouched, which is what keeps the single feed honest
+        assert {k: v for k, v in tip.items() if k != "siem_stream_runtime.py"} == base, f"a writer moved: {tip}"
 
     def test_two_unrelated_writers_reach_one_cycle_through_one_listener(self, tmp_path):
         """`audit_lifecycle` and a route-level insert share no function and share one feed."""
@@ -548,30 +579,56 @@ class TestTheCallerSleepsTheDrainsNumber:
 # -------------------------------------------------------------------------------------------
 
 
-class TestDestinationNamesAreOneSubstitution:
-    """`R-3040` cl.1 Q7 routes a new key spelling through the owner, and `R-3058` cl.1 accepted only the
-    four timings. So the two destination names live in exactly one frozenset, and his word lands here."""
+class TestDestinationNamesAreTheAcceptedSpellings:
+    """`O1507`, landed as `R-3098`, accepted the four section spellings and declined the flat destination
+    form. So this block carries accepted names, the mount must derive exactly them, and the configuration
+    reference must list exactly them — no more, no fewer."""
 
     def test_the_block_is_what_the_section_mount_derives(self):
         nested = ServerConfig.model_config["env_nested_delimiter"]
         prefix = ServerConfig.model_config["env_prefix"]
-        derived = {f"{prefix}SIEM{nested}{name.upper()}" for name in ("collector_host", "ca_cert_path")}
+        derived = {
+            f"{prefix}SIEM{nested}{name.upper()}"
+            for name in ("collector_host", "ca_cert_path", "client_cert_path", "client_key_path")
+        }
         assert (
             derived == RT.DESTINATION_ENV_NAMES
         ), f"the mount derives {sorted(derived)} while the block names {sorted(RT.DESTINATION_ENV_NAMES)}"
 
-    def test_the_unapproved_names_have_not_reached_any_document(self):
-        """The negative half of the same rule: a name the owner has not confirmed reaches no page.
+    def test_every_name_in_the_block_is_a_field_the_section_parses(self):
+        """The other direction, and the one that catches an invented knob.
 
-        `docs/deployment-config.md` carries its own drift guard for the four accepted spellings; this
-        stops a fifth and sixth slipping past it while the ask is open.
+        A spelling in the block that is not a `SiemStreamConfig` field is a name an operator could set and
+        nothing would read — the inert-knob class this surface keeps booking, arrived at from the docs side.
         """
-        hits = [
-            str(path.relative_to(REPO))
-            for path in (REPO / "docs").rglob("*.md")
-            if "VENYA_SIEM__COLLECTOR_HOST" in path.read_text(encoding="utf-8")
-        ]
-        assert hits == [], f"an unapproved key name reached a document: {hits}"
+        nested = ServerConfig.model_config["env_nested_delimiter"]
+        prefix = ServerConfig.model_config["env_prefix"]
+        fields = set(SiemStreamConfig.model_fields)
+        for name in sorted(RT.DESTINATION_ENV_NAMES):
+            head, _, tail = name.partition(prefix + "SIEM" + nested)
+            assert head == "", f"{name} is not under the section prefix the mount uses"
+            assert tail.lower() in fields, f"{name} names no field on SiemStreamConfig: {sorted(fields)}"
+
+    def test_the_reference_page_lists_the_accepted_names(self):
+        """The acceptance let these names into documentation, so the page has to carry all four."""
+        page = (REPO / "docs" / "deployment-config.md").read_text(encoding="utf-8")
+        missing = sorted(n for n in RT.DESTINATION_ENV_NAMES if n not in page)
+        assert missing == [], f"accepted names missing from the configuration reference: {missing}"
+
+    def test_the_page_lists_no_section_name_the_acceptance_does_not_cover(self):
+        """The paired negative, and it is the reason the webhook fields are spelled as fields on the page.
+
+        `R-3098` discharged acceptance for exactly four names. A fifth `VENYA_SIEM__<NAME>` on the
+        reference would be a destination knob no acceptance covers, and the shipped drift guard cannot see
+        that direction for the section form — its regex matches the one-underscore spelling only — so this
+        cell is the guard.
+        """
+        import re
+
+        page = (REPO / "docs" / "deployment-config.md").read_text(encoding="utf-8")
+        documented = set(re.findall(r"VENYA_SIEM__[A-Z_]+", page))
+        extra = sorted(documented - RT.DESTINATION_ENV_NAMES)
+        assert extra == [], f"the page lists section names no acceptance covers: {extra}"
 
     def test_the_section_itself_carries_no_default(self):
         """Absent means off; a default here would make 'not configured' ambiguous."""

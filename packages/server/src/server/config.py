@@ -531,9 +531,10 @@ class ServerConfig(BaseSettings):
     # stream existed. When an operator writes the section it is validated AT LOAD by `SiemStreamConfig`
     # itself — a bare host name with no scheme or port, a CA file that must exist (`R-2941`), an
     # `https://` webhook or nothing (`R-3040` Q2), classes drawn from the enumeration in
-    # docs/siem-audit-stream-schema.md (`R-2943`). The two destination key names are the DRAFT spelling
-    # held in `siem_stream_runtime.DESTINATION_ENV_NAMES` and are still the owner's to confirm
-    # (`R-3040` cl.1 Q7, `R-3058` cl.1), so no document on this surface lists a key name yet.
+    # docs/siem-audit-stream-schema.md (`R-2943`). The section spellings are accepted names
+    # (`O1507`, `R-3098`): VENYA_SIEM__COLLECTOR_HOST, VENYA_SIEM__CA_CERT_PATH, VENYA_SIEM__CLIENT_CERT_PATH,
+    # VENYA_SIEM__CLIENT_KEY_PATH, listed beside their defaults on the configuration reference and held in
+    # one block in `siem_stream_runtime.DESTINATION_ENV_NAMES`.
     siem: SiemStreamConfig | None = Field(
         default=None,
         description="SIEM audit stream; absent means the stream is never built",

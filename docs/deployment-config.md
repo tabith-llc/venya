@@ -245,6 +245,52 @@ scope boundary (#653 AC5), pinned by that same test, not an oversight to fill in
 
 ---
 
+## SIEM Audit Stream — the section that arms the stream, and the four names it reads
+
+**Config key:** `[siem]` section in the core's environment file (`/opt/venya/.env` under
+`VENYA_ENV_DIR`), read by `ServerConfig.siem` as `SiemStreamConfig`.
+
+**The posture first, because it is the reassuring half: an installation that never writes this section
+sends nothing.** No emitter is built, no transport is constructed, no socket is opened, no background task
+is started, and the audit write path behaves exactly as it did before a stream existed. Nothing in this
+section defaults to on, and no installer writes it today — the four names below are operator-written, so a
+deployment turns the stream on with its eyes open.
+
+| Name | Required | Shipped default | What it does |
+|---|---|---|---|
+| `VENYA_SIEM__COLLECTOR_HOST` | yes | none — a section without it refuses to load | The collector this core sends to, as a bare host name. A scheme, a port or a slash in the value is refused at load: the transport is TLS 6514 only and takes no other address form (`R-2941`). |
+| `VENYA_SIEM__CA_CERT_PATH` | yes | none — required, and the file must exist | The CA that signed the collector's leaf. A path that does not exist refuses to load rather than starting a stream that verifies nothing (`R-2941`). |
+| `VENYA_SIEM__CLIENT_CERT_PATH` | for mutual TLS | unset | This core's client certificate, presented with the key below. Mutual TLS is the shipped posture, so a collector that requires our certificate needs both names set. |
+| `VENYA_SIEM__CLIENT_KEY_PATH` | for mutual TLS | unset | The private key for the certificate above. Set it with the certificate: one without the other is refused at load rather than silently downgraded to an unauthenticated dial. |
+
+**Read at load, and only at load, on purpose.** These four name the destination and its trust anchors, and
+an installer step that swaps a certificate is a restart event, so the section is validated once when the
+core starts and a bad value stops the process instead of running with a degraded posture. The four values an
+operator changes while the stream runs — the backoff base and cap, the request timeout and the delivery
+attempt bound — are a different block: they are read fresh from the live environment on every cycle, and
+they are spelled `VENYA_SIEM_*` with one underscore, because the `[siem]`-section namespace belongs to
+these four destination names and the model refuses unknown keys. Both blocks are listed here so the
+spelling difference is visible where an operator reads it: the section keys configure the destination, the
+one-underscore keys configure the retry behaviour, and a name in the wrong namespace refuses the config
+load by naming itself.
+
+**What a working section then does:** the core's audit trail is forwarded to the collector as RFC 5424
+syslog over TLS 6514. The same section also carries a webhook destination — the `webhook_url` field, and
+optionally its own trust anchor `webhook_ca_cert_path` — and when those are set the same events are posted
+there as newline-delimited JSON objects, `https://` only. Those two field names are written here rather
+than as environment names on purpose: `R-3098` accepted the four destination spellings above and no others,
+so the webhook environment spelling awaits the same word and is not listed as a knob until it lands. Both
+destinations read one buffer and one
+cleared decision per row, so at-least-once means the same thing on both arms; one of them being down does
+not silence the other (`R-3040` Q1=A, cl.7). The field table, the class enumeration and the delivery
+statements are `docs/siem-audit-stream-schema.md`; the control claims are `docs/controls.md`.
+
+**Out of scope for this section, and worth saying plainly so nobody hunts for it:** there is no plaintext
+port, no UDP, no per-destination authentication choice, and no enable flag — the section is the enable. A
+deployment that wants the stream writes the section and restarts the core.
+
+---
+
 ## Governance Export Pack — the enable knob, the page bound, the capture window, and the anchor an auditor holds
 
 ### `VENYA_SIEM_EXPORT_PAGE_ROWS` — how many ledger rows one page of a pack render answers
