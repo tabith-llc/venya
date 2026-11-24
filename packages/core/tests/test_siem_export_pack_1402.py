@@ -225,6 +225,10 @@ class TestPackManifest:
         assert (
             admin["sha256"] == hashlib.sha256((tmp_path / admin["name"]).read_bytes()).hexdigest()
         ), "the digest does not describe the bytes that landed"
+        # leg 1858: row_count is present and correct on each class entry
+        assert admin["row_count"] == 2, "row_count must match the rows actually written"
+        security = next(e for e in manifest["files"] if e["class"] == "security")
+        assert security["row_count"] == 1
         assert (admin["first_id"], admin["last_id"]) == (1, 9)
         assert manifest["build_identity"] == "test-stamp"
         assert manifest["class_selection"] == "emitter-side", "Q5=A must be STATED, not merely obeyed"

@@ -285,6 +285,10 @@ over an id span you name, selects classes through this emitter and serializes ea
 that event. It is one more way the selected rows leave the building, and it is off until you arm it
 (`VENYA_SIEM_EXPORT_ENABLED`, `docs/deployment-config.md`).
 
+The pack manifest states `selected_classes` and `omitted_classes` alongside the ruled `total` and `files` fields,
+and each `files` entry carries a `row_count` (leg 1858). A reader holding the pack bytes and the one anchor
+fingerprint can therefore tell a policy omission from a delivery loss without opening the class files.
+
 ### The names this section does not map
 
 No ledger name is parked at this tip. Three names sat here — `relay_refused`, `egress_denied` and

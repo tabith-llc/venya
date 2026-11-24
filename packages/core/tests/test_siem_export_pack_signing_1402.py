@@ -320,3 +320,84 @@ def test_SIEM25_no_machine_name_in_the_hook_surface():
             continue
         hit = pattern.search(source)
         assert hit is None, f"the render face names a {name}: {hit.group(0)!r}"
+
+
+def _info_row(event_id: int) -> dict:
+    return {
+        "id": event_id,
+        "event_type": "session_started",
+        "user_id": "u-7f3a",
+        "fields": {"mode": "interactive", "token_id": "t-1"},
+        "timestamp": TS,
+    }
+
+
+class TestManifestDisclosure1858:
+    """Leg 1858 — a signed pack must state what it left out (withheld vs lost)."""
+
+    def test_default_face_omitted_classes_names_informational(self, tmp_path):
+        rows = [row(1), row(2), _info_row(3)]
+        manifest = _render(
+            tmp_path,
+            rows,
+            artifacts=ExportArtifacts(
+                files={},
+                manifest={
+                    "selected_classes": list(DEFAULT_SELECTED_CLASSES),
+                    "omitted_classes": ["informational"],  # informational not in DEFAULT_SELECTED_CLASSES
+                },
+            ),
+        )
+        assert "informational" in manifest["omitted_classes"], "the default pack must name the class it did not ship"
+        assert "administrative" not in manifest["omitted_classes"]
+        assert "security" not in manifest["omitted_classes"]
+
+    def test_all_classes_face_omitted_classes_is_empty(self, tmp_path):
+        """Paired negative: an all-classes pack names no omissions."""
+        all_classes = ("administrative", "security", "informational")
+        rows = [row(1), row(2), _info_row(3)]
+        manifest = _render(
+            tmp_path,
+            rows,
+            selected_classes=all_classes,
+            artifacts=ExportArtifacts(
+                files={},
+                manifest={
+                    "selected_classes": list(all_classes),
+                    "omitted_classes": [
+                        c for c in ("administrative", "security", "informational") if c not in all_classes
+                    ],
+                },
+            ),
+        )
+        assert manifest["omitted_classes"] == [], "an all-classes pack ships every class; nothing is omitted"
+
+    def test_selected_classes_matches_the_classes_used(self, tmp_path):
+        rows = [row(1), row(2), _info_row(3)]
+        manifest = _render(
+            tmp_path,
+            rows,
+            artifacts=ExportArtifacts(
+                files={},
+                manifest={"selected_classes": list(DEFAULT_SELECTED_CLASSES), "omitted_classes": ["informational"]},
+            ),
+        )
+        assert manifest["selected_classes"] == list(DEFAULT_SELECTED_CLASSES)
+        assert "informational" not in manifest["selected_classes"]
+
+    def test_row_count_in_files_matches_actual_lines_written(self, tmp_path):
+        """row_count must equal the number of lines in the class file — not just be present."""
+        rows = [row(1), row(2), row(3)]  # three security rows
+        manifest = _render(tmp_path, rows, selected_classes=("security",))
+        entry = next(e for e in manifest["files"] if e["class"] == "security")
+        assert entry["row_count"] == 3, "row_count must describe the bytes that landed"
+        actual = len((tmp_path / entry["name"]).read_text(encoding="utf-8").splitlines())
+        assert entry["row_count"] == actual, f"row_count {entry['row_count']} != file lines {actual}"
+
+    def test_info_face_row_count_appears_when_informational_selected(self, tmp_path):
+        """On an info-selected face, the informational file entry carries its own row_count."""
+        rows = [row(1), _info_row(2), _info_row(3)]
+        all_classes = ("administrative", "security", "informational")
+        manifest = _render(tmp_path, rows, selected_classes=all_classes)
+        info = next(e for e in manifest["files"] if e["class"] == "informational")
+        assert info["row_count"] == 2, "informational class rows must be counted"

@@ -276,6 +276,7 @@ def render_export_pack(
             "sha256": hashlib.sha256(),
             "first_id": None,
             "last_id": None,
+            "row_count": 0,
         }
         for c in selected_classes
     }
@@ -309,6 +310,7 @@ def render_export_pack(
             "sha256": entry["sha256"].hexdigest(),
             "first_id": entry["first_id"],
             "last_id": entry["last_id"],
+            "row_count": entry["row_count"],
         }
         for entry in files.values()
     ] + [
@@ -407,6 +409,7 @@ def _drain(
         line = f"{siem_row.event_object}\n"
         handles[event_class].write(line)
         files[event_class]["sha256"].update(line.encode("utf-8"))
+        files[event_class]["row_count"] += 1
         if files[event_class]["first_id"] is None:
             files[event_class]["first_id"] = siem_row.event_id
         files[event_class]["last_id"] = siem_row.event_id
