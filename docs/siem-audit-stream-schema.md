@@ -480,9 +480,10 @@ writing and reads until the collector closes the session or a short bound expire
 (`SIEM_CONFIRM_TIMEOUT_SECONDS`, a module constant beside the port, not a configurable — a timeout an
 operator can set to zero re-buys the silent answer). A session the collector refuses with a TLS alert
 therefore **raises and returns no count**, so a caller cannot read a number as delivery of bytes the peer
-threw away. Measured over ten repetitions of the refused arm: before that change, a count came back 6 times
-in 10 with 0 bytes kept by the collector; after it, **no run returns a count** on either TLS 1.3 or TLS 1.2.
-Leg 1867 splits the half that is not a refusal: when `sendall` completed and the collector then answered
+threw away. Measured over ten repetitions of the refused arm at leg 1387: before that change, a count came
+back 6 times in 10 with 0 bytes kept by the collector; after it, **no run returned a count** on either
+TLS 1.3 or TLS 1.2.
+Leg 1867 then split the half that is not a refusal: when `sendall` completed and the collector then answered
 with a bare reset or an already-closed socket — no TLS alert in the chain — the sender claims the count, so
 on the TLS 1.3 refused certificate that arm now returns a count in every run while TLS 1.2, failing inside
 the handshake, still raises. The two faces are told apart by the alert, not by the protocol band
