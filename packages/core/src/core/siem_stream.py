@@ -735,6 +735,24 @@ def _is_refusal_shape(exc: BaseException) -> bool:
     )
 
 
+def _is_tls_alert(exc: BaseException) -> bool:
+    """True when the exception chain contains an `ssl.SSLError` — the F-A face (leg 1843).
+
+    `_confirm` raises `ConnectionResetError("collector answered our TLS shutdown with an alert: {exc}")
+    from exc` for a real TLS alert. The inner cause is `ssl.SSLError`. A bare TCP reset from the
+    kernel has no `ssl.SSLError` anywhere in the chain. Leg 1867: this distinction separates a
+    genuine TLS-layer refusal from the collector's close shape.
+    """
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        if isinstance(cur, ssl.SSLError):
+            return True
+        seen.add(id(cur))
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
 class SiemDeliveryRefused(RuntimeError):
     """The collector refused the session AFTER our write had already gone out (`R-2958` cl.1).
 
@@ -747,6 +765,11 @@ class SiemDeliveryRefused(RuntimeError):
     handshake completed, the write completed, and the peer then rejected US. The count this call was
     about to return is named in the message, because the number was never delivered and a reader of
     the log must be able to see the size of what to retry.
+
+    Leg 1867: a bare TCP RST or `ENOTCONN` after a completed `sendall` with no `ssl.SSLError` in the
+    chain is the collector's close shape, not a refusal of the bytes. That arm claims the count and
+    does NOT raise this name. The F-A face (`ssl.SSLError` in the cause chain, leg 1843) still raises
+    this name — the collector sent a real TLS alert, which is a delivery refusal.
     """
 
 
@@ -800,11 +823,27 @@ class SiemSender:
             # hand, with the close's own errors ignored, keeps the exception the caller sees the one
             # that actually matters: the refusal, not the mess of shutting a dead session down.
             tls = ctx.wrap_socket(sock, server_hostname=self._config.collector_host)
+            write_done = False
             try:
                 tls.sendall(payload)
+                write_done = True
                 self._confirm(tls)
             except OSError as exc:
                 if _is_refusal_shape(exc):
+                    if write_done and not _is_tls_alert(exc):
+                        # Leg 1867: sendall completed, the collector then sent a bare TCP RST or
+                        # closed the socket (ENOTCONN/EPIPE). No TLS alert — this is the collector's
+                        # close shape (measured at legs 1855/1867: rsyslog PermittedPeer, fluentd
+                        # Ruby OpenSSL), not a refusal of the bytes. Claim the count at-least-once
+                        # (R-2942 cl.5); the receiver deduplicates on `id` (schema §4).
+                        # A retry of rows the collector already stored produces duplicates bounded
+                        # only by the attempt counter; the count is the smaller and more honest claim.
+                        logger.info(
+                            "SIEM syslog: collector closed the session after %d line(s) were written; "
+                            "count claimed at-least-once (close shape, not a refusal; leg 1867).",
+                            len(lines),
+                        )
+                        return len(lines)
                     raise SiemDeliveryRefused(
                         f"SIEM collector refused the session after {len(lines)} line(s) were written; "
                         f"no delivery is claimed for them ({type(exc).__name__}: {exc})"

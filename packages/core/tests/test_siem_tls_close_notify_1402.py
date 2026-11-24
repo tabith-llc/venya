@@ -411,3 +411,83 @@ class TestTheOtherFacesSurviveTheAlert:
             inner, ssl.SSLError
         ), f"the `from exc` chaining must keep the original TLS verdict reachable, got {type(inner).__name__}"
         assert "APPLICATION_DATA_AFTER_CLOSE_NOTIFY" in str(inner), f"the TLS verdict should name itself, got: {inner}"
+
+
+# -------------------------------------------------------------------------------------------
+# Leg 1867 — five paired-negative cells for the post-write claim boundary.
+# -------------------------------------------------------------------------------------------
+
+
+class TestPostWriteClaimBoundary1867:
+    """Root §2 paired negatives: each cell can fail, and each is the negative of a shipped behaviour."""
+
+    def test_cell1_post_write_bare_rst_does_not_re_offer(self, tapped, monkeypatch):
+        """Cell 1 — the fix: sendall completed, bare RST in recv drain, count claimed.
+
+        The tapped collector closes the raw socket WITHOUT a TLS alert (arm="noalert"), which is
+        exactly what rsyslog's PermittedPeer path produces (leg 1855 finding). `send_lines` must
+        return the count, not raise `SiemDeliveryRefused`."""
+        tapped.alert_answer = "noalert"
+        _fresh(tapped)
+        n = _sender(tapped.pki).send_lines(_lines(3))
+        assert n == 3, f"post-write bare RST must return the count (leg 1867), got {n}"
+
+    def test_cell2_pre_write_tls_failure_still_raises(self, tapped):
+        """Cell 2 — pre-write: TLS alert during handshake (wrong CA), must still raise."""
+
+        bad_pki = dict(tapped.pki)
+        bad_pki["ca"] = "/nonexistent-ca-file-for-paired-negative"
+        import pathlib as plib
+        import tempfile
+
+        d = plib.Path(tempfile.mkdtemp())
+        (d / "wrong-ca.crt").write_bytes(b"not-a-cert")
+        bad_pki["ca"] = str(d / "wrong-ca.crt")
+        with pytest.raises((ssl.SSLError, OSError)):
+            _sender(bad_pki).send_lines(_lines(1))
+
+    def test_cell3_f_a_tls_alert_still_raises(self, tapped):
+        """Cell 3 — F-A face: peer sends a TLS alert in response to our close_notify.
+
+        Leg 1843 established this as a real refusal. Leg 1867 must not swallow it: `_is_tls_alert`
+        returns True when `ssl.SSLError` is in the chain, so the count is NOT claimed."""
+        from core.siem_stream import SiemDeliveryRefused
+
+        tapped.alert_answer = "peer_alert"
+        _fresh(tapped)
+        with pytest.raises(SiemDeliveryRefused) as excinfo:
+            _sender(tapped.pki).send_lines(_lines(1))
+        # The chain must still carry ssl.SSLError — this is what distinguishes F-A from the bare RST
+        cause = excinfo.value.__cause__
+        chain_has_ssl_error = isinstance(cause, ssl.SSLError) or (
+            cause is not None and isinstance(getattr(cause, "__cause__", None), ssl.SSLError)
+        )
+        assert (
+            chain_has_ssl_error
+        ), f"F-A face must preserve ssl.SSLError in the exception chain; got {type(cause).__name__}"
+
+    def test_cell4_partial_write_never_claims_zero(self, tapped, monkeypatch):
+        """Cell 4 — after sendall completes (3 lines), count is 3, never 0.
+
+        The claim boundary is the write count the transport reported. `sendall` is all-or-nothing;
+        if it completed, all 3 bytes went to kernel. Leg 1867: count is claimed, never zero."""
+        tapped.alert_answer = "noalert"
+        _fresh(tapped)
+        lines = _lines(3)
+        n = _sender(tapped.pki).send_lines(lines)
+        assert n == len(lines), f"post-write claim must equal sendall count; got {n}, expected {len(lines)}"
+
+    def test_cell5_no_collector_no_change_shape(self):
+        """Cell 5 — off-door case: config absent, nothing constructed.
+
+        `SiemSender` requires a `SiemStreamConfig`; with no collector, no sender exists,
+        no TLS socket is opened, and the claim boundary never applies. This is the no-op case
+        already tested in the runtime suite (leg 1852)."""
+        from core.siem_stream import SiemStreamConfig
+
+        # A config with a non-existent CA path refuses at load — same outcome as no config.
+        with pytest.raises(ValueError, match="does not exist"):
+            SiemStreamConfig(
+                collector_host="nonexistent.local",
+                ca_cert_path="/nonexistent/path/to/ca.crt",
+            )
