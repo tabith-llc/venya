@@ -242,9 +242,15 @@ The cadence is the **same one the gap event uses**: the sender's own send cycle 
 are made, and the suppression summary does not own a timer of its own. `R-2964` cl.2 is explicit that a second
 independent timer would be a defect against it, so there is none. Both events are produced by the emitter and
 carried into the ledger like any other row, with their correlation ids minted at insert (`R-2942`); the
-interval itself is a property of the caller, and the caller does not exist yet (`R-2962` settled the seam and
-built nothing — see section 1's "sole sender"). What is landed here is the vocabulary and the emitter's face;
-what ships to a collector waits for that caller.
+interval itself is a property of the caller. The caller now exists: `packages/server/src/server/siem_stream_runtime.py`
+builds the sender and the drain when a deployment configures the stream, feeds the buffer from one listener on
+the audit insert, and sleeps the wait `SiemDrain` hands out (`R-3049` cl.1). Two of these statements are
+journalled but do not travel that buffer: the delivery rows named below are excluded at the feed, because a
+drain that offered its own news would retry its own failure report forever on a collector that is down. The
+suppression summary does travel, and it is excluded only on a deployment that unselected the class it belongs
+to, where offering it would suppress it. The gap event stays in the ledger: `SiemEmitter` carries no
+reset for its drop latch, so a caller cannot state one drop exactly once, and repeating the sentence would
+report worse than leaving it for the reconciliation this seam still owes.
 
 ### Why the quiet list is safe, and what licenses it (`R-2964` cl.3)
 

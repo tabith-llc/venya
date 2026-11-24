@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from . import revocation_snapshot
 from .config import CASecurityConfig, ServerConfig
 from .revocation_read import configure_lock_timeout, configure_scan_timeout
+from .siem_stream_runtime import build_siem_stream, install_siem_stream_feed, remove_siem_stream_feed, siem_stream_loop
 
 logger = logging.getLogger("venya.server")
 
@@ -539,6 +540,26 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     cleanup_task = asyncio.create_task(session_cleanup_loop(), name="session-cleanup")
     cleanup_task._created_at = time.monotonic()  # type: ignore[attr-defined]
 
+    # The SIEM audit stream (`R-3082` crit 3). Built here and nowhere else, and only when the operator
+    # configured the section: `build_siem_stream` returns None otherwise, so an unarmed core opens no
+    # socket, attaches no session listener, starts no task, and its audit path is what it was before a
+    # stream existed. Armed, this is the one place the sender and the drain meet the ledger — the
+    # emitter, the transports and the arithmetic are `core.siem_stream`'s, tested by its own suite.
+    # Cancelled on shutdown the same way `cleanup_task` is; the feed comes off with it, because a
+    # stopped stream that kept listening would stage rows for a buffer nobody drains.
+    siem_stream = build_siem_stream(config.siem)
+    siem_task = None
+    if siem_stream is not None:
+        app.state.siem_stream = siem_stream  # type: ignore[attr-defined]
+        install_siem_stream_feed(siem_stream)
+        logger.info(
+            "SIEM stream armed: %s to collector %s (classes: %s)",
+            "+".join(siem_stream.destinations),
+            config.siem.collector_host if config.siem else "-",
+            ",".join(siem_stream.emitter._selected),
+        )
+        siem_task = asyncio.create_task(siem_stream_loop(siem_stream, backend.get_session), name="siem-stream-drain")
+
     # #603 AC2 step 2: the revocation-liveness snapshot publisher, beside the shipped
     # cleanup-loop idiom. It owns the poll's population read from here on — the route
     # answers from the snapshot and refuses in the stale class when the snapshot is
@@ -572,6 +593,14 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
             await snapshot_task
         except asyncio.CancelledError:
             pass
+    if siem_task is not None:
+        siem_task.cancel()
+        try:
+            await siem_task
+        except asyncio.CancelledError:
+            pass
+        remove_siem_stream_feed(siem_stream)  # type: ignore[arg-type]
+        app.state.siem_stream = None  # type: ignore[attr-defined]
     shutdown_backend = getattr(app.state, "backend", None)
     if shutdown_backend is not None:
         shutdown_backend.dispose()

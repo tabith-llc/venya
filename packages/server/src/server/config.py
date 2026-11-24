@@ -9,6 +9,7 @@
 import logging
 import os
 
+from core.siem_stream import SiemStreamConfig
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -523,6 +524,20 @@ class ServerConfig(BaseSettings):
 
     # Clock skew tolerance
     clock_skew: ClockSkewConfig = Field(default_factory=ClockSkewConfig)
+
+    # SIEM audit stream (`R-2962`'s seam, wired by `server.siem_stream_runtime`). **No default on
+    # purpose**: with no section the emitter, the transports and the drain are never constructed, no
+    # socket is opened, no task is started, and the audit path is byte-for-byte what it was before a
+    # stream existed. When an operator writes the section it is validated AT LOAD by `SiemStreamConfig`
+    # itself — a bare host name with no scheme or port, a CA file that must exist (`R-2941`), an
+    # `https://` webhook or nothing (`R-3040` Q2), classes drawn from the enumeration in
+    # docs/siem-audit-stream-schema.md (`R-2943`). The two destination key names are the DRAFT spelling
+    # held in `siem_stream_runtime.DESTINATION_ENV_NAMES` and are still the owner's to confirm
+    # (`R-3040` cl.1 Q7, `R-3058` cl.1), so no document on this surface lists a key name yet.
+    siem: SiemStreamConfig | None = Field(
+        default=None,
+        description="SIEM audit stream; absent means the stream is never built",
+    )
 
     # Trusted proxies for X-Forwarded-* handling (passed to FastAPI forwarded_allow_ips).
     # pydantic-settings parses a JSON list from env, e.g. VENYA_TRUSTED_PROXIES='["192.0.2.1"]'
