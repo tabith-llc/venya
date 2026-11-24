@@ -208,6 +208,31 @@ address (`R-2963`'s pinned pair).
 | `session_ended` | `informational` | a session closed: mode, token id, and whether it was revoked or expired |
 | `session_started` | `informational` | a session opened: mode and the session's token id |
 
+### What `fields.session_id` holds, per event type
+
+One name, four faces, and the face is a property of the writer rather than of the field: the audit
+ledger has no `session_id` column, so each writer puts its own session identity in the JSON object and
+nothing normalises it on the way in. A rule that compares `session_id` across two event types is
+therefore comparing two different things. The types below are read from the writers, not inferred from
+the names — `ExecutionSession.id` is `Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))`
+(`packages/core/src/core/iam/models.py:429`), `Session.id` is `Column(Integer, primary_key=True)`
+(`models.py:147`), and the executor's spool line carries whatever `AuditLogger` was constructed with
+(`packages/executor/src/executor/audit.py:193`, `session_id` merged into `fields` at ingest,
+`packages/server/src/server/routes/audit.py:563`).
+
+| Event types carrying it | Shape of `fields.session_id` | Where that value is picked up |
+|---|---|---|
+| `command_executed`, `command_rejected`, `credential_injected`, `egress_denied`, `egress_log_unreadable`, `token_revocation_failed` | UUID string — the execution session | the executor's per-session `AuditLogger`, and the core's own relay arms (`packages/server/src/server/routes/executors.py`) |
+| `execution_session_created`, `execution_session_replay_refused`, `credential_revoked` | UUID string — the execution session | `ExecutionSession.id` in the core route that writes the row |
+| `secret_value_disclosed` | integer — the browser login session, unquoted | `user_info["session_id"]`, which is `Session.id` (`packages/server/src/server/middleware/auth.py:1140`) |
+| `command_policy_changed` | the same login-session integer, **written as a decimal string** | the writer calls `str(...)` on it (`packages/server/src/server/routes/admin.py`) |
+| `relay_refused` | the literal string `boot-forwarder` | the session-less spool sink signs its own rows (`BOOT_FORWARDER_SESSION_ID`, `packages/executor/src/executor/daemon.py:97`) |
+
+Read together: an execution-session id is a UUID string on every path that has one; a login-session id
+is an integer, and on one event type it arrives quoted; and a row written with no session at all names
+the boot forwarder instead of being empty. Nothing here is a renaming or a re-typing — this is the
+current shipped face, stated so a collector rule can be written against the face it will actually see.
+
 ### The rule for a type named nowhere (`R-2956`, `R-2964` cl.1)
 
 An event type not named above is on **no** list, and the control is an allowlist, so it produces **zero bytes**

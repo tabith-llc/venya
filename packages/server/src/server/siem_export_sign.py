@@ -150,8 +150,12 @@ class SiemExportSignSettings:
     split-brain that ticket #603 exists to prevent.
 
     Neither number is a constant and neither is read at import: the surface reads this block per
-    request (`R-3040` cl.4), so flipping `VENYA_SIEM_EXPORT_ENABLED` on a running core changes what the
-    next request answers — which is the property the surface's own cell observes, not a claim here.
+    request (`R-3040` cl.4), so on a core whose environment already carries
+    `VENYA_SIEM_EXPORT_ENABLED`, flipping it changes what the next request answers — which is the
+    property the surface's own cell observes, not a claim here. Reading per request is not the same
+    thing as arming per request: this key is not a `ServerConfig` field, so the pydantic env file
+    never delivers it into `os.environ`, and a deployment arms through the service's own environment
+    and restarts once. `docs/deployment-config.md`, `VENYA_SIEM_EXPORT_ENABLED`, is the road.
     """
 
     enabled: bool = False
