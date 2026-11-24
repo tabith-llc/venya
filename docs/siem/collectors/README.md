@@ -164,7 +164,10 @@ for the face it describes.
    refuses the sender's certificate fails the handshake and the sender says so; under TLS 1.3 the
    client half completes before the peer judges the certificate, so the same refusal may or may not
    surface at the sender — leg 1387 measured ten refused runs, six returning a count and four raising,
-   with **0 bytes kept in all ten**. Read a returned count as an attempt, never as a delivery
+   with **0 bytes kept in all ten**. Leg 1867 moved that face: on TLS 1.3 the reset now arrives after the
+   write with no TLS alert in the chain, so the sender claims the count in ten runs out of ten, and the
+   row above (`sender with no client certificate`) is the alert arm that still raises. Read a returned
+   count as an attempt, never as a delivery
    (`R-2958` cl.1). No arm of either protocol band proves your SIEM has the event.
 7. **A length prefix that lies stops our stream; it does not stop fluentd's.** `parse_frames` — the
    read face of the same ruling — refuses rather than skipping ahead: `frame at offset 0: declared 9999,
