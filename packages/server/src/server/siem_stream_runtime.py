@@ -19,7 +19,7 @@ Three shapes, in the order a reader meets them:
   the stream constructs nothing — no emitter, no transport, no socket, no task. The section is the
   switch; a second knob over one decision is the split-brain class #603 exists to prevent.
 - **One feed point** (`install_siem_stream_feed`): a listener on the insert flush of a Session. There are
-  21 `AuditEvent(` construction sites in `packages/server/src` and no shared writer function between
+  21 audit-row construction sites in `packages/server/src` and no shared writer function between
   them, so a per-site call would be 21 places for the wire to fall behind the ledger. The ids the stream
   carries are the ones the ledger minted (`R-2942`), and a row enters the buffer only after its own
   INSERT has run and only on the transaction that landed it.

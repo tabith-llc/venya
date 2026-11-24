@@ -17,7 +17,7 @@ to the shape the ruling set (`wren-answer-1852-seam-decision-20261124.md`):
 - **the unconfigured face constructs NOTHING** — no object, no socket, no listener, no task. Not an
   idle arm: a stream that is merely quiet looks like one that was never asked for, and root §2 refuses
   to close that on inference;
-- **one feed point covers every ledger writer**, because there are 21 `AuditEvent(` sites in
+- **one feed point covers every ledger writer**, because there are 21 audit-row sites in
   `packages/server/src` and no writer function shared between them;
 - **the drain's own statements cannot re-enter its buffer** — the self-feeding hole, mechanism named in
   `siem_stream_runtime.SIEM_STREAM_STATEMENT_TYPES`;
@@ -354,10 +354,11 @@ class TestOneFeedPointAndNoSelfFeeding:
         assert "siem_stream_runtime.py" not in base, "the seam existed before the seam was built"
 
         tip = sites_at("HEAD")
-        assert tip.get("siem_stream_runtime.py") == 2, (
-            "the seam should add its write-back site and the count in its own docstring, read "
-            f"{tip.get('siem_stream_runtime.py')}"
-        )
+        # the seam adds exactly ONE writer of its own: the statement write-back inside the choke-point
+        # module itself. Two would mean a second path into the buffer; more than two means a bypass.
+        assert (
+            tip.get("siem_stream_runtime.py") == 1
+        ), f"the seam should add only its write-back site, read {tip.get('siem_stream_runtime.py')}"
         # every pre-existing writer is untouched, which is what keeps the single feed honest
         assert {k: v for k, v in tip.items() if k != "siem_stream_runtime.py"} == base, f"a writer moved: {tip}"
 
