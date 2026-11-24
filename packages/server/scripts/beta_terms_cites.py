@@ -139,7 +139,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     ":1007": (HC, 'chmod 600 "$RELAY_DIR/relay-client.key"', 1, "pin"),
     ":1063": (HC, '-out "$INNER_DIR/inner.key"', 1, "pin"),
     ":1065": (HC, 'chmod 600 "$INNER_DIR/inner.key"', 1, "pin"),
-    "install-venya-executor.sh:729": (HE, "printf 'relay_client_ids = ", 1, "pin"),
+    "install-venya-executor.sh:732": (HE, "printf 'relay_client_ids = ", 1, "pin"),
     "packages/server/src/server/ca.py:395": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
     "packages/server/src/server/ca.py:622": (
         C,
