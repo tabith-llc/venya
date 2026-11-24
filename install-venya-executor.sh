@@ -53,7 +53,9 @@ umask 077
 #                                    that would change the installed ID refuses and writes
 #                                    nothing; naming a value here is the consent that change
 #                                    needs (#746).
-#   VENYA_SERVER_URL               - Core server URL (required)
+#   VENYA_SERVER_URL               - Core server URL (required; an unattended re-run reads
+#                                the value back from an existing /etc/venya/executor.toml). A
+#                                fresh install with no toml still fails loudly, before any write.
 #   VENYA_DNS_RESOLVER         - Sandbox DNS resolver IP (required, no default — strict
 #                                IPv4, validated; re-runs reuse the stored toml value). Find
 #                                yours: resolvectl status / grep nameserver /etc/resolv.conf
@@ -162,12 +164,11 @@ venya_determine_install_dir /opt/venya
 venya_check_existing
 
 # --- Require VENYA_SERVER_URL (no default — server hostname is unknown) ---
-if [ -z "${VENYA_SERVER_URL:-}" ]; then
-    error "VENYA_SERVER_URL is required."
-    error "Set it to your core server URL, e.g.: https://venya-core or https://198.51.100.50"
-    exit 1
-fi
-SERVER_URL="$VENYA_SERVER_URL"
+# An unattended RE-RUN over an existing install reuses the stored server_url,
+# the same posture venya_resolve_dns_resolver states beside it (#822). A fresh
+# install — no toml to read back from — still fails loudly here, before any
+# system write.
+venya_resolve_server_url
 
 # --- Require VENYA_EXECUTOR_ENROLLMENT_TOKEN on a fresh install (ticket #28) ---
 # Mirrors the VENYA_SERVER_URL Require block above: fail loudly BEFORE any
@@ -209,6 +210,8 @@ fi
 # TOML-safe INSIDE the quoted values this file writes, so they stay
 # accepted (minimal contract — cannot brick a working re-run). DNS_RESOLVER
 # needs no call: venya_resolve_dns_resolver strict-IPv4-validates it;
+# SERVER_URL is shape-checked by venya_resolve_server_url on any value read
+# back from the stored toml (#822), and guarded here for both paths;
 # CA_BUNDLE_PATH is a script constant; the enrollment token is written by
 # a single-quoted printf and never interpolated.
 venya_guard_injection "SERVER_URL" "$SERVER_URL" '"' '\'

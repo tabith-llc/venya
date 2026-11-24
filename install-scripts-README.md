@@ -124,7 +124,9 @@ VENYA_SKIP_PROMPT=yes VENYA_SERVER_URL=https://<core-host> VENYA_EXECUTOR_ID=<ex
   VENYA_EXECUTOR_ENROLLMENT_TOKEN='<token>' bash /tmp/install-venya-executor.sh
 ```
 
-`VENYA_SERVER_URL` is required on every run and is not a secret. `VENYA_EXECUTOR_ID` may be left out only when
+`VENYA_SERVER_URL` is required on a fresh install and is not a secret; an unattended re-run over an existing
+install reads the stored value back from `/etc/venya/executor.toml` instead of stopping (ticket 822).
+`VENYA_EXECUTOR_ID` may be left out only when
 there is a terminal to answer the confirmation with: unattended, it defaults to the host's own name and prints
 that it did (`#745`). Typing the token in the root shell leaves it in that shell's history, which is the cost of
 the shape; there is no hidden prompt for a token today.
@@ -160,7 +162,7 @@ run it from an interactive session so the key is entered at the hidden prompt
 | `VENYA_TARBALL` | `https://github.com/tabith-llc/venya/releases/latest/download/venya-executor-install.tar.gz` | Tarball URL |
 | `VENYA_TARBALL_SHA256` | (optional) | Pin expected sha256 (strict integrity). Unset: fetched from `<tarball>.sha256` on the same origin (corruption guardrail); fail-closed. Required (no sidecar fallback, abort before any fetch/write) when the tarball source is NOT https — file:// or plain http:// (#375, extending #327) |
 | `VENYA_EXECUTOR_ID` | this host's own name (`hostname`; `venya-exec-1` only if that answers nothing) | Executor identifier — CONTRACT: used as the relay dial hostname + client-cert SAN; must be resolvable from every core. Unset on a TTY the installer confirms the derived name; unset unattended it prints what it chose and why (#745), and an unattended re-run over an existing install that would CHANGE the installed ID refuses, names both values and writes nothing — name the ID you want to consent to either outcome (#746). The local resolvability look runs in the parameter region — before the toolchain install, the venv and the Rust build — and stays non-fatal by ruling, because a core-side-only `/etc/hosts` entry is a valid strategy |
-| `VENYA_SERVER_URL` | (required — no default) | Core server URL; unset aborts with an actionable error (the server hostname cannot be guessed) |
+| `VENYA_SERVER_URL` | (required — no default; re-runs reuse the stored toml value) | Core server URL; unset with no `/etc/venya/executor.toml` to read back from aborts with an actionable error (the server hostname cannot be guessed). An unset re-run prints "read back from /etc/venya/executor.toml"; an explicit value wins and names the stored value it replaced (ticket 822) |
 | `VENYA_EXECUTOR_ENROLLMENT_TOKEN` | (empty) | Bootstrap enrollment token — enables mTLS cert registration and heartbeat bootstrap at install time |
 | `VENYA_DOCKER_USERNAME` | (prompt if TTY) | Docker account for sbx agent-template pulls |
 | `VENYA_DOCKER_API_KEY` | (prompt if TTY) | Docker access token — stdin-only handling, never argv/disk; required unless already authenticated |

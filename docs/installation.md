@@ -524,7 +524,9 @@ sudo VENYA_SERVER_URL=https://<core-host> bash /tmp/install-venya-executor.sh
 # or run the downloaded script interactively for the hidden prompt).
 ```
 
-`VENYA_SERVER_URL` is required on every run and is not a secret, so it is assigned to `sudo`. A token written
+`VENYA_SERVER_URL` is required on a fresh install and is not a secret, so it is assigned to `sudo`; an
+unattended re-run over an existing install reads the stored value back from `/etc/venya/executor.toml` and
+names that source instead of stopping (ticket 822). A token written
 after `sudo` is an argument of the `sudo` process and stays readable in its command line for the whole install,
 which is why the fresh-install shape above opens a root shell instead (`#756`); the cost there is that the token
 lands in that root shell's history, and there is no hidden prompt for a token today. `VENYA_EXECUTOR_ID` may be

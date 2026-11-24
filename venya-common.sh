@@ -947,6 +947,63 @@ venya_resolve_dns_resolver() {
     fi
 }
 
+# --- 14c-2. Resolve the core server URL (no default — server hostname is unknown) ---
+
+# The one check a carried-forward URL must pass: the host component the
+# CORE_HOSTNAME derivation reads out of it (install-venya-executor.sh, the relay
+# CN base + the /etc/hosts name) must not be empty. A scheme is NOT required
+# here — the env path never required one (curl defaults a scheme-less argument to
+# http), so demanding it would refuse a value this installer happily wrote, which
+# is the bricked re-run this ticket is about. An empty host is the truncated or
+# hand-edited toml line, and it is the shape that writes `relay_client_ids =
+# ["-relay"]`.
+_venya_valid_server_url() {
+    local host
+    host="$(printf '%s' "$1" | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://##; s#/.*$##; s#:.*$##')"
+    [ -n "$host" ]
+}
+
+# Sets SERVER_URL globally. Precedence: VENYA_SERVER_URL env > existing
+# /etc/venya/executor.toml value (re-run reuse — the installer's toml write
+# OVERWRITES, so an unattended re-run of a LIVE executor otherwise stops and
+# asks for a URL this machine already holds) > fail loudly with zero writes.
+# An explicit env value wins and names the stored value it replaced; the URL is
+# documented as not a secret (#756). The carried-forward value takes one check —
+# a non-empty host — and the same #326 injection gate the env value takes at the
+# caller (line 214 runs on SERVER_URL after this returns), so a read-back URL is
+# guarded exactly as a typed one and no previously accepted form is refused.
+venya_resolve_server_url() {
+    local _server_url_stored=""
+    if [ -f /etc/venya/executor.toml ]; then
+        _server_url_stored="$(sed -n 's/^server_url = "\(.*\)"$/\1/p' /etc/venya/executor.toml | head -1)"
+    fi
+
+    SERVER_URL="${VENYA_SERVER_URL:-}"
+    SERVER_URL_REUSED=0
+    if [ -z "$SERVER_URL" ]; then
+        SERVER_URL="$_server_url_stored"
+        if [ -n "$SERVER_URL" ]; then
+            SERVER_URL_REUSED=1
+            info "VENYA_SERVER_URL unset — server_url read back from /etc/venya/executor.toml"
+        fi
+    elif [ -n "$_server_url_stored" ] && [ "$_server_url_stored" != "$SERVER_URL" ]; then
+        info "VENYA_SERVER_URL replaces the stored server_url (existing value: $_server_url_stored)"
+    fi
+
+    if [ -z "$SERVER_URL" ]; then
+        error "VENYA_SERVER_URL is required — the core server hostname cannot be guessed."
+        error "Set it to your core server URL, e.g.: https://venya-core or https://198.51.100.50"
+        error "A re-run over an existing install reuses the stored value on its own; nothing was written here."
+        exit 1
+    fi
+
+    if [ "${SERVER_URL_REUSED}" -eq 1 ] && ! _venya_valid_server_url "$SERVER_URL"; then
+        error "Stored server_url='$SERVER_URL' in /etc/venya/executor.toml has no host part — the core hostname cannot be read out of it."
+        error "Fix the stored line, or name one for this run: VENYA_SERVER_URL=https://<core-host> (nothing was written)."
+        exit 1
+    fi
+}
+
 # --- 14d. Secret prompt with confirm-at-entry (ticket 31-confirm-at-entry) ---
 
 # venya_read_secret_confirm <PROMPT_TEXT> <VAR_NAME>
