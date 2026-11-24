@@ -1090,10 +1090,89 @@ fi
 # is rejected at finalization above (Layer 1; fail-closed cannot brick:
 # a newline-bearing passphrase could never round-trip this file anyway).
 # #381: fresh inode (chmod 0640 below stays the final-state pin)
+# --- Carry the operator's own keys across this rewrite (ticket 824) ---------------
+# This file is the venya-core unit's EnvironmentFile, so a key set here is a key the
+# operator means: an in-place re-run wrote its own two passphrases and took everything
+# else with it, in silence. The beta4 face lost VENYA_SIEM_EXPORT_ENABLED=true this way,
+# and the export endpoint then told the operator to set the key the installer had just
+# deleted. Same rule install-venya-executor.sh already ships for its own carrier (#738):
+# read the incumbent lines BEFORE the delete, re-append them after the write. Unlike
+# /opt/venya/.env, a systemd EnvironmentFile is not a pydantic namespace, so the carried
+# set is every line this script does not own — comment, blank or assignment — kept
+# byte-for-byte rather than filtered to a prefix, because a dropped line is the defect.
+# A carrier this run cannot read is a refusal, never a rewrite: those two lines are the
+# only things that open the CA private keys, so losing the file is not an acceptable
+# outcome of an upgrade. Preserving the readable case is the plan (option 2); stopping on
+# an unreadable or unparseable carrier is the fallback (option 4), never a silent drop.
+CORE_ENV_KEYS_MANAGED="VENYA_CA_KEY_PASSPHRASE VENYA_ADMIN_CA_KEY_PASSPHRASE"
+CORE_ENV_CARRY_HEADER="# --- operator-added keys preserved across re-run (installer) ---"
+CORE_ENV_PRESERVED=""
+CORE_ENV_PRESERVED_COUNT=0
+if [ -L /etc/venya/venya-core.env ]; then
+    error "REFUSED: /etc/venya/venya-core.env is a symlink — not reading or replacing a CA passphrase carrier through it (#755)."
+    error "Keys this run writes: $CORE_ENV_KEYS_MANAGED. This carrier was left exactly as found: the link and its target are both unmodified."
+    error "To fix it: put a regular file at that path, or point the unit's EnvironmentFile= at the real one, then re-run."
+    exit 1
+fi
+if [ -e /etc/venya/venya-core.env ] && { [ ! -f /etc/venya/venya-core.env ] || [ ! -r /etc/venya/venya-core.env ]; }; then
+    error "REFUSED: /etc/venya/venya-core.env exists but this run cannot read it as a regular file, so its keys cannot be carried forward."
+    error "Keys this run writes: $CORE_ENV_KEYS_MANAGED. This carrier was left exactly as found — no line of it was rewritten."
+    error "To fix it: check its type and mode (sudo ls -l /etc/venya/venya-core.env), make it a readable regular file, then re-run."
+    exit 1
+fi
+if [ -f /etc/venya/venya-core.env ]; then
+    # The carrier's own grammar decides what is safe to carry: systemd reads NAME=value and
+    # ignores blanks and #/; comments. A line that is neither is one nobody can name a key
+    # for — a truncated write, pasted shell, a stray byte from a botched restore — and
+    # re-emitting it under a new inode can change what the unit loads. That case stops the
+    # run with the line number named; it is never carried and never dropped in silence.
+    CORE_ENV_BAD_LINE="$(awk '
+        /^[[:space:]]*$/ || /^[[:space:]]*[#;]/ { next }
+        { line = $0; sub(/^[[:space:]]+/, "", line); sub(/^export[[:space:]]+/, "", line)
+          if (index(line, "=") < 2) { print NR; exit } }
+    ' /etc/venya/venya-core.env)"
+    if [ -n "$CORE_ENV_BAD_LINE" ]; then
+        error "REFUSED: line $CORE_ENV_BAD_LINE of /etc/venya/venya-core.env is neither a NAME=value assignment nor a comment — this run will not rewrite a CA passphrase carrier it cannot read line by line."
+        error "Keys this run writes: $CORE_ENV_KEYS_MANAGED. This carrier was left exactly as found — no line of it was rewritten."
+        error "To fix it: name the line (sudo sed -n '${CORE_ENV_BAD_LINE}p' /etc/venya/venya-core.env), repair it, then re-run."
+        exit 1
+    fi
+    # Carried: every line this script does not own — comments included, so an operator's own
+    # note about a key survives with it. Trimming and the optional export prefix are
+    # read-side only; a carried line is re-emitted byte-for-byte, never rewritten.
+    CORE_ENV_PRESERVED="$(awk -v managed="$CORE_ENV_KEYS_MANAGED" -v header="$CORE_ENV_CARRY_HEADER" '
+        BEGIN { n = split(managed, m, " "); for (i = 1; i <= n; i++) skip[m[i]] = 1 }
+        /^[[:space:]]*$/ { next }
+        $0 == header { next }
+        {
+            line = $0
+            sub(/^[[:space:]]+/, "", line)
+            sub(/^export[[:space:]]+/, "", line)
+            eq = index(line, "=")
+            if (eq > 1) {
+                key = substr(line, 1, eq - 1)
+                sub(/[[:space:]]+$/, "", key)
+                if (key in skip) next
+            }
+            print
+        }
+    ' /etc/venya/venya-core.env)"
+fi
 rm -f /etc/venya/venya-core.env
 printf 'VENYA_CA_KEY_PASSPHRASE=%s\n' "$CA_KEY_PASSPHRASE" > /etc/venya/venya-core.env
 if [ "$ADMIN_MTLS_ENABLED" = "true" ]; then
     printf 'VENYA_ADMIN_CA_KEY_PASSPHRASE=%s\n' "$ADMIN_CA_PASSPHRASE" >> /etc/venya/venya-core.env
+fi
+# Re-appended after the two managed writes and before the mode pin, so a carried line is
+# covered by chmod 0640 exactly like the lines above it. The header line is excluded from
+# the carried set above, so it cannot stack up across re-runs.
+if [ -n "$CORE_ENV_PRESERVED" ]; then
+    {
+        printf '%s\n' "$CORE_ENV_CARRY_HEADER"
+        printf '%s\n' "$CORE_ENV_PRESERVED"
+    } >> /etc/venya/venya-core.env
+    CORE_ENV_PRESERVED_COUNT=$(printf '%s\n' "$CORE_ENV_PRESERVED" | grep -cE '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=' || true)
+    info "Preserved $CORE_ENV_PRESERVED_COUNT operator-added EnvironmentFile key(s) across regeneration: $(printf '%s\n' "$CORE_ENV_PRESERVED" | sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' | tr '\n' ' ')"
 fi
 chown root:venya /etc/venya/venya-core.env
 chmod 0640 /etc/venya/venya-core.env
@@ -1682,6 +1761,12 @@ echo "  Config: /etc/nginx/sites-available/venya"
 echo "  TLS mode: $TLS_MODE"
 echo "  Access: https://$CORE_HOSTNAME"
 echo ""
+if [ "$CORE_ENV_PRESERVED_COUNT" -gt 0 ]; then
+    echo "Core EnvironmentFile:"
+    echo "  Kept $CORE_ENV_PRESERVED_COUNT operator-added key(s) in /etc/venya/venya-core.env"
+    echo "  across this run; the key names are in the Preserved line above."
+    echo ""
+fi
 echo "Next steps:"
 echo "  1. Verify health (on this host — the core installer puts the Venya CA in its system trust store): curl -sS https://$CORE_HOSTNAME/api/v1/health"
 echo "  2. Enroll admin: open https://$CORE_HOSTNAME/enroll-admin in browser"
