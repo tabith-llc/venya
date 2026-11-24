@@ -60,8 +60,10 @@ One line as the shipped emitter writes it, and one frame as it goes out — meas
   the dogfood run's diagnosis (leg 1855, verdict `R1`, with the intervening-gateway alternative ruled
   out in the same read) names two ways to get there: a fluentd collector whose Ruby OpenSSL closes with
   a reset, and an rsyslog relay whose `PermittedPeer` names a certificate it does not recognise — see
-  the comment beside that line in `relay-rsyslog.conf`. Our sender then reports `SiemDeliveryRefused`:
-  the session was refused, and no delivery is claimed for the lines it had already written. That is the
+  the comment beside that line in `relay-rsyslog.conf`. Our sender splits that close from a real refusal
+  (leg 1867): when the write completed and the collector then answered with a bare reset, it claims the
+  line count, because the bytes went and the receiver deduplicates on `venya_event.id`; when the collector
+  answers with a TLS alert, it reports `SiemDeliveryRefused` and claims nothing. Either way that is the
   at-least-once vocabulary `R-2958` cl.1 names, working as designed, not a proven loss: the records may
   well be sitting in your collector. Check the collector — count the `venya_event.id` values that
   arrived — rather than reading the exception as the outcome, and expect a retry to duplicate what the
@@ -162,7 +164,10 @@ for the face it describes.
    refuses the sender's certificate fails the handshake and the sender says so; under TLS 1.3 the
    client half completes before the peer judges the certificate, so the same refusal may or may not
    surface at the sender — leg 1387 measured ten refused runs, six returning a count and four raising,
-   with **0 bytes kept in all ten**. Read a returned count as an attempt, never as a delivery
+   with **0 bytes kept in all ten**. Leg 1867 moved that face: on TLS 1.3 the reset now arrives after the
+   write with no TLS alert in the chain, so the sender claims the count in ten runs out of ten, and the
+   row above (`sender with no client certificate`) is the alert arm that still raises. Read a returned
+   count as an attempt, never as a delivery
    (`R-2958` cl.1). No arm of either protocol band proves your SIEM has the event.
 7. **A length prefix that lies stops our stream; it does not stop fluentd's.** `parse_frames` — the
    read face of the same ruling — refuses rather than skipping ahead: `frame at offset 0: declared 9999,

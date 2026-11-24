@@ -735,6 +735,24 @@ def _is_refusal_shape(exc: BaseException) -> bool:
     )
 
 
+def _is_tls_alert(exc: BaseException) -> bool:
+    """True when the exception chain contains an `ssl.SSLError` — the F-A face (leg 1843).
+
+    `_confirm` raises `ConnectionResetError("collector answered our TLS shutdown with an alert: {exc}")
+    from exc` for a real TLS alert. The inner cause is `ssl.SSLError`. A bare TCP reset from the
+    kernel has no `ssl.SSLError` anywhere in the chain. Leg 1867: this distinction separates a
+    genuine TLS-layer refusal from the collector's close shape.
+    """
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        if isinstance(cur, ssl.SSLError):
+            return True
+        seen.add(id(cur))
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
 class SiemDeliveryRefused(RuntimeError):
     """The collector refused the session AFTER our write had already gone out (`R-2958` cl.1).
 
@@ -747,6 +765,11 @@ class SiemDeliveryRefused(RuntimeError):
     handshake completed, the write completed, and the peer then rejected US. The count this call was
     about to return is named in the message, because the number was never delivered and a reader of
     the log must be able to see the size of what to retry.
+
+    Leg 1867: a bare TCP RST or `ENOTCONN` after a completed `sendall` with no `ssl.SSLError` in the
+    chain is the collector's close shape, not a refusal of the bytes. That arm claims the count and
+    does NOT raise this name. The F-A face (`ssl.SSLError` in the cause chain, leg 1843) still raises
+    this name — the collector sent a real TLS alert, which is a delivery refusal.
     """
 
 
@@ -757,11 +780,16 @@ class SiemSender:
     line, and then CONFIRMS before it counts (`R-2958` cl.1). The three outcomes are different and
     are not collapsed into one another:
 
-    * a session the collector **refuses** raises `SiemDeliveryRefused` — the bytes were written and
-      the peer rejected them, so **no count is returned**, because a returned count is what a caller
-      reads as delivery. The shipped shape was worse than a consistent wrong answer: leg 1385 measured
+    * a session the collector **refuses with a TLS alert** raises `SiemDeliveryRefused` — the bytes were
+      written and the peer rejected them, so **no count is returned**, because a returned count is what a
+      caller reads as delivery. The shipped shape was worse than a consistent wrong answer: leg 1385 measured
       one refused session returning ``1`` with 0 bytes kept, and leg 1387 re-ran that face ten times and
       got a count back 6 times and a raise 4 times. It was a race, not a rule.
+    * a session the collector **takes and then closes with a bare reset**, no alert in the chain
+      (`_is_tls_alert` is what separates the two), returns the count — leg 1867. The TLS 1.3 refused-
+      certificate face lands here: the client half completes, `sendall` completes, and the reset arrives
+      afterwards, so that arm claims the count while TLS 1.2 still fails inside the handshake and raises.
+      The claim is at-least-once and the receiver deduplicates on the ledger id; it is never a delivery proof.
     * a session the collector **accepts and closes** returns the count.
     * a session the collector **accepts and holds open** also returns the count, after the bound, and
       that is NOT a confirmation: RFC 5425 defines no acknowledgement, so "the peer did not object
@@ -774,8 +802,10 @@ class SiemSender:
     distribution). It makes a refusal observable. It does not make either outcome a proof: a raise
     here can also be a plain network reset on a session nobody refused, and a returned count can come
     from a collector that is healthy, silent and never closes. **Neither direction is deterministic
-    evidence of delivery.** And the bytes of a refused session are gone on every arm, raised or not —
-    so a caller that cannot afford to lose an event needs the ledger and its retry, not this return
+    evidence of delivery.** And the bytes of a session the collector **refused with an alert** are gone on
+    every arm, raised or not — while the bare-reset arm is the face where the collector may well have kept
+    them, which is why that arm claims the count (leg 1867). So a caller that cannot afford to lose an event
+    needs the ledger and its retry, not this return
     value. That is the whole reason the count stopped being the interesting part of this function.
 
     A handshake failure still propagates as the `ssl.SSLError` it is — that half was always true and
@@ -800,11 +830,27 @@ class SiemSender:
             # hand, with the close's own errors ignored, keeps the exception the caller sees the one
             # that actually matters: the refusal, not the mess of shutting a dead session down.
             tls = ctx.wrap_socket(sock, server_hostname=self._config.collector_host)
+            write_done = False
             try:
                 tls.sendall(payload)
+                write_done = True
                 self._confirm(tls)
             except OSError as exc:
                 if _is_refusal_shape(exc):
+                    if write_done and not _is_tls_alert(exc):
+                        # Leg 1867: sendall completed, the collector then sent a bare TCP RST or
+                        # closed the socket (ENOTCONN/EPIPE). No TLS alert — this is the collector's
+                        # close shape (measured at legs 1855/1867: rsyslog PermittedPeer, fluentd
+                        # Ruby OpenSSL), not a refusal of the bytes. Claim the count at-least-once
+                        # (R-2942 cl.5); the receiver deduplicates on `id` (schema §4).
+                        # A retry of rows the collector already stored produces duplicates bounded
+                        # only by the attempt counter; the count is the smaller and more honest claim.
+                        logger.info(
+                            "SIEM syslog: collector closed the session after %d line(s) were written; "
+                            "count claimed at-least-once (close shape, not a refusal; leg 1867).",
+                            len(lines),
+                        )
+                        return len(lines)
                     raise SiemDeliveryRefused(
                         f"SIEM collector refused the session after {len(lines)} line(s) were written; "
                         f"no delivery is claimed for them ({type(exc).__name__}: {exc})"

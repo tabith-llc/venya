@@ -478,10 +478,16 @@ stops being a measurement the moment it is stretched over another.
 What the emitter does instead, and the honest limit of it: `SiemSender.send_lines` half-closes after
 writing and reads until the collector closes the session or a short bound expires
 (`SIEM_CONFIRM_TIMEOUT_SECONDS`, a module constant beside the port, not a configurable — a timeout an
-operator can set to zero re-buys the silent answer). A refused session therefore **raises and returns
-no count**, so a caller cannot read a number as delivery of bytes the peer threw away. Measured over
-ten repetitions of the refused arm: before the change, a count came back 6 times in 10 with 0 bytes
-kept by the collector; after it, **no run returns a count** on either TLS 1.3 or TLS 1.2.
+operator can set to zero re-buys the silent answer). A session the collector refuses with a TLS alert
+therefore **raises and returns no count**, so a caller cannot read a number as delivery of bytes the peer
+threw away. Measured over ten repetitions of the refused arm at leg 1387: before that change, a count came
+back 6 times in 10 with 0 bytes kept by the collector; after it, **no run returned a count** on either
+TLS 1.3 or TLS 1.2.
+Leg 1867 then split the half that is not a refusal: when `sendall` completed and the collector then answered
+with a bare reset or an already-closed socket — no TLS alert in the chain — the sender claims the count, so
+on the TLS 1.3 refused certificate that arm now returns a count in every run while TLS 1.2, failing inside
+the handshake, still raises. The two faces are told apart by the alert, not by the protocol band
+(`SiemSender._is_tls_alert`).
 
 That is as far as this transport can see, and the sentence that matters is the one nobody wants to
 write: **a raise is not proof of refusal** (an ordinary network reset looks identical here), and **a
@@ -506,8 +512,9 @@ ships — a product posture, not a lane's editorial.
 - **No hash chain and no cryptographic proof** a forwarded event matches the store — forwarded events
   are copies, not proofs (`O1120` answer, section 1).
 - **No exactly-once**, end to end (`R-2942` cl.5; section 4).
-- **No proof of delivery from a send count.** A session the collector refused raises and returns no
-  count, and a clean close is confirmation as far as this transport can see — but RFC 5425 defines no
+- **No proof of delivery from a send count.** A session the collector refused **with a TLS alert** raises and
+  returns no count; a session it closes down with a bare reset after taking the write claims the count
+  (leg 1867, section 7). A clean close is confirmation as far as this transport can see — but RFC 5425 defines no
   acknowledgement, so a returned number means "written, and the peer did not object", never "the
   receiver stored it" (`R-2958` cl.1; section 7).
 - **No field-level masking** — suppression is per-class at the emitter (`R-2943` cl.1; section 5).

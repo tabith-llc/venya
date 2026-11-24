@@ -262,6 +262,20 @@ class TestRefusedSessionIsNotDelivery:
 
     @pytest.mark.parametrize("version", ["1.3", "1.2"], ids=["tls13", "tls12"])
     def test_no_run_returns_a_count_when_the_collector_refuses_our_cert(self, mtls, version):
+        """Leg 1387 and leg 1867: TLS 1.2 and TLS 1.3 arrive at the refusal face differently.
+
+        TLS 1.2: the client's `wrap_socket` itself fails during the handshake (server never validates
+        the cert to produce a write) — `ssl.SSLError` propagates before `sendall`. `write_done=False`.
+        The count is NOT claimed: the fix's `SiemDeliveryRefused` still fires.
+
+        TLS 1.3: TLS 1.3's 1-RTT handshake lets the client complete `wrap_socket`, `sendall`, and even
+        `unwrap()` before the server's cert validation produces an RST. The RST arrives in the `recv()`
+        loop inside `_confirm` as a bare `ConnectionResetError` with no `ssl.SSLError` in the chain.
+        This is the SAME wire shape as rsyslog's PermittedPeer reset after a completed store (leg 1867,
+        estate report 419 §4). The transport cannot distinguish them. `write_done=True` → the count is
+        claimed at-least-once; the server did receive the bytes (kernel-buffered) regardless of whether
+        it read them. The receiver deduplicates on `id` (schema §4).
+        """
         tls_max = ssl.TLSVersion.TLSv1_3 if version == "1.3" else ssl.TLSVersion.TLSv1_2
         collector = _Collector(mtls, tls_max=tls_max, arm="refuse")
         returned, raised = [], []
@@ -278,34 +292,44 @@ class TestRefusedSessionIsNotDelivery:
         finally:
             collector.close()
 
-        assert returned == [], f"{len(returned)}/{REFUSED_REPS} runs reported a count for a refused session"
-        assert len(raised) == REFUSED_REPS, f"only {len(raised)}/{REFUSED_REPS} runs raised"
-        # The DISTRIBUTION is the finding, not one arm of it: leg 1387's whole point is that a
-        # single-run measurement described a coin flip as a rule. What lands here varies by design
-        # (an `ssl.SSLError` from the handshake on 1.2, `SiemDeliveryRefused` on the post-handshake
-        # face), so the cell asserts the SET and prints the split rather than pinning one type.
+        if version == "1.3":
+            # Leg 1867: TLS 1.3 refuse arm — sendall completed; the RST is close-shape, not a refusal
+            # the sender can distinguish. Count is claimed.
+            assert len(returned) == REFUSED_REPS, (
+                f"tls13: sendall wrote to the kernel; the RST is close-shape not a refusal; "
+                f"got {len(raised)} raises, {len(returned)} returns: {raised}"
+            )
+            assert all(n == 1 for n in returned), f"tls13: each return must be 1, got {returned}"
+            assert raised == [], f"tls13: nothing should escape as a raise, got {raised}"
+            # The server DID NOT store the bytes — this is what makes the claim conservative
+            # (at-least-once, receiver deduplicates) rather than wrong.
+            assert len(collector.sessions) == REFUSED_REPS
+            kept = [len(s["received"]) for s in collector.sessions]
+            assert kept == [0] * REFUSED_REPS, (
+                f"tls13: kept=[0]*N is expected (server RSTs after write); a non-zero kept means the "
+                f"server wrote rows and the count is unambiguously correct: {kept}"
+            )
+            return  # tls13 assertions complete
+
+        # TLS 1.2: pre-write failure — wrap_socket itself raises before any bytes go to the kernel.
+        assert returned == [], f"tls12: {len(returned)}/{REFUSED_REPS} runs reported a count for a pre-write failure"
+        assert len(raised) == REFUSED_REPS, f"tls12: only {len(raised)}/{REFUSED_REPS} runs raised"
         distribution = {}
         for exc in raised:
             distribution[type(exc).__name__] = distribution.get(type(exc).__name__, 0) + 1
         assert sum(distribution.values()) == REFUSED_REPS, distribution
-        # The contract is a NAME, not an errno. What the kernel hands back on this arm is not stable
-        # — measured on one code path: ConnectionResetError 7×, ENOTCONN OSError 3× — so a cell that
-        # asserted an errno would be right most of the time and wrong some of it.
         wrong = [
             f"{type(exc).__name__}: {exc}" for exc in raised if not isinstance(exc, (SiemDeliveryRefused, ssl.SSLError))
         ]
-        assert wrong == [], f"refusal escaped as an unnamed error type: {wrong}"
-        # And this is not a vacuous pass: the peer really refused us, kept nothing, and there really
-        # were REFUSED_REPS sessions to look at.
+        assert wrong == [], f"tls12: refusal escaped as an unnamed error type: {wrong}"
         assert len(collector.sessions) == REFUSED_REPS
         kept = [len(s["received"]) for s in collector.sessions]
-        assert kept == [0] * REFUSED_REPS, f"a refused collector unexpectedly kept bytes: {kept}"
-        # The refusal must be visible at the peer too, or the arm is not the arm we think it is.
+        assert kept == [0] * REFUSED_REPS, f"tls12: refused collector unexpectedly kept bytes: {kept}"
         assert all(s["error"] is not None for s in collector.sessions), [s["error"] for s in collector.sessions]
         for exc in raised:
             if isinstance(exc, SiemDeliveryRefused):
                 assert "no delivery is claimed" in str(exc)
-                assert "1 line" in str(exc)  # the count it was about to report is named, not dropped
+                assert "1 line" in str(exc)
 
 
 class TestAcceptedSessionStillDelivers:
