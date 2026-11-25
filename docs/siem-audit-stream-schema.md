@@ -219,8 +219,8 @@ therefore comparing two different things. The types below are read from the writ
 the names — `ExecutionSession.id` is `Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))`
 (`packages/core/src/core/iam/models.py:429`), `Session.id` is `Column(Integer, primary_key=True)`
 (`models.py:147`), and the executor's spool line carries whatever `AuditLogger` was constructed with
-(`packages/executor/src/executor/audit.py:193`, `session_id` merged into `fields` at ingest,
-`packages/server/src/server/routes/audit.py:563`).
+(`packages/executor/src/executor/audit.py`, `AuditEvent.to_dict`; `session_id` merged into `fields` at
+ingest, `packages/server/src/server/routes/audit.py`, `_write_forwarded_events`).
 
 | Event types carrying it | Shape of `fields.session_id` | Where that value is picked up |
 |---|---|---|

@@ -37,6 +37,7 @@ the emitter's face, `R-2943` cl.1), and turns nothing on for a deployment that d
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import socket
 import threading
@@ -102,6 +103,25 @@ DESTINATION_ENV_NAMES: frozenset[str] = frozenset(
 #: only bounds the wait on rows nobody has offered yet.
 STREAM_IDLE_WAIT_SECONDS = 1.0
 
+#: The event types the core records for a run AND receives back as the executor's forwarded copy.
+#: Measured in the beta4 dogfood run (report 423, ledger rows 628 and 629): one `run_command` reached
+#: the collector as two `command_executed` lines under two different `user_id` values, so a SIEM
+#: counted two runs and had to guess which principal acted.
+#: The ruled face (`R-3104` staffing, leg 1883): the line the stream carries is the CORE's row — it
+#: names the operator who ran the command and carries `exit_code` and `masked_count`, which the
+#: executor's spool line does not. The forwarded copy is still journalled in `audit_events`, because
+#: the ledger is the store of record and the auditor's read face (`O1120`: forwarded events are
+#: copies); it is only not re-emitted to a collector that already holds the same run.
+#: The arm reads the shipped provenance flag, not a new one: `forwarded` is set once, at ingest
+#: (`packages/server/src/server/routes/audit.py`, `_write_forwarded_events`), and by no core writer —
+#: so a core row can never be silenced by it, and every other forwarded type (`relay_refused`,
+#: `egress_denied`, `credential_injected`, `command_rejected`) still travels.
+#: The withheld row is not announced in `audit_suppressed` (`R-2964` cl.2), and that is deliberate
+#: rather than an omission: that statement exists to tell a collector what the CLASS policy kept from
+#: it, and here the collector is not missing the run — it holds the core's line for it. Announcing a
+#: row nobody lost would put one suppression notice on the wire per command.
+FORWARDED_DUPLICATE_TYPES: frozenset[str] = frozenset({"command_executed"})
+
 #: The transaction-scoped stash the session listeners share. Named here so the feed and the write-back
 #: cannot disagree about which list belongs to this transaction.
 _STAGE_KEY = "venya_siem_staged_rows"
@@ -123,6 +143,25 @@ def feed_exclusion_types(emitter: SiemEmitter) -> frozenset[str]:
     if classify_event_type(SUPPRESSION_EVENT_TYPE) not in emitter._selected:
         excluded.add(SUPPRESSION_EVENT_TYPE)
     return frozenset(excluded)
+
+
+def is_forwarded_duplicate(event_type: str, fields: Any) -> bool:
+    """Whether this row is the executor's forwarded copy of a run the core journalled itself.
+
+    `fields` arrives as the ledger stores it — JSON text, because `AuditEvent.fields` serialises on
+    assignment (`packages/core/src/core/iam/models.py`, `serialize_fields`) — so the flag is read
+    after the same unpack `SiemEmitter.offer` applies. An unreadable body is NOT a duplicate: the
+    arm stays closed, because a row withheld on a guess is a hole in the trail and a row sent twice
+    is only a count an operator can see through.
+    """
+    if event_type not in FORWARDED_DUPLICATE_TYPES:
+        return False
+    if isinstance(fields, str):
+        try:
+            fields = json.loads(fields)
+        except ValueError:
+            return False
+    return isinstance(fields, dict) and fields.get("forwarded") is True
 
 
 @dataclass
@@ -180,6 +219,8 @@ class SiemStream:
         rows: list[dict[str, Any]] = []
         for obj in session.new:
             if not isinstance(obj, AuditEvent) or obj.event_type in self.never_offers or obj.id is None:
+                continue
+            if is_forwarded_duplicate(obj.event_type, obj.fields):
                 continue
             rows.append(
                 {

@@ -50,6 +50,17 @@ INGEST_MAX_DECOMPRESSED_BYTES = 8_000_000
 # the same doctrine as the D2 revoked-sender ruling.
 INGEST_MAX_TIMESTAMP_SKEW = timedelta(hours=24)
 
+#: The spool line's envelope keys. `event_type` and `timestamp` are columns of the row this writer
+#: is building, so copying them into `fields` as well nested a whole second event inside the payload
+#: (beta4 dogfood report 423, ledger row 628). They are dropped rather than renamed, because a name
+#: would have to be added to the schema document first (`R-2956` cl.5) and there is nothing to add:
+#: the row already says both things, and the column is the answer an auditor reads — `timestamp`
+#: bounded to the server clock, the client's claim kept in `client_timestamp` whenever it was out of
+#: band (#461). `session_id` is deliberately NOT in this set: the ledger has no session column, and
+#: docs/siem-audit-stream-schema.md names `fields.session_id` a field of these rows (its
+#: "What `fields.session_id` holds, per event type" table), so it is payload.
+SPOOL_ENVELOPE_KEYS = ("event_type", "timestamp")
+
 
 # --- Request/Response models ---
 
@@ -553,20 +564,26 @@ def _write_forwarded_events(
     single writer for ADMIN LIFECYCLE events (grep-pinned); this is the
     executor-forwarder writer. Provenance per D2/Q4: user_id carries the
     sending executor's cert CN (migration-022 'principal verbatim incl.
-    mTLS CNs'), fields carry the spool payload verbatim plus executor_id
+    mTLS CNs'), fields carry the spool PAYLOAD plus executor_id
     (the GET executor_id filter's key), sender_revoked, forwarded, and the
     timestamp_skewed family (always present as a bool; the client's original
     claim rides along only when a stamp was out of band).
+
+    The spool line's two envelope keys are NOT copied into `fields` — see
+    ``SPOOL_ENVELOPE_KEYS``. A row whose payload re-states its own `event_type`
+    and `timestamp` is a second event nested inside the first, and the copy can
+    disagree with the column (the column is the clock-bounded answer, #461).
     """
     from core.iam.models import AuditEvent
 
     for event_type, ts, obj, skew_fields in parsed:
+        payload = {k: v for k, v in obj.items() if k not in SPOOL_ENVELOPE_KEYS}
         db.add(
             AuditEvent(
                 event_type=event_type,
                 user_id=executor_id,
                 fields={
-                    **obj,
+                    **payload,
                     "executor_id": executor_id,
                     "sender_revoked": sender_revoked,
                     "forwarded": True,
