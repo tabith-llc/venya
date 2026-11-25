@@ -82,6 +82,13 @@ EXECUTOR_ENROLLMENT_TOKEN_CREATED = "executor_enrollment_token_created"  # nosec
 # The scheduled retention pass's own record (#787, O1354): counted and value-free — rows touched,
 # the column NAMES it nulled, the cutoff. Constant follows the note below: no TOKEN_ in the name.
 ENROLLMENT_ORIGINS_NULLIFIED = "enrollment_token_origins_nullified"
+# Ticket #824: a Governance Export Pack is a signed copy of the ledger that
+# LEAVES the building, and the shipped road recorded nothing when it happened. Two names, the pair shape
+# ADMIN_CERT_ISSUED/ADMIN_CERT_REVOKED uses: the disclosure row and the refusal row. Field table is value-free
+# by construction — destination name, the classes asked for, the id bounds, and counts. Never pack bytes,
+# never a digest body, because the audit trail is itself material the next pack renders.
+EXPORT_PACK_BUILT = "export_pack_built"
+EXPORT_PACK_REFUSED = "export_pack_refused"
 # #602 AC1 shape (a): the human-unmask SUCCESS arm records the disclosure, not
 # only its denial (the README's "every disclosure is an audit event"). The row
 # names WHICH key was disclosed and WHO read it; nothing about the VALUE is
@@ -186,6 +193,8 @@ def audit_lifecycle(
         COMMAND_POLICY_CHANGED,
         EXECUTOR_ENROLLMENT_TOKEN_CREATED,
         ENROLLMENT_ORIGINS_NULLIFIED,
+        EXPORT_PACK_BUILT,
+        EXPORT_PACK_REFUSED,
         STORE_CREATED,
         STORE_REPLACED,
         STORE_METADATA_UPDATED,

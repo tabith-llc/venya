@@ -219,7 +219,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # line itself, which an earlier attempt here got wrong by commenting the line ABOVE instead.
     f"{AC}:317": (AC, "lifetime_seconds=ADMIN_SHORT_CERT_LIFETIME_SECONDS", 1, "pin"),  # pragma: allowlist secret
     f"{TCF}:55": (TCF, "assert ADMIN_SHORT_CERT_LIFETIME_SECONDS == 3600", 1, "pin"),
-    "packages/server/src/server/routes/admin.py:1077": (AD, "executor's next heartbeat (~30 s)", 1, "pin"),
+    "packages/server/src/server/routes/admin.py:1079": (AD, "executor's next heartbeat (~30 s)", 1, "pin"),
     f"{HL}:78": (HL, "def _check_ca", 1, "pin"),
     "packages/server/src/server/routes/executors.py:829": (E, "def _dial_crl_verdict_for", 1, "pin"),
     "executors.py:702": (E, "def _ensure_dial_crl_store", 1, "pin"),
