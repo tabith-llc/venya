@@ -219,8 +219,8 @@ therefore comparing two different things. The types below are read from the writ
 the names — `ExecutionSession.id` is `Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))`
 (`packages/core/src/core/iam/models.py:429`), `Session.id` is `Column(Integer, primary_key=True)`
 (`models.py:147`), and the executor's spool line carries whatever `AuditLogger` was constructed with
-(`packages/executor/src/executor/audit.py:193`, `session_id` merged into `fields` at ingest,
-`packages/server/src/server/routes/audit.py:563`).
+(`packages/executor/src/executor/audit.py`, `AuditEvent.to_dict`; `session_id` merged into `fields` at
+ingest, `packages/server/src/server/routes/audit.py`, `_write_forwarded_events`).
 
 | Event types carrying it | Shape of `fields.session_id` | Where that value is picked up |
 |---|---|---|
@@ -259,6 +259,14 @@ happened" from "everything happened and was suppressed". So the stream carries *
   WARNING carries, `R-2958` cl.2),
 - `suppressed_types` — the **distinct event type names** suppressed since the last statement,
 - `counter_scope: "process"` — stated, not hidden, exactly as the gap event states it (`R-2950`).
+
+The feed's forwarded-copy gate (`siem_stream_runtime.FORWARDED_DUPLICATE_TYPES`, leg 1895) is the one
+withhold on this seam that never reaches `offer`, and it is gated rather than assumed: a forwarded
+`command_executed` is dropped only once this stream has itself handed over the core row for the SAME
+`session_id` (memory `SEEN_RUN_MEMORY_ROWS`), and a copy whose twin has not landed is parked
+(`FORWARD_PENDING_MAX_CYCLES` drain cycles) and then travels as its run's only line. A collector
+therefore never loses a run silently on this arm, and no per-row summary notice is owed: where a
+copy is dropped the run's line is already on the wire, and where it is not, the line is this row.
 
 **Names only, never payloads.** The summary says which types were suppressed and how many rows; it carries no
 field values, no user ids and no command text — the row's whole content is the vocabulary of what is absent.
