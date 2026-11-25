@@ -501,28 +501,91 @@ def build_gap_event_fields(*, dropped_count: int, last_id_before: int, first_id_
     }
 
 
-def build_suppression_summary_fields(*, suppressed_count: int, suppressed_types: list[str]) -> dict[str, Any]:
-    """The summary event's fields (`R-2964` cl.2): the count, and the names of what is absent.
+#: The scope vocabulary a suppression summary may state. Named because the clause is that the row
+#: SPEAKS its scope: a caller states one of these and anything else is refused, so a count can never
+#: reach a collector without saying what it counts over (`R-3104` staff finding, leg 1882). The gap
+#: event keeps its own `counter_scope: "process"` and carries no window, because it is built from an
+#: id span and not from a report cadence.
+COUNTER_SCOPES = ("process", "transaction")
+WINDOW_SCOPES = ("since_previous_summary",)
 
-    Two properties this function is the place that enforces, because they are the clause:
+#: The two suppression rules `SiemEmitter.offer` applies, stated as names so the summary can say
+#: WHICH rule took the row: a class the operator did not select, or a type this document does not
+#: enumerate. The two are different faults with different repairs, and one lumped count hides that.
+SUPPRESSION_RULES = ("unselected_class", "unenumerated_type")
 
-    * **names only, never payloads** — the argument type is a list of event TYPE names, and nothing here
-      accepts a row, a field dict or a value, so a caller cannot smuggle content onto the wire by shape.
-    * **the count is PROCESS-lifetime, and says so** — `counter_scope` states the limit rather than hiding
-      it, the same discipline as the gap event (`R-2950`), because a number that resets on restart cannot
-      be a retention promise to a third party.
 
-    Zero is not a statement, so a count below one is refused: an empty summary would look like "nothing was
-    suppressed" arriving as data, which is the blindness this event exists to end.
+def build_suppression_summary_fields(
+    *,
+    suppressed_count: int,
+    suppressed_types: list[str],
+    counter_scope: str,
+    window_scope: str,
+    window_first_count: int,
+    window_delta: int,
+    rule_counts: dict[str, int],
+    channel: str,
+) -> dict[str, Any]:
+    """The summary event's fields (`R-2964` cl.2): the count, the names, and what they count over.
+
+    The finding this answers (the beta4 dogfood report, EDITION 2): the row stated a process-lifetime total
+    and nothing else, so a reader could not say which window the total covers, which rule took the
+    rows, or what a sum over several rows would mean — summing running totals double-counts.
+    Four properties, each enforced HERE because this is the one construction point:
+
+    * **names only, never payloads** — the argument types are event TYPE names, integers and one
+      host string. Nothing here accepts a row, a field dict or a value, so a caller cannot smuggle
+      content onto the wire by shape.
+    * **the scope is stated, not assumed** — `counter_scope` and `window_scope` are arguments, and
+      both are checked against the vocabularies above. A caller that has no scope to state gets a
+      refusal, which is the paired negative this shape exists to make possible.
+    * **the window is arithmetic the reader can check** — `window_first_count` is the total as of the
+      previous statement, `window_delta` is what this statement adds, and the sum MUST equal the
+      process-lifetime `suppressed_count`. That is what makes a per-row alert on the delta honest
+      while the total keeps its restart-forgetable limit, the same split as the gap event's counter
+      versus its id span (`R-2950`).
+    * **the rule is named** — `rule_counts` splits this window by the two rules in
+      `SUPPRESSION_RULES`, and the counts must add up to `window_delta`.
+
+    Zero is not a statement, so a count below one, an empty name list, a blank window and an empty
+    rule split are all refused: an empty summary would look like "nothing was suppressed" arriving
+    as data, which is the blindness this event exists to end.
     """
     if suppressed_count < 1:
         raise ValueError("a suppression summary names at least one suppressed row; zero is not a statement")
     if not suppressed_types:
         raise ValueError("a suppression summary names which event types were suppressed; an empty list is not")
+    if counter_scope not in COUNTER_SCOPES:
+        raise ValueError(f"counter_scope must be one of {COUNTER_SCOPES}, got {counter_scope!r}")
+    if window_scope not in WINDOW_SCOPES:
+        raise ValueError(f"window_scope must be one of {WINDOW_SCOPES}, got {window_scope!r}")
+    if not channel or not str(channel).strip():
+        raise ValueError("a suppression summary names the channel it speaks for; a blank channel is not one")
+    if window_first_count < 0 or window_delta < 1:
+        raise ValueError("a summary window holds at least one row and starts at or above zero")
+    if window_first_count + window_delta != suppressed_count:
+        raise ValueError(
+            f"window does not close: {window_first_count} + {window_delta} != {suppressed_count}; "
+            "a running total and its window must add up"
+        )
+    unknown_rules = set(rule_counts) - set(SUPPRESSION_RULES)
+    if unknown_rules:
+        raise ValueError(f"unknown suppression rules: {sorted(unknown_rules)}; the vocabulary is {SUPPRESSION_RULES}")
+    if sum(rule_counts.values()) != window_delta:
+        raise ValueError(
+            f"rule counts must add up to the window: {sorted(rule_counts.items())} sums to "
+            f"{sum(rule_counts.values())}, window is {window_delta}"
+        )
     return {
         "suppressed_count": suppressed_count,
         "suppressed_types": sorted(suppressed_types),
-        "counter_scope": "process",
+        "counter_scope": counter_scope,
+        "window_scope": window_scope,
+        "window_first_count": window_first_count,
+        "window_last_count": window_first_count + window_delta,
+        "window_delta": window_delta,
+        "rule_counts": dict(sorted(rule_counts.items())),
+        "channel": channel,
     }
 
 
@@ -563,6 +626,9 @@ class SiemEmitter:
         #: Event type NAMES suppressed since the last summary was handed out. Names only, never a payload,
         #: and cleared on each statement so a repeat summary is not a repeat of the same list.
         self._suppressed_types: set[str] = set()
+        #: Rows suppressed since the last summary, split by the rule that took them
+        #: (`SUPPRESSION_RULES`), and cleared with the names. The window the summary states.
+        self._window_rule_counts: dict[str, int] = {}
         self._suppression_reported = 0
         #: PROCESS-lifetime count of unenumerated types suppressed (`R-2956`): the statement is
         #: counted, and it SPEAKS PER ROW (`R-2958` cl.2). The per-type edge latch this used to carry
@@ -583,7 +649,7 @@ class SiemEmitter:
         event_class = classify_event_type(row["event_type"])
         if event_class is None:
             self.unknown_suppressed_total += 1
-            self._note_suppression(row["event_type"])
+            self._note_suppression(row["event_type"], rule="unenumerated_type")
             # One WARNING per suppressed row, each carrying the cumulative count (`R-2958` cl.2).
             logger.warning(
                 "SIEM emitter: event type %r is not in the class enumeration (docs/siem-audit-stream"
@@ -595,7 +661,7 @@ class SiemEmitter:
             )
             return None
         if event_class not in self._selected:
-            self._note_suppression(row["event_type"])
+            self._note_suppression(row["event_type"], rule="unselected_class")
             return None
         wire_fields = row.get("fields")
         if isinstance(wire_fields, str):
@@ -645,23 +711,30 @@ class SiemEmitter:
         )
         return {"event_type": GAP_EVENT_TYPE, "user_id": None, "fields": fields, "timestamp": datetime.now(UTC)}
 
-    def _note_suppression(self, event_type: str) -> None:
-        """Record that a row produced zero bytes, by name and by count (`R-2964` cl.2).
+    def _note_suppression(self, event_type: str, *, rule: str) -> None:
+        """Record that a row produced zero bytes, by name, by rule and by count (`R-2964` cl.2).
 
-        Called on both suppression paths — an unenumerated type and a class the operator did not select.
-        It states nothing; it only keeps the numbers the summary row needs, so the statement is made once
-        per send cycle instead of once per row.
+        Called on both suppression paths, and each call NAMES the rule that took it, so the summary
+        can tell an operator "you deselected that class" apart from "the ledger wrote a type nobody
+        enumerated" — one count for both hides which repair is owed. It states nothing; it only keeps
+        the numbers the summary row needs, so the statement is made once per send cycle instead of
+        once per row.
         """
+        if rule not in SUPPRESSION_RULES:
+            raise ValueError(f"unknown suppression rule {rule!r}; the vocabulary is {SUPPRESSION_RULES}")
         self.suppressed_total += 1
         self._suppressed_types.add(event_type)
+        self._window_rule_counts[rule] = self._window_rule_counts.get(rule, 0) + 1
 
     def suppression_summary_row(self) -> dict[str, Any] | None:
         """The summary the collector is owed, or None when there is nothing new to say.
 
-        Returns a row carrying the process-lifetime count and the NAMES suppressed since the last
-        statement — never a payload, never a user id, never command text (`R-2964` cl.2). Its own
-        correlation id is minted when the ledger inserts it, so this module still mints nothing
-        (`R-2942`), exactly as `gap_event_row` does.
+        Returns a row carrying the process-lifetime count, the window this statement adds, the rule
+        split for that window, the NAMES suppressed since the last statement, and the channel it
+        speaks for — never a payload, never a user id, never command text (`R-2964` cl.2, and the
+        self-description leg 1882 adds on top of it). Its own correlation id is minted when the
+        ledger inserts it, so this module still mints nothing (`R-2942`), exactly as
+        `gap_event_row` does.
 
         The cadence is the sender's, not a timer of its own: a caller asks once at stream start and once
         per send cycle, and this returns None when no new suppression has landed since the previous
@@ -670,12 +743,21 @@ class SiemEmitter:
         """
         if self.suppressed_total <= self._suppression_reported or not self._suppressed_types:
             return None
+        window_first = self._suppression_reported
+        window_delta = self.suppressed_total - window_first
         fields = build_suppression_summary_fields(
             suppressed_count=self.suppressed_total,
             suppressed_types=sorted(self._suppressed_types),
+            counter_scope="process",
+            window_scope="since_previous_summary",
+            window_first_count=window_first,
+            window_delta=window_delta,
+            rule_counts=dict(self._window_rule_counts),
+            channel=self._source_host,
         )
         self._suppression_reported = self.suppressed_total
         self._suppressed_types.clear()
+        self._window_rule_counts = {}
         return {
             "event_type": SUPPRESSION_EVENT_TYPE,
             "user_id": None,

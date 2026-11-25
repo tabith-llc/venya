@@ -165,7 +165,7 @@ address (`R-2963`'s pinned pair).
 | `audit_delivery_gave_up` | `security` | a destination lapsed at the attempt bound and later resumed: arm, attempt count, last error class, and the ledger id span it missed |
 | `audit_delivery_handshake_failure` | `security` | a destination refused our client certificate or the TLS negotiation: which arm and which attempt — a registration problem named as one, never as an outage |
 | `audit_gap` | `security` | the emitter's own drop: count and id span, no line content |
-| `audit_suppressed` | `security` | the suppression summary: a count and the NAMES of suppressed event types, never payloads |
+| `audit_suppressed` | `security` | the suppression summary: counts, the window they cover, the rule that withheld, and the NAMES of suppressed event types, never payloads |
 | `auditor_elevation_denied` | `security` | an auditor step-up refused: actor id and endpoint |
 | `auditor_secret_read_denied` | `security` | a secret read refused: actor id and secret key name |
 | `auditor_sod_denied` | `security` | a separation-of-duties action refused: actor id and role names |
@@ -258,7 +258,30 @@ happened" from "everything happened and was suppressed". So the stream carries *
 - `suppressed_count` — the process-lifetime count of suppressed rows (the same number the emitter's counted
   WARNING carries, `R-2958` cl.2),
 - `suppressed_types` — the **distinct event type names** suppressed since the last statement,
-- `counter_scope: "process"` — stated, not hidden, exactly as the gap event states it (`R-2950`).
+- `counter_scope` — one of `process` or `transaction`, stating what `suppressed_count` counts over. The
+  emitter states `process`; the value is an argument the writer must supply, never a default it can omit,
+- `window_scope` — `since_previous_summary`: the range the names, the rule split and `window_delta` cover,
+- `window_first_count` / `window_last_count` / `window_delta` — where the running total stood when the last
+  statement went out, where it stands now, and what this statement adds. The three close on each other
+  (`first + delta == last == suppressed_count`), which is what makes "what vanished in THIS window" a read
+  rather than an inference — see the note below on why a reader must never sum `suppressed_count`,
+- `rule_counts` — this window split by the two rules the emitter applies: `unselected_class` (a class the
+  operator did not select) and `unenumerated_type` (a type this document does not assign). They are different
+  faults with different repairs, and one lumped count hid which repair was owed,
+- `channel` — the host the emitter speaks for, the same string that stands in the RFC 5424 HOSTNAME field.
+  It names the SOURCE channel: suppression is decided once at the emitter (`R-2943` cl.1), so a withheld row
+  is absent from every arm of this core's stream, and the per-destination news a reader may still need lives
+  in the `audit_delivery_*` rows, which do name the arm.
+
+**Why the row must self-describe, and what a reader must not do with it.** Before this the row carried a
+process-lifetime total and a list of names from a different range, and said nothing about either. A reader who
+summed two consecutive rows got double the truth (total 1 after a login, 2 after one command — the same number
+counting two different things), and a reader who asked "what vanished in this window" could not answer it at
+all. That is the shape `R-3104` cl.1 closed, and the reason the scope, window, rule and channel are arguments
+the builder REFUSES to do without: `build_suppression_summary_fields` raises on an out-of-vocabulary scope, a
+blank channel, a window that does not close on the total, and a rule split that does not sum to the window
+(`packages/core/src/core/siem_stream.py`; each arm has a paired negative in
+`packages/core/tests/test_siem_class_map_1402.py`). **Alert on `window_delta`; never sum `suppressed_count`.**
 
 The feed's forwarded-copy gate (`siem_stream_runtime.FORWARDED_DUPLICATE_TYPES`, leg 1895) is the one
 withhold on this seam that never reaches `offer`, and it is gated rather than assumed: a forwarded
@@ -269,7 +292,8 @@ therefore never loses a run silently on this arm, and no per-row summary notice 
 copy is dropped the run's line is already on the wire, and where it is not, the line is this row.
 
 **Names only, never payloads.** The summary says which types were suppressed and how many rows; it carries no
-field values, no user ids and no command text — the row's whole content is the vocabulary of what is absent.
+field values, no user ids and no command text — the row's whole content is the vocabulary of what is absent,
+and the widened field set keeps that property: every value is an integer, a host string or an event-type name.
 It is emitted **once at stream start** and **once per send cycle in which a suppression was observed and not
 yet reported** — edge-latched, so it cannot become one line per suppressed row.
 
