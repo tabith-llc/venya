@@ -34,6 +34,7 @@ from core.siem_export_pack import (
     PACK_DIR_MODE,
     PACK_FILE_MODE,
     ExportArtifacts,
+    _class_names,
     class_file_name,
     read_manifest,
     render_export_pack,
@@ -433,3 +434,87 @@ class TestManifestDisclosure1858:
         manifest = _render(tmp_path, rows, selected_classes=all_classes)
         info = next(e for e in manifest["files"] if e["class"] == "informational")
         assert info["row_count"] == 2, "informational class rows must be counted"
+
+
+class TestDisclosureRefusalClass1877:
+    """Leg 1877 (F-1, carried from F-1870-1) — a malformed disclosure is a refusal the route maps.
+
+    The guard compares a signing step's declared class list with the classes this render wrote, and it
+    reached that comparison with `sorted(value)`. A value that is not iterable therefore raised
+    `TypeError` from inside a check meant to answer `ValueError`, and `routes/admin.py` maps refusals
+    through `except ValueError` only — so the unmapped exception reaches an operator as an HTTP 500 where
+    a clean 409 in the product's own words is meant. A `set` is the sibling case: it sorts, then fails
+    later, at JSON serialization of the manifest.
+
+    Today's one shipped caller passes `list(...)` comprehensions, so no caller reaches this road: these
+    cells close the refusal class at the seam, they do not fix a live defect. Each shape is asserted as
+    `ValueError` — the class the route already handles — and the message is asserted to name the value it
+    was handed, not the characters a bare string sorts into.
+    """
+
+    @pytest.mark.parametrize("bad", [None, 5, 3.4, {"security"}], ids=["none", "int", "float", "set"])
+    def test_a_non_sequence_or_non_str_disclosure_refuses_as_value_error(self, tmp_path, bad):
+        with pytest.raises(ValueError) as caught:
+            _render(
+                tmp_path,
+                [row(1)],
+                selected_classes=("security",),
+                artifacts=ExportArtifacts(
+                    files={},
+                    manifest={"selected_classes": bad, "omitted_classes": ["administrative", "informational"]},
+                ),
+            )
+        assert "selected_classes" in str(caught.value), "the refusal has to name the key it refused"
+        assert not (tmp_path / MANIFEST_NAME).exists(), "a refused pack writes no index"
+
+    def test_a_string_disclosure_refuses_naming_the_value_not_its_characters(self, tmp_path):
+        """`sorted('security')` is a list of letters; an operator reads a key name, not a char census."""
+        with pytest.raises(ValueError) as caught:
+            _render(
+                tmp_path,
+                [row(1)],
+                selected_classes=("security",),
+                artifacts=ExportArtifacts(
+                    files={},
+                    manifest={"selected_classes": "security", "omitted_classes": ["administrative", "informational"]},
+                ),
+            )
+        assert "'security'" in str(caught.value), str(caught.value)
+        assert "['c'" not in str(caught.value), "the refusal printed the string's characters"
+
+    def test_a_malformed_counterpart_is_refused_by_the_normaliser(self):
+        """The derived side goes through the same shape check as the disclosed side.
+
+        Driven on the helper, not on `render_export_pack`: the counterpart is built from
+        `selected_classes`, which the renderer already checks against `EVENT_CLASSES` before the guard
+        runs, so no render call can hand the guard a malformed counterpart. The check stays symmetric on
+        purpose, so a future caller cannot make one side sortable and the other not.
+        """
+        assert _class_names("selected_classes", ["security"]) == ["security"]
+        assert _class_names("selected_classes", ("security",)) == ["security"]
+        with pytest.raises(ValueError, match="not a list of class names"):
+            _class_names("selected_classes", {"security"})
+        with pytest.raises(ValueError, match="not a list of class names"):
+            _class_names("omitted_classes", None)
+        with pytest.raises(ValueError, match="not a list of class names"):
+            _class_names("omitted_classes", ["security", 5])
+
+    def test_the_agreeing_lists_still_write_after_the_shape_check(self, tmp_path):
+        """Paired negative of the guard itself: a well-formed agreeing disclosure is not refused.
+
+        Without this cell a shape check that refused everything — or one that refused the tuple form the
+        product's own `selected_classes` parameter carries — would still read green above.
+        """
+        manifest = _render(
+            tmp_path,
+            [row(1)],
+            selected_classes=("security",),
+            artifacts=ExportArtifacts(
+                files={},
+                manifest={
+                    "selected_classes": ("security",),
+                    "omitted_classes": ["administrative", "informational"],
+                },
+            ),
+        )
+        assert list(manifest["selected_classes"]) == ["security"]
