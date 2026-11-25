@@ -193,7 +193,10 @@ for the face it describes.
    resynchronise would be resuming mid-record, which is the ambiguity `R-2955`
    exists to end; fluentd 1.19.4 drops rather than resynchronises, and leg 1748 measured the drop.
 8. **A suppressed class is visible, not merely absent.** `R-2964` cl.2: the stream carries an
-   `audit_suppressed` row with a count and the *names* of what was suppressed and never a payload, and
+   `audit_suppressed` row with the counts, the window they cover, the rule that withheld, and the *names*
+   of what was suppressed — and never a payload (leg 1882 widened the row so it states its own scope:
+   alert on `window_delta`, and never sum `suppressed_count`, which is a process-lifetime total; the field
+   table is section 5 of `docs/siem-audit-stream-schema.md`), and
    an unenumerated event type produces zero bytes plus a counted WARNING naming the type. Measured at
    this pen: five rows offered, four lines on the wire, `suppressed_total=2`, and the summary row
    arrives as `{"id":900,"event_type":"audit_suppressed",… }`. A collector that receives nothing can

@@ -86,6 +86,24 @@ def _emitter(**kw) -> SiemEmitter:
     )
 
 
+def _doc_suppression_fields(text: str) -> set[str]:
+    """The `audit_suppressed` field names as the schema page states them — the LEADING run of each bullet.
+
+    Only the run before the em dash counts: a bullet's prose backticks VALUES (`process`,
+    `unenumerated_type`), and reading those as field names would let the page pass by naming anything
+    anywhere. The section start is an `str.index`, so a moved heading is an instrument fault that reads
+    red rather than empty.
+    """
+    start = text.index("`audit_suppressed`, class `security`, whose fields are:")
+    section = text[start : text.index("Why the row must self-describe", start)]
+    return {
+        name
+        for line in section.splitlines()
+        if line.startswith("- `")
+        for name in re.findall(r"`([a-z_]+)`(?: / )?", line.split(" \u2014")[0])
+    }
+
+
 def _doc_map() -> dict[str, str]:
     """The class table as the schema document states it — the enumeration's authoritative home."""
     text = SCHEMA_DOC.read_text()
@@ -353,14 +371,102 @@ class TestSuppressionSummary:
         assert second["fields"]["suppressed_count"] == 2, "the count is not process-lifetime"
 
     def test_T1402_carries_names_and_counts_and_cannot_carry_a_payload(self):
-        """'names only, never payloads' is the clause; the argument list is the shape that enforces it."""
-        fields = build_suppression_summary_fields(suppressed_count=3, suppressed_types=["b_type", "a_type"])
+        """'names only, never payloads' is the clause; the argument list is the shape that enforces it.
+
+        Leg 1882 widened the row to carry its own scope, window and rule (the `R-3104` staffing of the
+        beta4 dogfood report), so the equality below is the WHOLE field set the writer may emit: three
+        counts, one channel, one rule split, the two scope labels, and the names. Every value is an
+        int, a host string or an event TYPE name — no row, no field dict, no user id, no command text.
+        """
+        fields = build_suppression_summary_fields(
+            suppressed_count=3,
+            suppressed_types=["b_type", "a_type"],
+            counter_scope="process",
+            window_scope="since_previous_summary",
+            window_first_count=1,
+            window_delta=2,
+            rule_counts={"unselected_class": 2},
+            channel="core.test",
+        )
         assert fields == {
             "suppressed_count": 3,
             "suppressed_types": ["a_type", "b_type"],
             "counter_scope": "process",
+            "window_scope": "since_previous_summary",
+            "window_first_count": 1,
+            "window_last_count": 3,
+            "window_delta": 2,
+            "rule_counts": {"unselected_class": 2},
+            "channel": "core.test",
         }
         assert fields["counter_scope"] == "process", "a process-lifetime number must say so (R-2950 discipline)"
+        # the arithmetic a reader would otherwise have to trust: the window closes on the total
+        assert fields["window_last_count"] == fields["suppressed_count"]
+        assert fields["window_first_count"] + fields["window_delta"] == fields["suppressed_count"]
+        assert sum(fields["rule_counts"].values()) == fields["window_delta"]
+
+    def test_T1402_the_schema_page_names_every_field_the_writer_emits(self):
+        """A stream event whose doc disagrees with its writer is the bug class, so the two are pinned equal.
+
+        The field bullets under "Suppression is visible to the collector" are read out of the page and
+        compared to the key set the builder returns — in BOTH directions, so a field added to the row
+        without a sentence is red and a sentence describing a field that no longer exists is red too.
+        """
+        documented = _doc_suppression_fields(SCHEMA_DOC.read_text())
+
+        emitted = set(
+            build_suppression_summary_fields(
+                suppressed_count=2,
+                suppressed_types=["a_type", "b_type"],
+                counter_scope="process",
+                window_scope="since_previous_summary",
+                window_first_count=0,
+                window_delta=2,
+                rule_counts={"unselected_class": 1, "unenumerated_type": 1},
+                channel="core.test",
+            )
+        )
+        assert documented == emitted, {
+            "only on the page": sorted(documented - emitted),
+            "only in the writer": sorted(emitted - documented),
+        }
+
+    def test_T1402_the_doc_reader_catches_a_stale_or_missing_field(self):
+        """Paired negative: the reader is not a check that cannot fail.
+
+        Both mutations run on an in-memory copy of the page text — nothing on disk is written. Dropping
+        a bullet reddens it, and leaving a bullet for a field the writer no longer emits reddens it too;
+        an instrument that only ever passes is not a guard.
+        """
+        text = SCHEMA_DOC.read_text()
+        missing = text.replace("- `rule_counts` \u2014 this window", "- `moved_off_the_run` \u2014 this window")
+        assert "rule_counts" not in _doc_suppression_fields(missing), "a dropped bullet must be caught"
+        stale = text.replace("- `channel` \u2014 the host", "- `phantom_field` \u2014 the host")
+        assert "phantom_field" in _doc_suppression_fields(stale), "a bullet for a dead field must be caught"
+
+    def test_T1402_the_emitter_states_its_own_window_rule_and_channel(self):
+        """The row self-describes at the face that builds it, not only in the builder's argument list.
+
+        Two suppressions, one per rule: the first summary covers both, so the rule split is
+        {unselected_class: 1, unenumerated_type: 1} and the window runs 0 -> 2; the second statement
+        starts where the first stopped, which is what makes "what vanished in THIS window" answerable
+        without summing running totals (the double-count the finding names).
+        """
+        e = _emitter(selected_classes=("administrative",))
+        e.offer(_row(1, "session_started"))  # security: a class the operator did not select
+        e.offer(_row(2, "a_type_nobody_enumerated"))  # no class at all
+        fields = e.suppression_summary_row()["fields"]
+        assert fields["rule_counts"] == {"unenumerated_type": 1, "unselected_class": 1}, fields
+        assert fields["window_first_count"] == 0 and fields["window_last_count"] == 2, fields
+        assert fields["window_delta"] == 2 and fields["suppressed_count"] == 2, fields
+        assert fields["channel"] == "core.test", "the row names the emitter it came from (#1882)"
+
+        e.offer(_row(3, "session_ended"))
+        second = e.suppression_summary_row()["fields"]
+        assert second["window_first_count"] == 2, "the second window starts where the first ended"
+        assert second["window_delta"] == 1, second
+        assert second["suppressed_count"] == 3, "the total is still the process-lifetime one"
+        assert second["rule_counts"] == {"unselected_class": 1}, "the split is per window, not cumulative"
 
     @pytest.mark.parametrize(
         "kwargs",
@@ -372,8 +478,50 @@ class TestSuppressionSummary:
     )
     def test_T1402_refuses_an_empty_statement(self, kwargs):
         """The negative paired to the builder: an empty summary would pose as evidence of nothing suppressed."""
+        base = {
+            "counter_scope": "process",
+            "window_scope": "since_previous_summary",
+            "window_first_count": 0,
+            "window_delta": 1,
+            "rule_counts": {"unselected_class": 1},
+            "channel": "core.test",
+        }
         with pytest.raises(ValueError):
-            build_suppression_summary_fields(**kwargs)
+            build_suppression_summary_fields(**base, **kwargs)
+
+    @pytest.mark.parametrize(
+        "patch,ids",
+        [
+            ({"counter_scope": "session"}, "scope-name-not-in-the-vocabulary"),
+            ({"window_scope": "lifetime"}, "window-scope-not-in-the-vocabulary"),
+            ({"channel": "   "}, "blank-channel"),
+            ({"window_first_count": 5}, "window-does-not-close-on-the-total"),
+            ({"rule_counts": {"unselected_class": 1, "unenumerated_type": 2}}, "rule-split-does-not-sum"),
+            ({"rule_counts": {}}, "no-rule-named"),
+            ({"rule_counts": {"mystery_rule": 1}}, "unknown-rule-name"),
+        ],
+        ids=lambda v: v if isinstance(v, str) else "",
+    )
+    def test_T1402_refuses_a_row_that_cannot_self_describe(self, patch, ids):
+        """Leg 1882's paired negative: an unlabeled, unwindowed or unruled row is REFUSED, not shipped.
+
+        The finding was a row a reader could not interpret; the repair is only real if the writer
+        cannot produce such a row, so every missing or contradicting label has to raise here. Each
+        arm mutates one value of the otherwise-complete row, so the refusal is about that label and
+        nothing else.
+        """
+        base = {
+            "suppressed_count": 3,
+            "suppressed_types": ["a_type", "b_type"],
+            "counter_scope": "process",
+            "window_scope": "since_previous_summary",
+            "window_first_count": 1,
+            "window_delta": 2,
+            "rule_counts": {"unselected_class": 2},
+            "channel": "core.test",
+        }
+        with pytest.raises(ValueError):
+            build_suppression_summary_fields(**{**base, **patch})
 
     def test_T1402_the_summary_is_in_the_security_class_so_the_defaults_ship_it(self):
         """A receiver cannot be configured back into blindness by the shipped default (`R-2950`'s rule, reused).
