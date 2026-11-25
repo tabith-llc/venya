@@ -123,7 +123,11 @@ def read_anchor_roster(ca_dir: str | os.PathLike[str]) -> dict[str, int]:
             f"{path}: the anchor roster does not parse ({exc}) — refusing to renumber generations"
         ) from None
     if not isinstance(raw, dict):
-        raise TypeError(
+        # A refusal the admin route maps, not a `TypeError` it does not: this file is host state on disk, so
+        # a truncated write or a hand edit reaches the pack build without an unusual caller, and the answer
+        # has to name the file the operator is going to fix. The parse arm above already states `ValueError`;
+        # this arm was the one arm deep of the asymmetry (leg 1877, F-1 source B).
+        raise ValueError(  # noqa: TRY004 — pack input validation; ValueError → 409 at the admin route
             f"{path}: the anchor roster is a {type(raw).__name__}, not an object mapping each "
             "anchor fingerprint to its generation — refusing to renumber generations"
         )

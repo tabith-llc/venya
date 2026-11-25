@@ -462,6 +462,44 @@ class TestRoute:
             hashlib.sha256((pack / MANIFEST_NAME).read_bytes()).hexdigest() == digest
         ), "the refusal rewrote it anyway"
 
+    def test_a_malformed_disclosure_from_a_signing_step_is_a_409_in_its_own_words(self, core, monkeypatch):
+        """F-1 at the HTTP face: an unmapped exception class is a 500, and a 500 is not a refusal.
+
+        The route's own signing step passes `list(...)` comprehensions, so this is driven by replacing
+        `ExportArtifacts` in `siem_export_sign` with one that hands the renderer `selected_classes=None` —
+        the shape a future signing step could supply. Everything downstream is shipped: the real route, the
+        real `render_export_pack` guard, the real `except ValueError` mapping.
+
+        Before leg 1877 the guard called `sorted(None)`, raised `TypeError`, and the caller read an
+        unmapped 500. The paired assertion is that no manifest was written: a refusal the reader can act
+        on leaves no half-signed pack behind.
+        """
+        real = S.ExportArtifacts
+
+        def bad_manifest(files, manifest):
+            return real(files=files, manifest={**manifest, "selected_classes": None})
+
+        monkeypatch.setattr(S, "ExportArtifacts", bad_manifest)
+        resp = _post(core.client, destination="malformed")
+        assert resp.status_code == 409, f"{resp.status_code}: {resp.text}"
+        assert "is not a list of class names" in resp.json()["detail"], resp.text
+        assert not (core.pack_root / "malformed" / MANIFEST_NAME).exists(), "a refusal wrote an index"
+
+    def test_a_wrong_shape_roster_from_disk_is_a_409_and_not_a_500(self, core):
+        """Source B at the HTTP face, and this shape IS reachable from shipped code.
+
+        The roster is a file the build reads from the CA directory, so a damaged one needs no unusual
+        caller: the route reaches it through `anchor_generation_for`. A `TypeError` from there escapes the
+        route's `except ValueError` and the operator reads an unmapped 500 that names nothing; the repair
+        is a file path, so the refusal has to state it.
+        """
+        (core.pack_root.parent / SURF.ANCHOR_ROSTER_NAME).write_text('["stale"]')
+        (Path(core.ca_dir) / SURF.ANCHOR_ROSTER_NAME).write_text('["stale"]')
+        resp = _post(core.client, destination="roster-shape")
+        assert resp.status_code == 409, f"{resp.status_code}: {resp.text}"
+        assert SURF.ANCHOR_ROSTER_NAME in resp.json()["detail"], resp.text
+        assert not (core.pack_root / "roster-shape" / MANIFEST_NAME).exists()
+
     def test_an_interrupted_destination_is_rewritten_by_the_next_build(self, core):
         """The paired positive of the cell above: the guard is against replacing a PACK, not against retrying."""
         pack = core.pack_root / "half"
@@ -692,10 +730,32 @@ class TestAnchorRoster:
 
         Treating a damaged roster as no roster is how two CAs end up both claiming generation 1, which is
         the one thing the append-only roster exists to make impossible.
+
+        Leg 1877 narrowed the expected class to `ValueError`. This cell used to read
+        `pytest.raises((ValueError, TypeError), …)`, which is why the wrong-shape roster could raise a
+        class the admin route never maps and still leave the suite green: a negative that accepts either
+        answer cannot see the difference, and the difference is the defect.
         """
         (Path(ca.ca_dir) / SURF.ANCHOR_ROSTER_NAME).write_text(damaged)
-        with pytest.raises((ValueError, TypeError), match="roster"):
+        with pytest.raises(ValueError, match="roster"):
             SURF.anchor_generation_for(ca, self.fingerprint(ca))
+
+    @pytest.mark.parametrize("shape", ['["a", 1]', "5", '"aabb"', "null"], ids=["array", "int", "string", "null"])
+    def test_a_roster_of_the_wrong_shape_refuses_naming_the_file_in_a_mapped_class(self, ca, shape):
+        """Source B of F-1, leg 1877: a parsed-but-wrong-shape roster is a refusal the route can map.
+
+        `anchor-roster.json` is host state on disk, not an argument a tidy caller controls — a truncated
+        write, a hand edit, or an array-shaped file reaches the pack build. The sibling arm one line above
+        already converts a roster that will not PARSE into a `ValueError` naming the path; only the
+        parsed-but-not-an-object case escaped, as a `TypeError` the admin route does not catch. Each shape
+        here asserts the refusal is a `ValueError` and states the path, because the path is the repair.
+        """
+        roster = Path(ca.ca_dir) / SURF.ANCHOR_ROSTER_NAME
+        roster.write_text(shape)
+        with pytest.raises(ValueError) as caught:
+            SURF.anchor_generation_for(ca, self.fingerprint(ca))
+        assert str(roster) in str(caught.value), "the refusal has to name the file to fix"
+        assert not isinstance(caught.value, TypeError)
 
     def test_a_claim_another_build_still_holds_refuses_naming_the_file(self, ca, monkeypatch):
         """The stuck-lock face, and it refuses rather than minting a second number.
