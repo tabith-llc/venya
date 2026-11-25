@@ -168,6 +168,26 @@ def class_file_name(event_class: str) -> str:
     return f"{event_class}{CLASS_FILE_SUFFIX}"
 
 
+def _class_names(name: str, value: Any) -> list[str]:
+    """Read a disclosed class list as the sorted names it means, or refuse it as a `ValueError`.
+
+    The disclosure guard below compares two class lists with `sorted()`, and `sorted()` is the wrong tool
+    for a value that is not a sequence of names: on `None`, an `int` or a `float` it raises `TypeError`,
+    which the admin route does not map, so an operator reads a 500 where the product intends a 409 in its
+    own words; on a `set` it sorts and then fails later, when the manifest is serialized; and on a bare
+    string it returns the string's characters, which is what a refusal message would then print.
+
+    Refusing here keeps one exception class on the whole road. The message names the key and quotes the
+    value as it arrived, so the reader sees `5` rather than a character census of a class name.
+    """
+    if not isinstance(value, (list, tuple)) or not all(isinstance(entry, str) for entry in value):
+        raise ValueError(
+            f"export pack: {name}={value!r} is not a list of class names — the pack is refused rather than "
+            f"compared, because a disclosure has to name classes for its files to be checked against"
+        )
+    return sorted(value)
+
+
 def span_total(first_id: int | None, last_id: int | None) -> int:
     """How many ids the span covers — `R-3040` Q6's total, and `R-2950`'s ordered-boundary rule.
 
@@ -349,11 +369,13 @@ def render_export_pack(
                 f"export pack: a signing step tried to overwrite the ruled manifest key {name!r} — the "
                 "four keys R-3040 Q6 owns stay the renderer's answer, and extra fields ride beside them"
             )
-        if name in contradiction and sorted(value) != sorted(contradiction[name]):
-            raise ValueError(
-                f"export pack: a signing step disclosed {name}={sorted(value)!r} but this render wrote "
-                f"{sorted(contradiction[name])!r} — a pack cannot sign a class list that disagrees with its files"
-            )
+        if name in contradiction:
+            disclosed = _class_names(name, value)
+            if disclosed != _class_names(name, contradiction[name]):
+                raise ValueError(
+                    f"export pack: a signing step disclosed {name}={disclosed!r} but this render wrote "
+                    f"{contradiction[name]!r} — a pack cannot sign a class list that disagrees with its files"
+                )
         manifest[name] = value
     for name, data in artifact_files.items():
         _pack_file(dest, name, data)
