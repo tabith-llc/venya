@@ -41,6 +41,7 @@ import json
 import logging
 import socket
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -117,14 +118,41 @@ STREAM_IDLE_WAIT_SECONDS = 1.0
 #: so a core row can never be silenced by it, and every other forwarded type (`relay_refused`,
 #: `egress_denied`, `credential_injected`, `command_rejected`) still travels.
 #: The withheld row is not announced in `audit_suppressed` (`R-2964` cl.2), and that is deliberate
-#: rather than an omission: that statement exists to tell a collector what the CLASS policy kept from
-#: it, and here the collector is not missing the run — it holds the core's line for it. Announcing a
-#: row nobody lost would put one suppression notice on the wire per command.
+#: rather than an omission — but since leg 1895 the withhold is GATED, not assumed: a copy is
+#: withheld only once this stream has actually handed over the core's line for the SAME
+#: `session_id` (the per-run memory below), so the collector holds the run's row whenever a copy is
+#: dropped. `session_id` names exactly one run because `ExecutionSession` is one command per row
+#: (`packages/core/src/core/iam/models.py`, `class ExecutionSession`). A copy whose twin has not
+#: been seen is parked for `FORWARD_PENDING_MAX_CYCLES` drain cycles (the dogfood face journalled
+#: the forwarded row BEFORE the core row — report 423 ids 628/629) and then travels as that run's
+#: only record: this is the road `routes/executors.py` takes when the relay answers 502 and the
+#: core row is never written (peer finding F-1893-1 at leg 1893) — withholding there would drop a
+#: command that ran from the wire in silence.
 FORWARDED_DUPLICATE_TYPES: frozenset[str] = frozenset({"command_executed"})
+
+#: How long a twin-less forwarded copy waits in the feed before it travels (`SiemStream._cycle_no`
+#: units, one per drain pass). Two cycles bound the forwarded-before-core journalling window seen
+#: live; a twin that lands after the window is a duplicate, which the documented delivery claim at
+#: `docs/siem-audit-stream-schema.md` §4 already permits (at-least-once, id-keyed) — a visible
+#: second line is an operator-readable count, a silently withheld only-record is a hole.
+FORWARD_PENDING_MAX_CYCLES = 2
+
+#: Parking-lot bound. Oldest parked rows are released into the buffer when it is full — the park
+#: can delay a line, never delete one (same discipline as `stage`'s drop-oldest WARNING, `R-2950`).
+FORWARD_PENDING_MAX_ROWS = 256
+
+#: Per-run memory of core rows this stream has handed over, keyed by `session_id`, FIFO-bounded.
+#: A twin arriving after eviction re-travels its copy as a duplicate — same tolerated face.
+SEEN_RUN_MEMORY_ROWS = 4096
 
 #: The transaction-scoped stash the session listeners share. Named here so the feed and the write-back
 #: cannot disagree about which list belongs to this transaction.
 _STAGE_KEY = "venya_siem_staged_rows"
+
+#: Twin-less forwarded copies found by THIS transaction's flush. They join the stream's park only at
+#: commit, exactly as the stash joins the buffer only at commit: a rolled-back audit write must not
+#: leave a copy on this seam's books for a row that never landed.
+_PARK_KEY = "venya_siem_parked_copies"
 
 
 def feed_exclusion_types(emitter: SiemEmitter) -> frozenset[str]:
@@ -145,23 +173,58 @@ def feed_exclusion_types(emitter: SiemEmitter) -> frozenset[str]:
     return frozenset(excluded)
 
 
-def is_forwarded_duplicate(event_type: str, fields: Any) -> bool:
-    """Whether this row is the executor's forwarded copy of a run the core journalled itself.
-
-    `fields` arrives as the ledger stores it — JSON text, because `AuditEvent.fields` serialises on
-    assignment (`packages/core/src/core/iam/models.py`, `serialize_fields`) — so the flag is read
-    after the same unpack `SiemEmitter.offer` applies. An unreadable body is NOT a duplicate: the
-    arm stays closed, because a row withheld on a guess is a hole in the trail and a row sent twice
-    is only a count an operator can see through.
-    """
-    if event_type not in FORWARDED_DUPLICATE_TYPES:
-        return False
+def _fields_body(fields: Any) -> dict[str, Any] | None:
+    """The unpack `SiemEmitter.offer` applies: the ledger hands `fields` as JSON text
+    (`models.py`, `serialize_fields`); callers may hand a dict; anything else reads None."""
     if isinstance(fields, str):
         try:
             fields = json.loads(fields)
         except ValueError:
-            return False
-    return isinstance(fields, dict) and fields.get("forwarded") is True
+            return None
+    return fields if isinstance(fields, dict) else None
+
+
+def is_forwarded_duplicate(event_type: str, fields: Any) -> bool:
+    """Whether this row is the executor's forwarded copy of a type the core records itself.
+
+    This is the CANDIDATE test, not the withhold decision: since leg 1895 the feed withholds only
+    when the run's twin is also identified (`forwarded_run_id`). An unreadable body is not a
+    candidate: the arm stays closed, because a row withheld on a guess is a hole in the trail and a
+    row sent twice is only a count an operator can see through.
+    """
+    if event_type not in FORWARDED_DUPLICATE_TYPES:
+        return False
+    body = _fields_body(fields)
+    return body is not None and body.get("forwarded") is True
+
+
+def forwarded_run_id(event_type: str, fields: Any) -> str | None:
+    """Which run a row speaks for (`session_id`), for the forwarded-copy gate.
+
+    Returns the id for a forwarded candidate whose body names a run, None otherwise — and None
+    means the copy TRAVELS: a row the gate cannot key is a row the gate cannot prove is redundant,
+    and the shipped rule never silences an unproven row.
+    """
+    if not is_forwarded_duplicate(event_type, fields):
+        return None
+    body = _fields_body(fields)
+    sid = body.get("session_id") if body is not None else None
+    return sid if isinstance(sid, str) and sid else None
+
+
+def core_run_id(event_type: str, fields: Any) -> str | None:
+    """The `session_id` of a core row of a duplicate type (not the forwarded copy).
+
+    This is what the twin memory keys on: the core's line for a run, handed over, licenses
+    withholding that run's forwarded copy.
+    """
+    if event_type not in FORWARDED_DUPLICATE_TYPES:
+        return None
+    body = _fields_body(fields)
+    if body is None or body.get("forwarded") is True:
+        return None
+    sid = body.get("session_id")
+    return sid if isinstance(sid, str) and sid else None
 
 
 @dataclass
@@ -189,6 +252,14 @@ class SiemStream:
     _staged: list[dict[str, Any]] = field(default_factory=list, repr=False)
     _take: threading.Event = field(default_factory=threading.Event, repr=False)
     _overflow_total: int = 0
+    # Per-run twin memory (FIFO-bounded): the `session_id`s of core rows this stream has handed
+    # over at COMMIT (`stage`), which is what licenses withholding a later forwarded copy.
+    _seen_runs: OrderedDict[str, None] = field(default_factory=OrderedDict, repr=False)
+    # Forwarded copies whose twin has not been seen, `sid -> rows`, waiting for the core line or
+    # their release (`FORWARD_PENDING_MAX_CYCLES`, counted from `_parked_born`).
+    _parked: OrderedDict[str, list[dict[str, Any]]] = field(default_factory=OrderedDict, repr=False)
+    _parked_born: dict[str, int] = field(default_factory=dict, repr=False)
+    _cycle_no: int = 0
 
     def __post_init__(self) -> None:
         self._on_begin = self._begin_stash
@@ -211,6 +282,7 @@ class SiemStream:
     def _begin_stash(self, session: Session, transaction: Any, connection: Any) -> None:
         """`after_begin` carries three arguments, unlike the other three listeners (measured, not remembered)."""
         session.info.pop(_STAGE_KEY, None)
+        session.info.pop(_PARK_KEY, None)
 
     def _stage_stash(self, session: Session, flush_context: Any) -> None:
         """Read `session.new` while it is still populated and the minted ids are still on the objects."""
@@ -220,27 +292,91 @@ class SiemStream:
         for obj in session.new:
             if not isinstance(obj, AuditEvent) or obj.event_type in self.never_offers or obj.id is None:
                 continue
-            if is_forwarded_duplicate(obj.event_type, obj.fields):
+            row = {
+                "id": obj.id,
+                "event_type": obj.event_type,
+                "user_id": obj.user_id,
+                "fields": obj.fields,
+                "timestamp": obj.timestamp,
+            }
+            sid = forwarded_run_id(obj.event_type, obj.fields)
+            if sid is not None:
+                # the gate (leg 1895): withhold ONLY against a seen twin — same transaction, this
+                # stream's committed history, or the buffer not yet drained; no twin means the copy
+                # is parked, not dropped, so the 502 road still carries the run's only line.
+                if self._twin_known(sid, session, rows):
+                    continue
+                session.info.setdefault(_PARK_KEY, []).append((sid, row))
                 continue
-            rows.append(
-                {
-                    "id": obj.id,
-                    "event_type": obj.event_type,
-                    "user_id": obj.user_id,
-                    "fields": obj.fields,
-                    "timestamp": obj.timestamp,
-                }
-            )
+            rows.append(row)
         if rows:
             session.info.setdefault(_STAGE_KEY, []).extend(rows)
 
+    def _twin_known(self, sid: str, session: Session, building: list[dict[str, Any]]) -> bool:
+        """Whether this stream has the core's line for THIS run, at any stage of the handoff."""
+        with self._stage_lock:
+            if sid in self._seen_runs:
+                return True
+            candidates = [*self._staged, *session.info.get(_STAGE_KEY, ()), *building]
+        for row in candidates:
+            if core_run_id(row["event_type"], row["fields"]) == sid:
+                return True
+        return False
+
+    def _park(self, sid: str, row: dict[str, Any]) -> None:
+        """Hold a twin-less forwarded copy on the stream; the park delays a line, it never deletes one.
+
+        Over the row bound the OLDEST park is released into the buffer — the same prefer-the-newest
+        discipline `stage` applies to a full buffer, and with the same disclosure: a WARNING, and the
+        row TRAVELS, so a flooded park costs ordering and duplicate risk, never silence.
+        """
+        released: list[list[dict[str, Any]]] = []
+        with self._stage_lock:
+            entry = self._parked.get(sid)
+            if entry is None:
+                self._parked[sid] = [row]
+                self._parked_born[sid] = self._cycle_no
+            else:
+                entry.append(row)
+                self._parked_born.setdefault(sid, self._cycle_no)
+            self._parked.move_to_end(sid)
+            total = sum(len(rs) for rs in self._parked.values())
+            while total > FORWARD_PENDING_MAX_ROWS and self._parked:
+                _, older_rows = self._parked.popitem(last=False)
+                released.append(older_rows)
+                total -= len(older_rows)
+        for rows_out in released:
+            logger.warning(
+                "SIEM stream: %d parked forwarded row(s) released early (park over %d rows): the twin "
+                "was withheld from by this stream already, so this can only read as a second line — "
+                "a count, not a hole.",
+                len(rows_out),
+                FORWARD_PENDING_MAX_ROWS,
+            )
+            self.stage(rows_out)
+
+    def _release_expired_parks(self) -> None:
+        """Move parks past their cycle bound into the buffer. Runs on the drain thread per pass."""
+        due: list[list[dict[str, Any]]] = []
+        with self._stage_lock:
+            for sid in list(self._parked):
+                if self._cycle_no - self._parked_born[sid] >= FORWARD_PENDING_MAX_CYCLES:
+                    due.append(self._parked.pop(sid))
+                    self._parked_born.pop(sid, None)
+        if due:
+            self.stage([row for rows_out in due for row in rows_out])
+
     def _deliver_stash(self, session: Session) -> None:
         rows = session.info.pop(_STAGE_KEY, None)
+        parked = session.info.pop(_PARK_KEY, None)
+        for sid, row in parked or ():
+            self._park(sid, row)
         if rows:
             self.stage(rows)
 
     def _drop_stash(self, session: Session) -> None:
         session.info.pop(_STAGE_KEY, None)
+        session.info.pop(_PARK_KEY, None)
 
     def stage(self, rows: list[dict[str, Any]]) -> None:
         """Take the rows one transaction just landed. Runs on the request thread and never blocks.
@@ -258,6 +394,17 @@ class SiemStream:
         bound = self.emitter._max
         overflow = 0
         with self._stage_lock:
+            # a core row landing IS the twin the park waits for: its copies are now redundant, and
+            # the row that travels is the operator's — drop them here, not after a cycle of delay.
+            for row in rows:
+                sid = core_run_id(row["event_type"], row["fields"])
+                if sid is not None:
+                    self._seen_runs[sid] = None
+                    self._seen_runs.move_to_end(sid)
+                    while len(self._seen_runs) > SEEN_RUN_MEMORY_ROWS:
+                        self._seen_runs.popitem(last=False)
+                    if self._parked.pop(sid, None) is not None:
+                        self._parked_born.pop(sid, None)
             merged = self._staged + rows
             if len(merged) > bound:
                 overflow = len(merged) - bound
@@ -310,6 +457,9 @@ class SiemStream:
         next cycle rather than being dropped, which is what keeps the claim at-least-once rather than
         at-most-once (`R-2972` cl.1).
         """
+        with self._stage_lock:
+            self._cycle_no += 1
+        self._release_expired_parks()
         with self._stage_lock:
             staged, self._staged = self._staged, []
         with self._gate:

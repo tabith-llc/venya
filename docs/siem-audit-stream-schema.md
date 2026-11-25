@@ -260,6 +260,14 @@ happened" from "everything happened and was suppressed". So the stream carries *
 - `suppressed_types` — the **distinct event type names** suppressed since the last statement,
 - `counter_scope: "process"` — stated, not hidden, exactly as the gap event states it (`R-2950`).
 
+The feed's forwarded-copy gate (`siem_stream_runtime.FORWARDED_DUPLICATE_TYPES`, leg 1895) is the one
+withhold on this seam that never reaches `offer`, and it is gated rather than assumed: a forwarded
+`command_executed` is dropped only once this stream has itself handed over the core row for the SAME
+`session_id` (memory `SEEN_RUN_MEMORY_ROWS`), and a copy whose twin has not landed is parked
+(`FORWARD_PENDING_MAX_CYCLES` drain cycles) and then travels as its run's only line. A collector
+therefore never loses a run silently on this arm, and no per-row summary notice is owed: where a
+copy is dropped the run's line is already on the wire, and where it is not, the line is this row.
+
 **Names only, never payloads.** The summary says which types were suppressed and how many rows; it carries no
 field values, no user ids and no command text — the row's whole content is the vocabulary of what is absent.
 It is emitted **once at stream start** and **once per send cycle in which a suppression was observed and not

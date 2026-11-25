@@ -13,8 +13,10 @@ both, so a SIEM counted two runs and had to guess which principal acted.
 
 Two ruled repairs, both here (spec: `wave67-specs-20261125/wren-r3104-staff-dogfood-findings-20261125.md`):
 
-- the feed does not re-emit the forwarded copy of a type the core records itself
-  (`server.siem_stream_runtime.FORWARDED_DUPLICATE_TYPES`); the line that travels is the CORE's, because
+- the feed does not re-emit the forwarded copy of a type the core records itself — but only against
+  a twin it actually handed over (`server.siem_stream_runtime.FORWARDED_DUPLICATE_TYPES`, gated per
+  `session_id` since leg 1895 so the 502 road keeps its only record); the line that travels is the
+  CORE's, because
   it names the operator and carries ``exit_code`` and ``masked_count``, neither of which the executor's
   spool line holds;
 - the ingest writer stops nesting the spool envelope inside ``fields``
@@ -200,6 +202,77 @@ class TestOneCommandOneStreamLine:
             stream.run_cycle(sm)
             offered = [i for batch in peer.batches for i in batch]
         assert len(offered) == 2, f"the arm was already doing nothing: {peer.batches}"
+
+
+class TestTheWithholdIsGatedOnItsTwin:
+    """Leg 1895 (peer finding F-1893-1): the arm may withhold ONLY against a twin it has seen.
+
+    The 502 road at `routes/executors.py` (`Invalid response from executor`) raises before the core
+    row is written while the executor has already spool-forwarded its own `command_executed` — so
+    the forwarded copy is the run's ONLY record. At `1a73c304` the unconditional arm silenced it
+    (measured: STAGED 0 / OFFERED []); the gate withholds only when this stream holds or has handed
+    the core's line for the same `session_id`, and a copy whose twin never lands TRAVELS after
+    `FORWARD_PENDING_MAX_CYCLES` drain cycles.
+    """
+
+    def test_a_forwarded_copy_with_no_twin_still_travels(self, tmp_path):
+        """The missing negative root §2 named: `land_core_row=False`, and the wire must still answer.
+
+        Both halves of the park are pinned: the copy is not sent before its cycle bound (the park
+        exists so the dogfood forwarded-before-core order cannot duplicate), and it IS sent within
+        it (a run that executed cannot be silently absent because a twin was assumed).
+        """
+        with _one_command(tmp_path, land_core_row=False) as (peer, sm, stream):
+            stream.run_cycle(sm)  # cycle 1 of the bound: still parked
+            early = [i for batch in peer.batches for i in batch]
+            for _ in range(2):  # up to `FORWARD_PENDING_MAX_CYCLES`; fixed so the pre-fix face
+                stream.run_cycle(sm)  # fails on the EMPTY WIRE, not on a missing name
+            offered = [i for batch in peer.batches for i in batch]
+            assert len(offered) == 1, f"the 502 road carried this run {len(offered)} times: {peer.batches}"
+            db = sm()
+            try:
+                landed = db.query(AuditEvent).filter(AuditEvent.event_type == "command_executed").all()
+                # and the row that travels is the executor's copy, identifiable by its principal
+                row = db.query(AuditEvent).filter(AuditEvent.id == offered[0]).one()
+            finally:
+                db.close()
+
+        assert early == [], f"the copy overtook its park bound: {early}"
+        assert row.user_id == EXEC_CN, row.user_id
+        assert len(landed) == 1, landed
+
+    def test_a_forwarded_copy_landing_before_its_twin_yields_one_operator_line(self, tmp_path):
+        """The measured dogfood order (report 423 ids 628-then-629): copy first, core row after.
+
+        The copy parks; the twin's commit removes it — the operator's line is the one that travels,
+        exactly once. If the park did not join the twin, this cell sees TWO lines; if the arm
+        silenced the copy before the twin lands AND the twin never joined, it sees zero."""
+        backend, sm, engine = _sqlite_ingest_backend()
+        peer = _Peer()
+        stream = _armed(tmp_path, peer)
+        RT.install_siem_stream_feed(stream)
+        try:
+            resp = _post_ingest(_ingest_app(_executor_auth(), backend), _ndjson_zstd([json.dumps(SPOOL_LINE)]))
+            assert resp.status_code == 200, resp.text
+            db = sm()
+            db.add(_core_row())
+            db.commit()
+            db.close()
+            stream.run_cycle(sm)
+            offered = [i for batch in peer.batches for i in batch]
+            assert len(offered) == 1, f"the forwarded-first order duplicated the run: {peer.batches}"
+            db = sm()
+            try:
+                principals = [r.user_id for r in db.query(AuditEvent).all()]
+                row = db.query(AuditEvent).filter(AuditEvent.id == offered[0]).one()
+            finally:
+                db.close()
+        finally:
+            RT.remove_siem_stream_feed(stream)
+            engine.dispose()
+
+        assert len(principals) == 2, f"the ledger lost a copy of the run: {principals}"
+        assert row.user_id == OPERATOR, row.user_id
 
 
 class TestThePredicateAnswersEveryBodyShape:
