@@ -41,6 +41,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 INSTALLER = REPO_ROOT / "install-venya-core.sh"
 EXECUTOR_INSTALLER = REPO_ROOT / "install-venya-executor.sh"
 CLI_INSTALLER = REPO_ROOT / "install-venya-cli.sh"
+UPGRADE_DOC = REPO_ROOT / "docs" / "UPGRADE.md"
 
 CARRIER_START = "# --- Carry the operator's own keys across this rewrite"
 #: A redirection to something that is not a fd copy and not /dev/null — the shape a written
@@ -67,6 +68,19 @@ INCUMBENT = (
     "VENYA_SIEM_EXPORT_ENABLED=true\n"
     "export PYTHONHASHSEED=1\n"
     "VENYA_SIEM__FLUSH_SECONDS=3\n"
+)
+
+#: The same face plus the one shape ``INCUMBENT`` never held: an empty line and a
+#: whitespace-only line. Both are dropped before the re-append, so this fixture is what
+#: tells a reader the shipped prose has to say so.
+INCUMBENT_BLANKS = (
+    f"{MANAGED[0]}=pp-the-operator-set-by-hand-years-ago\n"
+    "\n"
+    "# tuned by hand so the auditor can answer a pack request\n"
+    "   \n"
+    "VENYA_SIEM_EXPORT_ENABLED=true\n"
+    "VENYA_SIEM__FLUSH_SECONDS=3\n"
+    "\n"
 )
 
 
@@ -320,6 +334,60 @@ class TestUnreadableCarrierRefuses:
         self._assert_refusal(proc, out)
         assert "line 2" in out, f"the refusal does not name the offending line: {out}"
         assert (tmp_path / "venya-core.env").read_text(encoding="utf-8") == incumbent, "the refusal rewrote the file"
+
+
+class TestBlankLinesAreNotCarried:
+    """F-1875-a — the carrier reads assignments and comments; a blank line is dropped.
+
+    A systemd ``EnvironmentFile`` blank line carries no setting, so nothing is lost and the
+    shipped behavior stays as written. What was wrong was the promise: two faces said a
+    blank line was kept byte-for-byte. These cells pin the behavior and the wording together
+    so neither can go quiet again.
+    """
+
+    def test_a_blank_line_in_the_incumbent_is_not_re_emitted(self, tmp_path):
+        proc = _run(tmp_path, INCUMBENT_BLANKS)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        written = (tmp_path / "venya-core.env").read_text(encoding="utf-8")
+        assert all(ln.strip() for ln in written.splitlines()), f"a blank line came back: {written!r}"
+        # What the block does carry is still carried byte-for-byte, and the blank lines
+        # beside it did not disturb the count the run prints.
+        assert "# tuned by hand so the auditor can answer a pack request" in written, written
+        assert "VENYA_SIEM_EXPORT_ENABLED=true" in written, written
+        assert "VENYA_SIEM__FLUSH_SECONDS=3" in written, written
+        preserved = [ln for ln in proc.stdout.splitlines() if "operator-added EnvironmentFile key(s)" in ln]
+        assert len(preserved) == 1, proc.stdout
+        assert "Preserved 2" in preserved[0], preserved[0]
+        assert written.count(CARRY_HEADER) == 1, written
+
+    def test_a_carrier_of_only_blank_lines_carries_nothing_and_claims_nothing(self, tmp_path):
+        """The negative half: blanks are not a carried set, so an all-blank incumbent is a
+        fresh-install shape — rc 0, no claim, and no blank line left in the file."""
+        proc = _run(tmp_path, "\n   \n\n")
+        out = proc.stdout + proc.stderr
+        assert proc.returncode == 0, out
+        assert "REACHED_END=1" in proc.stdout, "the run refused a carrier it can read line by line"
+        assert "operator-added" not in proc.stdout, proc.stdout
+        written = (tmp_path / "venya-core.env").read_text(encoding="utf-8")
+        assert written.splitlines() == [
+            f"{MANAGED[0]}={INSTALLER_ROOT_PP}",
+            f"{MANAGED[1]}={INSTALLER_ADMIN_PP}",
+        ], written
+
+    def test_the_shipped_faces_name_the_blank_line_the_way_the_code_does(self):
+        """The wording pin, and the reason this cell exists: a claim on a page with no cell
+        against it is the shape that produced the finding."""
+        faces = {
+            "install-venya-core.sh": _source(),
+            "docs/UPGRADE.md": UPGRADE_DOC.read_text(encoding="utf-8"),
+        }
+        for name, text in faces.items():
+            # Both faces wrap this sentence across lines and the script comments each one, so
+            # the pin reads the sentence, not the line: strip the comment marks, then compare.
+            flat = " ".join(text.replace("#", " ").split()).lower()
+            for false_form in ("comment, blank or assignment", "blank line alike"):
+                assert false_form not in flat, f"{name} still promises {false_form!r}"
+            assert "blank lines are not re-emitted" in flat, f"{name} no longer states the rule: {name}"
 
 
 class TestShapePins:

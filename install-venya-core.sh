@@ -1098,8 +1098,8 @@ fi
 # deleted. Same rule install-venya-executor.sh already ships for its own carrier (#738):
 # read the incumbent lines BEFORE the delete, re-append them after the write. Unlike
 # /opt/venya/.env, a systemd EnvironmentFile is not a pydantic namespace, so the carried
-# set is every line this script does not own — comment, blank or assignment — kept
-# byte-for-byte rather than filtered to a prefix, because a dropped line is the defect.
+# set is every line this script does not own — comment or assignment — kept byte-for-byte, not
+# filtered to a prefix: a dropped line is the defect. Blank lines are not re-emitted.
 # A carrier this run cannot read is a refusal, never a rewrite: those two lines are the
 # only things that open the CA private keys, so losing the file is not an acceptable
 # outcome of an upgrade. Preserving the readable case is the plan (option 2); stopping on
@@ -1138,7 +1138,7 @@ if [ -f /etc/venya/venya-core.env ]; then
         error "To fix it: name the line (sudo sed -n '${CORE_ENV_BAD_LINE}p' /etc/venya/venya-core.env), repair it, then re-run."
         exit 1
     fi
-    # Carried: every line this script does not own — comments included, so an operator's own
+    # Carried: every assignment and comment this script does not own, so an operator's own
     # note about a key survives with it, and an `export `-prefixed line is kept byte-for-byte
     # rather than dropped, because dropping it is the defect this block exists to close. It is
     # named separately below: systemd does not read that spelling (measured on the guest — a
