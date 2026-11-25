@@ -29,6 +29,8 @@ from ..audit_lifecycle import (
     EXECUTOR_CERT_REVOKED,
     EXECUTOR_ENROLLMENT_TOKEN_CREATED,
     EXECUTOR_REVOKED,
+    EXPORT_PACK_BUILT,
+    EXPORT_PACK_REFUSED,
     KEY_VERSION_DEACTIVATED,
     KEY_VERSION_REVOKED,
     KEY_VERSION_ROLLED_BACK,
@@ -2454,6 +2456,41 @@ EXPORT_PACK_DESTINATION_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
 #: The named refusals, in the house shape (a constant per refusal so a cell pins the vocabulary instead of
 #: pattern-matching prose at a call site).
 REFUSE_PACK_DISABLED = "REFUSE_PACK_DISABLED"
+
+
+def _export_pack_refusal(db: Session, auth_user: dict, req: AdminExportPackRequest, reason: str) -> None:
+    """Record a refused export-pack request in the shape the sibling lifecycles already use.
+
+    `CORE_RESET_REFUSED` is the pattern: `outcome: refused`, a reason, and the fact that no action rode the
+    event. A refusal is written because "an officer asked for a disclosure pack and was refused" is the
+    question a Security Officer answers during an incident, and because a road that logs only successes makes
+    a disabled arm indistinguishable from an unused one.
+
+    The row commits here rather than riding a later write: every caller of this helper raises immediately
+    after it, and an HTTPException unwinds the request without a commit — the same reason the denial-side row
+    in `routes/init.py` commits before its raise. Value-free by construction.
+
+    `reason` is either one of the two refusal constants the operator already reads in the response body
+    (`REFUSE_PACK_DISABLED`, `REFUSE_PACK_DESTINATION_TAKEN`, both named on the deployment reference page) or
+    a short label in `CORE_RESET_REFUSED`'s house form (`"initialized_after_gate"`) for the arms whose shipped
+    answer is a sentence rather than a token. It is never a new refusal name: inventing one here would put a
+    word in the audit trail that the caller never saw and the reference page does not name.
+    """
+    audit_lifecycle(
+        db,
+        EXPORT_PACK_REFUSED,
+        auth_user.get("user_id"),
+        {
+            "outcome": "refused",
+            "reason": reason,
+            "destination": req.destination,
+            "selected_classes": list(req.selected_classes),
+            "pack_written": False,
+        },
+    )
+    db.commit()
+
+
 REFUSE_PACK_DESTINATION_TAKEN = "REFUSE_PACK_DESTINATION_TAKEN"
 
 
@@ -2630,6 +2667,7 @@ async def admin_export_pack(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     if not settings.enabled:
+        _export_pack_refusal(db, auth_user, req, REFUSE_PACK_DISABLED)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
@@ -2642,12 +2680,14 @@ async def admin_export_pack(
 
     ca_manager = getattr(request.app.state, "ca_manager", None)
     if ca_manager is None:
+        _export_pack_refusal(db, auth_user, req, "no_ca")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="CA not initialized",
         )
     config = getattr(request.app.state, "config", None)
     if config is None:
+        _export_pack_refusal(db, auth_user, req, "no_config")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="No server config — cannot locate the pack root",
@@ -2667,6 +2707,7 @@ async def admin_export_pack(
     except RevocationReadUnavailable as exc:
         # The bounded seam refused: same shipped stale class as every other revocation-road refusal, no
         # pack, and no revocation asserted by an absent list.
+        _export_pack_refusal(db, auth_user, req, "revocation_read_unavailable")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=REVOCATION_UNAVAILABLE_DETAIL,
@@ -2675,7 +2716,34 @@ async def admin_export_pack(
         # Every refusal the shipped build already states verbatim — the over-ceiling population (leg 1822
         # §1.1), a capture older than the window, an unknown class, a roster that would not be guessed at.
         # The product's words reach the operator unchanged; the route invents no softer sentence.
+        _export_pack_refusal(db, auth_user, req, str(exc))
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    # Ticket #824: the pack is a disclosure, so it is an audit event. The dogfood run measured the shipped
+    # face writing 321 rows out with `audit_events` unchanged. One row, complete-or-nothing with the pack it
+    # describes: it rides THIS session's transaction and is committed after the build
+    # returned, so a refused render — which wrote no manifest — never leaves a disclosure row behind. The
+    # field table is value-free: a destination name, the classes, the id bounds and counts, never pack bytes
+    # or a digest body, because the trail is itself material the next pack renders.
+    audit_lifecycle(
+        db,
+        EXPORT_PACK_BUILT,
+        auth_user.get("user_id"),
+        {
+            "destination": dest.name,
+            "selected_classes": list(req.selected_classes),
+            "pack_total": manifest["total"],
+            "first_id": req.first_id,
+            "last_id": req.last_id,
+            "files": len(manifest["files"]),
+            # Two counts, because the manifest's own index holds both kinds of entry and a reader reconciling
+            # the pack needs to know which is which: `files` is every entry the digest walk covers (class
+            # renderings plus the anchor, CRL and leaf a signing step carries), `class_files` is only the
+            # rendered ledger classes. One bare number would read as "rows" to the next reader.
+            "class_files": sum(1 for entry in manifest["files"] if entry["class"] is not None),
+        },
+    )
+    db.commit()
 
     bounds = [
         bound for entry in manifest["files"] for bound in (entry["first_id"], entry["last_id"]) if bound is not None

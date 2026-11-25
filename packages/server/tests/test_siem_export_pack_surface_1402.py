@@ -58,6 +58,7 @@ from server import siem_export_sign as S
 from server.ca import CAManager
 from server.config import ServerConfig
 from server.dependencies import get_backend, get_current_user, require_admin
+from server.routes import admin as AL
 from server.routes import admin as admin_routes
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
@@ -206,6 +207,41 @@ def _post(client, **body):
 
 def _modes(root: Path) -> dict[str, int]:
     return {str(p): stat.S_IMODE(p.stat().st_mode) for p in (root, root / "ca.crt", root / "ca.key")}
+
+
+def _export_pack_rows(factory, event_type: str = "export_pack_built") -> list:
+    """The disclosure rows the route wrote, with `fields` decoded.
+
+    The column is `Text` and the model holds a `@validates` hook that `json.dumps` a dict on assignment, so
+    setting `row.fields = json.loads(...)` would re-serialize it straight back to a string. The sibling
+    lifecycle suite reads without mutating for the same reason (`test_lifecycle_audit_events._f`); this
+    helper returns plain decoded views instead of ORM objects.
+    """
+    from core.iam.models import AuditEvent
+
+    session = factory()
+    try:
+        found = session.query(AuditEvent).filter(AuditEvent.event_type == event_type).all()
+        return [
+            SimpleNamespace(
+                event_type=e.event_type,
+                user_id=e.user_id,
+                fields=json.loads(e.fields) if isinstance(e.fields, str) else e.fields,
+            )
+            for e in found
+        ]
+    finally:
+        session.close()
+
+
+def _ledger_count(factory) -> int:
+    from core.iam.models import AuditEvent
+
+    session = factory()
+    try:
+        return session.query(AuditEvent).count()
+    finally:
+        session.close()
 
 
 # -------------------------------------------------------------------------------------------
@@ -499,6 +535,113 @@ class TestRoute:
         assert resp.status_code == 409, f"{resp.status_code}: {resp.text}"
         assert SURF.ANCHOR_ROSTER_NAME in resp.json()["detail"], resp.text
         assert not (core.pack_root / "roster-shape" / MANIFEST_NAME).exists()
+
+    def test_a_successful_pack_writes_one_disclosure_row(self, core):
+        """Leg 1880: taking a pack out is a disclosure, and a disclosure is an audit event.
+
+        Ultra's dogfood run measured the shipped face: `POST /admin/export-pack` answered 201 and wrote
+        321 rows out while `audit_events` stayed 623→623. Nothing recorded that an officer removed a
+        signed copy of the ledger. This cell asserts the row exists, and that it carries the five things
+        a later reader needs to answer who took what: actor, destination, classes, span bounds, count.
+        """
+        before = _ledger_count(core.factory)
+        assert _post(core.client, destination="disclosed").status_code == 201
+        rows = _export_pack_rows(core.factory)
+        assert len(rows) == 1, f"a successful pack wrote {len(rows)} disclosure rows, expected exactly 1"
+        row = rows[0]
+        assert row.user_id == ADMIN_CALLER["user_id"], "the row must name the officer, not a service identity"
+        assert row.fields["destination"] == "disclosed"
+        assert row.fields["selected_classes"] == ["administrative", "security"]
+        # 7, not 3: `manifest["total"]` is span-derived from the boundaries (`span_total(3, 9)`), while the
+        # seeded ledger holds three rows. Asserting the span figure keeps this row reconcilable against the
+        # pack it describes; leg 1877 item 3 is the open ruling question about that field's name, and the
+        # audit row deliberately states the same value the manifest carries rather than inventing a third.
+        assert row.fields["pack_total"] == 9 - 3 + 1, f"pack_total read {row.fields['pack_total']}"
+        # The bounds are recorded AS GIVEN, which is the whole point of the row: an open request states an
+        # open request rather than echoing the pack's own resolved span back as if the caller had asked for it.
+        assert (
+            row.fields["first_id"] is None and row.fields["last_id"] is None
+        ), f"an unbounded request recorded {row.fields['first_id']}..{row.fields['last_id']}"
+        bounded = _post(core.client, destination="bounded", first_id=3, last_id=9)
+        assert bounded.status_code == 201
+        bound_row = _export_pack_rows(core.factory)[-1]
+        assert (bound_row.fields["first_id"], bound_row.fields["last_id"]) == (3, 9), bound_row.fields
+        # 5 index entries = 2 rendered classes + the anchor, CRL and leaf the signing step carries; 2 is the
+        # class count. Both are recorded because they answer different reconciliation questions.
+        assert row.fields["class_files"] == 2, row.fields
+        assert row.fields["files"] == 5, row.fields
+        # Two successful builds above, so two disclosure rows and exactly two added ledger rows: one row per
+        # pack, never one per class file and never one per page of the walk.
+        assert len(_export_pack_rows(core.factory)) == 2
+        assert _ledger_count(core.factory) == before + 2, "a pack wrote other rows than its own disclosure"
+
+    def test_the_disclosure_row_is_enumerated_so_the_stream_carries_it(self):
+        """The failure class this cell exists to make impossible.
+
+        An event type that is not in `_EVENT_TYPE_CLASS` is SUPPRESSED by the emitter and only counted in
+        the summary row, so a disclosure record that skips the enumeration would be written, verified by
+        every route test above, and still never reach the collector. The doc/code agreement cell in
+        `test_siem_class_map_1402.py` holds the whole vocabulary; this one names the two rows this leg adds
+        and the class it rules for them: `security`, beside the other disclosure and refusal names.
+        """
+        from core.siem_stream import _EVENT_TYPE_CLASS
+
+        assert _EVENT_TYPE_CLASS.get(AL.EXPORT_PACK_BUILT) == "security", "the disclosure row must ship on"
+        assert _EVENT_TYPE_CLASS.get(AL.EXPORT_PACK_REFUSED) == "security", "a refusal is a security row"
+
+    @pytest.mark.parametrize(
+        ("setup", "expected_reason"),
+        [
+            pytest.param("disabled", admin_routes.REFUSE_PACK_DISABLED, id="knob-off"),
+            pytest.param("dark-ca", "no_ca", id="ca-absent"),
+        ],
+    )
+    def test_a_refused_pack_writes_the_refusal_shaped_row(self, core, monkeypatch, setup, expected_reason):
+        """Failure arms write the row the sibling lifecycles write, not a third posture.
+
+        The shape comes from `CORE_RESET_REFUSED`: `outcome: refused`, a reason, and the fact that no
+        action rode the event. Refusals are recorded because "an officer asked for a disclosure and was
+        refused" is the question a Security Officer answers during an incident, and the arm's own reason is
+        what distinguishes a deployment that has not enabled the knob from a CA that is missing.
+        """
+        if setup == "disabled":
+            monkeypatch.delenv(ENABLE_KEY)
+            resp = _post(core.client, destination="dark")
+            assert resp.status_code == 409
+        else:
+            core.client.app.state.ca_manager = None
+            resp = _post(core.client, destination="noca")
+            assert resp.status_code == 503
+        rows = _export_pack_rows(core.factory, "export_pack_refused")
+        assert len(rows) == 1, f"the refusal wrote {len(rows)} rows, expected 1"
+        fields = rows[0].fields
+        assert fields["outcome"] == "refused"
+        if expected_reason is not None:
+            assert expected_reason in str(fields["reason"]), fields
+        assert not _export_pack_rows(core.factory, "export_pack_built"), "a refusal is not a disclosure"
+
+    def test_the_disclosure_row_is_value_free(self, core):
+        """Paired negative the R-3027 rule requires: the row names the disclosure, never its contents.
+
+        The pack holds ledger rows, anchor bytes and a CRL; the audit row states ids, a name and counts.
+        Copying a row value or a digest body into the trail would put the very material the pack carries
+        into a table that is itself exported by the next pack.
+        """
+        assert _post(core.client, destination="quiet").status_code == 201
+        fields = _export_pack_rows(core.factory)[0].fields
+        assert set(fields) == {
+            "destination",
+            "selected_classes",
+            "pack_total",
+            "first_id",
+            "last_id",
+            "files",
+            "class_files",
+        }, f"the row grew a field: {sorted(fields)}"
+        assert fields["first_id"] is None and fields["last_id"] is None
+        blob = json.dumps(fields)
+        for forbidden in ("BEGIN ", "PRIVATE KEY", "ndjson\n{"):
+            assert forbidden not in blob, "pack material reached the audit trail"
 
     def test_an_interrupted_destination_is_rewritten_by_the_next_build(self, core):
         """The paired positive of the cell above: the guard is against replacing a PACK, not against retrying."""

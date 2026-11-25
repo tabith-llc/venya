@@ -193,14 +193,15 @@ class TestMapIsComplete:
         gained its own counted row (`enrollment_token_origins_nullified`, #787).
         Same
         discipline as the 55-vs-56 line above: a floor that reads LOW is this reader losing a name, and a floor
-        that reads HIGH is the product gaining a writer. So the floor is asserted by part — all 5 executor spool
-        types, all 40 lifecycle types, the two egress names by hand, and no name counted twice — and the reading
+        that reads HIGH is the product gaining a writer. It moved to 61 when the export pack gained its own
+        disclosure and refusal rows (leg 1880, #824) — two lifecycle names, both `security`. So the floor is asserted by part — all 5 executor spool
+        types, all 42 lifecycle types, the two egress names by hand, and no name counted twice — and the reading
         is published as a computation on the schema page, "Keeping this section true", rather than remembered
         here alone.
         """
         vocab = _ledger_vocabulary()
         lifecycle = _lifecycle_names()
-        assert len(lifecycle) == 40, f"the lifecycle accepted set resolved to {len(lifecycle)} names"
+        assert len(lifecycle) == 42, f"the lifecycle accepted set resolved to {len(lifecycle)} names"
         for name in (
             "credential_injected",
             "command_executed",
@@ -212,7 +213,7 @@ class TestMapIsComplete:
         ):
             assert name in vocab, f"the ledger writer's own type {name} is missing from the reader"
         assert lifecycle <= vocab, sorted(lifecycle - vocab)
-        assert len(vocab) == 59, f"vocabulary is {len(vocab)} names, expected 59 — the reader changed, not the ledger"
+        assert len(vocab) == 61, f"vocabulary is {len(vocab)} names, expected 61 — the reader changed, not the ledger"
 
     def test_T1402_the_code_map_and_the_schema_document_agree(self):
         """`R-2963` cl.1: a class assignment and its reason land together, doc first (`R-2956` cl.5)."""

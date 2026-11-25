@@ -153,7 +153,7 @@ address (`R-2963`'s pinned pair).
 | `user_reenrolled` | `administrative` | target user_id plus credentials_deactivated and tokens_revoked counts |
 | `user_updated` | `administrative` | an account edited: target user_id and which fields changed |
 
-**security** — 42 names, shipped on
+**security** — 44 names, shipped on
 
 | Event type | Class | What it discloses (the one-line reason, `R-2963` cl.1) |
 |---|---|---|
@@ -188,6 +188,8 @@ address (`R-2963`'s pinned pair).
 | `executor_cert_revoked` | `security` | an executor certificate revoked: executor id and serial |
 | `executor_enrollment_token_created` | `security` | an executor enrollment token minted: executor id, token id, expiry, creating session id, and the origin-attribution pair — the minting request's address and user-agent (`R-3027`) |
 | `executor_revoked` | `security` | an executor identity revoked or removed: executor id, form and whether it was already revoked |
+| `export_pack_built` | `security` | a signed Governance Export Pack left the core: destination name, the classes rendered, the id bounds and the row count — never pack bytes |
+| `export_pack_refused` | `security` | a requested export pack was refused: outcome, the reason the arm stated, and that no bytes were written |
 | `fido2_challenge_denied` | `security` | a WebAuthn ceremony refused: actor id and reason, no credential id |
 | `first_admin_enrolled` | `security` | the moment the premise gained its first admin: outcome, auth mode, whether a recovery code issued |
 | `key_version_deactivated` | `security` | a key version taken out of use: its id and whether it was active |
@@ -366,8 +368,11 @@ The floor is a measurement, not a remembered number. Read it at any tip with:
 .venv/bin/python -c "import sys; sys.path.insert(0, 'packages/core/tests'); import test_siem_class_map_1402 as t; from core.siem_stream import classify_event_type; v = t._ledger_vocabulary(); print(len(v), len(t._lifecycle_names()), sorted(n for n in v if classify_event_type(n) is None))"
 ```
 
-which at this tip prints `59 40 []`. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
-pass now records its own counted row (`enrollment_token_origins_nullified`), so the accepted set reads 40.
+which at this tip prints `61 42 []`. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
+pass now records its own counted row (`enrollment_token_origins_nullified`), so the accepted set reads 40. The
+59-to-61 step is leg 1880: a Governance Export Pack is a disclosure that leaves the deployment, and it now
+writes `export_pack_built` on the success road and `export_pack_refused` on the refusal arms, so the accepted set
+reads 42.
 The third element is empty because no name sits on no class: the three names that used to print there are in the
 `security` table above (`R-3027`). Two of them arrived after this section was first ruled, which is why the floor
 moved from 56 to 58. A floor that reads higher than the cell expects means the product grew a writer; a floor that
