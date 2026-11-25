@@ -35,6 +35,29 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 COMMON = REPO_ROOT / "venya-common.sh"
 
+# Literals the ps1 static cells locate by position. They live here as one named census because `str.index`
+# raises on an absent substring, which is how a re-worded refusal hid a stale pin behind an opaque
+# `ValueError` instead of a named red (refs #375, #328). Add a literal to an ordering assertion below and
+# add it here too — `test_ps1_pin_literals_answer_to_the_shipped_script` reads this mapping, so a future
+# wording change reddens that cell by name at its own merge.
+_SCHEME_GUARD = "-notmatch '^https://'"
+_TARBALL_ASSIGN = "$tarballUrl = if"
+_REFUSAL_ANCHOR = "no integrity anchor came with it"
+_PROMPT = "Read-Host"
+_WORKDIR = "$workDir = Join-Path"
+_FETCH_BLOCK = "# --- Download + verify the tarball"
+_SIDECAR_TEXT = "fetching checksum sidecar from origin"
+
+_PS1_PINNED: dict[str, str] = {
+    "scheme guard": _SCHEME_GUARD,
+    "tarball-url assignment": _TARBALL_ASSIGN,
+    "refusal integrity-anchor sentence": _REFUSAL_ANCHOR,
+    "operator prompt": _PROMPT,
+    "work dir creation": _WORKDIR,
+    "download block header": _FETCH_BLOCK,
+    "https sidecar branch": _SIDECAR_TEXT,
+}
+
 
 def _download_fn() -> str:
     src = COMMON.read_text(encoding="utf-8")
@@ -323,14 +346,30 @@ def test_ps1_guard_lands_before_any_download_state() -> None:
     #328 ruling): the scheme guard sits after the $tarballUrl assignment and
     before prompt, workDir creation, and every curl."""
     src = (REPO_ROOT / "install-venya-cli.ps1").read_text(encoding="utf-8")
-    guard = src.index("-notmatch '^https://'")
-    assert src.index("VENYA_TARBALL_SHA256 is not set") > src.index("$tarballUrl = if")
-    assert guard < src.index("$workDir = Join-Path"), "ps1 guard must precede workDir creation"
-    assert guard < src.index("Read-Host"), "ps1 guard must precede the prompt"
-    assert guard < src.index("# --- Download + verify the tarball"), "ps1 guard must precede any fetch"
+    guard = src.index(_SCHEME_GUARD)
+    assert src.index(_REFUSAL_ANCHOR) > src.index(_TARBALL_ASSIGN)
+    assert guard < src.index(_WORKDIR), "ps1 guard must precede workDir creation"
+    assert guard < src.index(_PROMPT), "ps1 guard must precede the prompt"
+    assert guard < src.index(_FETCH_BLOCK), "ps1 guard must precede any fetch"
     # https sidecar branch textually intact
-    assert "fetching checksum sidecar from origin" in src
-    assert src.count("-notmatch '^https://'") == 1
+    assert _SIDECAR_TEXT in src
+    assert src.count(_SCHEME_GUARD) == 1
+
+
+def test_ps1_pin_literals_answer_to_the_shipped_script() -> None:
+    """The tripwire the posture cells were missing: every literal they index by position must still exist in
+    the shipped script, and the failure names the one that moved.
+
+    Without this cell a re-worded refusal produces `ValueError: substring not found` inside an ordering
+    assertion — a red that says nothing about which sentence left, so it reads like a broken test rather than
+    like a shipped-text change that needs its pin refreshed in the same changeset (refs #375, #328).
+    """
+    src = (REPO_ROOT / "install-venya-cli.ps1").read_text(encoding="utf-8")
+    missing = [name for name, literal in _PS1_PINNED.items() if literal not in src]
+    assert not missing, (
+        f"install-venya-cli.ps1 no longer carries: {', '.join(missing)} — refresh _PS1_PINNED and the ordering "
+        "assertions in the same changeset; do not delete the assertion"
+    )
 
 
 def test_all_shell_installers_route_through_the_common_guard() -> None:
