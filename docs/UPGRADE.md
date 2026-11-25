@@ -236,7 +236,7 @@ not an acceptable outcome of an upgrade — those two lines are the only things
 that open the CA private keys:
 
 - a **symlink** at that path, or a path that is not a readable regular file;
-- a line that is **neither a `NAME=value` assignment nor a comment** — the
+- a line that is **neither a `NAME=value` assignment, a comment nor blank** — the
   refusal names the line number, so the repair is one `sed -n '<N>p'` away.
 
 In both cases the carrier is left exactly as found and the run exits 1.

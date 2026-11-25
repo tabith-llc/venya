@@ -19,7 +19,8 @@ EnvironmentFile (#738 AC4), copied rather than reinvented: read the incumbent li
 the delete, re-append the ones this script does not own AFTER the managed writes and BEFORE
 the mode pin, and name what survived. A systemd ``EnvironmentFile`` is not a pydantic
 namespace, so the carried set is every line this script does not own — comment included —
-kept byte-for-byte rather than filtered to a prefix.
+kept byte-for-byte rather than filtered to a prefix. A blank line is read (it is a line
+systemd ignores) and not re-emitted; ``TestBlankLinesAreNotCarried`` pins that face.
 
 What the run cannot read is a stop, not a rewrite: those two lines are the only things that
 open the CA private keys, so a carrier this run cannot read line by line is left exactly as
