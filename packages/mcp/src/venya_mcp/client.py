@@ -161,13 +161,21 @@ def session_error_text(path: Path, *, refused: bool = False, adoption_refused: b
     a running server answer "expired" when nothing had expired — an unreadable or unparseable
     file lands here too, because nothing usable could be read from it); or a token was dialled
     and the core refused it. The first two never held a session, so they do not get the word
-    "expired", do not get a restart this branch made unnecessary, and are not told the core
-    refused anything — no request went out. Only the third state observed a refusal.
+    "expired" and are not told the core refused anything — no request went out. Only the third
+    state observed a refusal.
 
     A fourth fact can ride on any of them: the file was read and held a token this process would
-    not take (``adoption_refused``, #705 as ruled). It changes the middle of the
-    sentence and it changes the tail, because under that ruling the restart is the remedy again —
-    saying "no restart is needed" beside a token the process declined to use would be a lie.
+    not take (``adoption_refused``, #705 as ruled). It changes the middle of the sentence.
+
+    The tail is decided by whether this process can recover without starting again, and #705 is
+    what decides that. A process holding nothing takes the next login the file receives, on its
+    next call, with no restart — measured. A process holding a credential the core just refused
+    cannot: the token in hand stays in hand, and a login written afterwards is declined by the
+    same rule that declines a swap it cannot attest (measured at leg 1881: 401 on TOKEN-A, a
+    ``venya login`` lands TOKEN-B, the next call still dials TOKEN-A). So the restart belongs to
+    BOTH the refused arm and the declined-adoption arm, and to nothing else — the sentence that
+    told an operator "no restart is needed" beside a refused credential named a remedy that does
+    not exist for that state, which is the finding this wording closes.
 
     All of them close with ``RENEW_CLAUSE``, the wording leg 1554 ruled for #776: the verb that
     renews, never one that can clear the token. Composing it from one constant instead of
@@ -176,7 +184,7 @@ def session_error_text(path: Path, *, refused: bool = False, adoption_refused: b
     than hand-building a sentence. The path is the one this process resolved, VENYA_CONFIG
     first, so an operator pointed at the wrong file can see that.
     """
-    if adoption_refused:
+    if refused or adoption_refused:
         tail = (
             f"{RENEW_CLAUSE}, then restart or reconnect the MCP server: it dials only the session "
             "it obtained itself, so a login written after it started is read when it starts again."

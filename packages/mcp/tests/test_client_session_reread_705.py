@@ -526,6 +526,44 @@ async def test_the_sentence_names_the_state_and_the_resolved_path(
 # --- #706: a session that never existed is not an expired one ---------------
 
 
+async def test_a_refusal_lands_the_next_call_on_the_same_refused_token(tmp_path: Path) -> None:
+    """#1881's physical premise: after a refusal, a login written BETWEEN calls is not taken up.
+
+    The observed case was an operator told "no restart is needed" who then logged in again and was
+    still refused. This cell runs two calls with the login landing between them, and measures what
+    the client actually dials on the second: TOKEN-A again, never TOKEN-B. That is the fact the
+    remedy sentence now states — the restart is the only way this state clears, because under #705
+    the process will not adopt a token it cannot attest while it holds one.
+    """
+    path = tmp_path / "config.json"
+    client = _client(path)
+
+    sent: list[str] = []
+
+    def dial(method, url, **kwargs):
+        sent.append(kwargs["headers"]["Authorization"])
+        return _response(401)
+
+    http = MagicMock()
+    http.post = AsyncMock(return_value=_response(401))
+    http.request = AsyncMock(side_effect=dial)
+    client._http = http
+
+    with pytest.raises(SessionExpiredError) as first:
+        await client._request("GET", "/api/v1/test")
+    first_text = str(first.value)
+    assert "restart or reconnect the MCP server" in first_text, first_text
+    assert "no restart is needed" not in first_text
+
+    _login_landed(client)  # the operator does exactly what it said, between the two calls
+    with pytest.raises(SessionExpiredError) as second:
+        await client._request("GET", "/api/v1/test")
+
+    assert sent == [f"Bearer {STARTUP_TOKEN}", f"Bearer {STARTUP_TOKEN}"], "the second call changed bearer"
+    assert client._access_token == STARTUP_TOKEN
+    assert "restart or reconnect the MCP server" in str(second.value)
+
+
 async def test_a_never_held_session_is_not_called_expired(tmp_path: Path) -> None:
     """The file is there and holds no token: no expiry claim, no refusal claim, no restart.
 
