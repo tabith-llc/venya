@@ -86,6 +86,15 @@ SOURCE_REGISTER_ROUTE = "register-route"
 #: to avoid, and the reason the dispatch calls it out as worse than the bug.
 SOURCE_OBSERVED_ADMISSION = "observed-admission"
 
+#: The one existing row the register verb is allowed to UPGRADE (leg 1903, #684 follow-through).
+#: The admission writer below creates this source WITHOUT a human having enrolled anything, and the
+#: boot warning sends the operator to `POST /api/v1/admin/certs/register` to enroll it — so a row
+#: carrying it is exactly the case the register verb must be able to fix. No other source is listed:
+#: a boot-disk or issue-route row records a decision this request cannot re-make, and the admission
+#: path cannot reach this name (it calls `register_admin_credential` with `SOURCE_OBSERVED_ADMISSION`,
+#: never with the register source), so the upgrade is reachable ONLY through the authenticated verb.
+ENROLLABLE_SOURCES: frozenset[str] = frozenset({SOURCE_OBSERVED_ADMISSION})
+
 
 @dataclass(frozen=True)
 class AdminCredentialFacts:
@@ -144,7 +153,7 @@ def read_admin_credential(path: str | Path) -> AdminCredentialFacts:
 
 
 def register_admin_credential(session: Any, facts: AdminCredentialFacts, source: str) -> str:
-    """Insert-or-touch one credential's registry row. Returns ``"created"`` or ``"present"``.
+    """Insert-or-touch one credential's registry row. Returns ``"created"``, ``"enrolled"`` or ``"present"``.
 
     Matched with the tolerant ``serial_match_clause``, not string equality: the caller may
     hand us a serial spelled any way, and #481 is exactly the class where a differently
@@ -155,6 +164,14 @@ def register_admin_credential(session: Any, facts: AdminCredentialFacts, source:
     the population, and (unlike a naive upsert) it cannot clear anything either. Revocation
     is not this table's business at all: there is no ``revoked_at`` column here, and
     ``AdminCertRevocation`` remains the single revocation record the CRL builder reads.
+
+    The ONE exception, and why it is safe (leg 1903): when the caller is the authenticated
+    register verb (``source == SOURCE_REGISTER_ROUTE``) and the row it met carries a source in
+    ``ENROLLABLE_SOURCES``, the row was written by ADMISSION rather than by a decision to enroll,
+    so nothing is lost by recording the operator's decision on top of it — the cert facts are
+    re-read from the presented certificate and ``source`` becomes the register route's own. Every
+    other existing source keeps the no-op above intact; admission never reaches this arm because
+    it calls with ``SOURCE_OBSERVED_ADMISSION``, which is not a register source.
     """
     from core.iam.models import AdminCredential
     from core.utils.cert_serial import serial_match_clause
@@ -165,6 +182,14 @@ def register_admin_credential(session: Any, facts: AdminCredentialFacts, source:
         .one_or_none()
     )
     if existing is not None:
+        if source == SOURCE_REGISTER_ROUTE and existing.source in ENROLLABLE_SOURCES:
+            existing.source = source
+            existing.common_name = facts.common_name
+            existing.cert_fingerprint = facts.cert_fingerprint
+            existing.public_key_hash = facts.public_key_hash
+            existing.issued_at = facts.issued_at
+            existing.not_after = facts.not_after
+            return "enrolled"
         return "present"
 
     session.add(

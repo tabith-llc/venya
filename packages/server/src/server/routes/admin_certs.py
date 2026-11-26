@@ -390,9 +390,19 @@ class AdminRegisterCertRequest(BaseModel):
 
 
 class AdminRegisterCertResponse(BaseModel):
-    """What the registry now says about that credential."""
+    """What the registry now says about that credential.
+
+    ``enrolled`` is the leg-1903 truthfulness field: a row the admin admission path had already
+    written from the presenting certificate (``source=observed-admission``) is UPGRADED by this
+    verb — the operator's decision is recorded on a row that recorded only an observation. Before
+    it, such a call answered ``created:false`` and changed nothing: the remedy the boot warning
+    names was a silent no-op for exactly the credential the warning names (#684 follow-through).
+    A row another writer CHOSE to place (boot-disk, issue-route) stays a genuine no-op and reads
+    as one: ``created:false, enrolled:false``.
+    """
 
     created: bool
+    enrolled: bool = False
     serial_number: str
     common_name: str
 
@@ -412,6 +422,11 @@ async def admin_register_admin_cert(
     (``admin_registry.facts_from_certificate``), never taken from the request, so this
     verb cannot be used to enroll an arbitrary serial — same rule and same shape as the
     shipped ``admin_register_core_relay_cert`` (#597).
+
+    A row the admission path wrote while verifying this same certificate is upgraded here
+    (``enrolled:true``) — that writer records an observation, not a decision, and this verb
+    IS the decision (#684, leg 1903). Every other existing row is untouched: an idempotent
+    ``created:false, enrolled:false``.
     """
     from ..admin_registry import SOURCE_REGISTER_ROUTE, facts_from_certificate, register_admin_credential
 
@@ -429,12 +444,18 @@ async def admin_register_admin_cert(
         db,
         ADMIN_CERT_REGISTERED,
         admin.get("user_id"),
-        {"serial_number": facts.serial_number, "common_name": facts.common_name, "created": outcome == "created"},
+        {
+            "serial_number": facts.serial_number,
+            "common_name": facts.common_name,
+            "created": outcome == "created",
+            "enrolled": outcome == "enrolled",
+        },
     )
     db.commit()
     logger.info("Admin credential registry: %s serial=%s CN=%s", outcome, facts.serial_number, facts.common_name)
     return AdminRegisterCertResponse(
         created=outcome == "created",
+        enrolled=outcome == "enrolled",
         serial_number=facts.serial_number,
         common_name=facts.common_name,
     )
