@@ -388,8 +388,15 @@ def sign_export_pack(
     environ: Mapping[str, str] | None = None,
     settings: SiemExportSignSettings | None = None,
     now: datetime | None = None,
+    ledger_ceiling: int | None = None,
 ) -> dict[str, Any]:
     """Render, capture, sign, destroy — in that order, all at close.
+
+    `ledger_ceiling` is the highest `audit_events.id` the capture saw, read by the caller on the SAME
+    `db_session` this call mints its CRL on (`siem_export_pack_surface.ledger_ceiling`, `#824`). Left at
+    its default it is stated as JSON `null`, which on the shipped road means exactly one thing — the
+    ledger held no rows at capture — because the road always reads it; a hand-built pack that never read
+    a ledger would have to say so itself, and no cell in this repo does that.
 
     The leaf is minted BEFORE the CRL so the capture instant `T` (the CRL's own `lastUpdate`) is never
     earlier than the leaf's `notBefore`; both are DER-second precision and monotonic, so a verifier that
@@ -436,6 +443,14 @@ def sign_export_pack(
                     # withheld-by-policy and lost-in-transit are distinguishable from the manifest.
                     "selected_classes": list(selected_classes),
                     "omitted_classes": [c for c in EVENT_CLASSES if c not in selected_classes],
+                    # `#824`, three more stated facts, added beside the ruled keys and covered by the
+                    # signature because the signature covers this object. A span is echoed AS REQUESTED —
+                    # no clamp, no rewrite, and no substitution of the pack's own rendered bounds, which is
+                    # what makes "nothing here" answerable: beside `ledger_ceiling_at_capture` the reader
+                    # can tell an empty range inside the ledger from a range the ledger never reached.
+                    "requested_first_id": first_id,
+                    "requested_last_id": last_id,
+                    "ledger_ceiling_at_capture": ledger_ceiling,
                 },
             ),
         )

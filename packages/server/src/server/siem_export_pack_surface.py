@@ -4,7 +4,7 @@
 # Change Date listed there, the work is available under MPL 2.0.
 # SPDX-License-Identifier: BUSL-1.1
 
-"""Governance Export Pack — the operator surface's two owned facts: the anchor roster, the row source.
+"""Governance Export Pack — the operator surface's three owned facts: the roster, the row source, the ceiling.
 
 (`O1473`'s anchor, `R-2951`'s "rendering, not a parallel pipeline", leg 1829's cell 2.)
 
@@ -26,7 +26,10 @@ host-state-free as leg 1825 built it, and this is a write-side record only.
 
 The row source is one keyset page per turn of the renderer's walk (`id > cursor ORDER BY id LIMIT
 page_rows`) — the same total-order-on-the-primary-key paging `routes/audit.py` uses, with no `COUNT(*)`,
-because `R-3040` Q6's total is span-derived from the boundaries the walk itself sees. The revocation read
+because `R-3040` Q6's total is span-derived from the boundaries the walk itself sees. The ceiling read
+beside it (`ledger_ceiling`, `#824`) is that posture with the direction reversed — one row backwards on the
+primary key, `ORDER BY id DESC LIMIT 1` — and the number it answers is what the manifest states as
+`ledger_ceiling_at_capture`. The revocation read
 the build also performs is not this module's business: `CAManager.generate_crl` runs it inside
 `revocation_read.bounded_read`, under the `siem/export-pack-mint` label the caller's scope carries.
 
@@ -220,6 +223,31 @@ def ledger_row_source(db: Any) -> RowFetch:
     return fetch
 
 
+def ledger_ceiling(db: Any) -> int | None:
+    """How far the ledger has gone: the highest `audit_events.id`, one row, backwards on the primary key.
+
+    `#824`'s number. It is read HERE, in `build_export_pack`, on the SAME `db_session` the close mints the
+    pack's CRL on and the renderer's walk pages through, inside the one transaction that ends at the
+    route's single `db.commit()`: same session, same transaction, before the renderer writes a byte and
+    before the pack's own disclosure row is inserted. The shipped engine declares no isolation level
+    (`core/src/core/engine/backend.py:490`), so PostgreSQL answers at its own default READ COMMITTED and
+    every statement takes its own snapshot — the claim here is therefore same-transaction and
+    ordered-before-this-build-writes, NOT same-snapshot, and two cells hold that line as an ordering and an
+    arithmetic fact (`test_the_ceiling_read_rides_the_road_and_precedes_the_disclosure_row`,
+    `test_the_stated_ceiling_excludes_the_disclosure_row_the_pack_itself_writes`) rather than a comment: a
+    ceiling read at response time would count the `export_pack_built` row this very request writes, and
+    every pack would overstate the ledger by one.
+
+    Stated as `ORDER BY id DESC LIMIT 1`, not `max(id)`: the pack road's booked read census
+    (`test_the_surface_and_the_route_add_no_query_of_their_own`, and the engine-level statement watcher
+    beside it) refuses any SELECT that carries no bound, and an aggregate carries none.
+    """
+    from core.iam.models import AuditEvent
+
+    head = db.query(AuditEvent.id).order_by(AuditEvent.id.desc()).limit(1).all()
+    return None if not head else int(head[0][0])
+
+
 def build_export_pack(
     *,
     ca: CAManager,
@@ -237,6 +265,7 @@ def build_export_pack(
     setting at import.
     """
     anchor = capture_export_anchor(ca)
+    ceiling = ledger_ceiling(db_session)
     manifest = sign_export_pack(
         ca=ca,
         db_session=db_session,
@@ -247,6 +276,7 @@ def build_export_pack(
         first_id=first_id,
         last_id=last_id,
         environ=environ,
+        ledger_ceiling=ceiling,
     )
     logger.info(
         "export pack built: span %s..%s classes %s total %d generation %d at %s",
