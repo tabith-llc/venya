@@ -108,6 +108,16 @@ STREAM_IDLE_WAIT_SECONDS = 1.0
 #: Measured in the beta4 dogfood run (report 423, ledger rows 628 and 629): one `run_command` reached
 #: the collector as two `command_executed` lines under two different `user_id` values, so a SIEM
 #: counted two runs and had to guess which principal acted.
+#: `command_rejected` joins it for the same reason on the other road an auditor reads — a refusal.
+#: Estate measurement at the release face (leg 1902 bug 4, three refused runs of the executor's 422
+#: `Command not in trusted paths` lane): audit ids 645/646, 649/650 and 653/654 — an executor row and
+#: a server row per refusal — and all six reached the collector, while one executed command counted
+#: once. Both writers are shipped and both name the same run: the core's row comes from
+#: `packages/server/src/server/routes/executors.py` (`_record_rejection_audit`, the #424 convergence
+#: point for the relayed 422, and `_record_relay_refusal_audit` for a refused dial), the copy from
+#: `packages/executor/src/executor/executor.py` (both pre-sandbox gates call
+#: `audit_logger.emit("command_rejected", ...)`, and that logger binds the relay request's own
+#: `session_id` — `relay_listener.py`, `executor_factory(session_id)`).
 #: The ruled face (`R-3104` staffing, leg 1883): the line the stream carries is the CORE's row — it
 #: names the operator who ran the command and carries `exit_code` and `masked_count`, which the
 #: executor's spool line does not. The forwarded copy is still journalled in `audit_events`, because
@@ -116,7 +126,7 @@ STREAM_IDLE_WAIT_SECONDS = 1.0
 #: The arm reads the shipped provenance flag, not a new one: `forwarded` is set once, at ingest
 #: (`packages/server/src/server/routes/audit.py`, `_write_forwarded_events`), and by no core writer —
 #: so a core row can never be silenced by it, and every other forwarded type (`relay_refused`,
-#: `egress_denied`, `credential_injected`, `command_rejected`) still travels.
+#: `egress_denied`, `credential_injected`) still travels.
 #: The withheld row is not announced in `audit_suppressed` (`R-2964` cl.2), and that is deliberate
 #: rather than an omission — but since leg 1895 the withhold is GATED, not assumed: a copy is
 #: withheld only once this stream has actually handed over the core's line for the SAME
@@ -128,7 +138,7 @@ STREAM_IDLE_WAIT_SECONDS = 1.0
 #: only record: this is the road `routes/executors.py` takes when the relay answers 502 and the
 #: core row is never written (peer finding F-1893-1 at leg 1893) — withholding there would drop a
 #: command that ran from the wire in silence.
-FORWARDED_DUPLICATE_TYPES: frozenset[str] = frozenset({"command_executed"})
+FORWARDED_DUPLICATE_TYPES: frozenset[str] = frozenset({"command_executed", "command_rejected"})
 
 #: How long a twin-less forwarded copy waits in the feed before it travels (`SiemStream._cycle_no`
 #: units, one per drain pass). Two cycles bound the forwarded-before-core journalling window seen

@@ -283,13 +283,17 @@ blank channel, a window that does not close on the total, and a rule split that 
 (`packages/core/src/core/siem_stream.py`; each arm has a paired negative in
 `packages/core/tests/test_siem_class_map_1402.py`). **Alert on `window_delta`; never sum `suppressed_count`.**
 
-The feed's forwarded-copy gate (`siem_stream_runtime.FORWARDED_DUPLICATE_TYPES`, leg 1895) is the one
-withhold on this seam that never reaches `offer`, and it is gated rather than assumed: a forwarded
-`command_executed` is dropped only once this stream has itself handed over the core row for the SAME
-`session_id` (memory `SEEN_RUN_MEMORY_ROWS`), and a copy whose twin has not landed is parked
+The feed's forwarded-copy gate (`siem_stream_runtime.FORWARDED_DUPLICATE_TYPES`, leg 1895, widened to
+the refused road at leg 1905) is the one withhold on this seam that never reaches `offer`, and it is
+gated rather than assumed: a forwarded `command_executed` or `command_rejected` is dropped only once
+this stream has itself handed over the core row for the SAME `session_id` (memory
+`SEEN_RUN_MEMORY_ROWS`), and a copy whose twin has not landed is parked
 (`FORWARD_PENDING_MAX_CYCLES` drain cycles) and then travels as its run's only line. A collector
 therefore never loses a run silently on this arm, and no per-row summary notice is owed: where a
 copy is dropped the run's line is already on the wire, and where it is not, the line is this row.
+The core writes its own rejection row on two lanes (`routes/executors.py`, `_record_rejection_audit`
+for the relay's 422 and `_record_relay_refusal_audit` for a refused dial), so a refusal counts once
+on the wire exactly like a run that executed.
 
 **Names only, never payloads.** The summary says which types were suppressed and how many rows; it carries no
 field values, no user ids and no command text — the row's whole content is the vocabulary of what is absent,

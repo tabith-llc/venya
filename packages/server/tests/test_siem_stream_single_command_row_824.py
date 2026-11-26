@@ -26,7 +26,8 @@ Two ruled repairs, both here (spec: `wave67-specs-20261125/wren-r3104-staff-dogf
 The store of record is deliberately untouched: BOTH rows still land in ``audit_events`` — a wire
 dedupe is not a deletion (`O1120`: forwarded events are copies of the ledger, and the ledger is the
 record). Every other forwarded type still travels, which is the paired negative that keeps the arm
-from being a blanket "drop anything forwarded".
+from being a blanket "drop anything forwarded". `command_rejected` joined the covered set at leg 1905
+(estate bug 4 of leg 1902) and its cells live in `test_siem_stream_rejected_wire_dedup_824.py`.
 
 Harness: the two shipped faces, joined on one real SQLite ledger — the real
 ``POST /api/v1/audit/ingest`` route (from `tests/test_audit.py`) writes the executor's copy, and the
@@ -293,18 +294,23 @@ class TestThePredicateAnswersEveryBodyShape:
 
     def test_the_core_row_and_every_other_type_stay_eligible(self):
         """What must NOT be withheld: the operator's own row (no flag), and a forwarded row of any
-        type the core does not also write."""
+        type the core does not also write. `command_rejected` left this list at leg 1905 — the core
+        writes it too, on the relay's 422 lane — and its pair is now covered by
+        `test_siem_stream_rejected_wire_dedup_824.py`; the three names below have no core-side twin.
+        """
         assert RT.is_forwarded_duplicate("command_executed", json.dumps(_core_row().fields)) is False
-        for event_type in ("relay_refused", "credential_injected", "command_rejected", "egress_denied"):
+        for event_type in ("relay_refused", "credential_injected", "egress_denied"):
             assert RT.is_forwarded_duplicate(event_type, json.dumps({"forwarded": True})) is False, event_type
         # and a flag that is not the shipped True (a client could put anything in its own spool)
         assert RT.is_forwarded_duplicate("command_executed", json.dumps({"forwarded": "yes"})) is False
 
     def test_the_ruled_type_set_is_the_shipped_name_not_a_retyped_list(self):
-        """`command_executed` is enumerated in the class map; the set must not drift to a name the
-        emitter would suppress for a different reason again."""
-        assert RT.FORWARDED_DUPLICATE_TYPES == frozenset({"command_executed"})
+        """Both names are enumerated in the class map; the set must not drift to a name the emitter
+        would suppress for a different reason again. Widened at leg 1905 (estate bug 4): the refused
+        road journalled an executor copy AND a core row for one run and put both on the wire."""
+        assert RT.FORWARDED_DUPLICATE_TYPES == frozenset({"command_executed", "command_rejected"})
         assert classify_event_type("command_executed") == "administrative"
+        assert classify_event_type("command_rejected") == "security"
 
 
 class TestTheLandedRowCarriesNoNestedEnvelope:
