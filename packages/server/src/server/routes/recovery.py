@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from ..audit_lifecycle import BREAK_GLASS_RECOVERY_USED, audit_lifecycle
+from ..audit_lifecycle import BREAK_GLASS_RECOVERY_USED, RECOVERY_CODE_ATTEMPT, audit_lifecycle
 from ..dependencies import get_db
 from ..recovery_codes import hash_recovery_code
 from ..utils.user_id import USER_ID_PATTERN
@@ -133,6 +133,39 @@ async def recovery(
                 client_ip,
                 req.new_user_id,
             )
+            # #824: this line called itself CRITICAL in the journal and left NOTHING in the ledger, so a signed
+            # Governance Export Pack built from that ledger answered "was break-glass attempted against us?" with
+            # silence. One row per attempt, commit-before-raise (the `CORE_RESET_REFUSED` idiom in routes/init.py:
+            # get_db rolls back an exception escaping the route, so an add-then-raise would evaporate the record).
+            # PRINCIPAL: NULL. The route is reachable unauthenticated and `new_user_id` is attacker-supplied, so
+            # naming it as the actor would let a refused attempt attribute itself; the migration-022 convention
+            # permits NULL where no principal exists, and init.py's refused reset is the shipped precedent.
+            # The attempted name rides as UNTRUSTED TEXT in a field named for that (pattern-checked to
+            # USER_ID_PATTERN by RecoveryRequest before this handler runs, so it is shape- and length-bounded).
+            # RATE POSTURE (the row's cost to an attacker): the middleware classifies this exact path into the
+            # break-glass tier — middleware/rate_limit.py:206-208, `break_glass_requests_per_hour` default 5 per
+            # IP per hour (config.py:83), keyed on the RIGHTMOST X-Forwarded-For the appending nginx writes
+            # (:441-463) — and adds an exponential failure backoff per IP (:231-232, :388-427). A 429 never
+            # reaches this handler, so it writes no row: the bound on rows is the bound on 401s, 5 per source IP
+            # per hour at the shipped default. Bounded, which is what licenses a row here at all; an unbounded
+            # flood of DISTINCT source IPs scales like any other 429-bounded surface and 240x below the
+            # already-shipped `login_failed` row (auth tier: 20 per IP per minute).
+            # An audit-write failure never upgrades the refusal: the 401 and its byte-identical shape stand.
+            try:
+                audit_lifecycle(
+                    db,
+                    RECOVERY_CODE_ATTEMPT,
+                    None,
+                    {
+                        "outcome": "refused",
+                        "reason": "invalid_code",
+                        "attempted_new_user_id": req.new_user_id,
+                        "code_consumed": False,
+                    },
+                )
+                db.commit()
+            except Exception:
+                logger.exception("Audit write failed on an invalid recovery-code attempt (still refusing)")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid recovery code",

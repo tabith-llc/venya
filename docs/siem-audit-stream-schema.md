@@ -153,7 +153,7 @@ address (`R-2963`'s pinned pair).
 | `user_reenrolled` | `administrative` | target user_id plus credentials_deactivated and tokens_revoked counts |
 | `user_updated` | `administrative` | an account edited: target user_id and which fields changed |
 
-**security** — 44 names, shipped on
+**security** — 46 names, shipped on
 
 | Event type | Class | What it discloses (the one-line reason, `R-2963` cl.1) |
 |---|---|---|
@@ -197,10 +197,12 @@ address (`R-2963`'s pinned pair).
 | `key_version_rolled_back` | `security` | a previous key version re-activated: job id and the reactivated version id |
 | `key_version_rotated` | `security` | the old and new key version ids and the rotation job id |
 | `login_failed` | `security` | a failed login: outcome, mode and reason only; user_id is NULL and a pinned negative bans username, user id, IPv4 and IPv6 |
+| `recovery_code_attempt` | `security` | a break-glass code refused at the door: that an attempt was made, which account name the caller tried to mint (untrusted text, never the principal), and that no code was consumed — the principal is NULL and no code, hash or pepper rides the row (ticket 824) |
 | `recovery_code_reissue_denied` | `security` | a recovery-code reissue refused: actor id and reason |
 | `relay_refused` | `security` | a relay dial-out refused: `peer_host`, `peer_port` and the reason — the peer address rides the origin-attribution class (`R-3027`) |
 | `secret_value_disclosed` | `security` | a secret value was read: key name, endpoint and session id |
 | `token_revocation_failed` | `security` | a revocation that did not take: session id and the secret ids left live |
+| `unmask_disclosure_refused` | `security` | an unmask request refused before any value left the server: actor id, key NAME, endpoint, session id and which elevation arm refused it — never the value, never the token, never a digest of either (ticket 602) |
 
 **informational** — 3 names, off by default and selectable
 
@@ -404,16 +406,28 @@ The floor is a measurement, not a remembered number. Read it at any tip with:
 .venv/bin/python -c "import sys; sys.path.insert(0, 'packages/core/tests'); import test_siem_class_map_1402 as t; from core.siem_stream import classify_event_type; v = t._ledger_vocabulary(); print(len(v), len(t._lifecycle_names()), sorted(n for n in v if classify_event_type(n) is None))"
 ```
 
-which at this tip prints `61 42 []`. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
+which at this tip prints `63 44 []`. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
 pass now records its own counted row (`enrollment_token_origins_nullified`), so the accepted set reads 40. The
 59-to-61 step is leg 1880: a Governance Export Pack is a disclosure that leaves the deployment, and it now
 writes `export_pack_built` on the success road and `export_pack_refused` on the refusal arms, so the accepted set
-reads 42.
+reads 42. The 61-to-63 step is leg 1915: two roads that rated themselves the most serious event in the log and
+wrote nothing — an invalid break-glass code (`recovery_code_attempt`, ticket 824) and a refused human-unmask
+(`unmask_disclosure_refused`, ticket 602) — so the accepted set reads 44. Both are refusals of a disclosure, which is
+why both land on `security` beside the rows they pair with (`break_glass_recovery_used`,
+`secret_value_disclosed`), and both are value-free by the same pin as their success halves.
 The third element is empty because no name sits on no class: the three names that used to print there are in the
 `security` table above (`R-3027`). Two of them arrived after this section was first ruled, which is why the floor
 moved from 56 to 58. A floor that reads higher than the cell expects means the product grew a writer; a floor that
 reads lower means the reader lost one, and only the second is a defect in the check. A name that appears in that
 third element is a name awaiting a ruling, and the fix is that ruling, not a bullet here.
+
+One refusal on the human-unmask road is a **documented non-event**, not a name this section forgot: the refusal an
+operator actually hits is decided on the workstation, where `request_pin()` finds stdin is not a TTY, logs
+`No TTY available — cannot prompt for PIN.` and returns nothing (`packages/cli/src/venya_cli/fido2_client.py:93`),
+so no request crosses the core's boundary and there is no server-side event to select. A row the caller wrote about
+a fact the core never observed would make an unattested assertion authoritative inside a signed Governance Export
+Pack, whose value is that the core itself attests what crossed its boundary; the question an auditor asks — did
+plaintext leave — is answered here by `secret_value_disclosed` beside `unmask_disclosure_refused`.
 
 **The reader reads source, so it catches a new writer but not a value
 that arrives through a variable or an ingest-supplied string** — that half is closed only by the doc-first rule

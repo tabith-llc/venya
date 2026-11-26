@@ -249,8 +249,10 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
 #: only coordinate in the 414 lines between there and here was a live carrier whose digits the old
 #: value exempted from re-pinning. The exemption started too early, in the file's own ordering.
 #: The #738 narrowing of the executor-config entry moved it 1074 -> 1062, and the leg-1060
-#: rework of that same entry moved it again, 1062 -> 1064: two lines added above the heading.
-DATED_BLOCK_FIRST_PAGE_LINE = 1064
+#: rework of that same entry moved it again, 1062 -> 1064: two lines added above the heading. The
+#: leg-1915 non-event entry (a client-local `--unmask` refusal, ticket 602) is a live entry above the
+#: heading and added 28 lines, so the boundary re-derived from the page reads 1092.
+DATED_BLOCK_FIRST_PAGE_LINE = 1092
 
 #: Tokens deliberately outside the pin set, with the reason. Anything else that is neither
 #: manifest nor dated makes the guard RED rather than being quietly skipped.

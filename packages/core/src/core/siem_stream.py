@@ -193,10 +193,12 @@ _CLASS_MEMBERSHIP: tuple[tuple[str, tuple[str, ...]], ...] = (
             "key_version_rolled_back",
             "key_version_rotated",
             "login_failed",
+            "recovery_code_attempt",
             "recovery_code_reissue_denied",
             "relay_refused",
             "secret_value_disclosed",
             "token_revocation_failed",
+            "unmask_disclosure_refused",
         ),
     ),
     (

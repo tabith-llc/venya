@@ -503,7 +503,23 @@ class TestSecretsGet:
         assert "value" not in resp.json()
         core.get.assert_not_called()
         # The burned/foreign token is not treated as consumed by this request.
-        db.commit.assert_not_called()
+        #
+        # RE-PINNED, not relaxed, by leg 1915 (#602). This used to read `db.commit.assert_not_called()`, and the
+        # proxy was sound while the arm wrote nothing at all: no commit meant no burn landed. #602's refusal half
+        # now makes this arm record `unmask_disclosure_refused` — a row that MUST commit before the raise, because
+        # get_db rolls back whatever exception leaves the route — so "commit was never called" no longer separates
+        # "the token was burned" from "the refusal was recorded", and a proxy that cannot fail is not a guard.
+        # What the cell actually protects is pinned directly: this arm fetches nothing (asserted above), adds
+        # exactly one object to the session and it is the refusal row, never a token or a burn marker, and the
+        # conditional burn it ran matched zero rows (rowcount 0 above is what routes here at all). One commit,
+        # carrying one refusal row.
+        assert core.get.call_count == 0
+        assert db.commit.call_count == 1, "exactly one commit on this arm: the refusal row's, and nothing else"
+        added = [call.args[0] for call in db.add.call_args_list]
+        assert len(added) == 1, f"this arm may add one object, got {added!r}"
+        assert getattr(added[0], "event_type", None) == "unmask_disclosure_refused", (
+            f"the only object this arm may add is the refusal row, not a burn or a token: {added[0]!r}"
+        )
 
     def test_get_not_found(self):
         """GET /secrets/{key} should return 404 for missing secret."""
