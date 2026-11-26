@@ -158,7 +158,7 @@ address (`R-2963`'s pinned pair).
 | Event type | Class | What it discloses (the one-line reason, `R-2963` cl.1) |
 |---|---|---|
 | `admin_cert_issued` | `security` | an administrator certificate minted: serial, identity and validity window |
-| `admin_cert_registered` | `security` | a serial added to the administrator-allowed set: serial, common name, created flag |
+| `admin_cert_registered` | `security` | a serial added to the administrator-allowed set: serial, common name, and which of the two things the call did (created the row, or enrolled one the store had only observed) |
 | `admin_cert_revoked` | `security` | an administrator certificate revoked: serial and the admin's free-text reason |
 | `admin_lockout_denied` | `security` | a lockout action refused: admin identity and target |
 | `audit_delivery_connection_failure` | `security` | a destination could not be reached: which arm, which attempt, and the failure class — no endpoint address and no batch content |
