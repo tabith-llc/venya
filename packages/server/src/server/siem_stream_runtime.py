@@ -271,11 +271,23 @@ class SiemStream:
     _staged: list[dict[str, Any]] = field(default_factory=list, repr=False)
     _take: threading.Event = field(default_factory=threading.Event, repr=False)
     _overflow_total: int = 0
-    # Per-run twin memory (FIFO-bounded): the `session_id`s of core rows this stream has handed
-    # over at COMMIT (`stage`), which is what licenses withholding a later forwarded copy.
+    # Per-run memory of runs whose core row the collector HOLDS (FIFO-bounded): written only on
+    # confirmation, in `_settle_twins`. It is the fact that licenses silencing a forwarded copy
+    # (`#824`, leg 1939 — it used to be written when the core row was merely handed to this stream).
     _seen_runs: OrderedDict[str, None] = field(default_factory=OrderedDict, repr=False)
-    # Forwarded copies whose twin has not been seen, `sid -> rows`, waiting for the core line or
-    # their release (`FORWARD_PENDING_MAX_CYCLES`, counted from `_parked_born`).
+    # Core rows still awaiting their verdict, `audit_events.id` -> `session_id` (FIFO-bounded): this is
+    # what lets a cleared id silence its copies and a lost id release them (`_settle_twins`).
+    _run_by_id: OrderedDict[int, str] = field(default_factory=OrderedDict, repr=False)
+    # Ids `stage` cut from the handoff, and the lowest id that survived beside them, read by the drain
+    # thread once per pass and folded into the emitter's one gap latch (`SiemEmitter.note_loss`).
+    _lost_ids: list[int] = field(default_factory=list, repr=False)
+    _lost_survivor: int | None = field(default=None, repr=False)
+    # The one gap statement owed but not yet placeable: a row that would have to displace an audit row
+    # to enter the buffer waits here, and a newer window replaces it (the count only ever grows). This
+    # is what keeps the gap road from feeding the drop it names (`#824`, leg 1939).
+    _pending_gap: dict[str, Any] | None = field(default=None, repr=False)
+    # Forwarded copies whose twin has not been confirmed yet, `sid -> rows`, waiting for the core line
+    # or for their release (`FORWARD_PENDING_MAX_CYCLES`, counted from `_parked_born`).
     _parked: OrderedDict[str, list[dict[str, Any]]] = field(default_factory=OrderedDict, repr=False)
     _parked_born: dict[str, int] = field(default_factory=dict, repr=False)
     _cycle_no: int = 0
@@ -320,27 +332,17 @@ class SiemStream:
             }
             sid = forwarded_run_id(obj.event_type, obj.fields)
             if sid is not None:
-                # the gate (leg 1895): withhold ONLY against a seen twin — same transaction, this
-                # stream's committed history, or the buffer not yet drained; no twin means the copy
-                # is parked, not dropped, so the 502 road still carries the run's only line.
-                if self._twin_known(sid, session, rows):
-                    continue
+                # The gate, re-keyed at leg 1939: a copy is NEVER silenced at the feed. It waits in the
+                # park for a verdict on its twin, and `_settle_twins` brings one — the collector holds
+                # the core row (the copy is dropped, the run keeps its one line) or the core row was
+                # dropped unsent (the copy travels, because it is now the run's only record). Withholding
+                # against a row this stream merely holds is what let a run vanish in both forms, and a
+                # park costs ordering at worst: `FORWARD_PENDING_MAX_CYCLES` releases it regardless.
                 session.info.setdefault(_PARK_KEY, []).append((sid, row))
                 continue
             rows.append(row)
         if rows:
             session.info.setdefault(_STAGE_KEY, []).extend(rows)
-
-    def _twin_known(self, sid: str, session: Session, building: list[dict[str, Any]]) -> bool:
-        """Whether this stream has the core's line for THIS run, at any stage of the handoff."""
-        with self._stage_lock:
-            if sid in self._seen_runs:
-                return True
-            candidates = [*self._staged, *session.info.get(_STAGE_KEY, ()), *building]
-        for row in candidates:
-            if core_run_id(row["event_type"], row["fields"]) == sid:
-                return True
-        return False
 
     def _park(self, sid: str, row: dict[str, Any]) -> None:
         """Hold a twin-less forwarded copy on the stream; the park delays a line, it never deletes one.
@@ -375,13 +377,26 @@ class SiemStream:
             self.stage(rows_out)
 
     def _release_expired_parks(self) -> None:
-        """Move parks past their cycle bound into the buffer. Runs on the drain thread per pass."""
+        """Move parks past their cycle bound into the buffer. Runs on the drain thread per pass.
+
+        The bound is for a twin that never arrives — the relay road that answers 502 before the core row
+        is written, and the copy is that run's only record. A twin that is on this stream's BOOKS is a
+        different case (`#824`, leg 1939): its verdict is one step away at `_settle_twins`, and releasing
+        the copy at the top of the same pass is what turns one command into two lines. So an in-flight
+        twin holds its park, and the row bound and `_run_by_id`'s own eviction are what stop that wait
+        from lasting forever — an evicted mapping makes the copy a twinless one again, and the bound
+        releases it on the next pass.
+        """
         due: list[list[dict[str, Any]]] = []
         with self._stage_lock:
+            in_flight = set(self._run_by_id.values())
             for sid in list(self._parked):
-                if self._cycle_no - self._parked_born[sid] >= FORWARD_PENDING_MAX_CYCLES:
-                    due.append(self._parked.pop(sid))
-                    self._parked_born.pop(sid, None)
+                if self._cycle_no - self._parked_born[sid] < FORWARD_PENDING_MAX_CYCLES:
+                    continue
+                if sid in in_flight:
+                    continue
+                due.append(self._parked.pop(sid))
+                self._parked_born.pop(sid, None)
         if due:
             self.stage([row for rows_out in due for row in rows_out])
 
@@ -405,32 +420,42 @@ class SiemStream:
         list but cannot grow it without limit. Nothing is lost from the ledger: the durable half is the
         audit table and the wire is the copy (`O1120`).
 
-        shortcut: a row dropped here leaves the wire without a gap event, because the emitter's drop
-        latch cannot be cleared at this face (see `_journal`); upgrade when `siem_stream` gains one.
+        A row cut here is no longer a silent loss: its ids are handed to the drain thread, which folds
+        them into the emitter's one drop latch and the `audit_gap` statement that latch pays out
+        (`#824`, leg 1939; the same road the buffer's own drop-oldest takes inside `SiemEmitter.offer`).
         """
         if not rows:
             return
         bound = self.emitter._max
         overflow = 0
         with self._stage_lock:
-            # a core row landing IS the twin the park waits for: its copies are now redundant, and
-            # the row that travels is the operator's — drop them here, not after a cycle of delay.
+            # A core row landing is remembered by id, NOT treated as a delivered twin (#824, leg 1939):
+            # the row still has to be sent, and 440 measured three runs whose core row was dropped from
+            # a full buffer while their forwarded copy had already been silenced against it. The
+            # confirmation that licenses withholding a copy arrives at the drain seam, from
+            # `SiemDrainResult.cleared_ids`, and is applied by `_settle_twins`.
             for row in rows:
                 sid = core_run_id(row["event_type"], row["fields"])
                 if sid is not None:
-                    self._seen_runs[sid] = None
-                    self._seen_runs.move_to_end(sid)
-                    while len(self._seen_runs) > SEEN_RUN_MEMORY_ROWS:
-                        self._seen_runs.popitem(last=False)
-                    if self._parked.pop(sid, None) is not None:
-                        self._parked_born.pop(sid, None)
+                    self._run_by_id[row["id"]] = sid
+                    self._run_by_id.move_to_end(row["id"])
+                    while len(self._run_by_id) > SEEN_RUN_MEMORY_ROWS:
+                        self._run_by_id.popitem(last=False)
             merged = self._staged + rows
             if len(merged) > bound:
                 overflow = len(merged) - bound
                 # keep the NEWEST `bound` rows: what the core could not send in time is the oldest news
                 # it had, and the collector is owed the current state over the stale state
-                self._staged = merged[-bound:]
+                dropped, self._staged = merged[:-bound], merged[-bound:]
                 self._overflow_total += overflow
+                # the rows cut here never reached the emitter, so the emitter cannot name them: the ids
+                # wait for the drain thread, which folds them into the ONE gap latch (`note_loss`)
+                self._lost_ids.extend(row["id"] for row in dropped)
+                survivor = self._staged[0]["id"] if self._staged else None
+                if survivor is not None and (self._lost_survivor is None or survivor < self._lost_survivor):
+                    self._lost_survivor = survivor
+                while len(self._lost_ids) > SEEN_RUN_MEMORY_ROWS:
+                    del self._lost_ids[: len(self._lost_ids) - SEEN_RUN_MEMORY_ROWS]
             else:
                 self._staged = merged
         if overflow:
@@ -450,9 +475,10 @@ class SiemStream:
 
         Ordering is the one `R-2972` cl.3 and the shipped latches require: move the staged rows in, send
         and clear by confirmed id, then read the statements the cycle owes, then journal them, then hand
-        the journalled statements back to the buffer for the arm that is alive (`_carry_statements`). A
-        statement is never offered into a buffer that has just overflowed, because the event it is about
-        is the event the drop-oldest rule would take.
+        the journalled statements back to the buffer for the arm that is alive (`_carry_statements`). Two
+        of those steps carry a bound of their own: a delivery statement that names no second carrier is
+        not offered at all, and the gap statement waits until it can enter a buffer without displacing a
+        row in it (`_place_pending_gap`).
         """
         try:
             rows = self._offer_and_cycle()
@@ -488,12 +514,83 @@ class SiemStream:
         self._release_expired_parks()
         with self._stage_lock:
             staged, self._staged = self._staged, []
+            lost_ids, self._lost_ids = self._lost_ids, []
+            survivor, self._lost_survivor = self._lost_survivor, None
         with self._gate:
+            if lost_ids:
+                # the rows `stage` cut are part of THIS window: folded in before the pass reads the
+                # latch, so one statement names both drop roads instead of the buffer's half only
+                self.emitter.note_loss(ids=lost_ids, first_id_after=survivor)
             for row in staged:
                 self.emitter.offer(row)
+            self._place_pending_gap()
             result = self.drain.cycle()
+            self._settle_twins(result, lost_ids)
+            gap = self.emitter.take_gap_event()
             summary = self.emitter.suppression_summary_row()
-        return [*result.announcements, *([summary] if summary else [])]
+        return [
+            *result.announcements,
+            *([gap] if gap else []),
+            *([summary] if summary else []),
+        ]
+
+    def _settle_twins(self, result: Any, lost_ids: list[int]) -> None:
+        """Say what happened to the core rows this stream handed over, and let the copies follow.
+
+        This is the gate leg 1895 built, moved off OFFERED and onto DELIVERED (`#824`, leg 1939). It was
+        keyed on a core row arriving at `stage`, and 440 §1 measured the consequence: three runs whose
+        core row was dropped from a full buffer while their forwarded copy had already been silenced
+        against it — a run that reached the collector in no form at all. Now a copy is silenced on
+        proof the twin left the buffer confirmed, and released the moment the twin is known lost.
+
+        Both lists come from the pass that ran: `cleared_ids` is the shipped one-cleared-decision
+        result (`R-3040` Q1=A) and `take_evicted_ids` is what the buffer let go under its own bound,
+        with `stage`'s cut rows appended — those never reached the buffer at all.
+        """
+        released: list[list[dict[str, Any]]] = []
+        with self._stage_lock:
+            for row_id in result.cleared_ids:
+                sid = self._run_by_id.pop(row_id, None)
+                if sid is None or sid in self._seen_runs:
+                    continue
+                self._seen_runs[sid] = None
+                self._seen_runs.move_to_end(sid)
+                # the twin is on the wire now: its parked copies are the second line, so they go
+                if self._parked.pop(sid, None) is not None:
+                    self._parked_born.pop(sid, None)
+            for row_id in (*self.emitter.take_evicted_ids(), *lost_ids):
+                sid = self._run_by_id.pop(row_id, None)
+                if sid is None or sid in self._seen_runs:
+                    continue
+                rows = self._parked.pop(sid, None)
+                self._parked_born.pop(sid, None)
+                if rows:
+                    released.append(rows)
+            while len(self._seen_runs) > SEEN_RUN_MEMORY_ROWS:
+                self._seen_runs.popitem(last=False)
+        for rows_out in released:
+            logger.warning(
+                "SIEM stream: %d forwarded copy(ies) released because the core row they wait for was "
+                "dropped unsent: the collector holds neither, and this is the run's only line.",
+                len(rows_out),
+            )
+            self.stage(rows_out)
+
+    def _place_pending_gap(self) -> None:
+        """Put the waiting gap statement into the buffer, but only where it displaces nothing.
+
+        A gap row offered into a full buffer would drop the oldest buffered row, and THAT drop would
+        owe the next gap statement: the road decision 1 clause 3 of the seam ruling exists to close,
+        arrived at from the gap side. So the row waits for a pass with room — which is the pass where
+        a send just cleared rows, and therefore the pass where somebody is actually listening.
+        """
+        row = self._pending_gap
+        if row is None:
+            return
+        if len(self.emitter.take_pending()) >= self.emitter._max:
+            return
+        self._pending_gap = None
+        self.emitter.offer(row)
 
     def next_wait_seconds(self) -> float:
         """How long this task waits before its next look, in the drain's own numbers.
@@ -548,6 +645,11 @@ class SiemStream:
         lapsed arm is carried once, by the arm that took a batch. The supply of rows therefore stops
         where the shipped latch already stops it, and the shared buffer is not widened by this method.
 
+        The gap statement is NOT staged: it goes to `_pending_gap`, because a row offered into a full
+        buffer drops the oldest row in it, and that drop would owe the next statement — the same
+        self-feeding shape the four names are excluded for, reached from the other side. See
+        `_place_pending_gap` for the rule that lets it travel only where it displaces nothing.
+
         One buffer, one cleared decision (`R-3040` Q1=A): the rows ride `stage`, exactly as every other
         row does, and they leave the buffer only when every ARMED destination has confirmed them. A
         lapsed arm never confirms, so on a stream where the live arm is the only armed one the row
@@ -557,6 +659,11 @@ class SiemStream:
         carry: list[dict[str, Any]] = []
         for row in landed:
             if row["event_type"] not in SIEM_STREAM_STATEMENT_TYPES:
+                continue
+            if row["event_type"] == GAP_EVENT_TYPE:
+                # the gap row names the buffer, not an arm, so it has no carrier question to answer —
+                # it has a displacement one, and `_place_pending_gap` is where that is decided
+                self._pending_gap = row
                 continue
             about = _fields_body(row.get("fields")) or {}
             destination = about.get("destination")
