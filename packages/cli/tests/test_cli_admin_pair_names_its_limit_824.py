@@ -42,7 +42,7 @@ from venya_cli.api_client import APIClient, APIClientAuthenticationError
 from venya_cli.commands import run_command
 
 #: Verbs the estate ran on the headless core, and the two the fix must leave alone.
-SESSION_VERBS = ("audit", "list")
+SESSION_VERBS = ("audit", "list", "role", "credential")
 
 #: The branch this leg gates must never be reached by these: they either establish auth themselves or take no
 #: credential at all, and one of them (`admin cert renew`) legitimately dials the ceremony to get a bearer.
@@ -53,6 +53,8 @@ def _ns(command: str, **overrides: object) -> SimpleNamespace:
     base: dict[str, object] = {
         "command": command,
         "admin_command": None,
+        "role_command": "list",
+        "credential_command": "list",
         "server_url": None,
         "user_id": None,
         "limit": 3,
