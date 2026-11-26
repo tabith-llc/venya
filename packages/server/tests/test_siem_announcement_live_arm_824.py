@@ -307,30 +307,45 @@ class TestExactlyOncePerTransition:
             RT.remove_siem_stream_feed(stream)
             engine.dispose()
 
-    def test_the_carry_offers_each_statement_once(self, tmp_path, monkeypatch):
-        """The repeat check at the offer itself: staged once, not once per look.
+    def test_the_carry_offers_each_statement_exactly_once(self, tmp_path, monkeypatch):
+        """The repeat check where the row is actually handed over: one offer per statement id.
 
-        The row is handed to `stage` by the cycle that journalled it. A second cycle must not hand the
-        same id over again, and a cycle with nothing new to say must stage nothing.
+        The bound is left at its shipped 5 so several cycles announce in a row — an arm that is armed
+        and failing announces each pass, and each of those rows must be offered ONCE, not re-offered by
+        every later pass. The instrument counts `SiemEmitter.offer` calls by id, so a duplicate is
+        visible even where the drain's own at-least-once re-send of a held batch is not.
         """
         monkeypatch.setenv("VENYA_SIEM_DELIVERY_ATTEMPT_BOUND", "5")
         engine, factory = _ledger(tmp_path)
-        syslog, webhook = _Peer("syslog"), _Peer("webhook", [SiemConnectionFailure("down")])
+        syslog, webhook = _Peer("syslog"), _Peer("webhook", [SiemConnectionFailure("down")] * 4)
         stream = _two_armed(tmp_path, syslog, webhook)
+        offered: dict[int, int] = {}
+        real_offer = stream.emitter.offer
+
+        def counting_offer(row):
+            offered[row["id"]] = offered.get(row["id"], 0) + 1
+            return real_offer(row)
+
+        stream.emitter.offer = counting_offer
         RT.install_siem_stream_feed(stream)
         try:
             _driven(factory)
-            stream.run_cycle(factory)
-            first = stream.staged_rows()
-            assert first == 1, f"one announcement should have been staged, saw {first}"
-            # webhook is armed and still failing, so the next pass announces AGAIN (the shipped
-            # per-attempt statement) — but the row already staged is never staged a second time
-            stream.run_cycle(factory)
+            for _ in range(4):
+                stream.run_cycle(factory)
+
             statements = _statements(factory)
-            carried_after_two = [i for batch in syslog.batches for i in batch]
-            assert len(statements) == len(set(statements)), "a statement row was journalled twice"
-            offered_once = [i for i in carried_after_two if i in statements]
-            assert offered_once == sorted(offered_once), f"the same statement was re-offered: {syslog.batches}"
+            assert statements, "nothing was announced, so the count below would prove nothing"
+            assert len(statements) == 4, f"one attempt row per failing pass was expected: {statements}"
+            # nothing was offered twice, ordinary row included: `take_pending` re-sends a held batch and
+            # that is the shipped at-least-once face, so counting offers (not sends) is the instrument
+            assert all(count == 1 for count in offered.values()), {i: c for i, c in offered.items() if c != 1}
+            carried = sorted(i for i in statements if i in offered)
+            assert carried, f"the carry never handed a statement over: {offered}"
+            # the statement minted by the LAST pass is not offered until the next one: the carry follows
+            # the insert, so exactly the newest row sits staged, and nothing older is left behind
+            pending = sorted(set(statements) - set(carried))
+            assert pending == [max(statements)], f"more than the newest statement never reached the buffer: {pending}"
+            assert stream.staged_rows() == 1, stream.staged_rows()
         finally:
             RT.remove_siem_stream_feed(stream)
             engine.dispose()
