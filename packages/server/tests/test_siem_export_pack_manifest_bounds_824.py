@@ -28,16 +28,25 @@ Groups, each naming the failure it exists to make impossible:
 Harness note: the CA, the SQLite ledger and the armed core are the shipped surface's own
 (`test_siem_export_pack_surface_1402`), imported rather than restated, so a pack built here travels the same
 road the operator walks and the same road that file's statement census counts.
+
+Group 5 puts the ceiling claim of groups 1 and 3 on a live PostgreSQL as well. The road reads through
+`revocation_read.bounded_read` at the `siem/export-pack-mint` site, and root §9 is explicit that a door-OFF
+count is not evidence at that seam: the SQLite cells above hold the claim for one engine only, while the
+estate dogfood is being asked to treat `ledger_ceiling_at_capture` as an auditor fact. The class skips when
+`VENYA_TEST_PG_URL` is unset, and the #650 pre-flight fails it loudly when the door was asked for and this
+host cannot answer it.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from core.iam.models import AuditEvent, Base
 from core.siem_export_pack import (
     MANIFEST_NAME,
     ExportArtifacts,
@@ -53,9 +62,12 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from server import siem_export_pack_surface as SURF
 from server.ca import CAManager
 from server.siem_export_sign import capture_export_revocations, verify_export_pack_at_T
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.orm import sessionmaker
 
 from tests.test_siem_export_pack_surface_1402 import (  # the shipped harness, not a copy of it
     CA_PASSPHRASE,
+    TS,
     _build_app,
     _post,
     _seed_ledger,
@@ -84,6 +96,21 @@ NEW_MANIFEST_KEYS = {"requested_first_id", "requested_last_id", "ledger_ceiling_
 #: `sha256(b"")` — the value the estate measured on both class files of the empty pack. Computed rather
 #: than typed, so the constant states its own derivation and no reader has to trust a hex blob.
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+
+#: The opt-in PostgreSQL door. Naming it here is what makes the class below a door cell for the #650
+#: pre-flight and a scan target for the #614 timeout interlock, both by design.
+PG_URL_ENV = "VENYA_TEST_PG_URL"
+
+#: The house deadline, byte-identical to every other gated file — #614's
+#: `test_the_shared_deadline_is_the_only_one` refuses a second value, and an unbounded test connection
+#: is a hang with a passing-looking cell attached.
+_PG_DEADLINE = {"options": "-c lock_timeout=5000 -c statement_timeout=60000"}
+
+#: The PostgreSQL ledger's rows: 2, 5 and 8, so 3, 4, 6 and 7 are absent by construction. The ceiling is
+#: 8; the SQLite `core` ledger above reaches 9, which is why the two doors are compared by shape.
+PG_LEDGER_IDS = (2, 5, 8)
+PG_CEILING = max(PG_LEDGER_IDS)
+SQLITE_CEILING = 9
 
 SURFACE_SRC = Path(SURF.__file__)
 
@@ -114,6 +141,31 @@ def core(tmp_path, ca, monkeypatch):
         tmp=tmp_path,
         pack_root=SURF.pack_root(ca.ca_dir),
     )
+
+
+def _pg_stack(ca):
+    """The same armed core over a PostgreSQL ledger holding 2, 5 and 8.
+
+    One function because the #614 interlock walks what a `*Postgresql` class calls, and an engine opened
+    one frame away from the cell that uses it is the shape that row was written to catch. The database is
+    the door's own scratch: the table is dropped and rebuilt, so a repeated run states the same numbers.
+    The sequence is reset to the ledger's own high water, which is what leaves id 9 for the disclosure row
+    this build writes — the same arithmetic the SQLite ledger above has.
+    """
+    engine = create_engine(os.environ[PG_URL_ENV], connect_args=_PG_DEADLINE)
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    session = factory()
+    for rid in PG_LEDGER_IDS:
+        session.add(AuditEvent(id=rid, event_type="user_created", user_id="u-1", fields={"n": rid}, timestamp=TS))
+    session.execute(
+        text("SELECT setval(pg_get_serial_sequence('audit_events', 'id'), :water)"),
+        {"water": PG_CEILING},
+    )
+    session.commit()
+    session.close()
+    return engine, _build_app(ca, factory, gate=False)
 
 
 # -------------------------------------------------------------------------------------------
@@ -379,6 +431,145 @@ class TestNoNewRefusal:
     def test_an_above_ceiling_span_is_not_refused(self, core):
         """The rejected alternative, kept rejected: a silent success with a named ceiling beats a new class."""
         assert _post(core.client, destination="notrefused", first_id=10, last_id=20).status_code == 201
+
+
+# -------------------------------------------------------------------------------------------
+# 5. the ceiling claim on the PostgreSQL door (root §9: a door-OFF count is not evidence here)
+# -------------------------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(
+    not os.environ.get(PG_URL_ENV),
+    reason=f"these cells need a scratch PostgreSQL in {PG_URL_ENV} (the door-ON face; #614, #650)",
+)
+class TestLedgerCeilingPostgresql:
+    """Groups 1 and 3 again, on the engine the estate runs.
+
+    The pack road reads through `revocation_read.bounded_read` under the `siem/export-pack-mint` site
+    label, so at this seam the SQLite cells are one face of a two-face claim: the ceiling statement, the
+    bound it is read under, and the number's relationship to the row this build writes all have to hold
+    where `LIMIT` is answered by PostgreSQL rather than by SQLite.
+
+    The ledger is deliberately built so the ceiling (8) is NOT one of the two ids a cell asks for (1 and
+    6): a manifest field that carried the request would say 6 or 1 here, and a field computed by the
+    capture says 8.
+    """
+
+    @pytest.fixture
+    def pg(self, tmp_path, ca, monkeypatch):
+        """The armed core on the door, and the paths a cell looks at afterwards. Teardown disposes."""
+        monkeypatch.setenv("VENYA_SIEM_EXPORT_ENABLED", "true")
+        engine, client = _pg_stack(ca)
+        try:
+            yield SimpleNamespace(
+                client=client,
+                ca=ca,
+                engine=engine,
+                pack_root=SURF.pack_root(ca.ca_dir),
+                tmp=tmp_path,
+            )
+        finally:
+            engine.dispose()
+
+    def _mint(self, pg, destination, first_id, last_id):
+        """One build, with every statement it sent to PostgreSQL kept beside it.
+
+        The witness is the engine's own `before_cursor_execute` hook — the shape F-6's hand run used — so
+        what a cell reads is the statement the driver received, not the ORM call that asked for it.
+        """
+        seen: list[str] = []
+
+        def _watch(conn, cursor, statement, *args):
+            seen.append(" ".join(statement.split()))
+
+        event.listen(pg.engine, "before_cursor_execute", _watch)
+        try:
+            resp = _post(pg.client, destination=destination, first_id=first_id, last_id=last_id)
+        finally:
+            event.remove(pg.engine, "before_cursor_execute", _watch)
+        return resp, seen
+
+    def test_the_door_computes_the_ceiling_and_the_mint_lands(self, pg):
+        """(a) the mint succeeds and (b) the stated ceiling is the capture's own number.
+
+        Both facts come from the artifact, not from the caller: `requested_last_id` is the ask (6) and
+        `ledger_ceiling_at_capture` is the engine's high water (8). Group 1's empty-ledger null and
+        above-ceiling shapes are the SQLite face of the same field, held there unchanged.
+        """
+        resp, _seen = self._mint(pg, "pg-computed", 1, 6)
+        assert resp.status_code == 201, resp.text
+        manifest = read_manifest(pg.pack_root / "pg-computed")
+
+        assert manifest["ledger_ceiling_at_capture"] == PG_CEILING, manifest["ledger_ceiling_at_capture"]
+        assert (manifest["requested_first_id"], manifest["requested_last_id"]) == (1, 6)
+        assert manifest["ledger_ceiling_at_capture"] not in (1, 6), "a stated ceiling of 8 is the engine's answer"
+        admin = next(e for e in manifest["files"] if e["class"] == "administrative")
+        assert (admin["first_id"], admin["last_id"], admin["row_count"]) == (2, 5, 2), admin
+
+    def test_the_ceiling_is_read_under_a_bound_and_before_this_build_writes(self, pg):
+        """(c) the read is bounded, observed as a statement, and (b again) excludes its own disclosure row.
+
+        Under READ COMMITTED every statement takes its own snapshot, so this is the face where
+        "captured, not fetched later" is a live risk rather than a phrase: the row this request writes
+        reaches id 9, and a ceiling read after it would state 9 instead of 8.
+        """
+        resp, seen = self._mint(pg, "pg-bounded", 1, 6)
+        assert resp.status_code == 201, resp.text
+        manifest = read_manifest(pg.pack_root / "pg-bounded")
+
+        ceiling_reads = [s for s in seen if "ORDER BY audit_events.id DESC" in s]
+        assert ceiling_reads, f"the ceiling never reached PostgreSQL as a statement: {seen}"
+        for statement in ceiling_reads:
+            assert "LIMIT" in statement.upper(), statement
+            assert "OFFSET" not in statement.upper(), f"a paging offset on the ceiling read: {statement}"
+
+        inserts = [s for s in seen if "INSERT INTO audit_events" in s]
+        assert inserts, "this build wrote no disclosure row, so the ordering proved nothing"
+        assert min(i for i, s in enumerate(seen) if s in ceiling_reads) < min(
+            i for i, s in enumerate(seen) if "INSERT INTO audit_events" in s
+        ), "the ceiling was read after this build's own row"
+        assert manifest["ledger_ceiling_at_capture"] == PG_CEILING
+        with pg.engine.connect() as probe:
+            farthest = probe.execute(text("SELECT max(id) FROM audit_events")).scalar()
+        assert farthest > PG_CEILING, "the pack's own row did not land past the stated ceiling"
+
+    def test_a_span_beyond_the_ledger_is_answered_as_the_sqlite_door_answers_it(self, pg):
+        """The paired negative (root §2), on the door and against the SQLite face beside it.
+
+        The shipped posture for a range past the farthest row is not a new 4xx: it is a completed pack
+        that states its own ceiling and a zero total (`test_an_above_ceiling_span_is_not_refused`,
+        `test_a_span_entirely_above_the_ledger_states_the_span_and_the_ceiling`). This cell requires the
+        same named answer here — 201, `total: 0`, class files at the empty-string digest, and the
+        stated ceiling still the engine's high water. If the two doors ever disagree, the mismatch is
+        reported rather than reconciled: that is a finding, not something to write around.
+        """
+        resp, _seen = self._mint(pg, "pg-beyond", 900000, 900001)
+        assert resp.status_code == 201, resp.text
+        at_the_door = read_manifest(pg.pack_root / "pg-beyond")
+
+        assert at_the_door["ledger_ceiling_at_capture"] == PG_CEILING
+        assert at_the_door["total"] == 0
+        assert at_the_door["requested_first_id"] > at_the_door["ledger_ceiling_at_capture"]
+        for entry in at_the_door["files"]:
+            if entry["class"] is not None:
+                assert entry["sha256"] == EMPTY_SHA256, entry
+                assert (entry["first_id"], entry["last_id"]) == (None, None), entry
+
+        # The same ask on the SQLite face, in the same cell, so a divergence cannot be filed as trivia.
+        lite_dir = pg.tmp / "lite-same-ask"
+        lite_dir.mkdir()
+        lite_client = _build_app(pg.ca, _seed_ledger(lite_dir), gate=False)
+        sqlite_resp = _post(lite_client, destination="lite-beyond", first_id=900000, last_id=900001)
+        assert sqlite_resp.status_code == resp.status_code, (
+            f"the doors answered an above-ceiling span differently: PostgreSQL {resp.status_code} vs "
+            f"SQLite {sqlite_resp.status_code}"
+        )
+        at_sqlite = read_manifest(SURF.pack_root(pg.ca.ca_dir) / "lite-beyond")
+        assert at_sqlite["ledger_ceiling_at_capture"] == SQLITE_CEILING, at_sqlite["ledger_ceiling_at_capture"]
+        assert at_sqlite["total"] == at_the_door["total"], (at_sqlite["total"], at_the_door["total"])
+        assert (at_sqlite["requested_first_id"] > at_sqlite["ledger_ceiling_at_capture"]) == (
+            at_the_door["requested_first_id"] > at_the_door["ledger_ceiling_at_capture"]
+        ), "one door called the span above its ledger and the other did not"
 
 
 # -------------------------------------------------------------------------------------------
