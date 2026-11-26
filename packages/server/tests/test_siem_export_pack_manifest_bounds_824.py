@@ -51,9 +51,11 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from server import siem_export_pack_surface as SURF
+from server.ca import CAManager
 from server.siem_export_sign import capture_export_revocations, verify_export_pack_at_T
 
 from tests.test_siem_export_pack_surface_1402 import (  # the shipped harness, not a copy of it
+    CA_PASSPHRASE,
     _build_app,
     _post,
     _seed_ledger,
@@ -84,6 +86,20 @@ NEW_MANIFEST_KEYS = {"requested_first_id", "requested_last_id", "ledger_ceiling_
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 
 SURFACE_SRC = Path(SURF.__file__)
+
+
+@pytest.fixture
+def ca(tmp_path, monkeypatch) -> CAManager:
+    """A real throwaway deployment CA, minted by the shipped generator in a 0700 temp directory.
+
+    Declared here rather than imported from the surface file: a fixture imported into a test module is a
+    name no statement reads, so the repo's `ruff --fix` hook drops it as unused and the cells then die at
+    setup with `fixture 'ca' not found` — which is exactly what the first cut of this file did.
+    """
+    monkeypatch.setenv("VENYA_CA_KEY_PASSPHRASE", CA_PASSPHRASE)
+    manager = CAManager(str(tmp_path / "ca"))
+    manager.initialize()
+    return manager
 
 
 @pytest.fixture
