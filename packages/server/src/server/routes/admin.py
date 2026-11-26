@@ -2582,12 +2582,19 @@ class AdminExportPackResponse(BaseModel):
     files: list[AdminExportPackFile]
 
 
-def _export_pack_destination(req: AdminExportPackRequest, root):
+def _export_pack_destination(req: AdminExportPackRequest, root, db: Session, auth_user: dict):
     """Resolve the request's destination under the pack root, and refuse to rewrite a finished pack.
 
     A directory holding a `manifest.json` is a pack — a signed artifact somebody may already have copied
     off the host — so rebuilding onto it is refused by name instead of silently replacing bytes an auditor
     might hold. A directory with no manifest is an interrupted build, and rewriting it is the repair.
+
+    The refusal is recorded by `_export_pack_refusal` under `REFUSE_PACK_DESTINATION_TAKEN` before the
+    answer goes out, because the helper's own docstring names that constant as one of the reasons it
+    writes and an officer asking for a pack and being turned away is the question the trail has to answer
+    (estate bug 2, leg 1902). The 422 containment road below stays unrecorded on purpose: it is a schema
+    refusal the route cannot reach with a validated single-segment name, and forcing it auditable would
+    mean restructuring FastAPI validation, which is not this road's defect.
 
     The name itself is refused at the schema (a single safe path element, #357's `extra="forbid"` plus the
     field pattern on the model), and the containment test below is stated rather than leaned on: it is the one place a destination could
@@ -2610,6 +2617,7 @@ def _export_pack_destination(req: AdminExportPackRequest, root):
             ),
         )
     if (dest / MANIFEST_NAME).is_file():
+        _export_pack_refusal(db, auth_user, req, REFUSE_PACK_DESTINATION_TAKEN)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
@@ -2694,7 +2702,7 @@ async def admin_export_pack(
         )
 
     root = ensure_pack_root(pack_root(config.ca_dir))
-    dest = _export_pack_destination(req, root)
+    dest = _export_pack_destination(req, root, db, auth_user)
     try:
         manifest = build_export_pack(
             ca=ca_manager,

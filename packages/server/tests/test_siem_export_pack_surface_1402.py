@@ -487,6 +487,85 @@ class TestRoute:
         body = _post(core.client, destination="from-roster").json()
         assert body["anchor_generation"] == SURF.read_anchor_roster(core.ca_dir)[body["anchor_cert_sha256"]]
 
+    def test_a_destination_taken_refusal_records_its_own_refusal_row(self, core):
+        """Estate bug 2: the 409 the caller read was invisible in the trail.
+
+        The refusal helper's docstring names `REFUSE_PACK_DESTINATION_TAKEN` among the reasons it records,
+        but at `4529cebd` this road raised `HTTPException` straight from `_export_pack_destination` and never
+        reached the helper, so the ledger kept no sign an officer asked for a pack and was refused. This cell
+        is the estate shape — a completed pack at a destination, one POST at the same destination —
+        and its assertion is the NEW row, not the answer the caller already gets.
+        """
+        assert _post(core.client, destination="recorded").status_code == 201
+        before = _ledger_count(core.factory)
+        refused_before = len(_export_pack_rows(core.factory, "export_pack_refused"))
+
+        resp = _post(core.client, destination="recorded")
+        assert resp.status_code == 409, resp.text
+        assert admin_routes.REFUSE_PACK_DESTINATION_TAKEN in resp.text
+
+        rows = _export_pack_rows(core.factory, "export_pack_refused")
+        assert len(rows) == refused_before + 1, (
+            f"the destination-taken 409 wrote {len(rows) - refused_before} refusal rows; the trail cannot "
+            f"answer whether an officer asked, because the road bypassed _export_pack_refusal"
+        )
+        fields = rows[-1].fields
+        assert fields["reason"] == admin_routes.REFUSE_PACK_DESTINATION_TAKEN, fields
+        assert fields["outcome"] == "refused", fields
+        assert fields["pack_written"] is False, fields
+        assert fields["destination"] == "recorded", fields
+        assert _ledger_count(core.factory) == before + 1, "the refusal wrote other rows than its own"
+
+    def test_the_destination_taken_answer_stays_the_bytes_it_shipped(self, core):
+        """Negative A: the fix is the row, never the response the operator reads.
+
+        The 409 body is the sentence an officer acts on, and it names the destination and the manifest, so a
+        rewrite here would be a second change nobody asked for. Pinned as the whole detail string, at the two
+        destination arms that reach this road: an explicit name and the span-derived default.
+        """
+        manifest = f"{admin_routes.REFUSE_PACK_DESTINATION_TAKEN}: "
+        assert _post(core.client, destination="pinned").status_code == 201
+        taken = _post(core.client, destination="pinned")
+        assert taken.status_code == 409, taken.text
+        detail = taken.json()["detail"]
+        assert detail.startswith(manifest), detail
+        assert "its manifest.json is on disk" in detail, detail
+        assert "Name another destination" in detail, detail
+
+        # The default destination is the span directory, and it is refused by the same road with the same
+        # shape: same status, same constant, same three sentences.
+        assert _post(core.client, first_id=1, last_id=2).status_code == 201
+        default_taken = _post(core.client, first_id=1, last_id=2)
+        assert default_taken.status_code == 409, default_taken.text
+        default_detail = default_taken.json()["detail"]
+        assert default_detail.startswith(manifest), default_detail
+        assert "Name another destination" in default_detail, default_detail
+
+    def test_each_refusal_road_writes_exactly_one_row(self, core, monkeypatch):
+        """Negative C: routing one more road through the helper must not double-row any road.
+
+        Two arms in one process: the knob-off refusal (already routed through the helper before this leg) and
+        this leg's destination-taken refusal. Each answers once, each records once, and the reasons stay
+        distinct — a road that wrote its neighbour's name would make the trail answer the wrong question.
+        """
+        assert _post(core.client, destination="counted").status_code == 201
+        monkeypatch.delenv(ENABLE_KEY)
+        disabled = _post(core.client, destination="counted")
+        assert disabled.status_code == 409, disabled.text
+        monkeypatch.setenv(ENABLE_KEY, "true")
+        taken = _post(core.client, destination="counted")
+        assert taken.status_code == 409, taken.text
+
+        rows = _export_pack_rows(core.factory, "export_pack_refused")
+        reasons = [row.fields["reason"] for row in rows]
+        assert reasons == [
+            admin_routes.REFUSE_PACK_DISABLED,
+            admin_routes.REFUSE_PACK_DESTINATION_TAKEN,
+        ], f"the two roads wrote {reasons!r}: expected one row each, in the order they were asked"
+        assert not _export_pack_rows(core.factory, "export_pack_built")[
+            1:
+        ], "a refusal rode a disclosure row: the build above is the only success here"
+
     def test_repeating_a_destination_is_refused_rather_than_overwriting_a_signed_pack(self, core):
         pack = core.pack_root / "twice"
         assert _post(core.client, destination="twice").status_code == 201
