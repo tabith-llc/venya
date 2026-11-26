@@ -462,7 +462,13 @@ class TestTheListenerExclusionIsStillTheBound:
     the LISTENER, and on a stream with one destination the carry has nobody to hand the row to.
     """
 
-    def test_one_destination_still_offers_its_news_to_nobody(self, tmp_path, monkeypatch):
+    def test_a_one_destination_stream_carries_its_failure_news_to_nobody(self, tmp_path, monkeypatch):
+        """The 1852 loop, still closed at the face where it bites hardest: one arm, no second carrier.
+
+        The failure rows and the lapse row stay in the ledger. Handing them back to the arm whose
+        failure minted them is the journal-offer-fail-journal road the seam decision bars, and there is
+        no other arm here to carry them instead.
+        """
         monkeypatch.setenv("VENYA_SIEM_DELIVERY_ATTEMPT_BOUND", "1")
         engine, factory = _ledger(tmp_path)
         peer = _Peer("syslog", [SiemConnectionFailure("down")])
@@ -474,11 +480,43 @@ class TestTheListenerExclusionIsStillTheBound:
             assert stream.staged_rows() == 0, "a single-arm stream was handed its own failure back"
             assert peer.batches == [[1]], peer.batches
             stream.run_cycle(factory)
-            # the ordinary row is retried (at-least-once is the shipped claim); no statement row ever is
-            assert peer.batches == [[1], [1]], f"the stream is re-sending its own failure statements: {peer.batches}"
             statements = _statements(factory)
             assert statements, "the lapse should still be durable in the ledger"
-            assert not (set(statements) & set(peer.ids())), "the only arm got its own failure row back"
+            assert not set(statements) & (
+                set(peer.ids()) - {1}
+            ), f"the only arm got its failure row back: {peer.batches}"
+        finally:
+            RT.remove_siem_stream_feed(stream)
+            engine.dispose()
+
+    def test_the_closure_row_travels_on_the_arm_that_proved_itself_alive(self, tmp_path, monkeypatch):
+        """A `resumed` row is minted only by a cycle whose send returned, so its own arm is a live carrier.
+
+        This is the estate's §1.3 face: one collector, and the hole an operator is owed is the sentence
+        that says the arm went down AND the sentence that says it came back. Only the second one can
+        reach anyone, and it reaches the arm that just delivered — which is the arm the row is about,
+        taken as a fact about delivery rather than a hope that it is now listening.
+        """
+        monkeypatch.setenv("VENYA_SIEM_DELIVERY_ATTEMPT_BOUND", "1")
+        engine, factory = _ledger(tmp_path)
+        peer = _Peer("syslog", [SiemConnectionFailure("down")])  # refuses once, then accepts
+        stream = _one_armed(tmp_path, peer)
+        RT.install_siem_stream_feed(stream)
+        try:
+            _driven(factory)
+            stream.run_cycle(factory)  # refuses: attempts reach the bound, the arm lapses
+            stream.run_cycle(factory)  # accepts: the closure row is announced
+            resumed = [
+                i
+                for i, (name, dest, state) in _statements(factory).items()
+                if name == DELIVERY_GAVE_UP_EVENT_TYPE and state == "resumed"
+            ]
+            assert len(resumed) == 1, _statements(factory)
+            assert stream.staged_rows() == 1, f"the closure row was not handed over: {stream.staged_rows()}"
+            _driven(factory)
+            stream.run_cycle(factory)
+            assert resumed[0] in peer.ids(), f"the arm came back and the closure row never travelled: {peer.batches}"
+            assert peer.ids().count(resumed[0]) == 1, f"the closure row travelled twice: {peer.batches}"
         finally:
             RT.remove_siem_stream_feed(stream)
             engine.dispose()

@@ -534,8 +534,10 @@ class SiemStream:
         """Hand the cycle's delivery statements to the arm that is alive (`#824`, `R-3117` cl.3).
 
         The mechanism in one sentence: a statement the drain announced about destination X is staged
-        back into the one buffer only when the stream has a destination other than X, so the row
-        reaches the collector that is still taking batches and never reaches only the one that is not.
+        back into the one buffer when the stream has a destination other than X to carry it, or when the
+        row is X's own `resumed` statement — a row that names a resumed destination is only ever minted
+        by a cycle in which that destination took the batch, so on a one-destination stream it is news
+        about an arm that is provably delivering again, and the arm is its own live carrier.
 
         Why an offer here and not through the listener: `never_offers` keeps these four types out of
         `stage`'s normal road, and that exclusion is the bound on the self-feeding loop (`R-3114` cl.3,
@@ -558,9 +560,16 @@ class SiemStream:
                 continue
             about = _fields_body(row.get("fields")) or {}
             destination = about.get("destination")
-            if not isinstance(destination, str) or not any(name != destination for name in self.destinations):
-                # A one-destination stream has no other arm to carry its news, and a row that names no
-                # arm is not this leg's subject. Both stay in the ledger and off the wire, as shipped.
+            if not isinstance(destination, str):
+                # A row that names no arm is not this leg's subject: the gap statement's carrier question
+                # is a different one, and it stays in the ledger as it shipped.
+                continue
+            alone = not any(name != destination for name in self.destinations)
+            if alone and about.get("destination_state") != "resumed":
+                # One destination, and a row minted by that destination's own failure: the only arm that
+                # could take it is the arm that wrote it, which is the 1852 road reopened. The closure
+                # row is the exception named above, and it is a fact about delivery rather than a hope —
+                # `cycle()` builds a `resumed` statement only inside the branch where the send returned.
                 continue
             carry.append(row)
         if carry:
