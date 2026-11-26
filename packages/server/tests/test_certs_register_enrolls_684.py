@@ -423,6 +423,47 @@ def test_second_register_after_the_upgrade_is_a_plain_no_op(core):
         s.close()
 
 
+def test_a_non_register_writer_never_claims_an_observed_row(core):
+    """Negative E (F-1909-1): the guard's CALLER clause does real work, and this is the cell that
+    proves it. The other negatives vary the SECOND condition — which source is enrollable. This one
+    varies the FIRST: who is asking.
+
+    An existing row reading ``observed-admission`` is enrollable, so a writer whose source is NOT the
+    register route must still be refused. Drop only the ``source == SOURCE_REGISTER_ROUTE`` half of the
+    condition and the shipped function answers ``enrolled`` and moves the row to that writer's source:
+    a boot ingest, a mint, or an admission pass would re-attribute the operator's decision to itself
+    without any operator asking. No other cell in this file, and no other server cell, sees that — the
+    leg-1909 peer measured the mutant at 3652 green.
+
+    Driven through the shipped function with a real certificate and a real session, the way
+    ``test_admin_cert_membership_684.py`` drives it, so the answer is the arm's own and not a route's.
+    """
+    client, SessionLocal, prefix, ca = core
+
+    for writer in (SOURCE_BOOT_DISK, SOURCE_ISSUE_ROUTE, SOURCE_OBSERVED_ADMISSION):
+        cert = _sign_leaf(ca)
+        serial = canonical_serial(cert.serial_number)
+
+        # The row arrives the estate way: the middleware admits the credential, and only that.
+        _admit(client, cert, prefix)
+        before = _row(SessionLocal, serial)
+        assert before["source"] == SOURCE_OBSERVED_ADMISSION, writer
+
+        s = SessionLocal()
+        try:
+            outcome = register_admin_credential(s, facts_from_certificate(cert), writer)
+            s.commit()
+        finally:
+            s.close()
+
+        after = _row(SessionLocal, serial)
+        assert outcome == "present", f"{writer} was handed an enrollment: {outcome!r}"
+        assert (
+            after["source"] == SOURCE_OBSERVED_ADMISSION
+        ), f"{writer} re-attributed an observed row to {after['source']}"
+        assert after == before, f"{writer} moved a stored fact: {before} -> {after}"
+
+
 def test_admission_alone_never_upgrades_its_own_row(core, caplog):
     """Negative D: the circularity the middleware comment refuses stays shut. Admitting the same
     credential five times leaves the row ``observed-admission`` and warns every time — admission
