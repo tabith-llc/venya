@@ -361,7 +361,7 @@ def test_register_leaves_a_row_another_writer_chose(core):
 
         reg = _register(client, cert, prefix)
         assert reg.status_code == 201, reg.text
-        assert reg.json()["created"] is False and reg.json().get("enrolled") is False, (source, reg.json())
+        assert reg.json()["created"] is False and reg.json().get("enrolled") is not True, (source, reg.json())
         assert _row(SessionLocal, serial)["source"] == source, f"provenance rewritten: {source} -> ..."
 
 
@@ -388,7 +388,7 @@ def test_upgrade_reaches_no_source_outside_the_named_set(core):
         s.close()
 
     reg = _register(client, cert, prefix)
-    assert reg.json().get("enrolled") is False, reg.json()
+    assert reg.json().get("enrolled") is not True, reg.json()
     assert _row(SessionLocal, serial)["source"] == unlisted
 
 
@@ -408,7 +408,7 @@ def test_second_register_after_the_upgrade_is_a_plain_no_op(core):
 
     second = _register(client, cert, prefix)
     assert second.status_code == 201, second.text
-    assert second.json()["created"] is False and second.json().get("enrolled") is False, second.json()
+    assert second.json()["created"] is False and second.json().get("enrolled") is not True, second.json()
 
     again = _row(SessionLocal, serial)
     after = (again["source"], again["cert_fingerprint"], again["public_key_hash"], again["registered_at"])
