@@ -1105,6 +1105,16 @@ fi
 # outcome of an upgrade. Preserving the readable case is the plan (option 2); stopping on
 # an unreadable or unparseable carrier is the fallback (option 4), never a silent drop.
 CORE_ENV_KEYS_MANAGED="VENYA_CA_KEY_PASSPHRASE VENYA_ADMIN_CA_KEY_PASSPHRASE"
+# The admin-credential pointer is a third managed key, but ONLY on the face that writes it.
+# systemd honours the LAST assignment in an EnvironmentFile (measured here: systemd 259, two
+# spellings of one key, the later value is what the service received), so an un-owned key would
+# either stack this run's own line behind the incumbent's on every re-run or let the stale carried
+# line win. Declaring it managed when admin mTLS is on gives one line with one value; leaving it
+# unmanaged when admin mTLS is off means the installer never touches an operator's own setting for
+# a credential this run did not mint (#684, estate bug A of leg 1911).
+if [ "$ADMIN_MTLS_ENABLED" = "true" ]; then
+    CORE_ENV_KEYS_MANAGED="$CORE_ENV_KEYS_MANAGED VENYA_ADMIN_CERT"
+fi
 CORE_ENV_CARRY_HEADER="# --- operator-added keys preserved across re-run (installer) ---"
 CORE_ENV_PRESERVED=""
 CORE_ENV_INERT=""
@@ -1170,6 +1180,14 @@ rm -f /etc/venya/venya-core.env
 printf 'VENYA_CA_KEY_PASSPHRASE=%s\n' "$CA_KEY_PASSPHRASE" > /etc/venya/venya-core.env
 if [ "$ADMIN_MTLS_ENABLED" = "true" ]; then
     printf 'VENYA_ADMIN_CA_KEY_PASSPHRASE=%s\n' "$ADMIN_CA_PASSPHRASE" >> /etc/venya/venya-core.env
+    # #684 estate bug A: this same gate mints the machine-plane credential two blocks above
+    # (sign_admin_cert writes $ADMIN_CERT_DIR/admin.crt at 0644 under a 0700 venya:venya dir), the
+    # banner at the end of the run names that path for the CLI, and the daemon was never told it —
+    # so every boot printed "VENYA_ADMIN_CERT is not set" over a file that was sitting right there.
+    # The server cannot name the path (the #565 site-1 seam forbids a delivered-leaf destination in
+    # packages/server/src), so the installer that chose the destination states it, where the daemon
+    # reads.
+    printf 'VENYA_ADMIN_CERT=%s/admin.crt\n' "$ADMIN_CERT_DIR" >> /etc/venya/venya-core.env
 fi
 # Re-appended after the two managed writes and before the mode pin, so a carried line is
 # covered by chmod 0640 exactly like the lines above it. The header line is excluded from

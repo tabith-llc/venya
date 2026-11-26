@@ -60,6 +60,11 @@ MANAGED = ("VENYA_CA_KEY_PASSPHRASE", "VENYA_ADMIN_CA_KEY_PASSPHRASE")
 INSTALLER_ROOT_PP = "installer-root-pp-824"
 INSTALLER_ADMIN_PP = "installer-admin-pp-824"
 
+#: The third line a run with admin mTLS ON writes, and the reason it is pinned by exact list here:
+#: the installer mints the credential at this path in the same gate, so from leg 1912 it owns the key
+#: and the key is declared managed (leg 1912's own cells prove the knob-off face writes no such line).
+ADMIN_CERT_LINE = "VENYA_ADMIN_CERT=/etc/venya/admin/admin.crt"
+
 #: An incumbent face: both managed lines stale, one operator comment, two operator keys, and
 #: one non-VENYA_ name — the shape a systemd EnvironmentFile legitimately holds.
 INCUMBENT = (
@@ -115,6 +120,11 @@ _SCRIPT = (
     'error() { echo "[ERROR] $*"; }\n'
     'ENVF="$1"\n'
     'ADMIN_MTLS_ENABLED="${2:-true}"\n'
+    # The carrier block reads this name too since leg 1912 wrote the admin-credential pointer into
+    # it; the shipped script defines it once (`ADMIN_CERT_DIR="/etc/venya/admin"`), and leg 1912's
+    # cell pins that single definition, so this harness supplies the same value rather than let the
+    # lifted region run under `set -u` with a name the real script always has.
+    'ADMIN_CERT_DIR="/etc/venya/admin"\n'
     f'CA_KEY_PASSPHRASE="{INSTALLER_ROOT_PP}"\n'
     f'ADMIN_CA_PASSPHRASE="{INSTALLER_ADMIN_PP}"\n'
     "{REGION}\n"
@@ -236,6 +246,7 @@ class TestOperatorKeysSurvive:
         assert written.splitlines() == [
             f"{MANAGED[0]}={INSTALLER_ROOT_PP}",
             f"{MANAGED[1]}={INSTALLER_ADMIN_PP}",
+            ADMIN_CERT_LINE,
         ], written
 
 
@@ -373,6 +384,7 @@ class TestBlankLinesAreNotCarried:
         assert written.splitlines() == [
             f"{MANAGED[0]}={INSTALLER_ROOT_PP}",
             f"{MANAGED[1]}={INSTALLER_ADMIN_PP}",
+            ADMIN_CERT_LINE,
         ], written
 
     def test_the_shipped_faces_name_the_blank_line_the_way_the_code_does(self):
