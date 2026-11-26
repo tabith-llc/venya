@@ -77,9 +77,11 @@ logger = logging.getLogger("venya.server")
 #: emitter face moves this set with it.
 #:
 #: This is the bound on the LISTENER road, and nothing more: the rows still reach a collector, by
-#: `SiemStream._carry_statements`, which offers them once the ledger has minted their ids and only to a
-#: stream that has a second destination to carry them. Excluding them here is what keeps a failed send
-#: from minting the next one; the carry is what stops the news from being silent (`#824`).
+#: `SiemStream._carry_statements`, which offers them once the ledger has minted their ids and only where
+#: some destination other than the one the row names can take it — with one named exception, an arm's own
+#: `resumed` statement on a stream that has no other arm, since that row exists only because its send
+#: returned. Excluding them here is what keeps a failed send from minting the next one; the carry is what
+#: stops the news from being silent (`#824`, legs 1931 and 1939).
 #:
 #: Home ruling: `wren-answer-1852-seam-decision-20261124.md`, decision 1 clause 3.
 SIEM_STREAM_STATEMENT_TYPES: frozenset[str] = frozenset(

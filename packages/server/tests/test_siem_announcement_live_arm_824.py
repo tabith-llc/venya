@@ -402,6 +402,29 @@ class TestNothingDeliveringStaysBounded:
         engine, factory = _ledger(tmp_path)
         syslog, webhook = _Peer("syslog", refuse=True), _Peer("webhook", refuse=True)
         stream = _two_armed(tmp_path, syslog, webhook, max_buffer_size=2)
+        offered: list[int] = []
+        cut_at_handoff: list[int] = []
+        evicted_by_buffer: list[int] = []
+        real_offer = stream.emitter.offer
+        real_note_loss = stream.emitter.note_loss
+        real_take = stream.emitter.take_evicted_ids
+
+        def spy_offer(row):
+            offered.append(row["id"])
+            return real_offer(row)
+
+        def spy_note_loss(*, ids, first_id_after=None):
+            cut_at_handoff.extend(ids)
+            return real_note_loss(ids=ids, first_id_after=first_id_after)
+
+        def spy_take():
+            ids = real_take()
+            evicted_by_buffer.extend(ids)
+            return ids
+
+        stream.emitter.offer = spy_offer
+        stream.emitter.note_loss = spy_note_loss
+        stream.emitter.take_evicted_ids = spy_take
         RT.install_siem_stream_feed(stream)
         try:
             for _ in range(6):
@@ -409,11 +432,27 @@ class TestNothingDeliveringStaysBounded:
                 stream.run_cycle(factory)
 
             assert stream.buffered_rows() <= 2, f"the buffer passed its bound: {stream.buffered_rows()}"
-            assert stream.emitter.dropped_total > 0, "nothing was counted, so the bound was never reached"
-            assert stream.overflow_total >= 0
             statements = _statements(factory)
             assert statements, "the cycle announced no lapse at all, which is not this cell's subject"
+            delivered = set(syslog.ids()) | set(webhook.ids())
+            # BOTH bounds took rows, and the drain's own news was eligible to each of them: the handoff
+            # bound cut statements before they ever reached the buffer, and the buffer bound is what
+            # `dropped_total` counts. A statement that was cut at either road is a row this stream
+            # dropped unsent — the same fate an audit row meets, which is what "counted like any other
+            # row" has to mean for the claim in the docstring to be testable at all.
+            assert stream.overflow_total > 0, stream.overflow_total
+            assert stream.emitter.dropped_total > 0, "the buffer bound never fired"
+            cut_statements = [i for i in cut_at_handoff if i in statements]
+            evicted_statements = [i for i in evicted_by_buffer if i in statements]
+            assert (
+                cut_statements or evicted_statements
+            ), f"neither bound ever took a statement: handoff {cut_at_handoff}, buffer {evicted_by_buffer}"
+            unsent = [i for i in statements if i not in delivered]
+            assert unsent, f"every statement travelled, so the bound was never reached: {statements}"
         finally:
+            stream.emitter.offer = real_offer
+            stream.emitter.note_loss = real_note_loss
+            stream.emitter.take_evicted_ids = real_take
             RT.remove_siem_stream_feed(stream)
             engine.dispose()
 
