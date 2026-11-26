@@ -525,7 +525,7 @@ class SiemStream:
                 self.emitter.offer(row)
             self._place_pending_gap()
             result = self.drain.cycle()
-            self._settle_twins(result, lost_ids)
+            self._settle_twins(result)
             gap = self.emitter.take_gap_event()
             summary = self.emitter.suppression_summary_row()
         return [
@@ -534,7 +534,7 @@ class SiemStream:
             *([summary] if summary else []),
         ]
 
-    def _settle_twins(self, result: Any, lost_ids: list[int]) -> None:
+    def _settle_twins(self, result: Any) -> None:
         """Say what happened to the core rows this stream handed over, and let the copies follow.
 
         This is the gate leg 1895 built, moved off OFFERED and onto DELIVERED (`#824`, leg 1939). It was
@@ -543,9 +543,10 @@ class SiemStream:
         against it — a run that reached the collector in no form at all. Now a copy is silenced on
         proof the twin left the buffer confirmed, and released the moment the twin is known lost.
 
-        Both lists come from the pass that ran: `cleared_ids` is the shipped one-cleared-decision
-        result (`R-3040` Q1=A) and `take_evicted_ids` is what the buffer let go under its own bound,
-        with `stage`'s cut rows appended — those never reached the buffer at all.
+        Both sets come from the pass that ran: `cleared_ids` is the shipped one-cleared-decision result
+        (`R-3040` Q1=A), and `take_evicted_ids` is everything this stream let go unsent — the rows the
+        buffer dropped under its own bound and, because `note_loss` records them there, the rows `stage`
+        cut before they ever reached it. One source, so no id is settled twice.
         """
         released: list[list[dict[str, Any]]] = []
         with self._stage_lock:
@@ -558,7 +559,7 @@ class SiemStream:
                 # the twin is on the wire now: its parked copies are the second line, so they go
                 if self._parked.pop(sid, None) is not None:
                     self._parked_born.pop(sid, None)
-            for row_id in (*self.emitter.take_evicted_ids(), *lost_ids):
+            for row_id in self.emitter.take_evicted_ids():
                 sid = self._run_by_id.pop(row_id, None)
                 if sid is None or sid in self._seen_runs:
                     continue
