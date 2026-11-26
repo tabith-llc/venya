@@ -108,6 +108,21 @@ Rsyslog's own forwarding reference states the situation without embarrassment: *
 implementations support 'octet-counted' framing. As such, 'traditional' framing is the default,
 despite its defects."* That is the fact a customer should learn here rather than during an incident.
 
+## Which arm is live on 6514, and how to prove it
+
+Both arms above want 6514 and exactly one of them has it, so ask the socket:
+
+```bash
+sudo ss -ltnp 'sport = :6514'
+```
+
+sudo is what names the holder: run as a non-root user and the same filter prints the `LISTEN` row with
+an empty `Process` column. The service manager does not. An rsyslog that loses the bind logs `Could not
+create tcp listener, ignoring port 6514` and keeps `ActiveState=active`, so `systemctl is-active rsyslog`
+is no evidence that the relay arm is receiving. The boot read is `systemctl is-enabled rsyslog`, and the
+arm you did not choose has to be disabled, not stopped, or it re-arms at boot and races the other one for
+the socket.
+
 ## What the measurement settled (and who measured it)
 
 Legs 1379 and 1388 ran real Logstash 9.0.4 and real fluentd 1.19.4 on a disposable guest with
