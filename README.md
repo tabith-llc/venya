@@ -1,6 +1,6 @@
 # Venya
 
-**Current release: 0.1.0beta3, released 2026-11-17**
+**Current release: 0.1.0beta3, released 2026-11-18**
 
 > **AI agents:** start at **[docs/agents.md](docs/agents.md)** — how to install, configure, and operate
 >
