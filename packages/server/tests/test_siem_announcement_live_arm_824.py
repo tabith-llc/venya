@@ -6,8 +6,9 @@
 
 """Leg 1931 — the drain's own news reaches the arm that is alive (#824).
 
-The measured defect (`433` §6, at the served face): twelve delivery-announcement rows were written to the
-ledger and reached the collector zero times. `siem_stream_runtime.SIEM_STREAM_STATEMENT_TYPES` keeps those
+The measured defect (`433` §6, at the served face, recounted by this office at `ca0f69f81`): the
+delivery-announcement rows leg 1928 counted at the estate — ledger 785–790, 793, 795–800 — were written and
+reached the collector zero times. `siem_stream_runtime.SIEM_STREAM_STATEMENT_TYPES` keeps those
 names out of the session-feed listener, which is the bound on a self-feeding drain, and it is unchanged
 here — the rows stayed durable and silent, because no other path handed them over. This suite grades the
 path that now does: `SiemStream._carry_statements`, reached after the ledger has inserted the statement and
