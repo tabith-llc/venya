@@ -122,7 +122,7 @@ def _generate_args(ca_dir: Path, out: Path, identity: str = "admin@example.com")
     return SimpleNamespace(identity=identity, ca_dir=str(ca_dir), output_dir=str(out))
 
 
-def _renew_with(tmp_path, capsys, passphrase):
+def _renew_with(tmp_path, capsys, passphrase, monkeypatch):
     """Drive `admin cert renew`'s leaf door with `passphrase` configured. Returns (rc, stderr)."""
     os.environ[VAR] = passphrase
     cp, kp = _seed_pair(tmp_path)
@@ -135,7 +135,7 @@ def _renew_with(tmp_path, capsys, passphrase):
         patch("venya_cli.commands._elevate", return_value="t"),
         patch.object(APIClient, "_request", fake_request),
     ):
-        rc = cmd_admin_cert_renew(_renew_client(tmp_path, cp, kp), _renew_args(cp, kp))
+        rc = cmd_admin_cert_renew(_renew_client(tmp_path, cp, kp, monkeypatch), _renew_args(cp, kp))
     return rc, capsys.readouterr().err, kp
 
 
@@ -162,18 +162,18 @@ class TestLeafDoorsMakeNoCAClaim:
         action = _action_text(msg)
         assert "client key" in action.lower(), f"the dial text does not name the client key: {action!r}"
 
-    def test_renew_leaf_door_action_text_carries_no_ca_token(self, tmp_path, capsys):
+    def test_renew_leaf_door_action_text_carries_no_ca_token(self, tmp_path, capsys, monkeypatch):
         """RED at base — the same fragment at the write door."""
-        _rc, err, _kp = _renew_with(tmp_path, capsys, "   ")
+        _rc, err, _kp = _renew_with(tmp_path, capsys, "   ", monkeypatch)
         action = _action_text(err)
         assert "REFUSED" in err, err
         assert _CA_TOKEN.search(action) is None, f"the leaf write action text names a CA: {action!r}"
         assert ADMIN_CA_SETUP_FRAGMENT not in err
 
-    def test_renew_leaf_door_names_the_key_this_command_writes(self, tmp_path, capsys):
+    def test_renew_leaf_door_names_the_key_this_command_writes(self, tmp_path, capsys, monkeypatch):
         """RED at base: the text never said the value is the passphrase of the key the command
         is about to write, which is the only thing asked for at this door."""
-        _rc, err, _kp = _renew_with(tmp_path, capsys, "")
+        _rc, err, _kp = _renew_with(tmp_path, capsys, "", monkeypatch)
         lowered = _action_text(err).lower()
         assert "this command writes" in lowered, f"the leaf write text does not name its own key: {lowered!r}"
 
@@ -228,7 +228,7 @@ class TestLeafDoorsMakeNoCAClaim:
 
 
 class TestMechanismAndSentenceAgree:
-    def test_renew_asks_for_a_value_the_operator_chooses_not_a_stored_ca_secret(self, tmp_path, capsys):
+    def test_renew_asks_for_a_value_the_operator_chooses_not_a_stored_ca_secret(self, tmp_path, capsys, monkeypatch):
         """The mechanism the leaf text must match. Green at base and must STAY green: an Admin
         CA exists on disk sealed with one value, renew is driven with a DIFFERENT value and
         succeeds, and the key it writes opens only with the new one. So this door cannot be
@@ -238,7 +238,7 @@ class TestMechanismAndSentenceAgree:
         assert serialization.load_pem_private_key(ca_key.read_bytes(), password=CA_SIDE_PASSPHRASE.encode())
         assert stat.S_IMODE(ca_key.stat().st_mode) == 0o600
 
-        rc, err, kp = _renew_with(tmp_path, capsys, LEAF_SIDE_PASSPHRASE)
+        rc, err, kp = _renew_with(tmp_path, capsys, LEAF_SIDE_PASSPHRASE, monkeypatch)
         assert rc == 0, err
         written = kp.read_bytes()
         assert written.split(b"\n", 1)[0] == b"-----BEGIN ENCRYPTED PRIVATE KEY-----", written[:64]
@@ -344,7 +344,7 @@ class TestSharedPredicateNotSplit:
         assert _admin_leaf_key_passphrase_or_none() == SENTINEL
 
     @pytest.mark.parametrize("blank", ["", "  "], ids=["empty", "spaces"])
-    def test_both_doors_answer_a_blank_value_the_same_way(self, tmp_path, capsys, blank):
+    def test_both_doors_answer_a_blank_value_the_same_way(self, tmp_path, capsys, blank, monkeypatch):
         """Operator-visible rather than function-level: each door refuses a blank value with
         its OWN per-site sentence, and each creates or writes nothing."""
         os.environ[VAR] = blank
@@ -356,7 +356,7 @@ class TestSharedPredicateNotSplit:
         cp, kp = _seed_pair(tmp_path)
         before = kp.read_bytes()
         with patch("venya_cli.commands._elevate") as elevate:
-            assert cmd_admin_cert_renew(_renew_client(tmp_path, cp, kp), _renew_args(cp, kp)) == 1
+            assert cmd_admin_cert_renew(_renew_client(tmp_path, cp, kp, monkeypatch), _renew_args(cp, kp)) == 1
         elevate.assert_not_called()
         leaf_err = capsys.readouterr().err
         assert kp.read_bytes() == before, "the leaf door wrote on a blank value"

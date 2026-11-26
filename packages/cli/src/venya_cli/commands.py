@@ -261,6 +261,21 @@ def run_command(args: Any) -> int:
             print("Nothing was sent and no security key was touched.", file=sys.stderr)
             client.close()
             return 1
+        # Estate 1911 BUG B: a headless core with the documented admin block loaded has no key to touch, and
+        # this branch asked for one anyway — `audit`/`list` are session-role verbs, and the server 401s a
+        # cert-only caller on them (`dependencies.py`, `require_role`), so the loaded pair cannot serve this
+        # verb. Say which credential IS present and what it is not, and send nothing. `admin cert renew` is
+        # excluded on purpose: that verb needs a bearer, and this ceremony is how it gets one (RF-8b).
+        if getattr(client, "has_admin_mtls", False) and not admin_cert_renew:
+            print(
+                f"Error: `venya {command}` needs a login session, not an admin certificate — "
+                "VENYA_ADMIN_CERT is loaded and carries no session bearer, so nothing was sent and "
+                "the security key was not asked for. Repair: run `venya login`, then re-run this "
+                "command.",
+                file=sys.stderr,
+            )
+            client.close()
+            return 1
         user_id = getattr(args, "user_id", None)
         try:
             print("Authenticating with security key...")

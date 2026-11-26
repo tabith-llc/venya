@@ -129,13 +129,13 @@ def _private_of(key_path: Path) -> ec.EllipticCurvePrivateKey:
     return serialization.load_pem_private_key(Path(key_path).read_bytes(), password=None)
 
 
-def _client(tmp_path: Path, cert_path: Path, key_path: Path) -> APIClient:
+def _client(tmp_path: Path, cert_path: Path, key_path: Path, monkeypatch) -> APIClient:
     cfg = tmp_path / "config.json"
     cfg.write_text('{"server_url": "https://core.test:8443"}', encoding="utf-8")
-    os.environ["VENYA_CONFIG"] = str(cfg)
-    os.environ["SSL_CERT_FILE"] = str(cert_path)  # an anchor this cell can resolve
-    os.environ["VENYA_ADMIN_CERT"] = str(cert_path)
-    os.environ["VENYA_ADMIN_KEY"] = str(key_path)
+    monkeypatch.setenv("VENYA_CONFIG", str(cfg))
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert_path))  # an anchor this cell can resolve
+    monkeypatch.setenv("VENYA_ADMIN_CERT", str(cert_path))
+    monkeypatch.setenv("VENYA_ADMIN_KEY", str(key_path))
     client = APIClient()
     client.config.access_token = "session-bearer"
     return client
@@ -176,13 +176,13 @@ class TestFingerprintMechanism:
         cert, _key = pair
         assert _admin_cert_fingerprint(str(cert)) == hashlib.sha256(cert.read_bytes()).hexdigest()
 
-    def test_identical_bytes_under_a_changed_mtime_do_not_rebuild(self, tmp_path, pair):
+    def test_identical_bytes_under_a_changed_mtime_do_not_rebuild(self, tmp_path, pair, monkeypatch):
         """P2 + the dossier's named trap: a restore that leaves `mtime` behind must
         still rebuild, and a `cp` that moves `mtime` on identical material must NOT.
         Size is equal in both cases, so only the content can answer."""
         cert, key = pair
         before = cert.read_bytes()
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         with counter:
             assert client._http is not None
@@ -194,11 +194,11 @@ class TestFingerprintMechanism:
             assert len(registry) == 1, "identical bytes rebuilt the context — churn by mtime"
         client.close()
 
-    def test_different_bytes_of_the_same_length_rebuild(self, tmp_path, pair):
+    def test_different_bytes_of_the_same_length_rebuild(self, tmp_path, pair, monkeypatch):
         """The size-only trap: two certs for one identity are the same length by
         construction, so length comparison would never fire."""
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         with counter:
             assert client._http is not None
@@ -212,12 +212,12 @@ class TestFingerprintMechanism:
             assert len(registry) == 2, "different material of the same kind did not rebuild"
         client.close()
 
-    def test_one_fingerprint_per_request_at_most(self, tmp_path, pair):
+    def test_one_fingerprint_per_request_at_most(self, tmp_path, pair, monkeypatch):
         """P3 — the ruled cost: one read of the certificate per request, no more."""
         import venya_cli.api_client as api
 
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         calls: list[str] = []
         real = api._admin_cert_fingerprint
 
@@ -240,9 +240,9 @@ class TestFingerprintMechanism:
 class TestRebuildPresentsTheNewMaterial:
     """P1 + P4 — the rebuilt context carries the new pair and the old client is closed."""
 
-    def test_replaced_cert_is_presented_on_the_next_request(self, tmp_path, pair):
+    def test_replaced_cert_is_presented_on_the_next_request(self, tmp_path, pair, monkeypatch):
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         with counter:
             assert client._http is not None
@@ -261,10 +261,10 @@ class TestRebuildPresentsTheNewMaterial:
             assert registry[1].kwargs.get("verify") is not first.kwargs.get("verify")
         client.close()
 
-    def test_rebuild_closes_the_superseded_client(self, tmp_path, pair):
+    def test_rebuild_closes_the_superseded_client(self, tmp_path, pair, monkeypatch):
         """P4 — a leak here is a socket leak."""
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         with counter:
             assert client._http is not None
@@ -275,7 +275,7 @@ class TestRebuildPresentsTheNewMaterial:
             assert registry[1].closed is False
         client.close()
 
-    def test_renew_in_process_is_picked_up_without_a_restart(self, tmp_path, pair):
+    def test_renew_in_process_is_picked_up_without_a_restart(self, tmp_path, pair, monkeypatch):
         """P5 — the feature's whole point, proven end-to-end in one process.
 
         A live admin client stages its context from the old certificate. RF-8b's renew
@@ -289,7 +289,7 @@ class TestRebuildPresentsTheNewMaterial:
         from venya_cli.commands import cmd_admin_cert_renew
 
         cert, key = pair
-        live = _client(tmp_path, cert, key)  # a long-running admin script
+        live = _client(tmp_path, cert, key, monkeypatch)  # a long-running admin script
         registry, counter = _build_counter()
         with counter:
             assert live._http is not None
@@ -299,7 +299,7 @@ class TestRebuildPresentsTheNewMaterial:
             # RF-8b renew writes the new pair. The mint stub does what the core does:
             # it reads the CSR the handler built and signs THAT public key, so the
             # certificate and the key the handler writes are a real matching pair.
-            renew_client = _client(tmp_path, cert, key)
+            renew_client = _client(tmp_path, cert, key, monkeypatch)
             _, renew_counter = _build_counter()
 
             def fake_post(self, method, path, json_data=None, params=None, extra_headers=None, timeout=None):
@@ -337,9 +337,9 @@ class TestRebuildPresentsTheNewMaterial:
 class TestNothingRebuildsWhenNothingChanged:
     """The no-churn half, in numbers."""
 
-    def test_ten_requests_on_a_stable_pair_build_exactly_one_transport(self, tmp_path, pair):
+    def test_ten_requests_on_a_stable_pair_build_exactly_one_transport(self, tmp_path, pair, monkeypatch):
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         with counter:
             for _ in range(10):
@@ -347,11 +347,11 @@ class TestNothingRebuildsWhenNothingChanged:
         assert len(registry) == 1, f"built {len(registry)} transports for 10 requests"
         client.close()
 
-    def test_touching_the_private_key_does_not_rebuild(self, tmp_path, pair):
+    def test_touching_the_private_key_does_not_rebuild(self, tmp_path, pair, monkeypatch):
         """The fingerprint is of the CERTIFICATE only — the key is never the trigger
         and never opened for it (the RF-8a boundary)."""
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         with counter:
             assert client._http is not None
@@ -365,7 +365,7 @@ class TestNothingRebuildsWhenNothingChanged:
 class TestNegativeCases:
     """The rejecting halves the dossier names."""
 
-    def test_env_moved_to_another_path_does_not_make_the_live_client_adopt_it(self, tmp_path, pair):
+    def test_env_moved_to_another_path_does_not_make_the_live_client_adopt_it(self, tmp_path, pair, monkeypatch):
         """N1 — "a process holding the old path must keep using the old file and must
         not silently adopt anything"."""
         cert, key = pair
@@ -375,14 +375,14 @@ class TestNegativeCases:
         other_key.write_bytes(_key_bytes(_new_key()))
         other_key.chmod(0o600)
 
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         with counter:
             assert client._http is not None
             assert client._cert_fingerprint_path == str(cert)
             # the operator re-points the environment mid-session (a different file)
-            os.environ["VENYA_ADMIN_CERT"] = str(other)
-            os.environ["VENYA_ADMIN_KEY"] = str(other_key)
+            monkeypatch.setenv("VENYA_ADMIN_CERT", str(other))
+            monkeypatch.setenv("VENYA_ADMIN_KEY", str(other_key))
             assert client._http is not None
             assert client._http is not None
             assert len(registry) == 1, "the live client adopted a path it never built from"
@@ -390,10 +390,10 @@ class TestNegativeCases:
             assert client._cert_fingerprint == hashlib.sha256(cert.read_bytes()).hexdigest()
         client.close()
 
-    def test_deleted_cert_mid_session_refuses_loudly_and_builds_nothing(self, tmp_path, pair):
+    def test_deleted_cert_mid_session_refuses_loudly_and_builds_nothing(self, tmp_path, pair, monkeypatch):
         """N2 — no rebuild-and-hope, nothing dialed on a stale context."""
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         with counter, pytest.raises(APIClientError) as excinfo:
             assert client._http is not None
@@ -408,10 +408,12 @@ class TestNegativeCases:
         assert registry[0].closed is False, "the refusal did not touch the staged transport"
         client.close()
 
-    def test_unreadable_cert_mid_session_refuses_and_never_falls_back_to_the_host_store(self, tmp_path, pair):
+    def test_unreadable_cert_mid_session_refuses_and_never_falls_back_to_the_host_store(
+        self, tmp_path, pair, monkeypatch
+    ):
         """N3 — same class as N2, and no route to the system trust store."""
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         try:
             with counter, pytest.raises(APIClientError) as excinfo:
@@ -425,9 +427,9 @@ class TestNegativeCases:
             cert.chmod(0o644)
             client.close()
 
-    def test_empty_cert_file_refuses_rather_than_rebuilding_on_garbage(self, tmp_path, pair):
+    def test_empty_cert_file_refuses_rather_than_rebuilding_on_garbage(self, tmp_path, pair, monkeypatch):
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         with counter, pytest.raises(APIClientError) as excinfo:
             assert client._http is not None
@@ -437,11 +439,11 @@ class TestNegativeCases:
         assert len(registry) == 1
         client.close()
 
-    def test_rebuild_to_an_expired_certificate_still_hits_the_rf8a_guard(self, tmp_path, pair):
+    def test_rebuild_to_an_expired_certificate_still_hits_the_rf8a_guard(self, tmp_path, pair, monkeypatch):
         """N5 + the ordering that matters: a rebuild is not a way around the landed
         expiry refusal — re-entry runs the same branch, guard included."""
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         with counter, pytest.raises(APIClientError) as excinfo:
             assert client._http is not None
@@ -459,9 +461,9 @@ class TestSessionOnlyTransportSkipsTheFingerprint:
     certificate to fingerprint: it must skip cleanly, never loop, and keep presenting
     nothing."""
 
-    def test_session_only_dial_records_no_fingerprint_and_builds_once(self, tmp_path, pair):
+    def test_session_only_dial_records_no_fingerprint_and_builds_once(self, tmp_path, pair, monkeypatch):
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         with counter:
             client.use_session_only_transport()
@@ -473,14 +475,14 @@ class TestSessionOnlyTransportSkipsTheFingerprint:
             assert len(registry) == 1, "a session-only dial rebuild-looped"
         client.close()
 
-    def test_session_only_still_presents_no_credential_after_the_change(self, tmp_path, pair):
+    def test_session_only_still_presents_no_credential_after_the_change(self, tmp_path, pair, monkeypatch):
         """The RF-8b guarantee, restated at the RF-8c seam: no cert, no key, ever."""
         import venya_cli.api_client as api
 
         cert, key = pair
         seen: list[tuple] = []
         real = api._build_ssl_context
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
 
         def spy(cafile=None, certfile=None, keyfile=None, *a, **k):
@@ -502,12 +504,12 @@ class TestSessionOnlyTransportSkipsTheFingerprint:
         assert client._cert_fingerprint is None
         client.close()
 
-    def test_no_fingerprint_is_taken_when_nothing_is_presented(self, tmp_path, pair):
+    def test_no_fingerprint_is_taken_when_nothing_is_presented(self, tmp_path, pair, monkeypatch):
         """The cost is not paid on a dial that has no certificate to confirm."""
         import venya_cli.api_client as api
 
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         calls: list[str] = []
         real = api._admin_cert_fingerprint
 
@@ -524,11 +526,11 @@ class TestSessionOnlyTransportSkipsTheFingerprint:
         assert len(registry) == 1
         client.close()
 
-    def test_a_normal_dial_after_the_rf8c_change_still_presents_the_pair(self, tmp_path, pair):
+    def test_a_normal_dial_after_the_rf8c_change_still_presents_the_pair(self, tmp_path, pair, monkeypatch):
         """Default-ON for the pair path: the seam is opt-in, so an ordinary admin dial
         builds with the pair and fingerprints it."""
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         with counter:
             assert client._http is not None
@@ -541,9 +543,9 @@ class TestSessionOnlyTransportSkipsTheFingerprint:
 class TestHandedOverTransportIsNotVouchedFor:
     """The setter seam: an injected transport carries no fingerprint claim."""
 
-    def test_injection_clears_the_fingerprint_and_never_rebuilds_over_it(self, tmp_path, pair):
+    def test_injection_clears_the_fingerprint_and_never_rebuilds_over_it(self, tmp_path, pair, monkeypatch):
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         stub = _CountedClient([], verify=None)
         client._http = stub
         assert client._cert_fingerprint is None and client._cert_fingerprint_path is None
@@ -551,9 +553,9 @@ class TestHandedOverTransportIsNotVouchedFor:
         cert.write_bytes(_cert_bytes(51, key=_private_of(key)))
         assert client._http is stub
 
-    def test_real_build_then_injection_then_real_build(self, tmp_path, pair):
+    def test_real_build_then_injection_then_real_build(self, tmp_path, pair, monkeypatch):
         cert, key = pair
-        client = _client(tmp_path, cert, key)
+        client = _client(tmp_path, cert, key, monkeypatch)
         registry, counter = _build_counter()
         with counter:
             assert client._http is not None
