@@ -112,6 +112,16 @@ DESTINATION_ENV_NAMES: frozenset[str] = frozenset(
 #: only bounds the wait on rows nobody has offered yet.
 STREAM_IDLE_WAIT_SECONDS = 1.0
 
+#: The bound on the one reachability probe taken per destination at arm time (`#824`, leg 1950), in
+#: seconds. Not an operator knob either — a destination is asked once, when the stream is armed, and
+#: nothing about the answer changes what the drain does later. It exists so the boot line can be
+#: believed: the drain never dials a destination until a row is offered, so an armed stream pointed at a
+#: collector it cannot reach used to print `SIEM stream armed` and say nothing more for as long as the
+#: road stayed down (measured at the estate: 178 s, zero notices, report 448 §3a).
+#: shortcut: the bound covers the connect, not the name lookup in front of it; upgrade when a collector
+#: whose DNS is stalled shows up as more than this per destination.
+ARM_PROBE_TIMEOUT_SECONDS = 2.0
+
 #: The event types the core records for a run AND receives back as the executor's forwarded copy.
 #: Measured in the beta4 dogfood run (report 423, ledger rows 628 and 629): one `run_command` reached
 #: the collector as two `command_executed` lines under two different `user_id` values, so a SIEM
@@ -664,6 +674,87 @@ def build_siem_stream(config: SiemStreamConfig | None) -> SiemStream | None:
         drain=SiemDrain(emitter=emitter, transports=transports),
         never_offers=feed_exclusion_types(emitter),
     )
+
+
+def _arm_probe(
+    stream: SiemStream, *, timeout_seconds: float = ARM_PROBE_TIMEOUT_SECONDS
+) -> dict[str, tuple[str, str | None]]:
+    """Ask each armed destination once whether it answers, and hand back what it said.
+
+    `{destination: ("host:port", None)}` when the connect completed, `{destination: ("host:port",
+    "<error>")}` when it did not. The address is spelled here because the boot line has to name where it
+    pointed, and it is host and port only — never a path, a query, or anything a URL may carry (root §4).
+
+    One TCP connect per destination, taken here and never again: no timer, no retry loop, no periodic
+    liveness task. That is the whole of it — the point is a true boot line, not a health check this
+    stream has to maintain (`#824`, leg 1950).
+
+    It answers rather than raises: a destination that refuses, times out, or will not resolve is a
+    string in the result, so the caller keeps starting the core. Nothing is dropped and nothing is held
+    back by a failed probe — the rows are durable in the ledger, the buffer keeps them, and the drain
+    dials again when it has something to send, which is how a road that comes back late still gets used.
+
+    The addresses come off the transports (`SiemDrain.dial_targets`), so a probe cannot report on a
+    destination the send does not actually use.
+    """
+    answers: dict[str, tuple[str, str | None]] = {}
+    for name, (host, port) in stream.drain.dial_targets.items():
+        address = f"{host}:{port}"
+        try:
+            with socket.create_connection((host, port), timeout=timeout_seconds):
+                answers[name] = (address, None)
+        except OSError as exc:
+            answers[name] = (address, f"{type(exc).__name__}: {exc}")
+    return answers
+
+
+def announce_arm(
+    stream: SiemStream, collector_host: str, *, timeout_seconds: float = ARM_PROBE_TIMEOUT_SECONDS
+) -> None:
+    """Say what the arm actually found, once, at boot (`#824`, leg 1950).
+
+    The defect this closes is a boot line that could not be believed. The drain dials a destination only
+    when it has a row to send, so an armed stream pointed at a collector it could not reach printed
+    `SIEM stream armed` and then had nothing to say: measured at the estate as 178 s with zero notices
+    and zero arrivals while the road was down, and four arrivals on the same drive once the route was
+    re-added (report 448 §3a). Nothing here is a health check: it is one connect per destination, and
+    the sentence that follows it.
+
+    Three outcomes, and the healthy one is left exactly as it shipped:
+
+    * every destination answered → the existing armed line, unchanged, one line for the stream;
+    * a destination did not answer → one line per destination, so a healthy arm is never described by
+      its neighbour's failure and a down arm is never carried by its neighbour's success;
+    * the probe cannot be reached at all → it answers with an error string, never an exception, so a
+      dead collector cannot stop the core from starting.
+
+    The worst-case cost is `timeout_seconds` per destination, added once to boot. No rows are lost on
+    that span: the ledger is the store of record (`O1120`).
+    """
+    answers = _arm_probe(stream, timeout_seconds=timeout_seconds)
+    classes = ",".join(stream.emitter._selected)
+    if all(why is None for _, why in answers.values()):
+        logger.info(
+            "SIEM stream armed: %s to collector %s (classes: %s)",
+            "+".join(stream.destinations),
+            collector_host,
+            classes,
+        )
+        return
+    for name, (address, why) in answers.items():
+        if why is None:
+            logger.info("SIEM stream armed: %s to %s, which answered (classes: %s)", name, address, classes)
+        else:
+            logger.warning(
+                "SIEM stream armed: %s to %s is armed and currently unreachable (%s). Classes: %s. The "
+                "core starts and serves as normal, the audit ledger holds every row, and this destination "
+                "is dialed again as soon as the stream has rows to send. Read the collector as incomplete "
+                "until it answers.",
+                name,
+                address,
+                why,
+                classes,
+            )
 
 
 def install_siem_stream_feed(stream: SiemStream) -> None:

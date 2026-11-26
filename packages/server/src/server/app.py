@@ -20,7 +20,13 @@ from fastapi.responses import JSONResponse
 from . import revocation_snapshot
 from .config import CASecurityConfig, ServerConfig
 from .revocation_read import configure_lock_timeout, configure_scan_timeout
-from .siem_stream_runtime import build_siem_stream, install_siem_stream_feed, remove_siem_stream_feed, siem_stream_loop
+from .siem_stream_runtime import (
+    announce_arm,
+    build_siem_stream,
+    install_siem_stream_feed,
+    remove_siem_stream_feed,
+    siem_stream_loop,
+)
 
 logger = logging.getLogger("venya.server")
 
@@ -552,12 +558,11 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     if siem_stream is not None:
         app.state.siem_stream = siem_stream  # type: ignore[attr-defined]
         install_siem_stream_feed(siem_stream)
-        logger.info(
-            "SIEM stream armed: %s to collector %s (classes: %s)",
-            "+".join(siem_stream.destinations),
-            config.siem.collector_host if config.siem else "-",
-            ",".join(siem_stream.emitter._selected),
-        )
+        # The armed line is a claim about a road, so the road is asked once before the claim is made
+        # (`#824`, leg 1950): a destination that does not answer is named as unreachable rather than
+        # printed as armed and then never mentioned again.
+        announce_arm(siem_stream, config.siem.collector_host if config.siem else "-")
+        siem_task = asyncio.create_task(siem_stream_loop(siem_stream, backend.get_session), name="siem-stream-drain")
         siem_task = asyncio.create_task(siem_stream_loop(siem_stream, backend.get_session), name="siem-stream-drain")
 
     # #603 AC2 step 2: the revocation-liveness snapshot publisher, beside the shipped

@@ -59,6 +59,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -902,14 +903,25 @@ class SiemSender:
 
     def __init__(self, config: SiemStreamConfig):
         self._config = config
+        self.host = config.collector_host
         self.port = SIEM_TLS_PORT  # constant, not config (R-2941)
+
+    @property
+    def dial_target(self) -> tuple[str, int]:
+        """The address this arm dials, in the transport's own words.
+
+        `SiemSender.send_lines` connects here and nowhere else, so this is the same pair rather than a
+        restatement of it: what the arm-time reachability probe asks at boot (`#824`, leg 1950) is the
+        question the send will ask on every later cycle.
+        """
+        return (self.host, self.port)
 
     def send_lines(self, lines: list[str]) -> int:
         if not lines:
             return 0
         ctx = self._config.build_tls_context()
         payload = b"".join(frame_octet_count(line) for line in lines)
-        with socket.create_connection((self._config.collector_host, self.port), timeout=10) as sock:
+        with socket.create_connection(self.dial_target, timeout=10) as sock:
             # wrap_socket is taken OUT of a `with` on purpose. Its __exit__ calls unwrap(), and on
             # the refused face that raises during exception UNWINDING — which replaced the named
             # SiemDeliveryRefused with a bare ConnectionResetError, measured at leg 1387. Closing by
@@ -1241,6 +1253,17 @@ class SiemWebhookTransport:
         self._config = config
         self.url = config.webhook_url
 
+    @property
+    def dial_target(self) -> tuple[str, int]:
+        """Where this arm dials: the URL's host, and its port, 443 when the URL names none.
+
+        https is the only accepted scheme here (`R-3040` Q2), so 443 is the default the client would
+        apply anyway. Named on the transport rather than re-derived at the arm, so a probe cannot report
+        on an address the send does not use (`#824`, leg 1950).
+        """
+        parts = urlsplit(self.url)
+        return (parts.hostname or "", parts.port or 443)
+
     def send_rows(self, rows: list[SiemRow], *, timeout_seconds: float) -> int:
         """POST the batch. `timeout_seconds` is read by the CALLER at this decision point (`R-3040` cl.4).
 
@@ -1292,6 +1315,11 @@ class SiemSyslogTransport:
     def sender(self) -> SiemSender:
         """The shipped sender, still reachable: this wrapper adds classification and nothing else."""
         return self._sender
+
+    @property
+    def dial_target(self) -> tuple[str, int]:
+        """The sender's own address, so the wrapper cannot name a different one from the one it dials."""
+        return self._sender.dial_target
 
     def send_rows(self, rows: list[SiemRow], *, timeout_seconds: float) -> int:
         """`timeout_seconds` is INHERITED BY THE WEBHOOK ARM, not applied here: the syslog arm's bounds
@@ -1401,6 +1429,15 @@ class SiemDrain:
     @property
     def destinations(self) -> tuple[str, ...]:
         return tuple(self._transports)
+
+    @property
+    def dial_targets(self) -> dict[str, tuple[str, int]]:
+        """Where every armed destination is dialled, each named by the transport that dials it.
+
+        Read by the arm-time reachability probe in `server.siem_stream_runtime` (`#824`, leg 1950). The
+        order is the transport order, so the probe reports destinations in the order the drain works them.
+        """
+        return {name: transport.dial_target for name, transport in self._transports.items()}
 
     def state(self, name: str) -> SiemDestinationState:
         return self._state[name]
