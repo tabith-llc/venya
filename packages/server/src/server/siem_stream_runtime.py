@@ -699,11 +699,11 @@ class SiemStream:
         on the wire, which is the same rule `test_a_rolled_back_write_never_reaches_the_wire` holds the
         feed to.
 
-        The gap event is not written here, and that is a shipped limit rather than a choice made in this
-        file: `SiemEmitter` exposes no latch clear at this face (no `take_gap_event`; `_last_dropped_id`
-        is set in `SiemEmitter.offer` and reset nowhere in the module), so a caller cannot state a drop
-        exactly once. Re-offering it each cycle would repeat a claim about a hole already named, which
-        reports worse than not naming it twice. Reported as a finding, not worked around.
+        The gap row rides this write-back too, and that closes F-1852-a rather than repeating it: the
+        emitter now hands the statement out through `take_gap_event`, which spends the latch, so one drop
+        window is journalled once and no caller has to re-speak a hole to keep it visible. What it does
+        NOT do is buy its own way onto the wire — `_place_pending_gap` gives it room or waits (`#824`,
+        leg 1939).
         """
         if not rows:
             return []
