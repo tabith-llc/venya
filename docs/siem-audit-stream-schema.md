@@ -362,6 +362,12 @@ fields, and each **class** entry in `files` carries a `row_count` — the artifa
 rows (leg 1858). A reader holding the pack bytes and the one anchor fingerprint can therefore tell a policy
 omission from a delivery loss without opening the class files.
 
+A pack also states **what was asked for and how far the ledger went**. `requested_first_id` and
+`requested_last_id` are the span the request named, echoed as it was given; `ledger_ceiling_at_capture` is
+the highest ledger id at the moment the pack was captured. So a `total` of zero now answers its own
+question: an empty range inside the ledger reads differently from a range the ledger never reached, and a
+reader holding the pack bytes alone can tell the two apart without asking the deployment that made them.
+
 ### The names this section does not map
 
 No ledger name is parked at this tip. Three names sat here — `relay_refused`, `egress_denied` and

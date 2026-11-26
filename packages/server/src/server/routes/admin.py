@@ -2657,7 +2657,9 @@ async def admin_export_pack(
     not an answer).
 
     Every database read this performs is a shipped bounded path: the renderer's keyset page walk over
-    `audit_events` (`siem_export_pack_surface.ledger_row_source`) and `CAManager.generate_crl`'s own
+    `audit_events` (`siem_export_pack_surface.ledger_row_source`), the one-row ceiling read beside the
+    capture (`siem_export_pack_surface.ledger_ceiling` — `ORDER BY id DESC LIMIT 1`, the number the
+    manifest states as `ledger_ceiling_at_capture`, #824), and `CAManager.generate_crl`'s own
     `bounded_read` under the `siem/export-pack-mint` site label (`siem_export_sign`'s scope, F-1826-e).
     The route adds no query of its own and no `COUNT(*)`; the lock-convoy probe in the leg 1829 report
     measures that on a real held `ACCESS EXCLUSIVE` the mint refuses inside its deadline and the loop
