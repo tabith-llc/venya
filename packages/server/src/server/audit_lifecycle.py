@@ -116,6 +116,16 @@ STORE_REPLACED = "secret_replaced"
 STORE_METADATA_UPDATED = "secret_metadata_updated"
 STORE_DELETED = "secret_deleted"
 VALUE_DISCLOSED = "secret_value_disclosed"
+# Leg 1915 (refs #824, #602): the two refusal roads that rated themselves the most serious line in the log and
+# wrote no ledger row, so a signed Governance Export Pack built from that ledger answered "was this attempted
+# against me?" with silence. Two names, each pairing an existing success row (`break_glass_recovery_used`,
+# `secret_value_disclosed`) rather than replacing it, both `security` in the schema enumeration. Field tables are
+# value-free by the same pin as their success halves: no code, no hash, no pepper, no PIN, no plaintext, no
+# elevation token or digest of one. The recovery row's principal is NULL per the migration-022 convention (no
+# principal exists on an unauthenticated attempt — the `CORE_RESET_REFUSED` precedent in `routes/init.py`), and
+# the caller-supplied `new_user_id` is carried as UNTRUSTED TEXT in a field named for that, never as `user_id`.
+RECOVERY_CODE_ATTEMPT = "recovery_code_attempt"
+UNMASK_DISCLOSURE_REFUSED = "unmask_disclosure_refused"
 
 
 def _json_safe(value: Any) -> Any:
@@ -200,6 +210,8 @@ def audit_lifecycle(
         STORE_METADATA_UPDATED,
         STORE_DELETED,
         VALUE_DISCLOSED,
+        RECOVERY_CODE_ATTEMPT,
+        UNMASK_DISCLOSURE_REFUSED,
     }
     if event_type not in known:
         raise ValueError(f"unknown lifecycle event: {event_type}")

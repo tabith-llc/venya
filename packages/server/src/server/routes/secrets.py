@@ -27,6 +27,7 @@ from ..audit_lifecycle import (
     STORE_DELETED,
     STORE_METADATA_UPDATED,
     STORE_REPLACED,
+    UNMASK_DISCLOSURE_REFUSED,
     VALUE_DISCLOSED,
     audit_lifecycle,
     record_secret_lifecycle,
@@ -424,6 +425,50 @@ async def secrets_create(
     )
 
 
+def _record_unmask_refused(db: Session, user_info: dict, key: str, reason: str) -> None:
+    """One value-free ledger row for a human-unmask attempt the server refused (#602, leg 1915).
+
+    WHY THE ROW EXISTS. The README's zero-trust parenthetical promises "every disclosure is an audit event", and
+    #602 landed the SUCCESS half (`secret_value_disclosed`, at the chokepoint below). The refusal half never
+    landed: both server-side refusal arms raised and left nothing in `audit_events`, so an attempt to read
+    plaintext was invisible to the ledger — and therefore invisible to every signed Governance Export Pack built
+    from it. The auditor's question "was plaintext read out of here?" was answered by silence, and only the arm
+    that had ALREADY been ruled (the auditor-only deny, `auditor_secret_read_denied`) wrote anything.
+
+    WHAT MAY RIDE THE ROW. The actor's authenticated id, the secret KEY NAME, the endpoint template, the caller's
+    session id, and which arm refused. Never the value, never the elevation token, never a digest of either — the
+    same privacy boundary `tests/test_unmask_disclosure_audit_602.py` pins on the success row, which this row
+    pairs with rather than contradicts.
+
+    WHY THE ROUTE SESSION, AND WHY THE COMMIT IS SAFE HERE. This is the `auditor_secret_read_denied` idiom twenty
+    lines below: commit before the raise, because `get_db` rolls back any exception escaping the route, so an
+    add-then-raise evaporates the record. The obvious worry is the elevation-burn session — on the arm that
+    reaches this with a token already in hand, the conditional burn has just run. It matched ZERO rows there
+    (that is exactly why the caller is being refused), so there is no burn in this transaction to land; the row
+    is the only thing the commit carries. The success arm, where the burn DID match, never calls this helper.
+    A record-only second session was the other shape and is the wrong one here: on SQLite it dead-ends against
+    the route session's open write, so the refusal row would exist on one dialect and not the other.
+
+    An audit-write failure never upgrades the refusal — 403 and 401 keep their exact shipped shapes.
+    """
+    try:
+        audit_lifecycle(
+            db,
+            UNMASK_DISCLOSURE_REFUSED,
+            user_info.get("user_id"),
+            {
+                "outcome": "refused",
+                "reason": reason,
+                "secret_key": key,
+                "endpoint": "/api/v1/secrets/{key}",
+                "session_id": user_info.get("session_id"),
+            },
+        )
+        db.commit()
+    except Exception:
+        logger.exception("Audit write failed on a refused unmask (still refusing): reason=%s", reason)
+
+
 @router.get(
     "/secrets/{key}",
     response_model=SecretGetResponse,
@@ -489,6 +534,9 @@ async def secrets_get(
     # 403, never a silent fall-through to plaintext.
     if unmask:
         if not elevation_token:
+            # #602 refusal half: an unmask asked for WITHOUT the single-use elevation token is an attempted
+            # plaintext read that this server said no to. Loud on the wire, silent in the ledger until now.
+            _record_unmask_refused(db, user_info, key, "elevation_token_missing")
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Elevation token required to unmask",
@@ -599,6 +647,11 @@ async def secrets_get(
                     key,
                     user_info["user_id"],
                 )
+                # #602 refusal half, second arm: the elevation CREDENTIAL failed, so no value moved. The row
+                # names the caller and the key; the token itself and its hash are exactly what it may not carry.
+                # Nothing else is pending in this transaction (the conditional burn matched 0 rows), so this
+                # commit lands the audit row alone and cannot commit a half-consumed token.
+                _record_unmask_refused(db, user_info, key, "elevation_token_invalid")
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Elevation token is invalid, expired, or already used",

@@ -1061,6 +1061,34 @@ executor. This entry is removed when that leg ships; it is never softened before
 
 ---
 
+### A `--unmask` refused for want of a terminal writes no audit row, and the trail is still complete
+
+Status: documented non-event, ruled — not a gap awaiting a fix · Target: none; the asymmetry **is** the
+posture · Tracked as: ticket 602
+
+**Who is affected:** anyone who runs `venya get KEY --unmask` from a script, a cron job, or any piped
+shell — and anyone who then looks for that refusal in the audit ledger or in a Governance Export Pack.
+
+**What the limitation is:** that refusal is decided on the workstation. `request_pin()` in
+`packages/cli/src/venya_cli/fido2_client.py` checks whether stdin is a TTY, logs
+`No TTY available — cannot prompt for PIN.` and returns nothing; the CLI stops there, so no request is
+ever sent and the core has no fact to record. **A client-local refusal is not a ledger event: disclosure
+accountability is complete at the server boundary** — `secret_value_disclosed` says a value left, and
+`unmask_disclosure_refused` says the server itself said no.
+
+**What is NOT at issue:** the server's own refusal arms on the same road **are** recorded. An
+`?unmask=true` request that arrives with no single-use elevation token, and one whose token fails to
+burn, each write `unmask_disclosure_refused` naming the authenticated actor, the key name, the endpoint
+and the session — value-free, under the same privacy boundary the success row is pinned to.
+
+**Why it stays this way:** a row written by the caller about a fact the core never observed would make
+an untrusted assertion authoritative inside a signed export pack, whose whole value is that the core
+attests what crossed its boundary — and nothing on this road needs answering, because the local refusal
+reaches no verifier and no ciphertext. If you need the attempt on the record, run the unmask where a
+person can touch the key; the refusal itself still reaches the operator, in the CLI's own words.
+
+---
+
 ## How to read an entry, and how this list is maintained
 
 Each entry gives: what you will hit, whether it is fixed-targeted or open, the issue that
