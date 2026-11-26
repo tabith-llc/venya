@@ -174,14 +174,21 @@ def _never_dial():
     return patch("venya_cli.api_client.httpx2.Client", side_effect=AssertionError("a transport was built"))
 
 
-def _client(tmp_path: Path, cert_path: Path, key_path: Path, *, token: str | None = "session-bearer") -> APIClient:
+def _client(
+    tmp_path: Path,
+    cert_path: Path,
+    key_path: Path,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    token: str | None = "session-bearer",
+) -> APIClient:
     """A REAL APIClient, so headers, the anchor check and the TLS seam are production code."""
     cfg = tmp_path / "config.json"
     cfg.write_text('{"server_url": "https://core.test:8443"}', encoding="utf-8")
-    os.environ["VENYA_CONFIG"] = str(cfg)
-    os.environ["SSL_CERT_FILE"] = str(cert_path)  # satisfy the anchor check without a real CA
-    os.environ["VENYA_ADMIN_CERT"] = str(cert_path)
-    os.environ["VENYA_ADMIN_KEY"] = str(key_path)
+    monkeypatch.setenv("VENYA_CONFIG", str(cfg))
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert_path))  # satisfy the anchor check without a real CA
+    monkeypatch.setenv("VENYA_ADMIN_CERT", str(cert_path))
+    monkeypatch.setenv("VENYA_ADMIN_KEY", str(key_path))
     client = APIClient()
     if token is None:
         client.config._data.pop("access_token", None)
@@ -251,10 +258,10 @@ class TestParserSurface:
 class TestHappyPath:
     """T2 — bearer + elevation header, `csr_pem` only, the pair written at ruled modes."""
 
-    def test_mint_writes_pair_with_ruled_modes_and_headers(self, tmp_path, capsys):
+    def test_mint_writes_pair_with_ruled_modes_and_headers(self, tmp_path, capsys, monkeypatch):
         old_crt, old_key, _ = _pair(tmp_path, "old", 30)
         out_crt, out_key = tmp_path / "renewed.crt", tmp_path / "renewed.key"
-        client = _client(tmp_path, old_crt, old_key)
+        client = _client(tmp_path, old_crt, old_key, monkeypatch=monkeypatch)
         stub = _StubTransport()
 
         with _dialing(stub), patch("venya_cli.commands._elevate", return_value="elev-token") as elevate:
@@ -279,39 +286,39 @@ class TestHappyPath:
         assert "this workstation's clock" in out  # the honesty clause
         assert "not revoked" in out  # renew is not a revoke, said out loud
 
-    def test_write_is_atomic_and_leaves_no_temp_behind(self, tmp_path):
+    def test_write_is_atomic_and_leaves_no_temp_behind(self, tmp_path, monkeypatch):
         crt, key, _ = _pair(tmp_path, "old", 30)
         out_dir = tmp_path / "pair"
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         with _dialing(_StubTransport()), patch("venya_cli.commands._elevate", return_value="t"):
             rc = cmd_admin_cert_renew(client, _args(out_dir / "a.crt", out_dir / "a.key"))
         assert rc == 0
         assert sorted(p.name for p in out_dir.iterdir()) == ["a.crt", "a.key"]
         assert out_dir.stat().st_mode & 0o777 == 0o700
 
-    def test_default_paths_come_from_the_env_pair(self, tmp_path, capsys):
+    def test_default_paths_come_from_the_env_pair(self, tmp_path, capsys, monkeypatch):
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         with _dialing(_StubTransport()), patch("venya_cli.commands._elevate", return_value="t"):
             rc = cmd_admin_cert_renew(client, _args(None, None))
         assert rc == 0
         assert str(crt) in capsys.readouterr().out
 
-    def test_expiry_is_read_back_from_the_cert_not_computed_locally(self, tmp_path, capsys):
+    def test_expiry_is_read_back_from_the_cert_not_computed_locally(self, tmp_path, capsys, monkeypatch):
         """§4: the core's clock is the authority — the printed window is the PEM's."""
         crt, key, _ = _pair(tmp_path, "cfg", 30)
         issued = _minted_cert()
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         stub = _StubTransport(payload={"certificate_pem": issued.decode()})
         with _dialing(stub), patch("venya_cli.commands._elevate", return_value="t"):
             assert cmd_admin_cert_renew(client, _args(tmp_path / "n.crt", tmp_path / "n.key")) == 0
         expires_line = next(line for line in capsys.readouterr().out.splitlines() if "Expires:" in line)
         assert x509.load_pem_x509_certificate(issued).not_valid_after_utc.isoformat() in expires_line
 
-    def test_mint_happens_once_one_ceremony(self, tmp_path):
+    def test_mint_happens_once_one_ceremony(self, tmp_path, monkeypatch):
         """The elevation token is spent server-side; a second POST would re-present it."""
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         stub = _StubTransport()
         with _dialing(stub), patch("venya_cli.commands._elevate", return_value="t"):
             assert cmd_admin_cert_renew(client, _args(tmp_path / "n.crt", tmp_path / "n.key")) == 0
@@ -321,9 +328,9 @@ class TestHappyPath:
 class TestSessionIsTheCredential:
     """T3 + the §5.3 half: a cert-shaped caller is refused LOUDLY, client-side."""
 
-    def test_no_session_bearer_refuses_locally_with_zero_requests(self, tmp_path, capsys):
+    def test_no_session_bearer_refuses_locally_with_zero_requests(self, tmp_path, capsys, monkeypatch):
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key, token=None)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch, token=None)
         with _never_dial(), patch("venya_cli.commands._elevate") as elevate:
             rc = cmd_admin_cert_renew(client, _args(tmp_path / "n.crt", tmp_path / "n.key"))
         assert rc == 1
@@ -332,11 +339,11 @@ class TestSessionIsTheCredential:
         assert "venya login" in err
         assert "login session" in err
 
-    def test_run_command_narrows_the_mtls_exemption_for_renew_only(self, tmp_path):
+    def test_run_command_narrows_the_mtls_exemption_for_renew_only(self, tmp_path, monkeypatch):
         """The chokepoint half: a configured pair must NOT let renew skip authentication."""
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        os.environ["VENYA_ADMIN_CERT"] = str(crt)
-        os.environ["VENYA_ADMIN_KEY"] = str(key)
+        monkeypatch.setenv("VENYA_ADMIN_CERT", str(crt))
+        monkeypatch.setenv("VENYA_ADMIN_KEY", str(key))
         ns = SimpleNamespace(
             command="admin",
             admin_command="cert",
@@ -359,11 +366,11 @@ class TestSessionIsTheCredential:
         dispatched.assert_called_once()
         inst.authenticate.assert_called_once_with(user_id=None)  # ceremony FORCED, not skipped
 
-    def test_other_admin_commands_keep_the_headless_exemption(self, tmp_path):
+    def test_other_admin_commands_keep_the_headless_exemption(self, tmp_path, monkeypatch):
         """Paired negative: `admin list` with a pair configured still skips the ceremony."""
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        os.environ["VENYA_ADMIN_CERT"] = str(crt)
-        os.environ["VENYA_ADMIN_KEY"] = str(key)
+        monkeypatch.setenv("VENYA_ADMIN_CERT", str(crt))
+        monkeypatch.setenv("VENYA_ADMIN_KEY", str(key))
         ns = SimpleNamespace(command="admin", admin_command="list", server_url=None, user_id=None)
         with (
             patch("venya_cli.commands.APIClient") as client_cls,
@@ -397,7 +404,7 @@ class TestSessionOnlyTransport:
 
     def test_mint_transport_presents_no_client_cert(self, tmp_path, monkeypatch):
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         seen = self._spy(monkeypatch)
         client.use_session_only_transport()
         client._http = None
@@ -408,17 +415,17 @@ class TestSessionOnlyTransport:
     def test_default_transport_still_presents_the_pair(self, tmp_path, monkeypatch):
         """DEFAULT OFF, proved: nothing was asked for, nothing changed."""
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         seen = self._spy(monkeypatch)
         client._http = None
         assert client._http is not None
         assert seen[-1] == (str(crt), str(key)), seen
         client.close()
 
-    def test_the_seam_drops_a_staged_transport(self, tmp_path):
+    def test_the_seam_drops_a_staged_transport(self, tmp_path, monkeypatch):
         """The rebuild is the point: a transport built earlier DID carry the pair."""
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         seen = []
         import venya_cli.api_client as api
 
@@ -436,25 +443,25 @@ class TestSessionOnlyTransport:
         assert seen == [(str(crt), str(key)), (None, None)], seen
         client.close()
 
-    def test_expired_pair_renews_rather_than_hitting_the_dial_guard(self, tmp_path, capsys):
+    def test_expired_pair_renews_rather_than_hitting_the_dial_guard(self, tmp_path, capsys, monkeypatch):
         """THE cell that closes the STOP: expired pair configured + session bearer →
         renew dials (the guard has no certificate to check) and mints."""
         dead_crt, dead_key, _ = _pair(tmp_path, "dead", -10)
         refusal = admin_cert_expiry_refusal(str(dead_crt), site="this admin request")
         assert refusal is not None and "venya admin cert renew" in refusal  # 8a's own text
         out_crt, out_key = tmp_path / "new.crt", tmp_path / "new.key"
-        client = _client(tmp_path, dead_crt, dead_key)
+        client = _client(tmp_path, dead_crt, dead_key, monkeypatch=monkeypatch)
         with _dialing(_StubTransport()), patch("venya_cli.commands._elevate", return_value="t"):
             rc = cmd_admin_cert_renew(client, _args(out_crt, out_key))
         assert rc == 0
         assert out_crt.exists() and out_key.exists()
         assert "STATUS: OK" in capsys.readouterr().out
 
-    def test_without_the_seam_the_guard_still_refuses_an_expired_pair(self, tmp_path):
+    def test_without_the_seam_the_guard_still_refuses_an_expired_pair(self, tmp_path, monkeypatch):
         """Paired negative — the landed RF-8a behavior is UNCHANGED for every other
         command: an expired admin pair still refuses before any transport exists."""
         dead_crt, dead_key, _ = _pair(tmp_path, "dead", -10)
-        client = _client(tmp_path, dead_crt, dead_key)
+        client = _client(tmp_path, dead_crt, dead_key, monkeypatch=monkeypatch)
         with _never_dial(), pytest.raises(APIClientError) as excinfo:
             client.get("/api/v1/health")
         assert "venya admin cert renew" in str(excinfo.value)
@@ -471,10 +478,10 @@ class TestServerRefusalsAndCeremony:
             "A login session is required to issue an admin certificate. Repair: venya login.",
         ],
     )
-    def test_403_and_401_shapes_surface_as_refusals_with_no_writes(self, tmp_path, capsys, detail):
+    def test_403_and_401_shapes_surface_as_refusals_with_no_writes(self, tmp_path, capsys, detail, monkeypatch):
         crt, key, _ = _pair(tmp_path, "cfg", 30)
         out_crt, out_key = tmp_path / "n.crt", tmp_path / "n.key"
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         with (
             _dialing(_StubTransport(error=APIClientError(detail))),
             patch("venya_cli.commands._elevate", return_value="t"),
@@ -486,11 +493,11 @@ class TestServerRefusalsAndCeremony:
         assert detail in err  # the server's own cause is relayed, not swallowed
         assert not out_crt.exists() and not out_key.exists()
 
-    def test_declined_ceremony_means_zero_mints_and_zero_writes(self, tmp_path, capsys):
+    def test_declined_ceremony_means_zero_mints_and_zero_writes(self, tmp_path, capsys, monkeypatch):
         """T7 — the operator does not touch the key: no mint POST, nothing on disk."""
         crt, key, _ = _pair(tmp_path, "cfg", 30)
         out_crt, out_key = tmp_path / "n.crt", tmp_path / "n.key"
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         stub = _StubTransport()
         with (
             _dialing(stub),
@@ -502,19 +509,19 @@ class TestServerRefusalsAndCeremony:
         assert "touch your security key" in capsys.readouterr().err
         assert not out_crt.exists() and not out_key.exists()
 
-    def test_authentication_error_subclass_lands_on_the_same_arm(self, tmp_path):
+    def test_authentication_error_subclass_lands_on_the_same_arm(self, tmp_path, monkeypatch):
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         with (
             _dialing(_StubTransport()),
             patch("venya_cli.commands._elevate", side_effect=APIClientAuthenticationError("key rejected")),
         ):
             assert cmd_admin_cert_renew(client, _args(tmp_path / "n.crt", tmp_path / "n.key")) == 1
 
-    def test_missing_certificate_pem_is_a_failure_with_no_writes(self, tmp_path, capsys):
+    def test_missing_certificate_pem_is_a_failure_with_no_writes(self, tmp_path, capsys, monkeypatch):
         """T8 — an answer with no certificate is not a silent success."""
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         with (
             _dialing(_StubTransport(payload={"something_else": "x"})),
             patch("venya_cli.commands._elevate", return_value="t"),
@@ -530,7 +537,7 @@ class TestRefusalsBeforeAnyNetwork:
 
     def test_no_cert_path_and_no_env_refuses_locally(self, tmp_path, monkeypatch, capsys):
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         # Unset AFTER the client exists: the handler resolves the output path from the
         # environment at call time, which is the moment this refusal belongs to.
         monkeypatch.delenv("VENYA_ADMIN_CERT")
@@ -542,7 +549,7 @@ class TestRefusalsBeforeAnyNetwork:
 
     def test_no_key_path_refuses_and_names_the_key_repair(self, tmp_path, monkeypatch, capsys):
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         monkeypatch.delenv("VENYA_ADMIN_KEY")
         with _never_dial(), patch("venya_cli.commands._elevate") as elevate:
             rc = cmd_admin_cert_renew(client, _args(tmp_path / "n.crt", None))
@@ -550,10 +557,10 @@ class TestRefusalsBeforeAnyNetwork:
         elevate.assert_not_called()
         assert "VENYA_ADMIN_KEY" in capsys.readouterr().err
 
-    def test_the_old_pair_is_never_deleted_or_revoked(self, tmp_path):
+    def test_the_old_pair_is_never_deleted_or_revoked(self, tmp_path, monkeypatch):
         """Ruling: renew must not revoke, delete or overwrite the old material."""
         dead_crt, dead_key, before = _pair(tmp_path, "dead", -10)
-        client = _client(tmp_path, dead_crt, dead_key)
+        client = _client(tmp_path, dead_crt, dead_key, monkeypatch=monkeypatch)
         with _dialing(_StubTransport()), patch("venya_cli.commands._elevate", return_value="t"):
             rc = cmd_admin_cert_renew(client, _args(tmp_path / "fresh.crt", tmp_path / "fresh.key"))
         assert rc == 0
@@ -568,7 +575,7 @@ class TestWriteFailure:
     def test_replace_failure_unlinks_temps_and_reports_the_mint(self, tmp_path, monkeypatch, capsys):
         crt, key, _ = _pair(tmp_path, "cfg", 30)
         out_crt, out_key = tmp_path / "n.crt", tmp_path / "n.key"
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         monkeypatch.setattr(os, "replace", MagicMock(side_effect=OSError("disk gone")))
         with _dialing(_StubTransport()), patch("venya_cli.commands._elevate", return_value="t"):
             rc = cmd_admin_cert_renew(client, _args(out_crt, out_key))
@@ -582,7 +589,7 @@ class TestWriteFailure:
     def test_unexpected_abort_also_leaves_no_plaintext_behind(self, tmp_path, monkeypatch):
         """The #476 shape: a non-OSError abort must not leave staged key material."""
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         monkeypatch.setattr(os, "replace", MagicMock(side_effect=KeyboardInterrupt))
         with _dialing(_StubTransport()), patch("venya_cli.commands._elevate", return_value="t"):
             with pytest.raises(KeyboardInterrupt):
@@ -595,16 +602,16 @@ class TestCsrShape:
     """T10 + T11 — what gets built client-side, and what must never be printed."""
 
     @staticmethod
-    def _run(tmp_path) -> _StubTransport:
+    def _run(tmp_path, monkeypatch) -> _StubTransport:
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         stub = _StubTransport()
         with _dialing(stub), patch("venya_cli.commands._elevate", return_value="t"):
             assert cmd_admin_cert_renew(client, _args(tmp_path / "n.crt", tmp_path / "n.key")) == 0
         return stub
 
-    def test_csr_curve_is_admin_accepted(self, tmp_path):
-        csr = x509.load_pem_x509_csr(self._run(tmp_path).calls[-1]["json"]["csr_pem"].encode())
+    def test_csr_curve_is_admin_accepted(self, tmp_path, monkeypatch):
+        csr = x509.load_pem_x509_csr(self._run(tmp_path, monkeypatch).calls[-1]["json"]["csr_pem"].encode())
         assert csr.public_key().curve.name == "secp256r1"
         assert csr.public_key().curve.name in ADMIN_CSR_CURVE_NAMES
 
@@ -614,15 +621,15 @@ class TestCsrShape:
 
         assert ADMIN_CSR_CURVE_NAMES == tuple(accepted_csr_curve_names())
 
-    def test_csr_subject_claims_no_identity(self, tmp_path):
+    def test_csr_subject_claims_no_identity(self, tmp_path, monkeypatch):
         """The server discards the subject; the client must not pretend otherwise."""
-        csr = x509.load_pem_x509_csr(self._run(tmp_path).calls[-1]["json"]["csr_pem"].encode())
+        csr = x509.load_pem_x509_csr(self._run(tmp_path, monkeypatch).calls[-1]["json"]["csr_pem"].encode())
         assert not any(attr.oid == NameOID.COMMON_NAME for attr in csr.subject)
 
-    def test_no_private_key_material_ever_reaches_output(self, tmp_path, capsys):
+    def test_no_private_key_material_ever_reaches_output(self, tmp_path, capsys, monkeypatch):
         """T11 — the zero-plaintext negative."""
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         with _dialing(_StubTransport()), patch("venya_cli.commands._elevate", return_value="t"):
             assert cmd_admin_cert_renew(client, _args(tmp_path / "n.crt", tmp_path / "n.key")) == 0
         captured = capsys.readouterr()
@@ -655,10 +662,10 @@ class TestNoNetworkGuarantee:
             assert run_command(ns) == 0
         client_cls.assert_not_called()
 
-    def test_renew_is_not_swept_into_the_read_local_gate(self, tmp_path):
+    def test_renew_is_not_swept_into_the_read_local_gate(self, tmp_path, monkeypatch):
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        os.environ["VENYA_ADMIN_CERT"] = str(crt)
-        os.environ["VENYA_ADMIN_KEY"] = str(key)
+        monkeypatch.setenv("VENYA_ADMIN_CERT", str(crt))
+        monkeypatch.setenv("VENYA_ADMIN_KEY", str(key))
         ns = SimpleNamespace(
             command="admin",
             admin_command="cert",
@@ -679,10 +686,10 @@ class TestNoNetworkGuarantee:
             assert run_command(ns) == 0
         client_cls.assert_called_once()  # it needs the network, so it got the client
 
-    def test_direct_dispatch_reaches_the_renew_handler(self, tmp_path):
+    def test_direct_dispatch_reaches_the_renew_handler(self, tmp_path, monkeypatch):
         """`cmd_admin_cert`'s own branch (not the pre-gate) answers renew."""
         crt, key, _ = _pair(tmp_path, "cfg", 30)
-        client = _client(tmp_path, crt, key)
+        client = _client(tmp_path, crt, key, monkeypatch=monkeypatch)
         with _dialing(_StubTransport()), patch("venya_cli.commands._elevate", return_value="t"):
             assert cmd_admin_cert(client, _args(tmp_path / "n.crt", tmp_path / "n.key")) == 0
 

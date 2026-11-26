@@ -107,9 +107,9 @@ class _StubTransport:
         pass
 
 
-def _admin_ca(tmp_path: Path) -> Path:
+def _admin_ca(tmp_path: Path, monkeypatch) -> Path:
     """A real admin CA on disk, written through the shipped #547 path."""
-    os.environ["VENYA_ADMIN_CA_KEY_PASSPHRASE"] = LEAF_PASSPHRASE
+    monkeypatch.setenv("VENYA_ADMIN_CA_KEY_PASSPHRASE", LEAF_PASSPHRASE)
     ca_dir = tmp_path / "admin-ca"
     assert cmd_admin_init_admin_ca(SimpleNamespace(output_dir=str(ca_dir))) == 0
     return ca_dir
@@ -119,13 +119,13 @@ def _generate_args(ca_dir: Path, out: Path, identity: str = "admin@example.com")
     return SimpleNamespace(identity=identity, ca_dir=str(ca_dir), output_dir=str(out))
 
 
-def _renew_client(tmp_path: Path, cert_path: Path, key_path: Path):
+def _renew_client(tmp_path: Path, cert_path: Path, key_path: Path, monkeypatch):
     cfg = tmp_path / "config.json"
     cfg.write_text('{"server_url": "https://core.test:8443"}', encoding="utf-8")
-    os.environ["VENYA_CONFIG"] = str(cfg)
-    os.environ["SSL_CERT_FILE"] = str(cert_path)
-    os.environ["VENYA_ADMIN_CERT"] = str(cert_path)
-    os.environ["VENYA_ADMIN_KEY"] = str(key_path)
+    monkeypatch.setenv("VENYA_CONFIG", str(cfg))
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert_path))
+    monkeypatch.setenv("VENYA_ADMIN_CERT", str(cert_path))
+    monkeypatch.setenv("VENYA_ADMIN_KEY", str(key_path))
     client = APIClient()
     client.config.access_token = "session-bearer"
     return client
@@ -205,8 +205,8 @@ class TestPositiveWritesEncrypted:
         with pytest.raises(TypeError):
             serialization.load_pem_private_key(data, password=None)
 
-    def test_p1_generate_admin_cert_writes_encrypted_key(self, tmp_path, capsys):
-        ca_dir = _admin_ca(tmp_path)
+    def test_p1_generate_admin_cert_writes_encrypted_key(self, tmp_path, capsys, monkeypatch):
+        ca_dir = _admin_ca(tmp_path, monkeypatch)
         out = tmp_path / "leaf"
         rc = cmd_admin_generate_admin_cert(_generate_args(ca_dir, out))
         assert rc == 0
@@ -222,7 +222,7 @@ class TestPositiveWritesEncrypted:
     def test_p2_cert_renew_writes_encrypted_key(self, tmp_path, capsys, monkeypatch):
         monkeypatch.setenv("VENYA_ADMIN_CA_KEY_PASSPHRASE", LEAF_PASSPHRASE)
         cp, kp = _seed_pair(tmp_path)
-        client = _renew_client(tmp_path, cp, kp)
+        client = _renew_client(tmp_path, cp, kp, monkeypatch)
         # the mint signs whatever public key the handler put in the CSR, like a CA does
         captured = {}
 
@@ -242,11 +242,11 @@ class TestPositiveWritesEncrypted:
         assert "encrypted at rest with VENYA_ADMIN_CA_KEY_PASSPHRASE" in out_text
         assert "Admin mTLS:      the CLI opens this key with that variable" in out_text
 
-    def test_p2b_renew_refuses_before_any_write_when_the_passphrase_is_missing(self, tmp_path, capsys):
+    def test_p2b_renew_refuses_before_any_write_when_the_passphrase_is_missing(self, tmp_path, capsys, monkeypatch):
         """The ordering that protects the operator: no ceremony, no mint, no file touched."""
         cp, kp = _seed_pair(tmp_path)
         before = kp.read_bytes()
-        client = _renew_client(tmp_path, cp, kp)
+        client = _renew_client(tmp_path, cp, kp, monkeypatch)
         with patch("venya_cli.commands._elevate") as elevate:
             rc = cmd_admin_cert_renew(client, _renew_args(cp, kp))
         assert rc == 1
@@ -269,8 +269,8 @@ class TestRefusalOrdering:
             monkeypatch.setenv("VENYA_ADMIN_CA_KEY_PASSPHRASE", value)
         assert _admin_leaf_key_passphrase_or_none() is None
 
-    def test_n1_unset_refuses_and_creates_no_directory_and_no_file(self, tmp_path, capsys):
-        ca_dir = _admin_ca(tmp_path)
+    def test_n1_unset_refuses_and_creates_no_directory_and_no_file(self, tmp_path, capsys, monkeypatch):
+        ca_dir = _admin_ca(tmp_path, monkeypatch)
         os.environ.pop("VENYA_ADMIN_CA_KEY_PASSPHRASE", None)
         out = tmp_path / "never-created"
         rc = cmd_admin_generate_admin_cert(_generate_args(ca_dir, out))
@@ -286,7 +286,7 @@ class TestRefusalOrdering:
     def test_n2_n3_empty_and_whitespace_only_refuse_the_same_way(self, tmp_path, capsys, value, monkeypatch):
         """N2 (empty) and N3 (whitespace-only, the ruled denial) in one parametrized
         shape, because they are the same decision: no passphrase."""
-        ca_dir = _admin_ca(tmp_path)
+        ca_dir = _admin_ca(tmp_path, monkeypatch)
         monkeypatch.setenv("VENYA_ADMIN_CA_KEY_PASSPHRASE", value)
         out = tmp_path / "nope"
         assert cmd_admin_generate_admin_cert(_generate_args(ca_dir, out)) == 1
@@ -306,7 +306,7 @@ class TestRefusalOrdering:
         material-not-length posture this cell pinned still lives in #554's suite, and the
         at-floor positive is `test_at_floor_passphrase_is_accepted_inclusive`.
         """
-        ca_dir = _admin_ca(tmp_path)
+        ca_dir = _admin_ca(tmp_path, monkeypatch)
         monkeypatch.setenv("VENYA_ADMIN_CA_KEY_PASSPHRASE", "x")
         out = tmp_path / "leaf"
         assert cmd_admin_generate_admin_cert(_generate_args(ca_dir, out)) == 1
@@ -317,14 +317,14 @@ class TestRefusalOrdering:
         # Never the value, never its length (§6 law): the typed "x" must not appear.
         assert "' x" not in err and "1 character" not in err
 
-    def test_refusal_names_the_variable_and_the_fixing_command(self, tmp_path, capsys):
+    def test_refusal_names_the_variable_and_the_fixing_command(self, tmp_path, capsys, monkeypatch):
         """iid 794: this cell used to pin the shared CA setup fragment HERE, at a leaf-key
         site where the signing authority already exists — so the fixing command it named was
         a mint the operator must not run. The refusal itself, its rc, and the
         before-any-filesystem-work ordering are unchanged; the repair text is per-site now,
         and the mint pointer is asserted ABSENT rather than quietly dropped from the check.
         The CA-precondition sites keep that fragment (see TestSharedHintFragment)."""
-        ca_dir = _admin_ca(tmp_path)
+        ca_dir = _admin_ca(tmp_path, monkeypatch)
         os.environ.pop("VENYA_ADMIN_CA_KEY_PASSPHRASE", None)
         out = tmp_path / "x"
         assert cmd_admin_generate_admin_cert(_generate_args(ca_dir, out)) == 1
@@ -347,8 +347,8 @@ class TestThePartBReadSide:
     and the refusal when no passphrase is configured names the variable.
     """
 
-    def test_n4_a_key_written_by_p1_loads_at_the_mtls_path(self, tmp_path):
-        ca_dir = _admin_ca(tmp_path)
+    def test_n4_a_key_written_by_p1_loads_at_the_mtls_path(self, tmp_path, monkeypatch):
+        ca_dir = _admin_ca(tmp_path, monkeypatch)
         out = tmp_path / "leaf"
         assert cmd_admin_generate_admin_cert(_generate_args(ca_dir, out)) == 0
         cert_path, key_path = out / "admin.crt", out / "admin.key"
@@ -362,7 +362,7 @@ class TestThePartBReadSide:
 
     def test_n4b_the_same_key_still_refuses_without_a_passphrase(self, tmp_path, monkeypatch):
         """The negative half of the cell above: no plaintext fallback, and a refusal BY NAME."""
-        ca_dir = _admin_ca(tmp_path)
+        ca_dir = _admin_ca(tmp_path, monkeypatch)
         out = tmp_path / "leaf"
         assert cmd_admin_generate_admin_cert(_generate_args(ca_dir, out)) == 0
         cert_path, key_path = out / "admin.crt", out / "admin.key"
@@ -376,7 +376,7 @@ class TestThePartBReadSide:
     def test_the_refusal_and_the_success_output_both_state_the_pairing(self, tmp_path, capsys, monkeypatch):
         """§3.3: the wording is the bridge between Part A and Part B — and after Part B it
         states the PAIRING (write encrypted, read with the same variable), not a gap."""
-        ca_dir = _admin_ca(tmp_path)
+        ca_dir = _admin_ca(tmp_path, monkeypatch)
         monkeypatch.delenv("VENYA_ADMIN_CA_KEY_PASSPHRASE", raising=False)
         assert cmd_admin_generate_admin_cert(_generate_args(ca_dir, tmp_path / "a")) == 1
         refusal = capsys.readouterr().err
@@ -389,10 +389,10 @@ class TestThePartBReadSide:
         assert "encrypted at rest with VENYA_ADMIN_CA_KEY_PASSPHRASE" in success
         assert "Admin mTLS:      the CLI opens this key with that variable at dial time" in success
 
-    def test_the_wording_carries_no_severity_language(self, tmp_path, capsys):
+    def test_the_wording_carries_no_severity_language(self, tmp_path, capsys, monkeypatch):
         """ALPHA-tone discipline on operator-facing text: state the mechanism, not a
         catastrophe. No word in this family belongs in a success readout."""
-        ca_dir = _admin_ca(tmp_path)
+        ca_dir = _admin_ca(tmp_path, monkeypatch)
         assert cmd_admin_generate_admin_cert(_generate_args(ca_dir, tmp_path / "c")) == 0
         text = capsys.readouterr().out.lower()
         for banned in ("critical", "severe", "urgent", "vulnerable", "attack", "exploit", "leak"):
@@ -418,11 +418,11 @@ class TestSharedHintFragment:
         assert ADMIN_CA_SETUP_FRAGMENT in err
         assert "admin CA key not found" in err
 
-    def test_missing_ca_certificate_hint_names_the_precondition(self, tmp_path, capsys):
+    def test_missing_ca_certificate_hint_names_the_precondition(self, tmp_path, capsys, monkeypatch):
         ca_dir = tmp_path / "half-a-ca"
         ca_dir.mkdir()
         (ca_dir / "admin-ca.key").write_bytes(b"placeholder")  # key present, cert absent
-        os.environ["VENYA_ADMIN_CA_KEY_PASSPHRASE"] = LEAF_PASSPHRASE
+        monkeypatch.setenv("VENYA_ADMIN_CA_KEY_PASSPHRASE", LEAF_PASSPHRASE)
         rc = cmd_admin_generate_admin_cert(_generate_args(ca_dir, tmp_path / "leaf"))
         assert rc == 1
         err = capsys.readouterr().err
