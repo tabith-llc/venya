@@ -28,10 +28,13 @@ Three shapes, in the order a reader meets them:
   write-back run in a worker thread for the same reason #603 offloads the snapshot publisher: a collector
   that stalls must not park the core's single event loop, and a cycle is worth no more than a delay.
 
-**What this module does not do.** It sends nothing new: `SiemDeliveryRefused` and the rest of the
+**What this module does not do.** It invents nothing: `SiemDeliveryRefused` and the rest of the
 delivery vocabulary are the shipped ones, and `R-2674` cl.5 leaves delivery semantics undecided, so no
 error class, retry guard or reclassification is added here. It mints no ids, selects no classes (that is
-the emitter's face, `R-2943` cl.1), and turns nothing on for a deployment that did not ask for it.
+the emitter's face, `R-2943` cl.1), and turns nothing on for a deployment that did not ask for it. What
+it does add, at `#824`, is the carry: a statement the drain announced about one destination is handed to
+the OTHER destination by `_carry_statements`, after the ledger has inserted it — the listener
+exclusion in `SIEM_STREAM_STATEMENT_TYPES` stays, because that is the path a failed send feeds.
 """
 
 from __future__ import annotations
@@ -72,6 +75,11 @@ logger = logging.getLogger("venya.server")
 #: failure row, offer it, fail to send it, journal another, forever, on the one channel that cannot
 #: carry any of it. The set is drawn from the shipped constants rather than re-typed, so a rename on the
 #: emitter face moves this set with it.
+#:
+#: This is the bound on the LISTENER road, and nothing more: the rows still reach a collector, by
+#: `SiemStream._carry_statements`, which offers them once the ledger has minted their ids and only to a
+#: stream that has a second destination to carry them. Excluding them here is what keeps a failed send
+#: from minting the next one; the carry is what stops the news from being silent (`#824`).
 #:
 #: Home ruling: `wren-answer-1852-seam-decision-20261124.md`, decision 1 clause 3.
 SIEM_STREAM_STATEMENT_TYPES: frozenset[str] = frozenset(
@@ -166,7 +174,7 @@ _PARK_KEY = "venya_siem_parked_copies"
 
 
 def feed_exclusion_types(emitter: SiemEmitter) -> frozenset[str]:
-    """Which event types this stream must never hand back to itself.
+    """Which event types this stream must never hand back to itself AT THE FEED.
 
     The four statements above are always excluded. The suppression summary joins them only on a stream
     that does not carry its class: `SiemEmitter.offer` counts a withheld row as suppressed
@@ -175,7 +183,8 @@ def feed_exclusion_types(emitter: SiemEmitter) -> frozenset[str]:
     arm the latch again, and produce a fresh summary every cycle forever. It is the same self-feeding
     shape the four are excluded for, arrived at from the other side, and the default selection carries
     `security`, so the summary travels by default (`R-2964` cl.2 — the collector is owed the sentence
-    about what was withheld).
+    about what was withheld). This set is unchanged by `#824`: the carry of a delivery statement is an
+    explicit offer after the insert, not a listener, and a row this set holds back never reaches it.
     """
     excluded = set(SIEM_STREAM_STATEMENT_TYPES)
     if classify_event_type(SUPPRESSION_EVENT_TYPE) not in emitter._selected:
@@ -437,10 +446,11 @@ class SiemStream:
     # -- the cycle -----------------------------------------------------------------
 
     def run_cycle(self, session_factory: Any) -> Any:
-        """One take-send-confirm pass and its write-back. Blocking: reached only from a worker thread.
+        """One take-send-confirm pass, its write-back, and the carry of what that pass announced.
 
         Ordering is the one `R-2972` cl.3 and the shipped latches require: move the staged rows in, send
-        and clear by confirmed id, then read the statements the cycle owes, then journal them. A
+        and clear by confirmed id, then read the statements the cycle owes, then journal them, then hand
+        the journalled statements back to the buffer for the arm that is alive (`_carry_statements`). A
         statement is never offered into a buffer that has just overflowed, because the event it is about
         is the event the drop-oldest rule would take.
         """
@@ -453,9 +463,15 @@ class SiemStream:
             logger.warning("SIEM stream: cycle failed; buffered lines stay buffered for the next pass", exc_info=True)
             return None
         try:
-            self._journal(session_factory, rows)
+            landed = self._journal(session_factory, rows)
         except Exception:
             logger.warning("SIEM stream: statement rows did not reach the ledger, so none was offered", exc_info=True)
+            return rows
+        # The statements now carry the ids the ledger minted, so the news of one arm's state can be
+        # handed to the other (`#824`). It happens here, after the insert, and not through the feed
+        # listener, which stays closed against these types: `never_offers` is the bound on the path a
+        # failed send mints more of the same, and this is the one path that is not that.
+        self._carry_statements(landed)
         return rows
 
     def _offer_and_cycle(self) -> list[dict[str, Any]]:
@@ -514,14 +530,57 @@ class SiemStream:
         with self._stage_lock:
             return len(self._staged)
 
-    def _journal(self, session_factory: Any, rows: list[dict[str, Any]]) -> None:
-        """Write the cycle's statement rows through the ledger, so their ids are minted at insert.
+    def _carry_statements(self, landed: list[dict[str, Any]]) -> None:
+        """Hand the cycle's delivery statements to the arm that is alive (`#824`, `R-3117` cl.3).
+
+        The mechanism in one sentence: a statement the drain announced about destination X is staged
+        back into the one buffer only when the stream has a destination other than X, so the row
+        reaches the collector that is still taking batches and never reaches only the one that is not.
+
+        Why an offer here and not through the listener: `never_offers` keeps these four types out of
+        `stage`'s normal road, and that exclusion is the bound on the self-feeding loop (`R-3114` cl.3,
+        `wren-answer-1852-seam-decision-20261124.md` decision 1 clause 3) — a row that the ledger
+        journalled because a send failed must not be handed back to the path whose failure mints more
+        of the same with nothing to end it. The cycle has already ended that road: it is over, its
+        announcements are fixed in number by the per-destination attempt bound, and a row about a
+        lapsed arm is carried once, by the arm that took a batch. The supply of rows therefore stops
+        where the shipped latch already stops it, and the shared buffer is not widened by this method.
+
+        One buffer, one cleared decision (`R-3040` Q1=A): the rows ride `stage`, exactly as every other
+        row does, and they leave the buffer only when every ARMED destination has confirmed them. A
+        lapsed arm never confirms, so on a stream where the live arm is the only armed one the row
+        clears on that arm; on a stream where every arm is lapsed, `stage`'s own bound and the emitter's
+        drop-oldest rule keep the buffer at `max_buffer_size` rows, counted, never unbounded.
+        """
+        carry: list[dict[str, Any]] = []
+        for row in landed:
+            if row["event_type"] not in SIEM_STREAM_STATEMENT_TYPES:
+                continue
+            about = _fields_body(row.get("fields")) or {}
+            destination = about.get("destination")
+            if not isinstance(destination, str) or not any(name != destination for name in self.destinations):
+                # A one-destination stream has no other arm to carry its news, and a row that names no
+                # arm is not this leg's subject. Both stay in the ledger and off the wire, as shipped.
+                continue
+            carry.append(row)
+        if carry:
+            self.stage(carry)
+
+    def _journal(self, session_factory: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Write the cycle's statement rows through the ledger, and hand back what it minted.
 
         `R-2942` and `R-2972` cl.3: this module mints no correlation ids, and a statement on the wire
         that the ledger does not hold is a claim an auditor cannot look up. The rows ride one session of
         this task's own and one transaction, and the feed listener is what puts a statement that may
         travel back into the buffer — so the summary reaches the collector by the same single path as
         every other event, and the excluded types in `never_offers` never reach it at all.
+
+        The ids come back in the shape `SiemEmitter.offer` takes, because that is the only way a
+        statement can be offered with the id the store gave it (`#824`): read at `flush`, when the
+        insert has run and the object still holds this transaction's own values, and handed to
+        `_carry_statements` only once `commit` has landed them. A row the ledger does not hold is never
+        on the wire, which is the same rule `test_a_rolled_back_write_never_reaches_the_wire` holds the
+        feed to.
 
         The gap event is not written here, and that is a shipped limit rather than a choice made in this
         file: `SiemEmitter` exposes no latch clear at this face (no `take_gap_event`; `_last_dropped_id`
@@ -530,26 +589,40 @@ class SiemStream:
         reports worse than not naming it twice. Reported as a finding, not worked around.
         """
         if not rows:
-            return
+            return []
         from core.iam.models import AuditEvent
 
         db = session_factory()
+        landed: list[dict[str, Any]] = []
         try:
+            events = []
             for row in rows:
-                db.add(
-                    AuditEvent(
-                        event_type=row["event_type"],
-                        user_id=row["user_id"],
-                        fields=row["fields"],
-                        timestamp=row["timestamp"],
-                    )
+                event_row = AuditEvent(
+                    event_type=row["event_type"],
+                    user_id=row["user_id"],
+                    fields=row["fields"],
+                    timestamp=row["timestamp"],
                 )
+                db.add(event_row)
+                events.append(event_row)
+            db.flush()
+            landed = [
+                {
+                    "id": event_row.id,
+                    "event_type": event_row.event_type,
+                    "user_id": event_row.user_id,
+                    "fields": event_row.fields,
+                    "timestamp": event_row.timestamp,
+                }
+                for event_row in events
+            ]
             db.commit()
         except Exception:
             db.rollback()
             raise
         finally:
             db.close()
+        return landed
 
 
 def build_siem_stream(config: SiemStreamConfig | None) -> SiemStream | None:
