@@ -77,7 +77,11 @@ _spec.loader.exec_module(gen)
 #: been. Set by running the generator at the cut commit (`--write`) and filling this in from ITS
 #: OWN stdout, in the same changeset. It is no longer ``None``: the generator ran at `25ece37`
 #: (`d3897ec`, 105 cites re-pinned, manifest 96 -> 93 keys). At the face named below `--write`
-#: reported `re-pinned 104 cites and re-keyed 9 manifest keys at ff555b20…`. The live count reads
+#: reported `re-pinned 104 cites and re-keyed 3 manifest keys at 938e248c…`: three
+#: `commands.py` cites moved +15, the height of the session-verb refusal inserted ahead of them
+#: (`2264 -> 2279`, `3549 -> 3564`, `3986 -> 4001`), and every other cite re-resolved to the line it
+#: already printed — exact by verification rather than inheritance. The previous strike, `ff555b20…`,
+#: reported `re-pinned 104 cites and re-keyed 9 manifest keys`. The live count reads
 #: 104 where the previous strike reported 105, and `--check` on the face BEFORE `--write` already
 #: printed 104 — this changeset re-pins, it does not drop a cite; nobody should read the count
 #: difference as inherited from this strike without checking the page's dated block. What moved is
@@ -98,7 +102,7 @@ _spec.loader.exec_module(gen)
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
 PINNED_AT: str | None = (
-    "ff555b2059ec1a9bd976c90848d3d1c137318885"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "938e248ce4d87cee658850b4952ca339da2551cc"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.
