@@ -133,22 +133,33 @@ class TestArmedWithNoLossReadsZero:
 
     def test_the_census_inversion_the_defect_reported(self, tmp_path):
         """`444` §3(b) counted '40 # HELP families, 0 matching siem|drop|deliv|gap' at the shipped
-        surface. The predicate that could have returned the opposite answer is the same grep."""
+        surface. The predicate that could have returned the opposite answer is the same grep.
+
+        This binds a stream, so it grades the AC 9 face that keeps all three families, and the census
+        is not carried by the lapse HELP line alone: the two counter families match on their own.
+        """
         RT.build_siem_stream(_config(tmp_path))
         body = _scrape()
         census = [
             l for l in body.splitlines() if l.startswith("# HELP") and any(k in l for k in ("siem", "drop", "deliv"))
         ]
         assert census, "no SIEM-named HELP line — the 444 §3(b) census still reads zero"
+        counters = [l for l in census if LAPSED not in l]
+        assert counters, "the census survives only on the lapse line, so the unbound face would empty it"
 
     def test_unbound_reads_zero_and_names_no_destination(self):
-        """§1.4's not-armed face: the counters read zero and the lapse family carries no lines —
-        a deployment that never configured the section states no destination, armed or lapsed."""
+        """§1.4's not-armed face plus AC 9: the counters read zero (their honest since-process-start
+        value) and the lapse family is ABSENT — no sample, no TYPE line, no name anywhere.
+
+        Absence is what tells "SIEM not configured" from "configured and idle", which is a sample at
+        0, so the unbound scrape must not carry the family's own text at all.
+        """
         M.SIEM_STREAM_COLLECTOR.bind(None)
         body = _scrape()
         assert _value(body, BUFFER) == 0.0
         assert _value(body, OVERFLOW) == 0.0
         assert _lines(body, LAPSED) == []
+        assert LAPSED not in body, f"AC 9: the lapse family is exposed with no stream bound: {body.count(LAPSED)} hits"
 
 
 # -------------------------------------------------------------------------------------------
