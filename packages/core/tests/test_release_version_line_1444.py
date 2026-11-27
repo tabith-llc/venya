@@ -27,11 +27,11 @@ the offset spells. Both instruments in ``TestReleaseDateReader`` therefore have 
 Dates are compared against the tag that carries the version, read as an offset-aware
 timestamp and converted: naive timestamps are refused, never assumed to be somebody's local time.
 
-**Red today, by design.** This tree declares ``0.1.0beta3``; ``README.md`` carries no version line;
-the ``venya.ai`` page still says ``Version 0.1.0alpha15`` with no date. A check that read green
-against that face would be manufacturing a release act nobody performed. The lines that carry the
-version land in the follow-up legs of that ruling, so this gate is meant to be red until then and to go green when they
-merge — not to be softened now.
+**The three faces move together.** ``README.md`` carries the line the ruling names, and the page is
+compared only when ``$VENYA_SITE_SOURCE`` names a capture. Nothing here reads the network. What these
+cells answer is the tree as it stands: green while the README dates its release the same UTC day its
+own tag resolves to, red wherever the two part company. When they part, the artifact is the thing to
+fix — never the reading.
 
 What this gate deliberately does not do:
 
@@ -421,11 +421,11 @@ def site_problems(
 
 
 class TestRealTree:
-    """These cells read this repository as it stands, and they are red today.
+    """These cells read this repository as it stands.
 
-    That is the point of the leg: the rule is standing, the artifacts do not yet carry the line, and
-    the gate says so in the suite every lane runs. The fix is the follow-up legs of that ruling writing the lines, not
-    this check giving way.
+    The rule is standing and the artifact now carries the line, so the pair is green where the README
+    agrees with its own tag in UTC and red wherever the two disagree. The fix when they disagree is
+    the artifact, never this check giving way.
     """
 
     def test_readme_top_line_states_the_declared_version_and_a_utc_date(self):
@@ -532,13 +532,16 @@ class TestReleaseDateReader:
             assert utc_date(iso) == git_day, f"{tag}: {utc_date(iso)} vs {git_day}"
         assert utc_date(_run_git(repo, "log", "-1", "--format=%cI", CROSSING_TAG, hermetic=True)) == CROSSING_UTC_DAY
 
-    def test_the_untagged_version_has_no_date_to_compare(self):
-        """The face tonight: ``0.1.0beta3`` is declared and tagged by nobody, so nothing is released.
+    def test_the_untagged_version_has_no_date_to_compare(self, tmp_path):
+        """A version no tag names has no date to compare — the reader answers None, not HEAD's day.
 
-        The reader answers None — it does not invent a date out of the working tree's HEAD.
+        ``0.1.0beta3`` is tagged, so the untagged shape is planted: a venue holding one tag answers
+        None for a version it has no tag for, and the tag's UTC day for the version it does.
         """
         assert declared_version(_ROOT) == "0.1.0beta3", "the declared plate moved; re-derive this cell"
-        assert release_date_utc(_ROOT, "0.1.0beta3") is None
+        repo = planted_crossing_tag(tmp_path / "untagged")
+        assert release_date_utc(repo, "0.0.0-no-such-release") is None
+        assert release_date_utc(repo, "0.0.0-crossing") == CROSSING_UTC_DAY
 
 
 # --------------------------------------------------------------------------- the paired negatives
@@ -552,6 +555,9 @@ class TestPlantedDefects:
     """
 
     DECLARED = "0.1.0beta3"
+    # A PLANTED pair, not the beta3 tag face: readme_problems is a pure function, and these two agree
+    # with each other so the pair can be refused for other reasons. The real v0.1.0beta3 dates 2026-11-18
+    # in UTC, which is what TestRealTree compares against the README.
     TAG_UTC = "2026-11-17"
     GOOD = "Current release: 0.1.0beta3, released 2026-11-17"
 
