@@ -221,10 +221,14 @@ straight off the process environment by `start_metrics_server` in
 `venya_siem_buffer_dropped_total` (lines the emitter buffer shed at its bound),
 `venya_siem_stream_overflow_total` (lines the staged handoff shed while a send was in flight), and
 `venya_siem_destination_lapsed{destination="…"}` (1 while an arm is in its give-up state). All three
-are read from the running stream at scrape time — the surface holds no copy of the numbers — and all
-three are present on every core scrape: zero with no loss, zero with the stream not configured.
-Before this row the drop counts existed only in process memory and the WARNING lines; an operator
-watching a stream that was silently shedding rows had nothing to watch.
+are read from the running stream at scrape time — the surface holds no copy of the numbers — and while
+a stream is bound all three are present: zero with no loss, a per-destination `0` while an arm is armed.
+With the section not configured the two counters still read `0` (that is what they mean since process
+start), and `venya_siem_destination_lapsed` is **absent** — no line for it at all, no `# TYPE` header.
+Absence there is *no data because nothing is configured*, not *no loss*: an alert keyed on the name
+finds the deployment unconfigured rather than healthy, and the healthy idle face is what a `0` sample
+means. Before this row the drop counts existed only in process memory and the WARNING lines; an
+operator watching a stream that was silently shedding rows had nothing to watch.
 
 **Do not put this name in `$VENYA_ENV_DIR/.env`.** A `pydantic-settings` env file is loaded into
 the model, never into `os.environ`, so `VENYA_METRICS_PORT` sitting in `/opt/venya/.env` is read

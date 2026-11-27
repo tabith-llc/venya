@@ -243,8 +243,11 @@ class SiemStreamCollector:
     the counter that moved. The stream is bound once, at its own construction site
     (`build_siem_stream`), and this collector never builds one.
 
-    With no stream bound — the deployment that never configured the section — the families are still
-    present and read zero, so an alert keyed on them needs no two-face query (iid 832 §1.4).
+    With no stream bound — the deployment that never configured the section — the two loss COUNTERS
+    are still present and read zero, because zero is what they mean since process start. The lapse
+    gauge is not emitted at all: no destination is configured, so there is no arm to state a posture
+    for. That absence is the reading (iid 832 AC 9) — "no data because nothing is configured" reads
+    differently from "configured and not lapsed", which is a sample at 0.
     """
 
     def __init__(self) -> None:
@@ -290,7 +293,10 @@ class SiemStreamCollector:
                 lapsed.add_metric(["other"], 1 if any(folded) else 0)
         yield dropped
         yield overflow
-        yield lapsed
+        if stream is not None:
+            # AC 9: a family with a TYPE line and no samples would read like a configured stream whose
+            # destinations are all absent. With no stream bound the whole family stays unexposed.
+            yield lapsed
 
 
 SIEM_STREAM_COLLECTOR = SiemStreamCollector()
