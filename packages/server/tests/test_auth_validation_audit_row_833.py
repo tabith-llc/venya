@@ -48,9 +48,10 @@ here is a `SELECT` the test could not have faked.
 
 from __future__ import annotations
 
-import inspect
 import json
 import logging
+import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -535,12 +536,35 @@ class TestAStoreFailureDoesNotLaunderTheBodyIntoTheJournal:
         assert lines[0].levelno == logging.ERROR, lines[0].levelno
         assert "OSError" in lines[0].getMessage(), lines[0].getMessage()
 
-    def test_the_401_road_keeps_its_traceback(self):
-        """The other half of the design: the shipped writer is shared with the 401 road, where the chain
-        is operator-useful and no validation error is in flight. It must not have been quieted."""
-        body = inspect.getsource(AL.record_login_failure)
-        assert "logger.exception(" in body, "the 401 road lost its traceback (F-1956-1 must not cost it)"
-        assert "log_chain" in body, "the road split is gone, so both faces log the same way again"
+    def test_the_401_road_keeps_its_traceback(self, core_app, caplog):
+        """The other half of the design, DRIVEN not read: the shipped writer is shared with the 401 road,
+        where the chain is operator-useful and no validation error is in flight, so it must not have been
+        quieted — and the caller's bytes must not ride it either.
+
+        A source-text read of the writer stayed green with the call dead code (review 1961 F-1961-2, the
+        MUT-7 block in `logs/mutation.txt`), so this cell walks the real handler road with the audit write
+        refusing, and reads the journal for an actual traceback.
+        """
+        from server.fido2.manager import WebAuthnError
+
+        fido = MagicMock()
+        fido.finish_authentication.side_effect = WebAuthnError("assertion rejected")
+        core_app.state.fido2_manager = fido
+        core_app.state.backend = SimpleNamespace(get_session=_broken_ledger_sessionmaker())
+
+        with caplog.at_level(logging.DEBUG):
+            resp = _post(core_app, body={"challenge_id": "c-1", "response": {"id": "x"}}, ip="203.0.113.63")
+        assert resp.status_code == 401, resp.text
+        assert "login failure (cli/assertion)" in caplog.text, caplog.text
+        assert (
+            "Traceback (most recent call last)" in caplog.text
+        ), "the 401 road's traceback is gone and no cell said so"
+
+        with caplog.at_level(logging.DEBUG):
+            caplog.clear()
+            leak = _post(core_app, body={"challenge_id": CANARY, "response": {"id": CANARY}}, ip="203.0.113.64")
+        assert leak.status_code == 401, leak.text
+        assert CANARY not in caplog.text, "the 401 road journalled the caller's bytes: " + caplog.text[:800]
 
 
 class TestARefusalThatReachedNoLedgerDoesNotBurnTheWindow:
@@ -573,6 +597,53 @@ class TestARefusalThatReachedNoLedgerDoesNotBurnTheWindow:
         third = _post(core_app, BROWSER_DOOR, body={}, ip="203.0.113.61")
         assert third.status_code == 422
         assert len(_refusals(ledger)) == 1, "a written row must still coalesce inside its window"
+
+    def test_a_late_failure_lifts_only_its_own_stamp(self, core_app, ledger, monkeypatch):
+        """The bound face of the rollback (review 1961 F-1961-1): a failure that returns AFTER its own
+        window has reopened lifts its own stamp and nobody else's.
+
+        Request 1 reaches the writer and blocks. Its window closes. Request 2 then writes a row and
+        stamps. Request 1's failure lifts by KEY would delete request 2's live stamp, and request 3,
+        inside request 2's window, would write a SECOND row — two rows against the limit of one.
+
+        The window is shrunk here so the ordering is observable in a second; the shipped code reads
+        `VALIDATION_REFUSAL_WINDOW_SECONDS` at call time, so this is the same statement with a longer
+        wait, and the 60 s face is reachable on a connect that hangs past a minute (review §3).
+        """
+        monkeypatch.setattr(AL, "VALIDATION_REFUSAL_WINDOW_SECONDS", 0.4)
+        hold = threading.Event()
+        release = threading.Event()
+        state = {"down": True}
+
+        def slow_fail():
+            hold.set()
+            release.wait(5)
+            raise OSError("store failed slowly, after the window reopened")
+
+        def get_session():
+            if state["down"]:
+                slow_fail()
+            return ledger()
+
+        monkeypatch.setattr(core_app.state, "backend", SimpleNamespace(get_session=get_session))
+        client = _client(core_app)
+        headers = {"x-forwarded-for": "203.0.113.65"}
+        first = threading.Thread(target=lambda: client.post(BROWSER_DOOR, json={}, headers=headers))
+        first.start()
+        assert hold.wait(3), "the slow attempt never reached the writer"
+        time.sleep(0.6)  # the window closes while the first write is still in flight
+        state["down"] = False
+        client.post(BROWSER_DOOR, json={}, headers=headers)  # request 2: writes, stamps
+        rows_after_request_2 = len(_refusals(ledger))
+        release.set()
+        first.join(timeout=8)  # request 1 fails now, one window later
+        client.post(BROWSER_DOOR, json={}, headers=headers)  # request 3: inside request 2's window
+        rows_after_late_failure = len(_refusals(ledger))
+        assert rows_after_request_2 == 1, rows_after_request_2
+        assert rows_after_late_failure == 1, (
+            "request 1's late failure lifted request 2's live stamp, so the bound opened again inside "
+            f"the same window: {rows_after_request_2} then {rows_after_late_failure}"
+        )
 
     def test_a_store_that_never_recovers_still_writes_nothing_and_rows_nothing(self, core_app, ledger, caplog):
         """The bound's negative: a permanently down store is silence on the LEDGER and noise in the LOG,

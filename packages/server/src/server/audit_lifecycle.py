@@ -137,9 +137,10 @@ def record_validation_refusal(request: Any) -> bool:
       refusing inside it. `log_chain=False` is what keeps the second face honest without taking the
       traceback away from the 401 road, which shares the writer.
     * **a refusal that reached no ledger does not consume the window.** The stamp is taken before the
-      write because two requests in one window must not both row; if the write then fails, the stamp is
-      rolled back, so one outage mutes that source for a window and no longer for every window it spans
-      (F-1956-3). A failed attempt therefore costs a retry, never silence.
+      write because two requests in one window must not both row; if the write then fails, that request's
+      own stamp is rolled back — and only its own, so a late failure cannot lift a newer live stamp — and
+      one outage mutes that source for a window and no longer for every window it spans (F-1956-3). A
+      failed attempt therefore costs a retry, never silence.
     """
     try:
         route_template = getattr(request.scope.get("route"), "path", "") or ""
@@ -172,7 +173,12 @@ def record_validation_refusal(request: Any) -> bool:
             logger.error("lifecycle audit write failed on a validation refusal: %s", type(exc).__name__)
         if not written:
             with _validation_refusal_lock:
-                _validation_refusal_window.pop(key, None)
+                # Lift only THIS request's stamp. A write can fail after another refusal on the same
+                # key has already reopened the window and stamped, and an unconditional pop by key
+                # would delete that live stamp and open the source's one-row bound again inside the
+                # same window (iid 833 repair-2, review 1961 F-1961-1).
+                if _validation_refusal_window.get(key) == stamp:
+                    _validation_refusal_window.pop(key, None)
         return written
     except Exception as exc:
         logger.error("lifecycle audit write failed on a validation refusal: %s", type(exc).__name__)
