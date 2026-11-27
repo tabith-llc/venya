@@ -140,6 +140,36 @@ class TestNoteLoss:
         assert gap["fields"]["last_id_before"] == 6 and gap["fields"]["first_id_after"] == 7, gap["fields"]
         assert gap["fields"]["dropped_count"] == 3, gap["fields"]
 
+    def test_a_folded_loss_moves_the_count_and_waits_for_a_span_of_its_own(self):
+        """The row the caller's id bound dropped is COUNTED; with no id it cannot name a hole yet.
+
+        `F-1945-1`: `stage` keeps a bounded list of the rows it cut, and the oldest ones fall off it.
+        Those rows are still losses, so they join this one total. They arrive WITHOUT ids (the caller
+        has forgotten which they were and has dropped the twin mapping beside them), so no span is
+        honest yet — the count moves and the next statement carries it, which is the same discipline
+        `_arm_gap` already applies when a drop has no survivor to point at.
+        """
+        e = _emitter(4)
+        e.note_loss(ids=[], unnamed=901)
+        assert e.dropped_total == 901, e.dropped_total
+        assert e.take_evicted_ids() == [], "a loss with no ids settled no twin"
+        assert e.take_gap_event() is None, "a count with no id named invented a span boundary"
+        assert not e.drop_pending, "nothing was armed, so nothing is owed a statement yet"
+        e.note_loss(ids=[7], first_id_after=8)  # the next window, with an id it can name
+        gap = e.take_gap_event()
+        assert gap is not None, "the folded count was never carried into a statement"
+        assert gap["fields"]["dropped_count"] == 902, gap["fields"]
+        assert gap["fields"]["last_id_before"] == 7 and gap["fields"]["first_id_after"] == 8, gap["fields"]
+
+    def test_a_negative_folded_count_is_refused(self):
+        """The paired negative on the new argument: a count below zero names no loss either."""
+        e = _emitter(4)
+        with pytest.raises(ValueError, match="names no loss"):
+            e.note_loss(ids=[], unnamed=-1)
+        assert e.dropped_total == 0 and not e.drop_pending
+        e.note_loss(ids=[5], unnamed=0)  # the shipped shape, unmoved
+        assert e.dropped_total == 1 and e.take_evicted_ids() == [5]
+
 
 class TestDrainedIds:
     def test_cleared_ids_name_the_rows_every_armed_arm_confirmed(self):

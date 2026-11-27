@@ -413,9 +413,10 @@ class TestNothingDeliveringStaysBounded:
             offered.append(row["id"])
             return real_offer(row)
 
-        def spy_note_loss(*, ids, first_id_after=None):
+        def spy_note_loss(*, ids, first_id_after=None, unnamed=0):
             cut_at_handoff.extend(ids)
-            return real_note_loss(ids=ids, first_id_after=first_id_after)
+            cut_at_handoff.extend([-1] * int(unnamed))  # a folded loss has no id to name
+            return real_note_loss(ids=ids, first_id_after=first_id_after, unnamed=unnamed)
 
         def spy_take():
             ids = real_take()

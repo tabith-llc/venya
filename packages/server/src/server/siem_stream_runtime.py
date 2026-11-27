@@ -284,6 +284,12 @@ class SiemStream:
     # thread once per pass and folded into the emitter's one gap latch (`SiemEmitter.note_loss`).
     _lost_ids: list[int] = field(default_factory=list, repr=False)
     _lost_survivor: int | None = field(default=None, repr=False)
+    # Cut rows the id carry above had to let go, counted rather than named. A row here is not a row
+    # forgotten: the drain thread adds this number to the SAME latch the carried ids join, and the
+    # twin mapping is dropped with it, so the forwarded copy waits as a twin-less one (released by
+    # `FORWARD_PENDING_MAX_CYCLES`) instead of holding a park no verdict can ever reach (`#824`,
+    # leg 1939 repair; F-1945-1, which measured 200 drain passes and 898 rows that said nothing).
+    _lost_unnamed: int = 0
     # The one gap statement owed but not yet placeable: a row that would have to displace an audit row
     # to enter the buffer waits here, and a newer window replaces it (the count only ever grows). This
     # is what keeps the gap road from feeding the drop it names (`#824`, leg 1939).
@@ -425,6 +431,10 @@ class SiemStream:
         A row cut here is no longer a silent loss: its ids are handed to the drain thread, which folds
         them into the emitter's one drop latch and the `audit_gap` statement that latch pays out
         (`#824`, leg 1939; the same road the buffer's own drop-oldest takes inside `SiemEmitter.offer`).
+        That id carry is FIFO-bounded beside the run memory, and a row that falls off it is counted and
+        NOT forgotten: it joins the same total as `unnamed`, and the twin mapping it held is dropped with
+        it, so a copy waiting on that row travels as a twin-less one within `FORWARD_PENDING_MAX_CYCLES`
+        passes instead of waiting on a verdict that can never arrive (leg 1939 repair; `F-1945-1`).
         """
         if not rows:
             return
@@ -456,8 +466,16 @@ class SiemStream:
                 survivor = self._staged[0]["id"] if self._staged else None
                 if survivor is not None and (self._lost_survivor is None or survivor < self._lost_survivor):
                     self._lost_survivor = survivor
-                while len(self._lost_ids) > SEEN_RUN_MEMORY_ROWS:
-                    del self._lost_ids[: len(self._lost_ids) - SEEN_RUN_MEMORY_ROWS]
+                if len(self._lost_ids) > SEEN_RUN_MEMORY_ROWS:
+                    # The bound trims the CARRY, never the loss: what falls off the list is counted
+                    # (`_lost_unnamed`) and joins the one latch on the next pass, and its twin mapping
+                    # goes with it — a row this stream can no longer name must not keep a park waiting
+                    # for a verdict that can never arrive (`F-1945-1`).
+                    over = len(self._lost_ids) - SEEN_RUN_MEMORY_ROWS
+                    for row_id in self._lost_ids[:over]:
+                        self._run_by_id.pop(row_id, None)
+                    self._lost_unnamed += over
+                    del self._lost_ids[:over]
             else:
                 self._staged = merged
         if overflow:
@@ -517,12 +535,15 @@ class SiemStream:
         with self._stage_lock:
             staged, self._staged = self._staged, []
             lost_ids, self._lost_ids = self._lost_ids, []
+            unnamed, self._lost_unnamed = self._lost_unnamed, 0
             survivor, self._lost_survivor = self._lost_survivor, None
         with self._gate:
-            if lost_ids:
+            if lost_ids or unnamed:
                 # the rows `stage` cut are part of THIS window: folded in before the pass reads the
-                # latch, so one statement names both drop roads instead of the buffer's half only
-                self.emitter.note_loss(ids=lost_ids, first_id_after=survivor)
+                # latch, so one statement names both drop roads instead of the buffer's half only.
+                # `unnamed` is the part of the cut the id carry could not hold: a count with no ids and
+                # no mapping left to settle, so it widens the total and waits for a span of its own
+                self.emitter.note_loss(ids=lost_ids, first_id_after=survivor, unnamed=unnamed)
             for row in staged:
                 self.emitter.offer(row)
             self._place_pending_gap()
@@ -548,7 +569,11 @@ class SiemStream:
         Both sets come from the pass that ran: `cleared_ids` is the shipped one-cleared-decision result
         (`R-3040` Q1=A), and `take_evicted_ids` is everything this stream let go unsent — the rows the
         buffer dropped under its own bound and, because `note_loss` records them there, the rows `stage`
-        cut before they ever reached it. One source, so no id is settled twice.
+        cut before they ever reached it. One source, so no id is settled twice. The ORDER of the two
+        loops is what makes that true at the overlap: the delivered road runs first, so an id that
+        reaches this pass in BOTH sets is settled once, as delivered, and its copy never travels as a
+        second line. Nothing but the code held that order before — swapping the loops reddened no cell
+        at the reviewed tip (leg 1945 §2, and leg 1939 repair now pins it with a planted overlap).
         """
         released: list[list[dict[str, Any]]] = []
         with self._stage_lock:

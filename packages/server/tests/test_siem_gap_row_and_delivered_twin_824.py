@@ -27,6 +27,13 @@ deterministically, which is the gap `440` §1 could not reach from a bed · **B*
 named · **C** a twin dropped unsent releases its copy exactly once · **D** a twin delivered still silences
 its copy (iid 830's rule, unmoved) · **E** the 1852 loop guard still bars what it barred, and a gap row
 never buys its place on the wire by evicting an audit row.
+
+The leg 1939 repair adds two more, both aimed at what the 1945 review could not see from the shipped
+cells (`F-1945-1`, §2 bullet 2): **F** an id carry that overflows still tells the whole loss — every row
+cut at the handoff is counted and the copy whose twin was dropped from the carry still travels, at the
+operator-floored bound AND at the shipped default — with the control that a carry which did NOT overflow
+names every id itself, so the new count road is never what carries the ordinary case · **G** one row that
+is both delivered and cut in the same pass settles once, by the delivered road.
 """
 
 from __future__ import annotations
@@ -36,6 +43,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from core.iam.models import AuditEvent, Base
 from core.siem_stream import (
     CONNECTION_FAILURE_EVENT_TYPE,
@@ -163,6 +171,19 @@ def _types_by_id(factory):
         return {r.id: (r.event_type, json.loads(r.fields) if r.fields else {}) for r in db.query(AuditEvent).all()}
     finally:
         db.close()
+
+
+def _flood(n, start):
+    """`n` journalled rows this stream will cut at the handoff, with ids above anything the ledger mints.
+
+    One timestamp for all of them: the drive is about the carry, not the clock, and the row shape is the
+    one `stage` reads (`fields` as the ledger stores it, as Text).
+    """
+    now = datetime.now(UTC)
+    return [
+        {"id": start + i, "event_type": "login_failed", "user_id": None, "fields": "{}", "timestamp": now}
+        for i in range(n)
+    ]
 
 
 # -------------------------------------------------------------------------------------------
@@ -525,3 +546,198 @@ class TestTheGuardAndTheNewRoad:
         else:
             raise AssertionError("note_loss accepted an empty loss")
         assert stream.emitter.take_gap_event() is None
+
+
+# -------------------------------------------------------------------------------------------
+# cell F — the leg 1939 repair: a carry that overflows still tells the whole loss (`F-1945-1`)
+# -------------------------------------------------------------------------------------------
+
+
+class TestTheCarryCountsWhatItCannotName:
+    """The id carry is a bound on memory, never a bound on what the operator is told.
+
+    `stage` keeps `SEEN_RUN_MEMORY_ROWS` cut ids and lets the rest fall off the FRONT of the list, so
+    the OLDEST losses — exactly the ones whose copies have been waiting longest — were the ones the
+    1945 review found forfeited: not counted, and never reaching the road that frees their parked copy
+    (P16 held a copy through 200 drain passes; P13 read 898 rows short). Sized rather than asserted,
+    because the two bounds answer to different traffic: a LAPSED arm asks for `backoff_cap_seconds`
+    (300.0 shipped, `SiemDeliverySettings.from_env`), and nothing reads the carry during that wait, so
+    the floored bound trips the trim on about five minutes of ordinary audit traffic while the shipped
+    default needs a flood of more than `bound + SEEN_RUN_MEMORY_ROWS` rows between two passes.
+
+    Both halves are asserted at BOTH bounds: every row the handoff cut reaches the latch exactly once
+    (by id or folded into `unnamed`), and the copy whose twin fell off the carry still travels.
+    """
+
+    @pytest.mark.parametrize("bound", [2, 10_000], ids=["floored-bound", "shipped-bound"])
+    def test_a_carry_that_overflowed_counts_every_row_and_frees_its_copy(self, tmp_path, bound):
+        engine, factory = _ledger(tmp_path)
+        peer = _Peer("syslog", refuse=True)
+        stream = _stream(tmp_path, peer, max_buffer_size=bound)
+        named: list[int] = []
+        folded: list[int] = []
+        real_note_loss = stream.emitter.note_loss
+
+        def spy_note_loss(*, ids, first_id_after=None, unnamed=0):
+            named.extend(ids)
+            folded.append(int(unnamed))
+            return real_note_loss(ids=ids, first_id_after=first_id_after, unnamed=unnamed)
+
+        stream.emitter.note_loss = spy_note_loss
+        RT.install_siem_stream_feed(stream)
+        try:
+            _copy(factory, "run-carry", True, "executor-cn")  # the copy waits in the park
+            _copy(factory, "run-carry", False, "operator")  # its twin is the OLDEST row on the books
+            twin = [i for i, s in stream._run_by_id.items() if s == "run-carry"]
+            assert twin, "the twin was never booked, so this drive forfeited nothing"
+            twin_id = twin[0]
+
+            # one stalled window, far over the carry: nothing drains between these two acts
+            stream.stage(_flood(bound + RT.SEEN_RUN_MEMORY_ROWS + 900, 1_000_000))
+            cut = stream.overflow_total
+            assert stream._lost_unnamed > 0, (
+                f"the drive never overflowed the id carry (lost_ids {len(stream._lost_ids)} of "
+                f"{RT.SEEN_RUN_MEMORY_ROWS}), so it proved nothing about the overflow"
+            )
+            with stream._stage_lock:
+                assert twin_id not in stream._lost_ids, "the carry kept this twin, so it was never forfeited"
+                assert twin_id not in stream._run_by_id, (
+                    f"the forfeited id {twin_id} still holds a mapping: a copy would wait on a verdict "
+                    "this stream can no longer reach"
+                )
+            for _ in range(4):
+                stream.run_cycle(factory)
+
+            # HALF ONE: every row the handoff cut is accounted for — handed over by id, handed over
+            # folded into the count, or still on the carry waiting for the next pass. Nothing is lost.
+            carried = len(stream._lost_ids) + stream._lost_unnamed
+            assert len(named) + sum(folded) + carried == cut, (
+                f"{cut} rows were cut at the handoff; {len(named)} reached the latch by id, "
+                f"{sum(folded)} folded into its count, {carried} still on the carry"
+            )
+            assert sum(folded) > 0, "nothing was folded, so this drive did not test the repair"
+            assert stream.emitter.dropped_total >= cut, (
+                f"the widened counter names {stream.emitter.dropped_total} of the {cut} rows the "
+                "handoff had already cut: the number on the wire is short of the loss"
+            )
+
+            # HALF TWO: the arm returns, and the forfeited run's copy is on the wire — once. The run's
+            # own two ledger ids are the count; the flood rows are synthetic ids, never journalled here.
+            peer._refuse = False
+            for _ in range(6):
+                stream.run_cycle(factory)
+            kinds = _types_by_id(factory)
+            mine = {i for i, (t, f) in kinds.items() if t == "command_executed" and f.get("session_id") == "run-carry"}
+            assert mine, "the run's rows are not in the ledger, so the drive tested nothing"
+            on_wire = sorted(set(peer.ids()) & mine)
+            assert len(on_wire) == 1, f"the run whose twin fell off the carry reached the wire as {on_wire}"
+            assert kinds[on_wire[0]][1].get("forwarded") is True, kinds[on_wire[0]]
+            assert twin_id not in on_wire, "the cut core row travelled after it was counted as lost"
+        finally:
+            stream.emitter.note_loss = real_note_loss
+            RT.remove_siem_stream_feed(stream)
+            engine.dispose()
+
+    def test_a_cut_under_the_carry_folds_nothing(self, tmp_path):
+        """The control root §2 asks for: the new count road must never carry the ordinary case.
+
+        Under the bound every cut id is still NAMED, `_lost_unnamed` stays 0 on the write side and
+        arrives as 0 on the read, and the copy is freed by the eviction road exactly as it was before.
+        Without this cell the folded total could hide a counter that simply moved every loss onto the
+        new road.
+        """
+        engine, factory = _ledger(tmp_path)
+        peer = _Peer("syslog")
+        stream = _stream(tmp_path, peer, max_buffer_size=2)
+        named: list[int] = []
+        folded: list[int] = []
+        real_note_loss = stream.emitter.note_loss
+
+        def spy_note_loss(*, ids, first_id_after=None, unnamed=0):
+            named.extend(ids)
+            folded.append(int(unnamed))
+            return real_note_loss(ids=ids, first_id_after=first_id_after, unnamed=unnamed)
+
+        stream.emitter.note_loss = spy_note_loss
+        RT.install_siem_stream_feed(stream)
+        try:
+            _copy(factory, "run-small", True, "executor-cn")
+            _copy(factory, "run-small", False, "operator")
+            stream.stage(_flood(50, 2_000_000))
+            cut = stream.overflow_total
+            assert (
+                len(stream._lost_ids) == cut
+            ), f"the carry dropped {cut - len(stream._lost_ids)} of {cut} ids it had no need to drop"
+            for _ in range(RT.FORWARD_PENDING_MAX_CYCLES + 2):
+                stream.run_cycle(factory)
+
+            assert set(folded) == {0}, f"the fold carried rows it never needed: {folded}"
+            assert (
+                len(named) == stream.overflow_total
+            ), f"{len(named)} ids reached the latch, {stream.overflow_total} rows were cut by name"
+            kinds = _types_by_id(factory)
+            mine = {i for i, (t, f) in kinds.items() if t == "command_executed" and f.get("session_id") == "run-small"}
+            on_wire = sorted(set(peer.ids()) & mine)
+            assert len(on_wire) == 1, f"the copy did not travel by the id road: {on_wire} {peer.batches}"
+            assert kinds[on_wire[0]][1].get("forwarded") is True, kinds[on_wire[0]]
+        finally:
+            stream.emitter.note_loss = real_note_loss
+            RT.remove_siem_stream_feed(stream)
+            engine.dispose()
+
+
+# -------------------------------------------------------------------------------------------
+# cell G — the leg 1939 repair: one row in both verdict sets of one pass settles once
+# -------------------------------------------------------------------------------------------
+
+
+class TestASettledRowSettlesOnce:
+    def test_a_row_delivered_and_lost_in_one_pass_costs_one_line(self, tmp_path):
+        """The ORDER of the two `_settle_twins` loops, which the 1945 review found carried by nothing.
+
+        The overlap is planted, not claimed: one audit id sits in both verdict sets of one pass, the
+        state the two-set design has to answer for because `cleared_ids` and `take_evicted_ids` are read
+        independently. What the pass DOES about it is the rule: the delivered road runs first, so the
+        copy is silenced and the run keeps its one line; with the loops swapped the same state releases
+        the copy and the run costs two lines. At the reviewed tip that swap reddened no cell (1945 §2).
+        """
+        peer = _Peer("syslog")
+        stream = _stream(tmp_path, peer, max_buffer_size=8)
+        released: list[list[int]] = []
+        real_stage = stream.stage
+
+        def spy(rows):
+            released.append([row["id"] for row in rows])
+            return real_stage(rows)
+
+        stream.stage = spy
+        RT.install_siem_stream_feed(stream)
+        try:
+            copy_row = {
+                "id": 78,
+                "event_type": "command_executed",
+                "user_id": None,
+                "fields": json.dumps({"session_id": "run-both", "exit_code": 0, "forwarded": True}),
+                "timestamp": datetime.now(UTC),
+            }
+            with stream._stage_lock:
+                stream._run_by_id[77] = "run-both"
+                stream._parked["run-both"] = [copy_row]
+                stream._parked_born["run-both"] = stream._cycle_no
+            stream.emitter.note_loss(ids=[77])  # the loss road knows this id
+            with stream._stage_lock:  # the park is past its bound; the order decides, not the age
+                stream._cycle_no += RT.FORWARD_PENDING_MAX_CYCLES + 1
+
+            class _BothVerdicts:
+                cleared_ids = (77,)
+
+            stream._settle_twins(_BothVerdicts())
+            assert released == [], f"a delivered twin still cost a released copy: {released}"
+            with stream._stage_lock:
+                assert stream._parked == {}, f"the copy outlived its delivered twin: {stream._parked}"
+                assert list(stream._seen_runs) == ["run-both"], stream._seen_runs
+            assert stream.emitter.take_evicted_ids() == [], "the eviction list was not spent by the pass"
+            assert stream.emitter.dropped_total == 1, stream.emitter.dropped_total
+        finally:
+            stream.stage = real_stage
+            RT.remove_siem_stream_feed(stream)

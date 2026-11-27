@@ -761,7 +761,7 @@ class SiemEmitter:
         self._first_after_drop = None
         return row
 
-    def note_loss(self, *, ids: Sequence[int], first_id_after: int | None = None) -> None:
+    def note_loss(self, *, ids: Sequence[int], first_id_after: int | None = None, unnamed: int = 0) -> None:
         """Record rows a CALLER dropped before they ever reached this buffer (`#824`, leg 1939).
 
         The runtime's staged overflow is the second drop road: those ids were journalled and will never
@@ -770,11 +770,23 @@ class SiemEmitter:
         carry — and a gap statement split across two counters would answer it twice, each too low. The
         ids go to `take_evicted_ids` as the buffer's own do, so a withheld forwarded copy whose twin was
         lost here travels instead of vanishing with it.
+
+        `unnamed` is the part of that road the caller could not give ids for: its own memory bound cut
+        the OLDEST losses off the list. A bound on a carry is not a bound on the loss, so they are still
+        counted, and the caller drops the twin mapping beside each one, so no copy waits on a verdict
+        this buffer can no longer reach. With no id there is no hole to name yet: the count moves and
+        the latch waits, exactly as it waits for a survivor, and the next statement carries the whole
+        total (leg 1939 repair; `F-1945-1`).
         """
         dropped = [int(i) for i in ids]
-        if not dropped:
+        unnamed = int(unnamed)
+        if unnamed < 0:
+            raise ValueError("a folded loss of a negative count names no loss")
+        if not dropped and not unnamed:
             raise ValueError("a loss of no rows names no loss")
-        self.dropped_total += len(dropped)
+        self.dropped_total += len(dropped) + unnamed
+        if not dropped:
+            return
         self._evicted_ids.extend(dropped)
         self._arm_gap(max(dropped), first_id_after)
 
