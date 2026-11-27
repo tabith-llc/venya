@@ -65,6 +65,8 @@ from core.siem_stream import (
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
+from .metrics import SIEM_STREAM_COLLECTOR
+
 logger = logging.getLogger("venya.server")
 
 #: The drain's own delivery statements: the two announced failure types, the give-up row that carries
@@ -647,6 +649,12 @@ def build_siem_stream(config: SiemStreamConfig | None) -> SiemStream | None:
     The webhook transport is built only when `webhook_url` is set, so one section arms one or two
     destinations and never a destination nobody named (`R-3040` Q1=A: one sender, two transports, one
     cleared decision per row).
+
+    The bind below is the iid 832 face: the scrape-time collector is pointed at the stream this
+    process actually built, so the operator's counters and the counters `stage()`/`offer()` move are
+    one object, not two tallies that can fall apart (the trap `444` §3(b) records for the export-pack
+    reader, which consults an emitter it constructed itself). Binding happens here, at the one
+    construction site, because anywhere else is a place the wiring can fall behind a future one.
     """
     if config is None:
         return None
@@ -659,11 +667,13 @@ def build_siem_stream(config: SiemStreamConfig | None) -> SiemStream | None:
     transports: dict[str, Any] = {"syslog": SiemSyslogTransport(SiemSender(config))}
     if config.webhook_url:
         transports["webhook"] = SiemWebhookTransport(config)
-    return SiemStream(
+    stream = SiemStream(
         emitter=emitter,
         drain=SiemDrain(emitter=emitter, transports=transports),
         never_offers=feed_exclusion_types(emitter),
     )
+    SIEM_STREAM_COLLECTOR.bind(stream)
+    return stream
 
 
 def install_siem_stream_feed(stream: SiemStream) -> None:
@@ -683,7 +693,10 @@ def install_siem_stream_feed(stream: SiemStream) -> None:
 
 def remove_siem_stream_feed(stream: SiemStream) -> None:
     """Detach the feed. A stream stopped at shutdown must leave nothing staging rows for a buffer
-    nobody is draining any more — the same reason `lifespan` cancels the task it started."""
+    nobody is draining any more — the same reason `lifespan` cancels the task it started. The metrics
+    bind comes off with it (iid 832), guarded by identity so a replaced or already-released stream
+    never unbinds whoever the collector is now reading."""
+    SIEM_STREAM_COLLECTOR.unbind(stream)
     for identifier, fn in (
         ("after_begin", stream._on_begin),
         ("after_flush", stream._on_flush),
