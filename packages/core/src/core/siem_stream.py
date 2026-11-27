@@ -1285,9 +1285,9 @@ def build_delivery_state_fields(
 
     Four things the ruling names, then the state: destination, span, attempt count, last error class,
     and `destination_state` ∈ {`lapsed`, `resumed`} — the ruled "lapsed-and-resume as destination
-    state". The span is `R-2950` vocabulary (the first and last ledger ids the destination did not
-    receive); a count that resets and says so is a measurement, and a span a receiver can query is the
-    half that survives a restart.
+    state". The span is `R-2950` vocabulary (the lowest and highest ledger ids the batch covers — the
+    hole the destination missed); a count that resets and says so is a measurement, and a span a
+    receiver can query is the half that survives a restart.
     """
     if destination_state not in DESTINATION_STATES:
         raise ValueError(f"destination_state must be one of {DESTINATION_STATES}, got {destination_state!r}")
