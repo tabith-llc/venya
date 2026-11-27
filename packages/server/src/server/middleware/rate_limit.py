@@ -147,6 +147,41 @@ def _clamp_retry_after(retry_seconds: int | None) -> int:
     return max(1, math.ceil(retry_seconds))
 
 
+def client_ip(request: Request) -> str:
+    """Extract the client IP for per-source keying — the ONE rule, shared by every caller.
+
+    Trusts the RIGHTMOST X-Forwarded-For entry — the one appended by our
+    own nginx (`$proxy_add_x_forwarded_for` = "<client-sent>, <real
+    peer>") — NOT the leftmost, which is attacker-controlled: one spoofed
+    header used to bypass every per-IP limit (break-glass 5/hr, auth tier,
+    failure backoff). Ticket sec-endpoint-ratelimit-hardening #8.
+
+    INVARIANT (named, shared): rightmost is trustworthy IFF the app is
+    reachable through EXACTLY ONE trusted appending proxy hop — the same
+    loopback-only-backend topology the inner mTLS channel seals
+    (end-to-end-mtls-header-trust-removal #314: uvicorn now REQUIRES the
+    nginx client cert, so a direct app-port connect dies at the TLS
+    handshake instead of merely spoofs; the single-append fact this
+    function depends on is unchanged). See the _validate_admin_mtls /
+    _validate_executor_mtls docstrings — two controls share this
+    invariant. A SECOND proxy layer would still silently invalidate it.
+    Do not change the topology without changing this function.
+
+    Extracted from ``RateLimitMiddleware._get_client_ip`` for iid 833 so the
+    validation-refusal coalescer keys on the same address the rate tier does:
+    two spellings of a spoofing rule is the bypass class this function exists
+    to close. A source value taken here never enters an audit row — see
+    ``audit_lifecycle.record_validation_refusal``.
+    """
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[-1].strip()
+    client = request.scope.get("client")
+    if client:
+        return client[0]
+    return "unknown"
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """Per-IP rate limiting middleware backed by PostgreSQL.
 
@@ -437,32 +472,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._break_glass_failures[ip].append(now)
 
     def _get_client_ip(self, request: Request) -> str:
-        """Extract the client IP for rate-limit keying.
-
-        Trusts the RIGHTMOST X-Forwarded-For entry — the one appended by our
-        own nginx (`$proxy_add_x_forwarded_for` = "<client-sent>, <real
-        peer>") — NOT the leftmost, which is attacker-controlled: one spoofed
-        header used to bypass every per-IP limit (break-glass 5/hr, auth tier,
-        failure backoff). Ticket sec-endpoint-ratelimit-hardening #8.
-
-        INVARIANT (named, shared): rightmost is trustworthy IFF the app is
-        reachable through EXACTLY ONE trusted appending proxy hop — the same
-        loopback-only-backend topology the inner mTLS channel seals
-        (end-to-end-mtls-header-trust-removal #314: uvicorn now REQUIRES the
-        nginx client cert, so a direct app-port connect dies at the TLS
-        handshake instead of merely spoofs; the single-append fact this
-        function depends on is unchanged). See the _validate_admin_mtls /
-        _validate_executor_mtls docstrings — two controls share this
-        invariant. A SECOND proxy layer would still silently invalidate it.
-        Do not change the topology without changing this function.
-        """
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded:
-            return forwarded.split(",")[-1].strip()
-        client = request.scope.get("client")
-        if client:
-            return client[0]
-        return "unknown"
+        """The shared ``client_ip`` rule — kept as a method for its call sites, not a second rule."""
+        return client_ip(request)
 
     def _is_auth_endpoint(self, path: str) -> bool:
         """Check if path is an auth-related endpoint."""
