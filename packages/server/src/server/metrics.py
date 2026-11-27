@@ -8,10 +8,15 @@
 
 Singleton registry with tuned buckets and cardinality discipline.
 No high-cardinality labels (executor_id, user_id, ip, session_id).
-All metrics are in-process counters/gauges/histograms — no external calls.
+All metrics are in-process counters/gauges/histograms — no external calls. The SIEM stream face is
+the one collector that holds no numbers at all: it reads the armed stream's own counters at scrape
+time (`iid 832`), so the face and the runtime cannot disagree by construction.
 """
 
-from prometheus_client import Counter, Gauge, Histogram
+from typing import Any
+
+from prometheus_client import REGISTRY, Counter, Gauge, Histogram
+from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
 
 # --- Request metrics ---
 
@@ -211,3 +216,82 @@ CORE_OPERATIONS_TOTAL = Counter(
     "Total core cryptographic operations",
     ["operation", "result"],
 )
+
+# --- SIEM stream loss counters (iid 832) ---
+
+#: The bound on destination label children the collector below emits. The shipped stream arms at
+#: most two destinations (`syslog`, and `webhook` only when its url is set —
+#: `siem_stream_runtime.build_siem_stream` is the one construction site), so this cap is a ceiling
+#: against a stream built wider somewhere else, not a setting an operator moves. Destinations past
+#: the cap are not dropped from the answer: their lapse state folds into one `destination="other"`
+#: child, so bounding the cardinality never costs the question "is any arm lapsed." The label value
+#: names the arm and never a host or address — the same posture `build_delivery_failure_fields`
+#: (`core/siem_stream.py`) keeps on the ledger row — so no destination secret reaches a scrape.
+SIEM_METRIC_DESTINATION_CAP = 4
+
+
+class SiemStreamCollector:
+    """The armed SIEM stream's live loss counters, read at scrape time (iid 832).
+
+    This class holds no numbers. `collect()` reads the attributes the shipped writers already move:
+    `SiemEmitter.offer` moves `emitter.dropped_total` (the buffer's drop-oldest counter),
+    `SiemStream.stage` moves `overflow_total` (the staged handoff's), and `SiemDrain.cycle` sets
+    `state(name).lapsed` at the give-up bound. Reading at exposition instead of incrementing at each
+    write is what closes `444` §3(b)'s trap: a write-side tally falls behind every future call site
+    the day one is added, and the export-pack guard proved the failure shape by reading an emitter it
+    had built for itself. A read has no call sites to miss, so the exposed number cannot disagree with
+    the counter that moved. The stream is bound once, at its own construction site
+    (`build_siem_stream`), and this collector never builds one.
+
+    With no stream bound — the deployment that never configured the section — the families are still
+    present and read zero, so an alert keyed on them needs no two-face query (iid 832 §1.4).
+    """
+
+    def __init__(self) -> None:
+        self._stream: Any | None = None
+
+    def bind(self, stream: Any) -> None:
+        """Point the exposition at the stream this process built. Reached from `build_siem_stream`."""
+        self._stream = stream
+
+    def unbind(self, stream: Any) -> None:
+        """Release the bind, and only if this stream still holds it. Reached from
+        `remove_siem_stream_feed`: a stream that was replaced by a newer bind must not take the
+        operator's counters down with it, and a second removal is a no-op either way."""
+        if self._stream is stream:
+            self._stream = None
+
+    def collect(self):
+        stream = self._stream
+        dropped = CounterMetricFamily(
+            "venya_siem_buffer_dropped_total",
+            "Rows the SIEM emitter buffer shed at its bound since process start (drop-oldest; refs #832)",
+        )
+        overflow = CounterMetricFamily(
+            "venya_siem_stream_overflow_total",
+            "Rows the SIEM staged handoff shed at its bound since process start (refs #832)",
+        )
+        lapsed = GaugeMetricFamily(
+            "venya_siem_destination_lapsed",
+            "1 while a SIEM destination is lapsed at its give-up bound, 0 while it is armed (refs #832)",
+            labels=["destination"],
+        )
+        if stream is None:
+            dropped.add_metric([], 0)
+            overflow.add_metric([], 0)
+        else:
+            dropped.add_metric([], stream.emitter.dropped_total)
+            overflow.add_metric([], stream.overflow_total)
+            names = stream.destinations
+            for name in names[:SIEM_METRIC_DESTINATION_CAP]:
+                lapsed.add_metric([name], 1 if stream.drain.state(name).lapsed else 0)
+            if len(names) > SIEM_METRIC_DESTINATION_CAP:
+                folded = [stream.drain.state(name).lapsed for name in names[SIEM_METRIC_DESTINATION_CAP:]]
+                lapsed.add_metric(["other"], 1 if any(folded) else 0)
+        yield dropped
+        yield overflow
+        yield lapsed
+
+
+SIEM_STREAM_COLLECTOR = SiemStreamCollector()
+REGISTRY.register(SIEM_STREAM_COLLECTOR)
