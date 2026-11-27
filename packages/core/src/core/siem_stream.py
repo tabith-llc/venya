@@ -54,7 +54,7 @@ import os
 import socket
 import ssl
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -621,6 +621,16 @@ class SiemEmitter:
         self._buf: deque[SiemRow] = deque()  # buffered rows in both framings, oldest first
         self.dropped_total = 0  # PROCESS-lifetime, like the shipped spool counter it mirrors
         self._last_dropped_id: int | None = None
+        #: The first id that survived AFTER the last drop, the right half of the gap span. Shipped
+        #: `gap_event_row` took it as an argument and had no caller; `take_gap_event` now supplies it
+        #: from what this buffer actually holds and clears the latch, so one drop window is named
+        #: exactly once (`#824`, leg 1939). None means "nothing after the hole yet", which is a reason
+        #: to keep the latch armed, not a reason to send a statement with a made-up span.
+        self._first_after_drop: int | None = None
+        #: Ids this buffer let go unsent since the last `take_evicted_ids`. The runtime needs the ids,
+        #: not the count: a withheld forwarded copy is redundant only while its twin is still on the
+        #: stream's books, and an evicted twin is not (`#824`, leg 1939).
+        self._evicted_ids: list[int] = []
         #: PROCESS-lifetime count of rows the selection control suppressed — for EITHER reason, an
         #: unenumerated type or a class the operator did not select (`R-2964` cl.2). The count exists so
         #: "nothing on the wire" can be told apart from "something was suppressed" by the receiver, which
@@ -682,7 +692,8 @@ class SiemEmitter:
         if len(self._buf) >= self._max:
             dropped = self._buf.popleft()
             self.dropped_total += 1
-            self._last_dropped_id = dropped.event_id
+            self._evicted_ids.append(dropped.event_id)
+            self._arm_gap(dropped.event_id, int(row["id"]))
         self._buf.append(
             SiemRow(
                 event_id=row["id"],
@@ -713,6 +724,82 @@ class SiemEmitter:
             first_id_after=first_id_after,
         )
         return {"event_type": GAP_EVENT_TYPE, "user_id": None, "fields": fields, "timestamp": datetime.now(UTC)}
+
+    def _arm_gap(self, last_id_before: int, first_id_after: int | None) -> None:
+        """Widen the pending gap statement to name this drop, keeping the span honest.
+
+        Two numbers move, and both directions matter. `last_id_before` is the HIGHEST id lost, so a
+        second drop in the same window widens rather than replaces what the operator is told;
+        `first_id_after` is the LOWEST id that survived after it, because `build_gap_event_fields`
+        refuses an unordered pair and a refusal here would be a statement silently lost. If a later
+        drop eats the only survivor this latch was pointing at, the half-span goes back to None and the
+        statement waits for the next row that entered after the hole — waiting is correct, inventing a
+        boundary is not.
+        """
+        hole = max(last_id_before, self._last_dropped_id if self._last_dropped_id is not None else -1)
+        self._last_dropped_id = hole
+        after = self._first_after_drop
+        if first_id_after is not None and first_id_after > hole and (after is None or first_id_after < after):
+            self._first_after_drop = first_id_after
+        # re-read, never the value taken above: a newer drop can eat the only survivor this latch was
+        # pointing at, and the statement must then wait rather than name a boundary that is a lie
+        current = self._first_after_drop
+        if current is not None and current <= self._last_dropped_id:
+            self._first_after_drop = None
+
+    def take_gap_event(self) -> dict[str, Any] | None:
+        """The gap row this buffer owes, or None, and the latch clear that makes it exactly one row.
+
+        The shipped `gap_event_row` could be read but not spent, so a caller that offered the row back
+        would re-speak the same hole on every later pass — which is why `siem_stream_runtime` reported
+        the gap as a finding instead of writing it (F-1852-a, and `run_cycle`'s ordering note). Taking
+        it clears `_last_dropped_id`, so one drop window is named once, by whoever carried it.
+        """
+        if self._last_dropped_id is None or self._first_after_drop is None:
+            return None
+        row = self.gap_event_row(self._first_after_drop)
+        self._last_dropped_id = None
+        self._first_after_drop = None
+        return row
+
+    def note_loss(self, *, ids: Sequence[int], first_id_after: int | None = None, unnamed: int = 0) -> None:
+        """Record rows a CALLER dropped before they ever reached this buffer (`#824`, leg 1939).
+
+        The runtime's staged overflow is the second drop road: those ids were journalled and will never
+        be sent, and nothing on the wire says so. They join this emitter's one count and one latch,
+        because `dropped_count` answers the operator's question — how many rows this stream did not
+        carry — and a gap statement split across two counters would answer it twice, each too low. The
+        ids go to `take_evicted_ids` as the buffer's own do, so a withheld forwarded copy whose twin was
+        lost here travels instead of vanishing with it.
+
+        `unnamed` is the part of that road the caller could not give ids for: its own memory bound cut
+        the OLDEST losses off the list. A bound on a carry is not a bound on the loss, so they are still
+        counted, and the caller drops the twin mapping beside each one, so no copy waits on a verdict
+        this buffer can no longer reach. With no id there is no hole to name yet: the count moves and
+        the latch waits, exactly as it waits for a survivor, and the next statement carries the whole
+        total (leg 1939 repair; `F-1945-1`).
+        """
+        dropped = [int(i) for i in ids]
+        unnamed = int(unnamed)
+        if unnamed < 0:
+            raise ValueError("a folded loss of a negative count names no loss")
+        if not dropped and not unnamed:
+            raise ValueError("a loss of no rows names no loss")
+        self.dropped_total += len(dropped) + unnamed
+        if not dropped:
+            return
+        self._evicted_ids.extend(dropped)
+        self._arm_gap(max(dropped), first_id_after)
+
+    def take_evicted_ids(self) -> list[int]:
+        """The ids this stream let go unsent since the last call, and the clear that spends them."""
+        ids, self._evicted_ids = self._evicted_ids, []
+        return ids
+
+    @property
+    def drop_pending(self) -> bool:
+        """Whether a gap statement is owed and cannot be built yet (a drop with no survivor named)."""
+        return self._last_dropped_id is not None
 
     def _note_suppression(self, event_type: str, *, rule: str) -> None:
         """Record that a row produced zero bytes, by name, by rule and by count (`R-2964` cl.2).
@@ -1385,10 +1472,18 @@ class SiemDeliveryOutcome:
 
 @dataclass(frozen=True)
 class SiemDrainResult:
-    """One cycle of the single drain: per-destination outcomes, what cleared, what to announce."""
+    """One cycle of the single drain: per-destination outcomes, what cleared, what to announce.
+
+    `cleared_ids` is the same decision as `cleared_rows`, in the ids rather than the count: the leading
+    buffered rows that every armed destination confirmed (`confirm_clear` clears a prefix and stops at
+    the first row it must keep, so the prefix of the taken batch IS the delivered set). A caller that
+    has to tell "the collector holds this run" from "the collector never got it" needs the ids
+    (`#824`, leg 1939).
+    """
 
     cleared_rows: int
     outcomes: tuple[SiemDeliveryOutcome, ...]
+    cleared_ids: tuple[int, ...] = ()
 
     @property
     def announcements(self) -> list[dict[str, Any]]:
@@ -1603,15 +1698,17 @@ class SiemDrain:
         cleared = 0
         # `armed` must be non-empty: with every destination lapsed nothing is confirmed, so nothing may
         # clear. An empty `all()` would read as success and forget rows nobody delivered.
+        cleared_ids: tuple[int, ...] = ()
         if armed and all(name in confirmed for name in armed):
             cleared = self._emitter.confirm_clear(rows)
+            cleared_ids = tuple(row.event_id for row in rows[:cleared])
             for name, state in self._state.items():
                 if name in confirmed:
                     continue
                 first, last = rows[0].event_id, rows[-1].event_id
                 state.span_first_id = first if state.span_first_id is None else min(state.span_first_id, first)
                 state.span_last_id = last if state.span_last_id is None else max(state.span_last_id or last, last)
-        return SiemDrainResult(cleared_rows=cleared, outcomes=tuple(outcomes))
+        return SiemDrainResult(cleared_rows=cleared, outcomes=tuple(outcomes), cleared_ids=cleared_ids)
 
 
 def _announcement(event_type: str, fields: dict[str, Any]) -> dict[str, Any]:
