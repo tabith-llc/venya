@@ -35,7 +35,7 @@ fn parse_entry(dict: &Bound<'_, PyDict>) -> PyResult<filter::SecretEntry> {
 fn parse_entries(entries: &Bound<'_, PyList>) -> PyResult<Vec<filter::SecretEntry>> {
     let mut secret_entries = Vec::new();
     for item in entries.iter() {
-        let dict = item.downcast::<PyDict>()?;
+        let dict = item.cast::<PyDict>()?;
         secret_entries.push(parse_entry(dict)?);
     }
     Ok(secret_entries)
@@ -44,15 +44,15 @@ fn parse_entries(entries: &Bound<'_, PyList>) -> PyResult<Vec<filter::SecretEntr
 /// filter_output(output: bytes, entries: list[dict]) -> tuple[bytes, list[str]]
 #[pyfunction]
 #[pyo3(signature = (output, entries))]
-fn filter_output(
-    py: Python<'_>,
+fn filter_output<'py>(
+    py: Python<'py>,
     output: &[u8],
     entries: &Bound<'_, PyList>,
-) -> PyResult<(PyObject, Vec<String>)> {
+) -> PyResult<(Bound<'py, PyAny>, Vec<String>)> {
     let state = filter::FilterState::new(&parse_entries(entries)?);
     let (result, ids) = filter::filter_output(output, &state);
 
-    Ok((PyBytes::new(py, &result).into(), ids))
+    Ok((PyBytes::new(py, &result).into_any(), ids))
 }
 
 /// filter_outputs(stdout: bytes, stderr: bytes, entries: list[dict])
@@ -60,19 +60,19 @@ fn filter_output(
 /// Builds the filter state once and applies it to both streams.
 #[pyfunction]
 #[pyo3(signature = (stdout, stderr, entries))]
-fn filter_outputs(
-    py: Python<'_>,
+fn filter_outputs<'py>(
+    py: Python<'py>,
     stdout: &[u8],
     stderr: &[u8],
     entries: &Bound<'_, PyList>,
-) -> PyResult<(PyObject, PyObject, Vec<String>, Vec<String>)> {
+) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>, Vec<String>, Vec<String>)> {
     let state = filter::FilterState::new(&parse_entries(entries)?);
     let (masked_stdout, stdout_ids) = filter::filter_output(stdout, &state);
     let (masked_stderr, stderr_ids) = filter::filter_output(stderr, &state);
 
     Ok((
-        PyBytes::new(py, &masked_stdout).into(),
-        PyBytes::new(py, &masked_stderr).into(),
+        PyBytes::new(py, &masked_stdout).into_any(),
+        PyBytes::new(py, &masked_stderr).into_any(),
         stdout_ids,
         stderr_ids,
     ))
