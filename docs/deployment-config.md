@@ -217,6 +217,15 @@ straight off the process environment by `start_metrics_server` in
 | Change the port | `sudo systemctl edit venya-core` and set a different `Environment=VENYA_METRICS_PORT=<port>` in the `[Service]` drop-in, then `sudo systemctl daemon-reload && sudo systemctl restart venya-core`. Never edit `/etc/systemd/system/venya-core.service` by hand: the core installer rewrites that file from the shipped template on every re-run, and your edit is gone the next time it runs. |
 | Close the door | Same drop-in, set it empty (`Environment=VENYA_METRICS_PORT=`). An empty or absent value binds nothing and logs nothing — the pre-#653 default, kept working on purpose. |
 
+**The SIEM stream's own counters live here too** — the loss face the audit-stream reports asked for:
+`venya_siem_buffer_dropped_total` (lines the emitter buffer shed at its bound),
+`venya_siem_stream_overflow_total` (lines the staged handoff shed while a send was in flight), and
+`venya_siem_destination_lapsed{destination="…"}` (1 while an arm is in its give-up state). All three
+are read from the running stream at scrape time — the surface holds no copy of the numbers — and all
+three are present on every core scrape: zero with no loss, zero with the stream not configured.
+Before this row the drop counts existed only in process memory and the WARNING lines; an operator
+watching a stream that was silently shedding rows had nothing to watch.
+
 **Do not put this name in `$VENYA_ENV_DIR/.env`.** A `pydantic-settings` env file is loaded into
 the model, never into `os.environ`, so `VENYA_METRICS_PORT` sitting in `/opt/venya/.env` is read
 by nobody: the variable has to be in the service's actual environment, which is what the unit's
