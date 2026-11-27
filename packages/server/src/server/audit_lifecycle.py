@@ -25,12 +25,136 @@ NEVER a username, user id, or IP, so audit adds no enumeration oracle).
 """
 
 import logging
+import threading
+import time
+from collections import OrderedDict
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
 
+from .middleware.rate_limit import client_ip
+
 logger = logging.getLogger("venya.server")
+
+#: The door namespace whose schema refusals reach the ledger (iid 833). Measured, not assumed: this
+#: FastAPI (0.141 / starlette 1.3.1) turns `include_router(..., prefix="/api/v1")` into an
+#: `_IncludedRouter` that CONSUMES the prefix, so what an exception handler finds at `scope["route"]`
+#: is the router-relative template — `/auth/login/complete`, NOT `/api/v1/auth/login/complete`. A
+#: literal `/api/v1/auth/` test here would match nothing in the shipped app while passing in a flat
+#: test app: the silent-zero class this row exists to end. Named rather than inferred from a handler
+#: because FastAPI validates the request model BEFORE the handler runs, and every shipped audit write
+#: on an auth path lives inside that handler — so a 422 reached no ledger, no stream, no collector.
+AUTH_DOOR_PREFIX = "/auth/"
+
+#: The mount every product router sits behind (`app.py`, the `include_router` calls). Stripped first, so
+#: one door resolves to one code at both faces: the shipped app and a route-level test app that skips
+#: the mount.
+API_MOUNT_PREFIX = "/api/v1"
+
+#: How many validation-refusal rows ONE source may put on the ledger for ONE door per window
+#: (iid 833 §1.2). One, because the row's job is to say "a schema refusal happened here", and a
+#: hundred identical sentences a minute add no fact — they add growth. The 401 road is bounded by
+#: the shipped auth tier at 20 requests per minute per IP (`RateLimitMiddleware`), so 1 row per
+#: minute per door is strictly the cheaper road, which is the parity §1.2 rules on.
+VALIDATION_REFUSAL_LIMIT_PER_WINDOW = 1
+
+#: The window it is counted over, in seconds: the shipped auth tier's own minute
+#: (`middleware/rate_limit.py`, `_AUTH_WINDOW`), so the two bounds move together.
+VALIDATION_REFUSAL_WINDOW_SECONDS = 60.0
+
+#: The ceiling on the coalescer's own memory. A source-rotating attacker must not be able to turn
+#: an audit bound into an unbounded dict, which is the mistake the in-memory break-glass tracker
+#: already carries. Oldest key goes first.
+VALIDATION_REFUSAL_MAX_KEYS = 1024
+
+#: `(client ip, matched route template) -> last row's monotonic stamp`. Keyed on an address that is
+#: NEVER written: `login_failed` carries no username, no user id and no IP — ever (R-2963's pinned
+#: pair), and a coalescing key is not a field table.
+_validation_refusal_window: OrderedDict[tuple[str, str], float] = OrderedDict()
+_validation_refusal_lock = threading.Lock()
+
+
+def _now() -> float:
+    """The clock the refusal window is measured on — monotonic, so a wall-clock step cannot widen it."""
+    return time.monotonic()
+
+
+def auth_door(route_template: str) -> str | None:
+    """The door code a matched route template names, or None when it is not an auth door.
+
+    Read off the routing table, never off the request: `extra="forbid"` reports the offending KEY in
+    `loc`, and a key name is attacker-chosen text, so no part of `exc.errors()` is read anywhere on
+    this path — that is the whole of the §1.1 guarantee at this face. Both mount spellings resolve to
+    the same code, which is what makes a cell at either face say the same thing about the product:
+    `/auth/login/complete` and `/api/v1/auth/login/complete` both read `login_complete`.
+
+    A future parameterised auth door would carry its braces into the code — `{user_id}`, never the
+    value. Ugly is the right failure there: skipping the door would restore the silence this row
+    exists to end.
+    """
+    template = route_template.removeprefix(API_MOUNT_PREFIX)
+    if not template.startswith(AUTH_DOOR_PREFIX):
+        return None
+    return template[len(AUTH_DOOR_PREFIX) :].strip("/").replace("/", "_") or "root"
+
+
+def validation_refusal_reason(door: str) -> str:
+    """The `reason` code for a schema refusal at this door: endpoint + class, one value, no caller text.
+
+    `validation_login_complete` sits beside the shipped `refresh_status_gate`, which is the precedent
+    for naming the road INSIDE `reason` rather than widening the field table — so the row stays inside
+    the documented `outcome` / `mode` / `reason` shape while R-3117 holds the schema page itself still.
+    """
+    return f"validation_{door}"
+
+
+def record_validation_refusal(request: Any) -> bool:
+    """Write one bounded, value-free `login_failed` row for a refused-at-validation auth request.
+
+    Returns whether a row was written. Reuses `record_login_failure`, so this row is its sibling in
+    every way that matters: no principal (`user_id` is NULL), the same three fields, the same
+    best-effort transaction, and the same offer rules on the SIEM stream (`#1852`'s feed exclusion is
+    untouched — this is not one of the drain's own statements).
+
+    The bound is the reason a repeat returns False rather than writing: at most
+    ``VALIDATION_REFUSAL_LIMIT_PER_WINDOW`` rows per source per door per window. The rate tier already
+    caps auth traffic at 20 requests a minute per IP, so with this coalescer the 422 road grows the
+    ledger SLOWER than the 401 road it sits beside, which is the parity §1.2 asks for; an attacker
+    spreading across sources is bounded per source, and the tracker's own size is capped above.
+
+    Everything here is wrapped in a broad guard on purpose. This runs on the error path of a request
+    that FastAPI has already refused: a raise at this point would turn that 422 into a 500 and change
+    the answer the caller sees, which the byte-identical failure shapes in
+    `test_lifecycle_audit_events.py` exist to prevent. An audit write is never worth the response.
+    """
+    try:
+        route_template = getattr(request.scope.get("route"), "path", "") or ""
+        door = auth_door(route_template)
+        if door is None:
+            return False
+
+        key = (client_ip(request), route_template)
+        stamp = _now()
+        with _validation_refusal_lock:
+            last = _validation_refusal_window.get(key)
+            if last is not None and stamp - last < VALIDATION_REFUSAL_WINDOW_SECONDS:
+                return False
+            _validation_refusal_window[key] = stamp
+            _validation_refusal_window.move_to_end(key)
+            while len(_validation_refusal_window) > VALIDATION_REFUSAL_MAX_KEYS:
+                _validation_refusal_window.popitem(last=False)
+
+        record_login_failure(
+            request,
+            "browser" if "/browser" in route_template else "cli",
+            validation_refusal_reason(door),
+        )
+        return True
+    except Exception:
+        logger.exception("lifecycle audit write failed on a validation refusal")
+        return False
+
 
 # Event vocabulary (approved field tables: brief admin-lifecycle-audit-events A1 §2)
 ADMIN_INITIALIZED = "admin_initialized"

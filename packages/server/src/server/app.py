@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from . import revocation_snapshot
+from .audit_lifecycle import record_validation_refusal
 from .config import CASecurityConfig, ServerConfig
 from .revocation_read import configure_lock_timeout, configure_scan_timeout
 from .siem_stream_runtime import build_siem_stream, install_siem_stream_feed, remove_siem_stream_feed, siem_stream_loop
@@ -48,7 +49,8 @@ _METRICS_BIND_REFUSALS = frozenset({errno.EADDRINUSE, errno.EACCES})
 
 async def _validation_error_handler(request: Any, exc: RequestValidationError) -> JSONResponse:
     """Sanitized 422 body for request-validation failures (ticket
-    argv-surrogate-executes-then-crashes-audit-write #334, posture B).
+    argv-surrogate-executes-then-crashes-audit-write #334, posture B), plus the audit row
+    that body-shaped refusals used to be missing (iid 833).
 
     FastAPI's DEFAULT validation error embeds the rejected input value in the
     response body — and when the payload carries a lone surrogate, encoding
@@ -57,7 +59,17 @@ async def _validation_error_handler(request: Any, exc: RequestValidationError) -
     ``loc``/``type``/``msg`` (our messages never echo values); ``input``/``ctx``
     are dropped by construction. Same handler is wired in ``create_app`` and
     reused by route-level test apps — one mechanism, no drift.
+
+    The row is written HERE rather than at a route because FastAPI validates the request model
+    BEFORE the handler runs: every shipped auth audit write lives inside a handler
+    (`routes/auth.py:130/:138/:168/:253`), so a request that never entered one could not be audited
+    at all — a refused attempt was invisible to the ledger, the stream and the collector together
+    (report 449 §4, measured: 422 → 0 rows, and 2 rows from a same-socket 401 seconds later). It is
+    written for auth doors only, coalesced per source per door per window, and it carries names and
+    codes taken from this server's own routing table — never a body, never a key name, never a value.
+    See `audit_lifecycle.record_validation_refusal`.
     """
+    record_validation_refusal(request)
     return JSONResponse(
         status_code=422,
         content={
