@@ -859,7 +859,10 @@ def _arm_probe(
             # The port text is out of range or not a number, which is what `urlsplit(...).port` raises on.
             # Stated without the exception text: that text repeats URL material, and the line carries host
             # and port only (root §4). Nothing is dialed for this destination, and nothing is dialed twice.
-            answers[name] = (address, "ValueError: the configured port is not a number in 0-65535")
+            answers[name] = (
+                address,
+                "ValueError: the configured port is not a number in 0-65535 (or is out of range)",
+            )
     return answers
 
 
