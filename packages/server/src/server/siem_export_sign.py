@@ -564,6 +564,15 @@ def verify_export_pack_at_T(
         problems.append(f"the pinned anchor had expired by the capture instant {utc_iso(instant)}")
     if not _cert_signature_verifies(leaf, anchor_cert):
         problems.append("the embedded leaf does not chain to the pinned anchor")
+    # `R-3137` road B, leg 1997 C5(7) — LABELLED, not silent. This arm is defense-in-depth and cannot fire
+    # today, and the reason is a ruling rather than an oversight: `CAManager.generate_crl` (`ca.py:716`, the
+    # `CAManager` copy, not the admin twin at `:1446`) builds its list from `ExecutorCertRevocation`, and the
+    # pack leaf is deliberately never written there — putting it there is the revocation-lookup widening
+    # `R-3137` stop list 3 refuses, and it is how road B would drift into the rejected road D. The issuance
+    # record this leg adds (`export_pack_leaf_issued`, a lifecycle ledger row) states that the key was minted
+    # and that its private half was destroyed at close; it does not make the leaf revocable, and it must not
+    # be read as doing so. Expired is not revoked: `EXECUTOR_VALIDITY_DAYS = 30` ends this key's life on its
+    # own, and a verifier five years out tells the two apart from that pair of facts, not from this CRL.
     if crl.get_revoked_certificate_by_serial_number(leaf.serial_number) is not None:
         problems.append(f"the signing leaf (serial {leaf.serial_number:x}) is revoked in the captured CRL")
 

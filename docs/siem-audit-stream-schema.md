@@ -189,6 +189,7 @@ address (`R-2963`'s pinned pair).
 | `executor_enrollment_token_created` | `security` | an executor enrollment token minted: executor id, token id, expiry, creating session id, and the origin-attribution pair — the minting request's address and user-agent (`R-3027`) |
 | `executor_revoked` | `security` | an executor identity revoked or removed: executor id, form and whether it was already revoked |
 | `export_pack_built` | `security` | a signed Governance Export Pack left the core: destination name, the classes rendered, the id bounds and the row count — never pack bytes |
+| `export_pack_leaf_issued` | `security` | the one signing certificate minted for a pack build: its serial, its `not_after`, the anchor generation and the pack identity, and that the private half was destroyed at close — an issuance record, never a revocable credential (`R-3137`, `R-3138`) |
 | `export_pack_refused` | `security` | a requested export pack was refused: outcome, the reason the arm stated, and that no bytes were written |
 | `fido2_challenge_denied` | `security` | a WebAuthn ceremony refused: actor id and reason, no credential id |
 | `first_admin_enrolled` | `security` | the moment the premise gained its first admin: outcome, auth mode, whether a recovery code issued |
@@ -362,6 +363,18 @@ fields, and each **class** entry in `files` carries a `row_count` — the artifa
 rows (leg 1858). A reader holding the pack bytes and the one anchor fingerprint can therefore tell a policy
 omission from a delivery loss without opening the class files.
 
+Beside the ruled `total` the manifest now carries a **pack-level `row_count`** (`R-3138`), and the two numbers
+mean different things on purpose. `total` is an **id span** — `last_id - first_id + 1` across the rendered
+class entries, in `R-2950`'s vocabulary — and it counts ids, not rows: its own helper says *"Nothing here
+counts rows."* `row_count` is the **number of ledger rows actually rendered**, the sum of the per-class
+counts, artifacts excluded. Kept apart rather than reconciled because both facts are true: the span is what
+tells a reader how far the pack reached into the ledger, and the row count is what tells a reader how many
+lines are in it. A pack whose `row_count` is lower than its `total` states that divergence instead of
+hiding it, which is what the reader needs after a row type is added to the ledger — an issuance record such
+as `export_pack_leaf_issued` occupies an id on every pack build, so the span grows whether or not that row
+ships, and no rename of `total` would change that. Neither field is a row count of the other, and `total`
+keeps its ruled meaning.
+
 A pack also states **what was asked for and how far the ledger went**. `requested_first_id` and
 `requested_last_id` are the span the request named, echoed as it was given; `ledger_ceiling_at_capture` is
 the highest ledger id at the moment the pack was captured. So a `total` of zero now answers its own
@@ -415,7 +428,7 @@ The floor is a measurement, not a remembered number. Read it at any tip with:
 .venv/bin/python -c "import sys; sys.path.insert(0, 'packages/core/tests'); import test_siem_class_map_1402 as t; from core.siem_stream import classify_event_type; v = t._ledger_vocabulary(); print(len(v), len(t._lifecycle_names()), sorted(n for n in v if classify_event_type(n) is None))"
 ```
 
-which at this tip prints `63 44 []`. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
+which at this tip prints `64 45 []`. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
 pass now records its own counted row (`enrollment_token_origins_nullified`), so the accepted set reads 40. The
 59-to-61 step is leg 1880: a Governance Export Pack is a disclosure that leaves the deployment, and it now
 writes `export_pack_built` on the success road and `export_pack_refused` on the refusal arms, so the accepted set
@@ -423,7 +436,14 @@ reads 42. The 61-to-63 step is leg 1915: two roads that rated themselves the mos
 wrote nothing — an invalid break-glass code (`recovery_code_attempt`, ticket 824) and a refused human-unmask
 (`unmask_disclosure_refused`, ticket 602) — so the accepted set reads 44. Both are refusals of a disclosure, which is
 why both land on `security` beside the rows they pair with (`break_glass_recovery_used`,
-`secret_value_disclosed`), and both are value-free by the same pin as their success halves.
+`secret_value_disclosed`), and both are value-free by the same pin as their success halves. The 63-to-64 step is leg
+1997 under `R-3137`: the certificate a pack is signed with is minted, used once and destroyed, and until now nothing
+in the ledger said so — `export_pack_built` names the pack, not the key that signed it. So `export_pack_leaf_issued`
+joins the accepted set (45) beside its sibling, on `security` for the same reason the sibling is there: a key was
+minted. It is an issuance record and not a revocation one; its home is this ledger, never `admin_credentials` and
+never `ExecutorCertRevocation`, so the revoke path cannot mistake it for something it can revoke, and a reader
+holding the row can tell "this key existed and is now unusable" from "this key was withdrawn before its time"
+(`R-3138`).
 The third element is empty because no name sits on no class: the three names that used to print there are in the
 `security` table above (`R-3027`). Two of them arrived after this section was first ruled, which is why the floor
 moved from 56 to 58. A floor that reads higher than the cell expects means the product grew a writer; a floor that

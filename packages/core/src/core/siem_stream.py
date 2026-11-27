@@ -186,6 +186,7 @@ _CLASS_MEMBERSHIP: tuple[tuple[str, tuple[str, ...]], ...] = (
             "executor_enrollment_token_created",
             "executor_revoked",
             "export_pack_built",
+            "export_pack_leaf_issued",
             "export_pack_refused",
             "fido2_challenge_denied",
             "first_admin_enrolled",

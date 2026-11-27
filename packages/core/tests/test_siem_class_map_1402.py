@@ -217,13 +217,13 @@ class TestMapIsComplete:
         break-glass code (`recovery_code_attempt`, #824) and a refused human unmask (`unmask_disclosure_refused`,
         #602) — again two lifecycle names, both `security`, each pairing a success row that already existed.
         So the floor is asserted by part — all 5 executor spool
-        types, all 44 lifecycle types, the two egress names by hand, and no name counted twice — and the reading
+        types, all 45 lifecycle types, the two egress names by hand, and no name counted twice — and the reading
         is published as a computation on the schema page, "Keeping this section true", rather than remembered
         here alone.
         """
         vocab = _ledger_vocabulary()
         lifecycle = _lifecycle_names()
-        assert len(lifecycle) == 44, f"the lifecycle accepted set resolved to {len(lifecycle)} names"
+        assert len(lifecycle) == 45, f"the lifecycle accepted set resolved to {len(lifecycle)} names"
         for name in (
             "credential_injected",
             "command_executed",
@@ -235,7 +235,7 @@ class TestMapIsComplete:
         ):
             assert name in vocab, f"the ledger writer's own type {name} is missing from the reader"
         assert lifecycle <= vocab, sorted(lifecycle - vocab)
-        assert len(vocab) == 63, f"vocabulary is {len(vocab)} names, expected 63 — the reader changed, not the ledger"
+        assert len(vocab) == 64, f"vocabulary is {len(vocab)} names, expected 64 — the reader changed, not the ledger"
 
     def test_T1402_the_code_map_and_the_schema_document_agree(self):
         """`R-2963` cl.1: a class assignment and its reason land together, doc first (`R-2956` cl.5)."""
@@ -285,6 +285,37 @@ class TestMapIsComplete:
         assert set(EVENT_CLASSES) == {"administrative", "security", "informational"}
         for name in _doc_map().values():
             assert name in EVENT_CLASSES, f"{name} is not one of the three ruled classes"
+
+
+class TestPackLeafIssuanceIsEnumerated:
+    """`R-3137` road B, leg 1997 C5(1) and C5(5): the new name is load-bearing, not decorative.
+
+    Both arms run in one cell on purpose. The positive ships the row, the negative takes the SAME emitter and
+    the SAME buffer and offers a name the map does not hold: if only the negative were asserted, a broken
+    reader that suppressed everything would pass it, and if only the positive were asserted, an allowlist that
+    had quietly become a denylist would pass that. Together they say the control is the enumeration and nothing
+    else — which is the O1353 trap `R-2943` cl.1 was written to close.
+    """
+
+    def test_T1402_enumerated_issuance_ships_while_an_unenumerated_name_is_counted_zero(self):
+        e = _emitter(selected_classes=EVENT_CLASSES)
+        shipped = e.offer(_row(1, "export_pack_leaf_issued"))
+        assert shipped is not None, "the enumerated pack-leaf issuance row was suppressed — the map is not wired"
+        assert classify_event_type("export_pack_leaf_issued") == "security"
+        # C5(5), the control row: an unrelated name still behaves as the ruled allowlist says.
+        withheld = e.offer(_row(2, "a_type_nobody_enumerated"))
+        assert withheld is None, "an unenumerated type reached the wire — the allowlist is not the control"
+        assert e.unknown_suppressed_total == 1, "the suppression was silent instead of counted (R-2956)"
+        assert e.pending_lines() == [shipped], "the suppressed row still took buffer space"
+
+    def test_T1402_the_issuance_name_is_not_parked_and_not_reused_as_a_credential_home(self):
+        """`R-3137` stop list 1: this row is an issuance record, never something the revoke path reads."""
+        assert "export_pack_leaf_issued" not in PARKED
+        src = (REPO / "packages/server/src/server/audit_lifecycle.py").read_text()
+        assert 'EXPORT_PACK_LEAF_ISSUED = "export_pack_leaf_issued"' in src
+        # The home is the lifecycle ledger. The two tables the revoke path reads must not gain the name.
+        revoke = (REPO / "packages/server/src/server/routes/admin.py").read_text()
+        assert "export_pack_leaf_issued" not in revoke, "the revoke surface now reads an issuance record as revocable"
 
 
 class TestSelectionControlPairedNegatives:

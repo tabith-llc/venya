@@ -241,6 +241,12 @@ ENROLLMENT_ORIGINS_NULLIFIED = "enrollment_token_origins_nullified"
 # by construction — destination name, the classes asked for, the id bounds, and counts. Never pack bytes,
 # never a digest body, because the audit trail is itself material the next pack renders.
 EXPORT_PACK_BUILT = "export_pack_built"
+# `R-3137` road B: the pack's one signing certificate gets its own issuance row, beside the build row and
+# never in its place. The home is the lifecycle ledger, not a credential table — `admin_credentials` and
+# `ExecutorCertRevocation` are both excluded (`R-3137` stop list 1), because the record must not read to the
+# revoke path as something it can revoke. It states which key, until when, and that the private half is gone;
+# it is an issuance record, so expired is not revoked and a reader can tell the two apart (`R-3138`).
+EXPORT_PACK_LEAF_ISSUED = "export_pack_leaf_issued"
 EXPORT_PACK_REFUSED = "export_pack_refused"
 # #602 AC1 shape (a): the human-unmask SUCCESS arm records the disclosure, not
 # only its denial (the README's "every disclosure is an audit event"). The row
@@ -357,6 +363,7 @@ def audit_lifecycle(
         EXECUTOR_ENROLLMENT_TOKEN_CREATED,
         ENROLLMENT_ORIGINS_NULLIFIED,
         EXPORT_PACK_BUILT,
+        EXPORT_PACK_LEAF_ISSUED,
         EXPORT_PACK_REFUSED,
         STORE_CREATED,
         STORE_REPLACED,

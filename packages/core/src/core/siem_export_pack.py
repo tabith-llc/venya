@@ -352,6 +352,13 @@ def render_export_pack(
         "build_identity": build_identity(),
         "class_selection": "emitter-side",
         "total": span_total(min(bounds) if bounds else None, max(bounds) if bounds else None),
+        # `R-3138`: a second number, beside `total` and never in place of it. `total` is the id SPAN
+        # (`span_total` counts ids, not rows — its own docstring says so); `row_count` is how many ledger
+        # rows were actually rendered, summed from the per-class entries above. Carried artifacts are
+        # excluded by construction here: they enter `per_class`, not `files`, and hold no row_count.
+        # Both numbers are stated because both are true, and after a row type joins the ledger the gap
+        # between them is the fact a reader needs — see docs/siem-audit-stream-schema.md §5.
+        "row_count": sum(entry["row_count"] for entry in files.values()),
         "files": per_class,
     }
     # A disclosure that contradicts the classes just rendered is a manifest claim about files that are

@@ -218,8 +218,9 @@ class TestPackManifest:
             "build_identity",
             "class_selection",
             "total",
+            "row_count",
             "files",
-        }, "the manifest carries what R-3040 Q6 names; a field nobody ruled is a new surface"
+        }, "the manifest carries what R-3040 Q6 names plus the R-3138 pack-level row_count; a field nobody ruled is a new surface"
         admin = next(e for e in manifest["files"] if e["class"] == "administrative")
         assert admin["name"] == class_file_name("administrative")
         assert (
@@ -229,6 +230,15 @@ class TestPackManifest:
         assert admin["row_count"] == 2, "row_count must match the rows actually written"
         security = next(e for e in manifest["files"] if e["class"] == "security")
         assert security["row_count"] == 1
+        # `R-3138`, C5(6): the pack-level count is the SUM of the class counts, and on this fixture it is a
+        # different number from `total` — ids 1, 2 and 9 span 9 while 3 rows were rendered. The divergence is
+        # stated by the manifest itself, not inferred by a reader comparing files against a span.
+        assert manifest["row_count"] == admin["row_count"] + security["row_count"] == 3
+        assert manifest["total"] == span_total(1, 9) == 9, "total keeps its SPAN meaning (R-2950)"
+        assert manifest["row_count"] != manifest["total"], (
+            "rows-below-total must be visible in the manifest; equal here means the fixture stopped "
+            "exercising the two meanings"
+        )
         assert (admin["first_id"], admin["last_id"]) == (1, 9)
         assert manifest["build_identity"] == "test-stamp"
         assert manifest["class_selection"] == "emitter-side", "Q5=A must be STATED, not merely obeyed"
