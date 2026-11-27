@@ -104,9 +104,13 @@ def _doc_suppression_fields(text: str) -> set[str]:
     }
 
 
-def _doc_map() -> dict[str, str]:
-    """The class table as the schema document states it — the enumeration's authoritative home."""
-    text = SCHEMA_DOC.read_text()
+def _doc_map(page: str | None = None) -> dict[str, str]:
+    """The class table as the schema document states it — the enumeration's authoritative home.
+
+    `page` is optional so a paired negative (C5(2), leg 1997) can hand it a mutated copy in memory and see
+    its own plant reddened; with no argument it reads the shipped page, which is every other caller's need.
+    """
+    text = SCHEMA_DOC.read_text() if page is None else page
     section = text[text.index("## 5. Event classes") : text.index("## 6. Three parse recipes")]
     return {m.group(1): m.group(2) for m in re.finditer(r"^\| `([a-z0-9_]+)` \| `(\w+)` \|", section, re.MULTILINE)}
 
@@ -251,11 +255,11 @@ class TestMapIsComplete:
 
     def test_T1402_every_mapped_name_carries_a_disclosure_reason_on_the_page(self):
         """An unreasoned assignment is the defect `R-2963` exists to stop, so the reason is the assertion."""
+        thin = _doc_thin_names()
+        assert not thin, f"names with no disclosure statement: {thin}"
         text = SCHEMA_DOC.read_text()
         section = text[text.index("## 5. Event classes") : text.index("## 6. Three parse recipes")]
         rows = re.findall(r"^\| `([a-z0-9_]+)` \| `\w+` \| (.+) \|$", section, re.MULTILINE)
-        thin = [n for n, reason in rows if len(reason.split()) < 5]
-        assert not thin, f"names with no disclosure statement: {thin}"
         assert len(rows) == len({n for n, _ in rows}), "a name appears twice in the document's class table"
 
     def test_T1402_the_page_and_the_test_park_the_same_names(self):
@@ -287,6 +291,29 @@ class TestMapIsComplete:
             assert name in EVENT_CLASSES, f"{name} is not one of the three ruled classes"
 
 
+def _doc_thin_names(page: str | None = None) -> list[str]:
+    """The class table's names that carry no disclosure statement a reader can use.
+
+    Two shapes, because the row regex needs a non-empty third cell and so cannot see the first one: a
+    reason that is PRESENT AND SHORT (`len(words) < 5`), and a row that parses as an assignment under the
+    name-to-class reader (`_doc_map`, whose pattern stops after the class column) while the reason-reading
+    pattern finds no line for it at all — i.e. an emptied cell. Leg 1997's C5(2) plant turned up the second
+    shape; before it, deleting a reason's WORDS while leaving the pipes was invisible to every check in this
+    file, which is `R-2963` cl.1's requirement with no instrument behind it. Naming one more shape can only
+    ADD refusals, so this strengthens the guard rather than loosening it (root §2).
+
+    Takes the page text as an argument precisely so a paired negative can hand it a mutated copy and see its
+    own plant reddened; the live cell and the plant therefore read ONE instrument.
+    """
+    text = SCHEMA_DOC.read_text() if page is None else page
+    section = text[text.index("## 5. Event classes") : text.index("## 6. Three parse recipes")]
+    rows = re.findall(r"^\| `([a-z0-9_]+)` \| `\w+` \| (.+) \|$", section, re.MULTILINE)
+    thin = [name for name, why in rows if len(why.split()) < 5]
+    assigned = {m[0] for m in re.findall(r"^\| `([a-z0-9_]+)` \| `(\w+)` \|", section, re.MULTILINE)}
+    reasonless = assigned - {name for name, _ in rows}
+    return sorted(set(thin) | reasonless)
+
+
 class TestPackLeafIssuanceIsEnumerated:
     """`R-3137` road B, leg 1997 C5(1) and C5(5): the new name is load-bearing, not decorative.
 
@@ -307,6 +334,50 @@ class TestPackLeafIssuanceIsEnumerated:
         assert withheld is None, "an unenumerated type reached the wire — the allowlist is not the control"
         assert e.unknown_suppressed_total == 1, "the suppression was silent instead of counted (R-2956)"
         assert e.pending_lines() == [shipped], "the suppressed row still took buffer space"
+
+    def test_T1402_the_page_fires_on_a_thin_reason_and_on_a_deleted_row_by_two_different_cells(self):
+        """C5(2): the disclosure reason is load-bearing, and which checker catches which shape is measured.
+
+        Three plants on an in-memory copy of the page — nothing on disk is written, the shipped row is never
+        disturbed, and the live page is asserted green FIRST so the plants measure themselves rather than a
+        broken reader. The split is the finding this cell carries:
+
+        * **reason emptied, reason reduced to a placeholder** → `_doc_thin_names` reddens both, and this leg
+          is what made the first one visible. The reader used to see only the second shape: its row pattern
+          needs a non-empty third cell, so an EMPTIED reason dropped out of the census entirely while
+          `_doc_map` (whose pattern stops after the class column) still read it as an assignment — a row with
+          no disclosure statement that no check in this file refused. `_doc_thin_names` now also names any
+          assigned row the reason pattern finds no line for. Naming a further shape only ADDS refusals, so
+          that is a stronger guard, not a weakened one (root §2).
+        * **the whole row deleted** → the agreement cell reddens, because the name is then in the code
+          enumeration and not on the page.
+
+        A single plant would prove one half of the pair and leave the other asserted in prose (root §2).
+        """
+        text = SCHEMA_DOC.read_text()
+        live = "| `export_pack_leaf_issued` | `security` |"
+        start = text.index(live)
+        end = text.index("\n", start)
+        reason = text[start:end].split("|")[3].strip()
+        assert len(reason.split()) >= 5, f"the shipped row already reads thin: {reason!r}"
+        assert _doc_map().get("export_pack_leaf_issued") == "security", "the live page does not carry the row"
+        assert _doc_thin_names(text) == [], "the live page already trips its own check — the plant proves nothing"
+
+        for spelling in (
+            "| `export_pack_leaf_issued` | `security` |  |",
+            "| `export_pack_leaf_issued` | `security` | a key |",
+        ):
+            planted = text[:start] + spelling + text[end:]
+            assert "export_pack_leaf_issued" in _doc_thin_names(planted), f"{spelling!r} stayed green"
+            # The other reader is still blind, and that is stated rather than fixed here: the class column is
+            # all it reads, so it cannot be the instrument that carries a reason requirement.
+            assert _doc_map(planted).get("export_pack_leaf_issued") == "security"
+
+        deleted = text[:start] + text[end + 1 :]
+        assert "export_pack_leaf_issued" not in _doc_map(deleted), "a deleted row still parsed as an assignment"
+        assert (
+            "export_pack_leaf_issued" in classify_event_type.__globals__["_EVENT_TYPE_CLASS"]
+        ), "the code enumeration no longer holds the name either, so the agreement cell compares nothing"
 
     def test_T1402_the_issuance_name_is_not_parked_and_not_reused_as_a_credential_home(self):
         """`R-3137` stop list 1: this row is an issuance record, never something the revoke path reads."""

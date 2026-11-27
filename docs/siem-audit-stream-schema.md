@@ -189,7 +189,7 @@ address (`R-2963`'s pinned pair).
 | `executor_enrollment_token_created` | `security` | an executor enrollment token minted: executor id, token id, expiry, creating session id, and the origin-attribution pair — the minting request's address and user-agent (`R-3027`) |
 | `executor_revoked` | `security` | an executor identity revoked or removed: executor id, form and whether it was already revoked |
 | `export_pack_built` | `security` | a signed Governance Export Pack left the core: destination name, the classes rendered, the id bounds and the row count — never pack bytes |
-| `export_pack_leaf_issued` | `security` | the one signing certificate minted for a pack build: its serial, its `not_after`, the anchor generation and the pack identity, and that the private half was destroyed at close — an issuance record, never a revocable credential (`R-3137`, `R-3138`) |
+| `export_pack_leaf_issued` | `security` | the one signing certificate minted for a pack build: its serial, its `not_after`, the anchor generation, the pack directory, and the id bound the walk took — written at the mint, so a build that refused after minting still names the key it made; an issuance record, never a revocable credential (`R-3137`, `R-3138`) |
 | `export_pack_refused` | `security` | a requested export pack was refused: outcome, the reason the arm stated, and that no bytes were written |
 | `fido2_challenge_denied` | `security` | a WebAuthn ceremony refused: actor id and reason, no credential id |
 | `first_admin_enrolled` | `security` | the moment the premise gained its first admin: outcome, auth mode, whether a recovery code issued |
@@ -380,6 +380,36 @@ A pack also states **what was asked for and how far the ledger went**. `requeste
 the highest ledger id at the moment the pack was captured. So a `total` of zero now answers its own
 question: an empty range inside the ledger reads differently from a range the ledger never reached, and a
 reader holding the pack bytes alone can tell the two apart without asking the deployment that made them.
+
+### The pack's signing leaf: `export_pack_leaf_issued`
+
+A pack is signed by a key that exists for one build. `mint_ephemeral_signing_leaf` creates a keypair, the
+deployment CA issues one certificate under it (`O1384` = A: no sub-CA, no new key class, and
+`CAManager.sign_csr` unchanged because the CA primitive stays dumb and its caller persists), the manifest is
+signed once, and the private half is destroyed in the close's `finally` on every road out. Before
+`R-3137` nothing in the ledger said any of that had happened: `export_pack_built` names the pack, not the
+key that signed it, and a refusal road named neither.
+
+The record carries six fields, and each is here because the manifest cannot hold it. `serial` and
+`not_after` — which key, until when; the manifest carries a digest of the leaf's DER, which names no serial
+a later reader can look anything up by. `anchor_generation` and `pack_dir` — which deployment anchor minted
+it and which build directory it signed, the two facts that tie the row back to a pack somebody may be
+holding; the manifest states its own generation, so the row is what lets you ask the ledger the question
+rather than the artifact. `render_bound_id` and `ledger_ceiling_at_capture` — the id bound the walk took and
+the height of the ledger when it was read, which is how a reader reconciles the pack's span against a row
+this very request wrote. None of them is pack material: no DER, no digest body, no key.
+
+**What the record covers, and where it stops.** It is written at the mint seam, before the render, so a
+build that mints and then refuses — the CRL over its ceiling, a capture older than the window, a render that
+dropped a buffered row — still leaves the key on record while writing no `export_pack_built` row. The
+revocation road is not part of it: this row is an issuance record and the leaf is never written to
+`ExecutorCertRevocation`, so `expired` and `revoked` stay two different answers and the revoke path cannot
+read this home as something it can revoke (`R-3137` stop list 1). The residual limit, named rather than
+left to be found: a mint whose record could not be written at all — a session fault at the seam — is a 500
+road and leaves no trail. The trigger to close it is an audit-write failure class that reaches the caller;
+until then the claim this row supports is "every leaf whose mint committed is recorded", not "every leaf
+that was minted is recorded". And the six leaves minted on the estate before this record existed stay
+absent from it — `R-3137` makes that a named gap, not a back-filled one.
 
 ### The names this section does not map
 

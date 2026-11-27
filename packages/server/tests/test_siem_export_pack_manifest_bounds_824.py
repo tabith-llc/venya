@@ -90,8 +90,16 @@ BASE_MANIFEST_KEYS = {
     "total",
 }
 
-#: The three this leg adds inside that same signed object.
-NEW_MANIFEST_KEYS = {"requested_first_id", "requested_last_id", "ledger_ceiling_at_capture"}
+#: The four names this line of the product adds inside that same signed object: the three #824 states
+#: (`R-2950`'s echoed span plus the captured ceiling), and the pack-level row count `R-3138` rules beside
+#: `total` — `total` counting ids, `row_count` counting rows, and a census that named three stopped being
+#: true the day the fourth landed.
+NEW_MANIFEST_KEYS = {
+    "requested_first_id",
+    "requested_last_id",
+    "ledger_ceiling_at_capture",
+    "row_count",
+}
 
 #: `sha256(b"")` — the value the estate measured on both class files of the empty pack. Computed rather
 #: than typed, so the constant states its own derivation and no reader has to trust a hex blob.
@@ -249,7 +257,7 @@ class TestManifestSpanAndCeiling:
 
 class TestOldPacksStillVerify:
     def test_the_base_manifest_key_set_is_a_strict_subset_of_the_new_set(self, core):
-        """A reader of an old pack loses nothing; a reader of a new one gains exactly three names."""
+        """A reader of an old pack loses nothing; a reader of a new one gains exactly four names."""
         assert _post(core.client, destination="subset").status_code == 201
         keys = set(read_manifest(core.pack_root / "subset"))
         assert BASE_MANIFEST_KEYS <= keys, f"ruled keys vanished: {sorted(BASE_MANIFEST_KEYS - keys)}"
@@ -261,7 +269,9 @@ class TestOldPacksStillVerify:
 
         The old manifest is rebuilt by name — the base key set, the base artifact layout — signed with a
         hand leaf, then read back through `verify_export_pack_at_T`. What is tested is the shipped
-        verification road, not a restatement of its predicates.
+        verification road, not a restatement of its predicates. And because `R-3138` moved the renderer's own
+        key set, the base-era bytes are re-laid from the stripped dict before the signature is taken; see
+        the note below, since a beta3 pack on an estate host carries no `row_count` and must still verify.
         """
         anchor = SURF.capture_export_anchor(ca)
         cert, ca_key = ca.load_ca()
@@ -307,9 +317,23 @@ class TestOldPacksStillVerify:
                 },
             ),
         )
-        write_pack_signature(out, leaf_key.sign(export_pack_manifest_bytes(manifest), ec.ECDSA(hashes.SHA256())))
+        # `R-3138` put a pack-level `row_count` into the dict `render_export_pack` RETURNS and wrote into
+        # `manifest.json`, so the object above is no longer a base-era manifest even though it was assembled
+        # from base-era fields — the renderer injects the key, and a caller's `artifacts.manifest` cannot
+        # suppress it. This fixture's whole purpose is to hand the verifier a pack that never heard of #824,
+        # because every beta3 pack on an estate host is one. So the ruled-away keys come off the returned
+        # dict, and BOTH the manifest bytes and the signature are rewritten from THAT dict: the file keeps
+        # the mode the renderer gave it (`write_bytes` truncates, it does not recreate), and the signature
+        # is taken over exactly the bytes that land. What the verifier is handed is one artifact, one key
+        # set, one signature over those bytes — not a file carrying a key this census denies.
+        base_era = {k: v for k, v in manifest.items() if k not in NEW_MANIFEST_KEYS}
+        assert set(base_era) == BASE_MANIFEST_KEYS, sorted(set(base_era) - BASE_MANIFEST_KEYS)
+        base_bytes = export_pack_manifest_bytes(base_era)
+        (out / MANIFEST_NAME).write_bytes(base_bytes)
+        write_pack_signature(out, leaf_key.sign(base_bytes, ec.ECDSA(hashes.SHA256())))
 
-        assert set(manifest) == BASE_MANIFEST_KEYS, sorted(manifest)
+        on_disk = read_manifest(out)
+        assert set(on_disk) == BASE_MANIFEST_KEYS, sorted(on_disk)
         assert verify_export_pack_at_T(out, trusted_anchor_sha256=anchor.sha256) == []
 
     def test_the_canonical_bytes_are_still_the_same_canonical_bytes(self, core):

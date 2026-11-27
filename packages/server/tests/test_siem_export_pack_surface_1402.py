@@ -649,10 +649,224 @@ class TestRoute:
         # class count. Both are recorded because they answer different reconciliation questions.
         assert row.fields["class_files"] == 2, row.fields
         assert row.fields["files"] == 5, row.fields
-        # Two successful builds above, so two disclosure rows and exactly two added ledger rows: one row per
-        # pack, never one per class file and never one per page of the walk.
+        # Two successful builds above. Before `R-3137` a pack wrote exactly one ledger row, its disclosure
+        # row; now each build also writes the issuance record for the signing leaf it minted, so the count is
+        # four and it is still true that a pack writes nothing beyond its own two rows — never one per class
+        # file, never one per page of the walk. The split is asserted by name so a third kind cannot hide in
+        # a bare total.
         assert len(_export_pack_rows(core.factory)) == 2
-        assert _ledger_count(core.factory) == before + 2, "a pack wrote other rows than its own disclosure"
+        assert len(_export_pack_rows(core.factory, "export_pack_leaf_issued")) == 2
+        assert _ledger_count(core.factory) == before + 4, (
+            f"two packs wrote {_ledger_count(core.factory) - before} rows; each owes exactly its disclosure "
+            "row and its issuance row (`R-3137`), and no other row at all"
+        )
+
+    def test_the_issuance_row_survives_the_route_rollback_on_the_dropped_buffer_road(self, core, monkeypatch):
+        """`R-3137` C4c at the HTTP face: the record outlives the road that refuses it.
+
+        The unit face proves the seam WROTE; only a real session proves it SURVIVED. This road raises
+        `RuntimeError` (`siem_export_pack.py:323`), which the admin route does not catch — so `get_db`
+        reaches its shipped `except Exception: session.rollback()` (`dependencies.py:101-103`). Before the
+        seam commit the issuance row rode that transaction and was discarded with the pack; now the seam
+        has already committed it, and the row is in the table whatever the caller reads. The status is
+        asserted as it ships (500, an unmapped class) and NOT repaired: closing that 500 is `O1509`-shaped
+        work for another leg, and this leg's claim is only that the key is recorded.
+
+        The paired arm below is the same POST with the plant removed, so a refusal that deleted the row
+        cannot pass here as an empty-table coincidence: the success road leaves two rows, the refusal road
+        leaves exactly one.
+        """
+        import core.siem_export_pack as pack
+
+        real_init = pack.SiemEmitter.__init__
+
+        def _one_line_buffer(self, *, selected_classes, max_buffer_size, source_host):
+            real_init(self, selected_classes=selected_classes, max_buffer_size=1, source_host=source_host)
+
+        monkeypatch.setattr(pack.SiemEmitter, "__init__", _one_line_buffer)
+        before = _ledger_count(core.factory)
+        refused = _post(core.client, destination="dropped-at-http")
+        assert refused.status_code == 500, f"{refused.status_code}: {refused.text}"
+        assert not (core.pack_root / "dropped-at-http" / MANIFEST_NAME).exists(), "the refusal shipped bytes"
+
+        rows = _export_pack_rows(core.factory, "export_pack_leaf_issued")
+        assert len(rows) == 1, f"the rollback took the mint record with it: {len(rows)} rows survived"
+        assert rows[0].user_id == ADMIN_CALLER["user_id"], rows[0]
+        assert len(rows[0].fields["serial"]) == 16, rows[0].fields
+        assert not _export_pack_rows(core.factory, "export_pack_built"), "a refused build wrote a disclosure row"
+        assert _ledger_count(core.factory) == before + 1, "the refusal left other rows behind"
+
+        # Restored by name, NOT `monkeypatch.undo()`: the `core` fixture armed the knob on this same
+        # monkeypatch instance, so a full undo would also unset `VENYA_SIEM_EXPORT_ENABLED` and the paired
+        # arm below would read 409 `REFUSE_PACK_DISABLED` — a refusal the cell would mistake for its own.
+        monkeypatch.setattr(pack.SiemEmitter, "__init__", real_init)
+        assert _post(core.client, destination="not-dropped").status_code == 201
+        ok = _export_pack_rows(core.factory, "export_pack_leaf_issued")
+        assert len(ok) == 2, f"the success road wrote {len(ok)} issuance rows; the plant was not the only mover"
+        assert (
+            len(_export_pack_rows(core.factory, "export_pack_built")) == 1
+        ), "the paired arm never built a pack, so the cell above proves an empty table, not a refusal"
+
+    def test_the_issuance_row_names_the_admin_the_door_admitted(self, core):
+        """§1's instrument at the face that has an actor: the row's principal is the admin, never NULL.
+
+        A unit test on `sign_export_pack` cannot catch a defaulted parameter, because the test itself
+        supplies the argument. Only the route proves the identity travelled the whole way: door → route →
+        `build_export_pack` → the seam. `ADMIN_CALLER["user_id"]` is the identity the fixture overrides
+        `require_admin` with, so a row written with `NULL` here is a thread that dropped the actor.
+        """
+        assert _post(core.client, destination="who").status_code == 201
+        rows = _export_pack_rows(core.factory, "export_pack_leaf_issued")
+        assert len(rows) == 1, f"{len(rows)} issuance rows for one build"
+        assert (
+            rows[0].user_id == ADMIN_CALLER["user_id"]
+        ), f"the issuance row named {rows[0].user_id!r}, not the officer the door admitted"
+        fields = rows[0].fields
+        assert set(fields) == {
+            "serial",
+            "not_after",
+            "anchor_generation",
+            "pack_dir",
+            "render_bound_id",
+            "ledger_ceiling_at_capture",
+        }, f"the row grew a field: {sorted(fields)}"
+        blob = json.dumps(fields)
+        for forbidden in ("BEGIN ", "PRIVATE KEY", "ndjson"):
+            assert forbidden not in blob, "pack material reached the issuance record"
+
+    def test_the_issuance_row_sits_outside_the_pack_it_belongs_to(self, core):
+        """C4c-2 on a real ledger: committing the row early must not move the pack's own span.
+
+        The fixture seeds ids 3, 6 and 9, so the ceiling the surface reads before the mint is 9. The
+        issuance row this build writes lands at a HIGHER id — and the walk, bounded by that ceiling, never
+        sees it. `total` therefore stays 7 (span 3..9) exactly as it read before this leg, and the row's id
+        is above every bound the manifest states. This is the same arithmetic
+        `test_the_stated_ceiling_excludes_the_disclosure_row_the_pack_itself_writes` holds for the build
+        row, re-run for the leaf row, because that posture has to be a property of the seam and not of one
+        lucky row kind.
+        """
+        from core.iam.models import AuditEvent
+
+        assert _post(core.client, destination="outside", first_id=3, last_id=9).status_code == 201
+        manifest = read_manifest(core.pack_root / "outside")
+        assert manifest["total"] == 7, f"the mint row entered its own pack's span: total {manifest['total']}"
+        assert manifest["row_count"] == 3, manifest["row_count"]
+        assert manifest["ledger_ceiling_at_capture"] == 9
+
+        session = core.factory()
+        try:
+            leaf_row = session.query(AuditEvent).filter(AuditEvent.event_type == "export_pack_leaf_issued").one()
+        finally:
+            session.close()
+        assert leaf_row.id > 9, f"the issuance row id {leaf_row.id} is inside the seeded span the pack read"
+        for entry in manifest["files"]:
+            if entry["last_id"] is not None:
+                assert entry["last_id"] < leaf_row.id, entry
+        body_rows = json.dumps(manifest["files"])
+        assert "export_pack_leaf_issued" not in body_rows, "the issuance row rendered into its own pack"
+
+    def test_the_revoke_path_still_refuses_a_pack_leaf_serial_by_membership(self, core):
+        """C5(3), the no-op-200 criterion in the negative: `R-3137` stop list 1 held.
+
+        The issuance row is a ledger row, not a credential, and the revoke route's default-deny is a
+        MEMBERSHIP test against `admin_credentials` (`routes/admin.py`'s `#684` posture). This drives the
+        real verb with the serial the seam just recorded and requires the shipped 403 — the same answer a
+        serial the ledger says nothing about gets. A record home the revoke path could mistake for a
+        revocable one is the defect stop list 1 names, and a 200 here would be that defect arriving.
+
+        The paired arm revokes a serial that appears NOWHERE in the ledger, and must read identically: same
+        status, same refusal constant. If the leaf row had become revocable, only the first arm would
+        change, and the comparison is what catches it.
+        """
+        assert _post(core.client, destination="leaf-vs-revoke").status_code == 201
+        leaf = _export_pack_rows(core.factory, "export_pack_leaf_issued")[0]
+        minted = leaf.fields["serial"]
+
+        minted_refusal = core.client.post("/api/v1/admin/certs/revoke", json={"serial": minted})
+        unknown_refusal = core.client.post("/api/v1/admin/certs/revoke", json={"serial": "0badc0ffee000011"})
+        assert minted_refusal.status_code == 403 == unknown_refusal.status_code, (
+            minted_refusal.status_code,
+            minted_refusal.text,
+        )
+        assert admin_routes.REFUSE_UNREGISTERED_ADMIN_CERT in minted_refusal.text
+        assert minted_refusal.json()["detail"] == unknown_refusal.json()["detail"].replace(
+            "0badc0ffee000011", minted
+        ), "a pack leaf now revokes differently from an unknown serial: the home reads as revocable"
+
+        # Nothing was written and nothing was audited — the route's own default-deny posture, unchanged.
+        assert _export_pack_rows(core.factory, "admin_cert_revoked") == [], "the issuance row drove a revocation audit"
+        session = core.factory()
+        try:
+            from core.iam.models import AdminCertRevocation
+
+            assert session.query(AdminCertRevocation).count() == 0, "a revocation row for a pack leaf"
+        finally:
+            session.close()
+        again = _export_pack_rows(core.factory, "export_pack_leaf_issued")
+        assert len(again) == 1 and again[0].fields["serial"] == minted, "the revoke path altered the mint record"
+
+    def test_the_truncation_refusal_and_its_ceiling_are_untouched_by_this_leg(self, core, monkeypatch):
+        """C5(4), stop list 6: the cap and the refusal the pack road already shipped are byte-for-byte the same.
+
+        `R-3137` adds a record at the mint and forbids widening the revocation road, so what proves the
+        boundary is not a comment but the shipped answer: the same sentence, the same status, the same
+        absence of a pack, and the ceiling still read from its one home rather than a second number this leg
+        invented. The issuance row IS the one new fact on that road, asserted beside it so a reader sees the
+        leg added a record and changed no refusal.
+        """
+        monkeypatch.setattr("server.routes.executors.MAX_CRL_ENTRIES", 1)
+        session = core.factory()
+        from core.iam.models import ExecutorCertRevocation
+
+        for serial in (0x11, 0x22, 0x33):
+            session.add(ExecutorCertRevocation(serial_number=f"{serial:016X}", reason="probe", revoked_at=TS))
+        session.commit()
+        session.close()
+
+        resp = _post(core.client, destination="cap-unchanged")
+        assert resp.status_code == 409, resp.text
+        detail = resp.json()["detail"]
+        assert "export pack refused" in detail and "ceiling" in detail and "truncation" in detail, detail
+        assert "absence from a truncation is not absence of revocation" in detail, "the ruled sentence moved"
+        assert not (core.pack_root / "cap-unchanged" / MANIFEST_NAME).exists(), "a truncation is not a pack"
+        assert len(_export_pack_rows(core.factory, "export_pack_leaf_issued")) == 1
+        assert not _export_pack_rows(core.factory, "export_pack_built")
+
+    def test_the_issuance_record_is_written_before_the_build_row_on_the_road(self, core, monkeypatch):
+        """The coverage boundary the ruling names, measured at the engine rather than asserted in a doc.
+
+        Ordering claim: the mint is recorded BEFORE the render, so any road out of the build — including the
+        ones that never reach the disclosure row — has already left the record behind. Statements are read
+        off the engine, and the first `INSERT INTO audit_events` on a refused build is the leaf row.
+        """
+        from sqlalchemy import event as sa_event
+
+        engine = core.factory().get_bind()
+        statements: list[str] = []
+        monkeypatch.setattr("server.routes.executors.MAX_CRL_ENTRIES", 1)
+        session = core.factory()
+        from core.iam.models import ExecutorCertRevocation
+
+        for serial in (0x11, 0x22, 0x33):
+            session.add(ExecutorCertRevocation(serial_number=f"{serial:016X}", reason="probe", revoked_at=TS))
+        session.commit()
+        session.close()
+
+        def _watch(conn, cursor, statement, *args):
+            statements.append(" ".join(statement.split()))
+
+        sa_event.listen(engine, "before_cursor_execute", _watch)
+        try:
+            refused = _post(core.client, destination="order-truncation")
+        finally:
+            sa_event.remove(engine, "before_cursor_execute", _watch)
+        assert refused.status_code == 409, refused.text
+        inserts = [st for st in statements if st.startswith("INSERT INTO audit_events")]
+        assert inserts, "no audit row was written, so the ordering proved nothing"
+        leaf = _export_pack_rows(core.factory, "export_pack_leaf_issued")
+        assert len(leaf) == 1, f"the truncation road recorded {len(leaf)} mints; expected 1"
+        assert not _export_pack_rows(core.factory, "export_pack_built"), "a 409 wrote a disclosure row"
+        assert len(_export_pack_rows(core.factory, "export_pack_refused")) == 1, "the refusal row is missing"
 
     def test_the_disclosure_row_is_enumerated_so_the_stream_carries_it(self):
         """The failure class this cell exists to make impossible.

@@ -75,11 +75,13 @@ from core.siem_export_pack import (
     write_pack_signature,
 )
 from core.siem_stream import EVENT_CLASSES, utc_iso
+from core.utils.cert_serial import canonical_serial
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.x509 import load_der_x509_certificate, load_der_x509_crl, load_pem_x509_certificate
 
+from .audit_lifecycle import EXPORT_PACK_LEAF_ISSUED, audit_lifecycle
 from .ca import CAManager, accepted_csr_curve_names
 from .middleware.auth import _cert_signature_verifies
 from .revocation_read import for_site
@@ -382,6 +384,7 @@ def sign_export_pack(
     fetch: Any,
     out_dir: Path | str,
     anchor_generation: int,
+    actor_user_id: str | None,
     selected_classes: tuple[str, ...] = DEFAULT_SELECTED_CLASSES,
     first_id: int | None = None,
     last_id: int | None = None,
@@ -389,8 +392,16 @@ def sign_export_pack(
     settings: SiemExportSignSettings | None = None,
     now: datetime | None = None,
     ledger_ceiling: int | None = None,
+    render_bound_id: int | None = None,
 ) -> dict[str, Any]:
     """Render, capture, sign, destroy — in that order, all at close.
+
+    `actor_user_id` is REQUIRED (`R-3137` C4, ruled at the lead pen): the issuance row is a `security`
+    disclosure and it names the officer who ordered the pack, so no caller may reach the mint without
+    stating whose request this is. A defaulted actor is how the seam stays reachable without an identity.
+    Pass the value the door handed the route (`auth_user.get("user_id")`), carried down by
+    `siem_export_pack_surface.build_export_pack`; `None` is permitted only where the shipped writer
+    permits it for every lifecycle event (the migration-022 convention), never because a caller skipped it.
 
     `ledger_ceiling` is the highest `audit_events.id` the capture saw, read by the caller on the SAME
     `db_session` this call mints its CRL on (`siem_export_pack_surface.ledger_ceiling`, `#824`). Left at
@@ -402,6 +413,13 @@ def sign_export_pack(
     earlier than the leaf's `notBefore`; both are DER-second precision and monotonic, so a verifier that
     replays at `T` cannot catch the leaf as "not yet valid" by an artifact of ordering.
 
+    `render_bound_id` is the id the walk stops AT, stated separately from `ledger_ceiling` because after
+    `R-3137` C4 this call writes a ledger row of its own and an open-ended walk would fetch it into the
+    pack's own span. The shipped surface passes the ceiling it read before the mint — `0` when the ledger
+    held nothing, since "no id existed" bounds the walk below every id — and a hand-built caller that
+    supplies neither leaves the walk open, which is the pre-1997 posture. `requested_last_id` in the
+    manifest is unaffected: the echo states the ASK, this states the bound (`R-2950`).
+
     Returns the manifest it signed. The signature is detached, over exactly
     `export_pack_manifest_bytes(manifest)`, and lands as `manifest.sig` at the pack's own mode.
 
@@ -410,6 +428,10 @@ def sign_export_pack(
     """
     dest = Path(out_dir)
     anchor = capture_export_anchor(ca)
+    # The bound the walk takes: the caller's `last_id` when it supplied one, else the bound the caller read
+    # before the mint. `None` only for a hand-built caller that supplied neither, where the walk stays open
+    # exactly as it was before this leg.
+    render_last_id = last_id if last_id is not None else render_bound_id
     # The `try` opens BEFORE the mint, not around the write. The leaf exists from the moment
     # `mint_ephemeral_signing_leaf` returns, and three roads after that raise out of this function — the
     # over-ceiling and stale-capture refusals in `capture_export_revocations` and anything `render_export_pack`
@@ -420,6 +442,48 @@ def sign_export_pack(
     leaf: EphemeralSigningLeaf | None = None
     try:
         leaf = mint_ephemeral_signing_leaf(ca, anchor_generation=anchor_generation)
+        # `R-3137` road B, leg 1997 C4: the issuance record is written HERE, at the mint seam, not after the
+        # render. The reason is coverage. `capture_export_revocations` and `render_export_pack` both refuse
+        # (over-ceiling, stale capture, dropped buffer, the tripwires), and a leaf that was minted and then
+        # met by a refusal was still minted — recording it only on the success road would leave the refusal
+        # roads holding a key with no trace of it, which is the hole road B exists to close. The sibling
+        # `export_pack_refused` already fires on those roads, so the pair is symmetric: minted, and refused.
+        #
+        # Self-inclusion is excluded by the BOUND, not by moving this write later. `iter_id_range` stops only
+        # on a supplied `last_id` (`siem_export_pack.py:233`), so an open walk would fetch this very row into
+        # the pack's own span; the ceiling the caller already read at `siem_export_pack_surface.py:268` —
+        # before the mint, before this insert, same session — is the bound that keeps it out. The posture is
+        # the one `test_the_stated_ceiling_excludes_the_disclosure_row_the_pack_itself_writes` holds for the
+        # build row: a pack must not count rows this request wrote. `requested_last_id` is echoed as given
+        # (`R-2950`, no clamp on the STATED span); only the walk is bounded.
+        audit_lifecycle(
+            db_session,
+            EXPORT_PACK_LEAF_ISSUED,
+            actor_user_id,
+            {
+                "serial": canonical_serial(leaf.cert.serial_number),
+                "not_after": utc_iso(leaf.cert.not_valid_after_utc),
+                "anchor_generation": anchor_generation,
+                "pack_dir": dest.name,
+                # The bound this build renders under, so a reader can reconcile the pack's span against the
+                # row this call just wrote and see that it is outside it. Value-free: ids and a count.
+                "render_bound_id": render_last_id,
+                "ledger_ceiling_at_capture": ledger_ceiling,
+            },
+        )
+        # The row COMMITS here, in the caller's session, and that is the whole of `R-3137`'s claim. The
+        # shipped writer only `db.add()`s (`audit_lifecycle.py:379`), so the record would be durable only
+        # if some LATER write in the same session committed — and the route maps exactly two roads that do
+        # (`ValueError` at `routes/admin.py:2726`, `RevocationReadUnavailable` at `:2718`, both through
+        # `_export_pack_refusal`, which commits at `:2491`). The dropped-buffer refusal raises
+        # `RuntimeError` (`siem_export_pack.py:323`), which no arm catches: it escapes the route and
+        # `get_db` rolls the session back (`dependencies.py:101-103`), taking the mint record with it. A
+        # mapped-arm list is closed only until the next raise class appears, so the seam commits instead
+        # of the route growing an `except`. Nothing else is pending on this session at this point: the
+        # ceiling read and the walk are SELECTs, and the route's own `export_pack_built` row is written
+        # AFTER the build returns — `test_nothing_else_is_pending_on_the_session_at_the_seam` holds that
+        # as a measurement, not as a sentence here.
+        db_session.commit()
         capture = capture_export_revocations(ca, db_session, settings=settings, now=now)
 
         manifest = render_export_pack(
@@ -427,7 +491,7 @@ def sign_export_pack(
             out_dir=dest,
             selected_classes=selected_classes,
             first_id=first_id,
-            last_id=last_id,
+            last_id=render_last_id,
             environ=environ,
             artifacts=ExportArtifacts(
                 files={ANCHOR_FILE: anchor.cert_pem, CRL_FILE: capture.der, LEAF_FILE: leaf.der},

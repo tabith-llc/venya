@@ -227,16 +227,19 @@ def ledger_ceiling(db: Any) -> int | None:
     """How far the ledger has gone: the highest `audit_events.id`, one row, backwards on the primary key.
 
     `#824`'s number. It is read HERE, in `build_export_pack`, on the SAME `db_session` the close mints the
-    pack's CRL on and the renderer's walk pages through, inside the one transaction that ends at the
-    route's single `db.commit()`: same session, same transaction, before the renderer writes a byte and
-    before the pack's own disclosure row is inserted. The shipped engine declares no isolation level
+    pack's CRL on and the renderer's walk pages through. The route's own disclosure row still rides the one
+    transaction that ends at `routes/admin.py`'s `db.commit()`, while the mint row this build writes is
+    committed at the seam (`siem_export_sign.sign_export_pack`, `R-3137` C4) — either way the read happens
+    BEFORE either insert, before the renderer writes a byte. The shipped engine declares no isolation level
     (`core/src/core/engine/backend.py:490`), so PostgreSQL answers at its own default READ COMMITTED and
     every statement takes its own snapshot — the claim here is therefore same-transaction and
     ordered-before-this-build-writes, NOT same-snapshot, and two cells hold that line as an ordering and an
     arithmetic fact (`test_the_ceiling_read_rides_the_road_and_precedes_the_disclosure_row`,
     `test_the_stated_ceiling_excludes_the_disclosure_row_the_pack_itself_writes`) rather than a comment: a
     ceiling read at response time would count the `export_pack_built` row this very request writes, and
-    every pack would overstate the ledger by one.
+    every pack would overstate the ledger by one. The same arithmetic holds against the leaf row the seam
+    commits — `test_the_ceiling_excludes_the_issuance_row_the_seam_commits` — which is why the walk takes
+    the ceiling as its bound and not an open end.
 
     Stated as `ORDER BY id DESC LIMIT 1`, not `max(id)`: the pack road's booked read census
     (`test_the_surface_and_the_route_add_no_query_of_their_own`, and the engine-level statement watcher
@@ -254,6 +257,7 @@ def build_export_pack(
     db_session: Any,
     out_dir: Path | str,
     selected_classes: tuple[str, ...],
+    actor_user_id: str | None,
     first_id: int | None = None,
     last_id: int | None = None,
     environ: Mapping[str, str] | None = None,
@@ -263,20 +267,30 @@ def build_export_pack(
     `environ` rides down to the renderer and the settings read, so the page bound and the capture window
     are both the environment's live values at this decision (`R-3040` cl.4) — nothing here snapshots a
     setting at import.
+
+    `actor_user_id` is required (`R-3137` C4): the mint writes a `security` issuance row, and this is the
+    one place the identity can still be handed down un-reconstructed. The route holds it from the door
+    (`require_admin`), so it passes `auth_user.get("user_id")` here and this passes it to the close. A
+    defaulted actor on this signature would let the seam be reached by a caller that never said who.
     """
     anchor = capture_export_anchor(ca)
     ceiling = ledger_ceiling(db_session)
+    # `R-3137` C4: the bound the walk takes is this ceiling, read BEFORE the mint. An empty ledger answers
+    # `None` for the ceiling — which is not "no bound" but "no id existed", so the bound is below every id,
+    # and the issuance row this close writes stays outside its own pack (`render_bound_id=0`).
     manifest = sign_export_pack(
         ca=ca,
         db_session=db_session,
         fetch=ledger_row_source(db_session),
         out_dir=out_dir,
         anchor_generation=anchor_generation_for(ca, anchor.sha256),
+        actor_user_id=actor_user_id,
         selected_classes=selected_classes,
         first_id=first_id,
         last_id=last_id,
         environ=environ,
         ledger_ceiling=ceiling,
+        render_bound_id=0 if ceiling is None else ceiling,
     )
     logger.info(
         "export pack built: span %s..%s classes %s total %d generation %d at %s",

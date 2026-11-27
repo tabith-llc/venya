@@ -2711,6 +2711,10 @@ async def admin_export_pack(
             db_session=db,
             out_dir=dest,
             selected_classes=tuple(req.selected_classes),
+            # `R-3137` C4: the mint writes its own issuance row at the seam, and the identity has to reach
+            # that write — the same actor the disclosure row below takes from the door, passed down rather
+            # than reconstructed after the fact.
+            actor_user_id=auth_user.get("user_id"),
             first_id=req.first_id,
             last_id=req.last_id,
         )
