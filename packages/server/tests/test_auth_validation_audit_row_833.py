@@ -48,6 +48,7 @@ here is a `SELECT` the test could not have faked.
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 from types import SimpleNamespace
@@ -61,7 +62,7 @@ from server import app as app_module
 from server import audit_lifecycle as AL
 from server.routes import auth as auth_routes
 from server.routes import auth_browser as auth_browser_routes
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.testclient import TestClient
@@ -101,6 +102,18 @@ def ledger():
         poolclass=StaticPool,
         connect_args={"check_same_thread": False},
     )
+
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _rec):
+        # SQLite declares its foreign keys and enforces none until this is asked for (#634's ratchet
+        # refuses a new engine builder that omits it). The row this leg writes carries `user_id` NULL and
+        # rides no FK, so enforcement costs these cells nothing either way — which is the point of turning
+        # it on: a row that still lands with the constraints live is a row that cannot have landed by
+        # an inactive constraint (`test_secret_delete_fk.py:58-62` is the shape).
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
     Base.metadata.create_all(engine)
     return sessionmaker(bind=engine)
 
@@ -453,3 +466,124 @@ class TestAnAuditFailureCannotChangeTheResponse:
         assert resp.status_code == 422
         for err in resp.json()["detail"]:
             assert set(err) == {"loc", "type", "msg"}, err
+
+
+# -------------------------------------------------------------------------------------------
+# F — the store-failure path: the log half of §1.1, and the window half of §1.2
+# -------------------------------------------------------------------------------------------
+
+
+def _refusing_session():
+    """A backend that cannot hand out a session: the failure lands OUTSIDE `record_login_failure`'s own
+    `try` (`audit_lifecycle.py:400`), which is review face A."""
+    raise OSError("store is down")
+
+
+def _broken_ledger_sessionmaker():
+    """A real session factory whose INSERT cannot land — the failure inside the writer's `try`, face B."""
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    with factory() as s:
+        s.execute(text("DROP TABLE audit_events"))
+        s.commit()
+    return factory
+
+
+class TestAStoreFailureDoesNotLaunderTheBodyIntoTheJournal:
+    """`_validation_error_handler` (`app.py:50`) runs while the `RequestValidationError` is the in-flight
+    exception, and that error's repr carries `'input': <the caller's body>` — with `extra="forbid"` the
+    whole body. So every traceback printed from inside this road repeats caller bytes into the journal,
+    which is the other half of §1.1's "no body content in row **or log**". The class list above graded
+    the healthy store only, and nothing in the repo was red for this (review 1956 F-1956-1)."""
+
+    def _post_with_broken_store(self, app, monkeypatch, factory, caplog):
+        monkeypatch.setattr(app.state, "backend", SimpleNamespace(get_session=factory))
+        monkeypatch.setattr(app.state, "config", MagicMock())
+        with caplog.at_level(logging.DEBUG):
+            # `login/complete` mounts a `get_db` dependency, so a store that cannot open a session answers
+            # 500 there before validation runs. `browser/assert` is one of the no-`get_db` auth doors
+            # (review §7's census), which is the road where a schema refusal is graded with the store down.
+            resp = _post(app, BROWSER_DOOR, body={"challenge_id": CANARY, "junk": CANARY}, ip="203.0.113.60")
+        return resp
+
+    def test_face_a_a_refused_session_open_names_no_body(self, core_app, monkeypatch, caplog):
+        """Face A: the store will not open a session at all."""
+        resp = self._post_with_broken_store(core_app, monkeypatch, _refusing_session, caplog)
+
+        assert resp.status_code == 422, resp.text
+        assert CANARY not in caplog.text, "the journal carried the caller's body: " + caplog.text[:800]
+
+    def test_face_b_a_refused_commit_names_no_body(self, core_app, monkeypatch, caplog):
+        """Face B: the session opens and the write itself is refused."""
+        resp = self._post_with_broken_store(core_app, monkeypatch, _broken_ledger_sessionmaker(), caplog)
+
+        assert resp.status_code == 422, resp.text
+        assert CANARY not in caplog.text, "the journal carried the caller's body: " + caplog.text[:800]
+
+    def test_the_failure_still_speaks_and_names_the_class(self, core_app, monkeypatch, caplog):
+        """The paired negative of the fix: silencing the chain must not silence the failure.
+
+        A repair that logged nothing would pass the two cells above and reopen the silence iid 833 was
+        filed for, so this one requires a line, at ERROR, naming the exception class.
+        """
+        resp = self._post_with_broken_store(core_app, monkeypatch, _refusing_session, caplog)
+        assert resp.status_code == 422
+
+        lines = [r for r in caplog.records if "validation refusal" in r.getMessage()]
+        assert len(lines) == 1, [r.getMessage() for r in caplog.records]
+        assert lines[0].levelno == logging.ERROR, lines[0].levelno
+        assert "OSError" in lines[0].getMessage(), lines[0].getMessage()
+
+    def test_the_401_road_keeps_its_traceback(self):
+        """The other half of the design: the shipped writer is shared with the 401 road, where the chain
+        is operator-useful and no validation error is in flight. It must not have been quieted."""
+        body = inspect.getsource(AL.record_login_failure)
+        assert "logger.exception(" in body, "the 401 road lost its traceback (F-1956-1 must not cost it)"
+        assert "log_chain" in body, "the road split is gone, so both faces log the same way again"
+
+
+class TestARefusalThatReachedNoLedgerDoesNotBurnTheWindow:
+    """Review 1956 F-1956-3: the stamp was taken before the write and never rolled back, so a store
+    outage consumed the source's one row per window and the first refusal after recovery printed nothing
+    at all — the silence class of iid 833 arriving from the opposite direction."""
+
+    def test_one_outage_costs_a_retry_not_the_window(self, core_app, monkeypatch, ledger):
+        calls: list[int] = []
+        good = ledger
+
+        def flaky():
+            calls.append(1)
+            if len(calls) == 1:
+                raise OSError("store is down")
+            return good()
+
+        monkeypatch.setattr(core_app.state, "backend", SimpleNamespace(get_session=flaky))
+
+        first = _post(core_app, BROWSER_DOOR, body={}, ip="203.0.113.61")
+        assert first.status_code == 422 and calls == [1], (first.status_code, calls)
+        assert _refusals(ledger) == [], "the refused attempt wrote a row it was meant to fail"
+
+        second = _post(core_app, BROWSER_DOOR, body={}, ip="203.0.113.61")
+        assert second.status_code == 422
+        assert (
+            len(_refusals(ledger)) == 1
+        ), "the outage burned the window: the attempt after recovery is invisible " + str(_refusals(ledger))
+
+        third = _post(core_app, BROWSER_DOOR, body={}, ip="203.0.113.61")
+        assert third.status_code == 422
+        assert len(_refusals(ledger)) == 1, "a written row must still coalesce inside its window"
+
+    def test_a_store_that_never_recovers_still_writes_nothing_and_rows_nothing(self, core_app, ledger, caplog):
+        """The bound's negative: a permanently down store is silence on the LEDGER and noise in the LOG,
+        and the log line never carries the body (both halves at once)."""
+        monkeypatch_session = SimpleNamespace(get_session=_refusing_session)
+        core_app.state.backend = monkeypatch_session
+        with caplog.at_level(logging.DEBUG):
+            for _ in range(3):
+                assert (
+                    _post(core_app, BROWSER_DOOR, body={"challenge_id": CANARY}, ip="203.0.113.62").status_code == 422
+                )
+
+        assert _refusals(ledger) == []
+        assert CANARY not in caplog.text

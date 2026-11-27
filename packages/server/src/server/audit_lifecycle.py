@@ -127,6 +127,19 @@ def record_validation_refusal(request: Any) -> bool:
     that FastAPI has already refused: a raise at this point would turn that 422 into a 500 and change
     the answer the caller sees, which the byte-identical failure shapes in
     `test_lifecycle_audit_events.py` exist to prevent. An audit write is never worth the response.
+
+    Two things the guard owes that a happy-path run cannot show (iid 833 review, leg 1956):
+
+    * **no caller body in the log.** This road runs INSIDE a `RequestValidationError` handler, so that
+      error is the in-flight exception and any traceback printed from here repeats its `'input'` entry —
+      the caller's own bytes. Both failure faces therefore log the exception TYPE only: the store
+      refusing to hand out a session (outside `record_login_failure`'s own `try`) and the write or commit
+      refusing inside it. `log_chain=False` is what keeps the second face honest without taking the
+      traceback away from the 401 road, which shares the writer.
+    * **a refusal that reached no ledger does not consume the window.** The stamp is taken before the
+      write because two requests in one window must not both row; if the write then fails, the stamp is
+      rolled back, so one outage mutes that source for a window and no longer for every window it spans
+      (F-1956-3). A failed attempt therefore costs a retry, never silence.
     """
     try:
         route_template = getattr(request.scope.get("route"), "path", "") or ""
@@ -145,14 +158,24 @@ def record_validation_refusal(request: Any) -> bool:
             while len(_validation_refusal_window) > VALIDATION_REFUSAL_MAX_KEYS:
                 _validation_refusal_window.popitem(last=False)
 
-        record_login_failure(
-            request,
-            "browser" if "/browser" in route_template else "cli",
-            validation_refusal_reason(door),
-        )
-        return True
-    except Exception:
-        logger.exception("lifecycle audit write failed on a validation refusal")
+        try:
+            written = record_login_failure(
+                request,
+                "browser" if "/browser" in route_template else "cli",
+                validation_refusal_reason(door),
+                log_chain=False,
+            )
+        except Exception as exc:
+            # The store refusing to open a session at all arrives here, not inside the writer's guard.
+            # Type name only: a traceback taken inside this handler would repeat the rejected body.
+            written = False
+            logger.error("lifecycle audit write failed on a validation refusal: %s", type(exc).__name__)
+        if not written:
+            with _validation_refusal_lock:
+                _validation_refusal_window.pop(key, None)
+        return written
+    except Exception as exc:
+        logger.error("lifecycle audit write failed on a validation refusal: %s", type(exc).__name__)
         return False
 
 
@@ -386,26 +409,41 @@ def record_secret_lifecycle(
         db.close()
 
 
-def record_login_failure(request: Any, mode: str, reason: str) -> None:
+def record_login_failure(request: Any, mode: str, reason: str, *, log_chain: bool = True) -> bool:
     """Record-only login_failed row (ruled Q6 variant B: NO username, user
     id, or IP — ever, so audit adds no enumeration oracle).
 
     No action rides this event, so it commits in its own best-effort
     transaction: an audit-write failure must never change the login-failure
     response (byte-identical failure shapes are pinned, ticket
-    admin-lifecycle-audit-events)."""
+    admin-lifecycle-audit-events)."
+
+    Two reads of the return value: whether the row reached the ledger, so a caller that bounds repeats
+    can tell "written" from "attempted and refused" (iid 833 review F-1956-3).
+
+    `log_chain` is the False-on-the-validation-road switch. A `RequestValidationError`'s repr carries an
+    `'input'` entry holding the caller's own body, and while that error is the in-flight exception every
+    traceback printed from inside its handler repeats it. The 401 road keeps its chain (there is no
+    caller-controlled text in flight); the 422 road logs the exception TYPE only (iid 833 review
+    F-1956-1, both faces).
+    """
     backend = getattr(request.app.state, "backend", None)
     if backend is None:
-        return
+        return False
     db = backend.get_session()
     try:
         audit_lifecycle(db, LOGIN_FAILED, None, {"outcome": "failed", "mode": mode, "reason": reason})
         db.commit()
-    except Exception:
+    except Exception as exc:
         db.rollback()
-        logger.exception("lifecycle audit write failed on login failure (%s/%s)", mode, reason)
+        if log_chain:
+            logger.exception("lifecycle audit write failed on login failure (%s/%s)", mode, reason)
+        else:
+            logger.error("lifecycle audit write failed on login failure (%s/%s): %s", mode, reason, type(exc).__name__)
+        return False
     finally:
         db.close()
+    return True
 
 
 def record_session_end_failure(request: Any, db: Any, actor_user_id: str | None, session_jti: str | None) -> None:
