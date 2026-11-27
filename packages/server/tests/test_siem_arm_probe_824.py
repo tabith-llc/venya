@@ -394,7 +394,7 @@ class TestTheProbePointsAtTheRealDoor:
         RT._arm_probe(stream, timeout_seconds=PROBE_BOUND)
 
         assert len(seen) == 2, f"expected one dial from the sender and one from the probe: {seen}"
-        assert seen[0] == seen[1] == stream.drain.dial_targets["syslog"], seen
+        assert seen[0] == seen[1] == stream.drain.dial_target("syslog"), seen
         assert seen[0] == ("127.0.0.1", SIEM_TLS_PORT), "the syslog arm no longer dials TLS 6514 (`R-2941`)"
 
     def test_the_webhook_target_is_the_urls_host_and_port_and_defaults_to_443(self, tmp_path):
@@ -403,7 +403,7 @@ class TestTheProbePointsAtTheRealDoor:
         explicit = _config(tmp_path, webhook_url="https://siem.example.test:8443/ingest")
         assert SiemWebhookTransport(explicit).dial_target == ("siem.example.test", 8443)
         stream = RT.build_siem_stream(explicit)
-        assert stream.drain.dial_targets == {
+        assert {n: stream.drain.dial_target(n) for n in stream.drain.destinations} == {
             "syslog": ("127.0.0.1", SIEM_TLS_PORT),
             "webhook": ("siem.example.test", 8443),
         }

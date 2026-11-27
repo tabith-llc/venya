@@ -1538,15 +1538,6 @@ class SiemDrain:
         """
         return self._transports[name].dial_target
 
-    @property
-    def dial_targets(self) -> dict[str, tuple[str, int]]:
-        """Where every armed destination is dialled, each named by the transport that dials it.
-
-        The order is the transport order, so a reader sees destinations in the order the drain works
-        them. One unreadable address raises for the whole map — the arm probe reads the single-name form.
-        """
-        return {name: self.dial_target(name) for name in self._transports}
-
     def state(self, name: str) -> SiemDestinationState:
         return self._state[name]
 
