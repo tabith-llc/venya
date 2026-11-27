@@ -40,7 +40,7 @@ Reach out to info@tabith.com before investing significant time. We may:
 ## Development setup
 
 Prerequisites: Python 3.14, [uv](https://docs.astral.sh/uv/), and a stable
-Rust toolchain >= 1.80 (`rustup`; see `packages/executor/Cargo.toml`
+Rust toolchain >= 1.83 (`rustup`; see `packages/executor/Cargo.toml`
 `rust-version`).
 
 Sync the workspace once (creates the root `.venv` every suite runs

@@ -107,7 +107,7 @@ block and not backed by a command below is a defect the release gate refuses to 
 | pycryptodome | `3.23.0` | `grep -A1 '^name = "pycryptodome"$' uv.lock` |
 | pydantic | `2.13.4` | `grep -A1 '^name = "pydantic"$' uv.lock` |
 | pydantic-settings | `2.14.2` | `grep -A1 '^name = "pydantic-settings"$' uv.lock` |
-| pyo3 | `0.25.1` | `grep -A1 '^name = "pyo3"$' packages/executor/Cargo.lock` |
+| pyo3 | `0.29.3` | `grep -A1 '^name = "pyo3"$' packages/executor/Cargo.lock` |
 | python | `==3.14.*` | `grep '^requires-python' uv.lock` |
 | sha2 | `0.10.9` | `grep -A1 '^name = "sha2"$' packages/executor/Cargo.lock` |
 | sqlalchemy | `2.0.51` | `grep -A1 '^name = "sqlalchemy"$' uv.lock` |
@@ -124,7 +124,7 @@ vendor's repository serves on the day of the install.
 | Component | Floor enforced | How to read the installed version |
 |-----------|----------------|-----------------------------------|
 | docker-sbx | `0.39.0` | `dpkg-query -W -f='${Version}' docker-sbx` |
-| rust-toolchain | `1.80` | `grep '^rust-version' packages/executor/Cargo.toml` |
+| rust-toolchain | `1.83` | `grep '^rust-version' packages/executor/Cargo.toml` |
 
 ### Install-time only — no version is knowable at build time
 
