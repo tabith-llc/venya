@@ -380,9 +380,12 @@ serves: a ledger name that arrives with no class lands here as a bullet, named, 
 `packages/core/tests/test_siem_class_map_1402.py` reddens if the page and the test constant disagree in either
 direction.
 
-The `audit_gap` and `audit_suppressed` types are the emitter's own statements and no ledger writer produces them, so
-they appear in the tables above and not in the ledger's vocabulary. The three `audit_delivery_*` types join them
-there: the webhook arm's announcements (`R-3040` Q2 and Q3(b)), and no ledger writer produces them either. The two
+The `audit_gap` and `audit_suppressed` types are the emitter's own statements, and they reach the ledger the
+way every other row does: the runtime journals them (`siem_stream_runtime.py`, `SIEM_STREAM_STATEMENT_TYPES`)
+and the ledger mints each one's correlation id at insert — §7 says this of `audit_gap`, and §9 says it of the
+delivery statements below. The three `audit_delivery_*` types join them there: the webhook arm's announcements
+(`R-3040` Q2 and Q3(b)), arriving as rows to write with ids the ledger mints (`R-2942`). A reader reconciling
+by id should expect all five names among the ledger's rows, in the ordinary way. The two
 failure names are the ruling's own words — handshake-failure and connection-failure — spelled the way this ledger
 spells every other name, and they are NOT collapsed into one statement because they tell a customer different
 things: one is being told to register a certificate, the other to wait for an endpoint.
@@ -623,9 +626,11 @@ class so the shipped defaults always ship them:
 | `audit_delivery_connection_failure` | an attempt failed to reach the endpoint | `destination`, `attempt_count`, `last_error_class` |
 | `audit_delivery_gave_up` | the bound was reached (`destination_state: "lapsed"`), and again when that destination takes batches once more (`destination_state: "resumed"`) | `destination`, `destination_state`, `attempt_count`, `last_error_class`, `span_first_id`, `span_last_id` |
 
-The span is `R-2950` vocabulary: the first and last ledger ids the destination did not receive. A lapsed
-destination stops holding the shared buffer back — that is what the give-up *buys* — and every batch that
-clears without it widens the span, so its resume names the hole instead of pretending it filled itself.
+The span is `R-2950` vocabulary: the lowest and highest ledger ids the batch covers, which is the hole the
+destination missed — min and max, not position, because a released park joins the batch below the rows that
+landed while it waited, so a resumed arm can name a span starting below the batch's first row and that row is
+right. A lapsed destination stops holding the shared buffer back — that is what the give-up *buys* — and every batch
+that clears without it widens the span, so its resume names the hole instead of pretending it filled itself.
 These rows enter the ledger as rows to write, so their correlation ids are minted at insert like every
 other event (`R-2942`); this surface mints none. A batch an endpoint answered with a refusal status is
 counted and logged and is **not** announced under a third name — the two failure types above are the
