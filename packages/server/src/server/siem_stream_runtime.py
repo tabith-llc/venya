@@ -694,17 +694,27 @@ def _arm_probe(
     back by a failed probe — the rows are durable in the ledger, the buffer keeps them, and the drain
     dials again when it has something to send, which is how a road that comes back late still gets used.
 
-    The addresses come off the transports (`SiemDrain.dial_targets`), so a probe cannot report on a
-    destination the send does not actually use.
+    The addresses come off the transports (`SiemDrain.dial_target`), so a probe cannot report on a
+    destination the send does not use. Each pair is read INSIDE that destination's guard: reading a URL's
+    port raises `ValueError` for a port outside 0-65535 (`urllib.parse`), and an address that cannot be
+    read is reported the way an unanswered door is — a string in the result, one destination affected, the
+    core still starting (`#824`, leg 1953 F-2).
     """
     answers: dict[str, tuple[str, str | None]] = {}
-    for name, (host, port) in stream.drain.dial_targets.items():
-        address = f"{host}:{port}"
+    for name in stream.destinations:
+        address = "(unreadable)"
         try:
+            host, port = stream.drain.dial_target(name)
+            address = f"{host}:{port}"
             with socket.create_connection((host, port), timeout=timeout_seconds):
                 answers[name] = (address, None)
         except OSError as exc:
             answers[name] = (address, f"{type(exc).__name__}: {exc}")
+        except ValueError:
+            # The port text is out of range or not a number, which is what `urlsplit(...).port` raises on.
+            # Stated without the exception text: that text repeats URL material, and the line carries host
+            # and port only (root §4). Nothing is dialed for this destination, and nothing is dialed twice.
+            answers[name] = (address, "ValueError: the configured port is not a number in 0-65535")
     return answers
 
 

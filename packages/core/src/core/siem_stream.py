@@ -1260,9 +1260,14 @@ class SiemWebhookTransport:
         https is the only accepted scheme here (`R-3040` Q2), so 443 is the default the client would
         apply anyway. Named on the transport rather than re-derived at the arm, so a probe cannot report
         on an address the send does not use (`#824`, leg 1950).
+
+        The default is taken on `None` only, never on falsiness: a URL that names port 0 means port 0,
+        and silently dialing 443 instead would let the boot line describe a door the send never opens
+        (`#824`, leg 1953 F-3). Reading an out-of-range or non-numeric port raises `ValueError` here,
+        which the arm probe guards (`SiemDrain.dial_target`).
         """
         parts = urlsplit(self.url)
-        return (parts.hostname or "", parts.port or 443)
+        return (parts.hostname or "", 443 if parts.port is None else parts.port)
 
     def send_rows(self, rows: list[SiemRow], *, timeout_seconds: float) -> int:
         """POST the batch. `timeout_seconds` is read by the CALLER at this decision point (`R-3040` cl.4).
@@ -1430,14 +1435,22 @@ class SiemDrain:
     def destinations(self) -> tuple[str, ...]:
         return tuple(self._transports)
 
+    def dial_target(self, name: str) -> tuple[str, int]:
+        """Where one named destination is dialled, read off the transport that dials it.
+
+        The single-name form is what the arm probe uses: a destination whose own address cannot be read
+        then costs that destination only, and never its neighbour's answer (`#824`, leg 1953 F-2).
+        """
+        return self._transports[name].dial_target
+
     @property
     def dial_targets(self) -> dict[str, tuple[str, int]]:
         """Where every armed destination is dialled, each named by the transport that dials it.
 
-        Read by the arm-time reachability probe in `server.siem_stream_runtime` (`#824`, leg 1950). The
-        order is the transport order, so the probe reports destinations in the order the drain works them.
+        The order is the transport order, so a reader sees destinations in the order the drain works
+        them. One unreadable address raises for the whole map — the arm probe reads the single-name form.
         """
-        return {name: transport.dial_target for name, transport in self._transports.items()}
+        return {name: self.dial_target(name) for name in self._transports}
 
     def state(self, name: str) -> SiemDestinationState:
         return self._state[name]

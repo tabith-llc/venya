@@ -45,6 +45,7 @@ stalled with its accept queue full.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import logging
 import socket
@@ -456,9 +457,208 @@ class TestTheAnnouncementIsOnTheBootPath:
         calls: list = []
         monkeypatch.setattr(RT.socket, "create_connection", lambda *a, **k: calls.append(a))
         monkeypatch.setattr(RT.socket, "gethostname", lambda: "core-a")
-        from server.config import ServerConfig
+        from server.config import DatabaseConfig, ServerConfig
 
-        config = ServerConfig(recovery_code_pepper="test-pepper-unused")
+        config = ServerConfig(
+            recovery_code_pepper="test-pepper-unused", db=DatabaseConfig(passphrase="test-passphrase-unused")
+        )
         assert config.siem is None, "the shipped default stopped being absent"
         assert RT.build_siem_stream(config.siem) is None
         assert calls == [], f"an unarmed deployment dialled: {calls}"
+
+
+# -------------------------------------------------------------------------------------------
+# cell I — the boot block starts ONE drain task (`aaadd590` review F-1)
+# -------------------------------------------------------------------------------------------
+
+
+class _IdleBackend:
+    """A backend that answers for a session and disposes; the boot steps around the arm are not the claim."""
+
+    def get_session(self):
+        raise AssertionError("this cell never drains a row; a session read here means the stub leaked")
+
+    def dispose(self):
+        pass
+
+
+class _StubCA:
+    """A CA manager that reports itself initialised; certificate issuance is not this cell's claim."""
+
+    has_ca = True
+
+    def __init__(self, *a, **k):
+        pass
+
+    def initialize(self):
+        pass
+
+
+async def _idle_drain(*_a, **_k):
+    """Stand-in for `siem_stream_loop`: a coroutine that stays alive until cancelled.
+
+    The claim graded is how many tasks the boot block starts under the name `siem-stream-drain`, so the
+    cell needs the task to exist, not to work; the drain's own behaviour is graded by `#1852`'s suite.
+    """
+    import asyncio
+
+    await asyncio.sleep(3600)
+
+
+def _boot_task_names(monkeypatch, config):
+    """Enter the real `lifespan` and hand back the names of the tasks it left running.
+
+    The startup steps before the arm block (mTLS validation, DB init, role seed, disk encryption, core,
+    KEK sentinel, FIDO2, the two CAs, the snapshot loop) are stubbed: they belong to other tickets, and
+    this cell is about the one line that starts the drain. `install_siem_stream_feed` and `announce_arm`
+    are NOT stubbed, so the arm block runs as shipped.
+    """
+    import asyncio
+    import contextlib
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from server import app as A
+
+    monkeypatch.setattr(A, "_validate_relay_mtls_config", lambda cfg: None)
+    monkeypatch.setattr("server.dependencies.init_db", lambda db, db_url=None: _IdleBackend())
+    monkeypatch.setattr("server.role_seed.ingest_seed_roles", lambda backend: [])
+    monkeypatch.setattr("server.utils.disk_encryption.check_disk_encryption", lambda url=None: None)
+    monkeypatch.setattr(A, "_init_core", lambda backend, passphrase: object())
+    monkeypatch.setattr(A, "_verify_kek_sentinel", lambda backend: None)
+    monkeypatch.setattr("server.fido2.manager.Fido2Manager", lambda **kw: object())
+    monkeypatch.setattr("server.ca.CAManager", _StubCA)
+    monkeypatch.setattr("server.ca.AdminCAManager", _StubCA)
+    monkeypatch.setattr(
+        A, "revocation_snapshot", SimpleNamespace(revocation_snapshot_loop=lambda f: asyncio.sleep(3600))
+    )
+    monkeypatch.setattr(A, "siem_stream_loop", _idle_drain)
+
+    app = FastAPI()
+    app.state.config = config
+
+    async def _enter():
+        async with contextlib.asynccontextmanager(A.lifespan)(app):
+            return sorted(t.get_name() for t in asyncio.all_tasks())
+
+    return asyncio.run(_enter())
+
+
+class TestTheBootPathStartsOneDrainTask:
+    """F-1 was invisible to this file because no cell ever reached the arm block; the review's own two
+    misses (`app.py` outside the probe's source, and `str.index` matching the first hit) are closed here
+    by counting live tasks rather than by reading text."""
+
+    def test_an_armed_boot_starts_exactly_one_task_named_siem_stream_drain(self, tmp_path, monkeypatch):
+        from core.siem_stream import SiemStreamConfig
+        from server.config import DatabaseConfig, ServerConfig
+
+        config = ServerConfig(
+            recovery_code_pepper="test-pepper-unused",
+            db=DatabaseConfig(passphrase="test-passphrase-unused"),
+            siem=_config(tmp_path),
+        )
+        assert isinstance(config.siem, SiemStreamConfig)
+        names = _boot_task_names(monkeypatch, config)
+
+        assert names.count("siem-stream-drain") == 1, f"the boot block started {names}: {names}"
+
+    def test_the_boot_block_holds_one_drain_line(self):
+        """The text form of the same claim: a duplicated `create_task` is one line, and this reads it.
+
+        `test_lifespan_announces_inside_the_armed_guard_after_the_feed` uses `str.index`, which finds the
+        FIRST match and so cannot see a second copy; this counts them instead (`aaadd590` review F-1).
+        """
+        body = inspect.getsource(app_module.lifespan)
+        assert body.count('name="siem-stream-drain"') == 1, "the boot block starts the drain more than once"
+
+    def test_an_unarmed_boot_starts_no_drain_task(self, tmp_path, monkeypatch):
+        """The paired negative: no section, no task, exactly as no section means no socket."""
+        from server.config import DatabaseConfig, ServerConfig
+
+        config = ServerConfig(
+            recovery_code_pepper="test-pepper-unused", db=DatabaseConfig(passphrase="test-passphrase-unused")
+        )
+        assert config.siem is None, "the shipped default stopped being absent"
+        names = _boot_task_names(monkeypatch, config)
+        assert "siem-stream-drain" not in names, names
+
+
+# -------------------------------------------------------------------------------------------
+# cell J — a port the config cannot state is an answer, not a crash (review F-2)
+# -------------------------------------------------------------------------------------------
+
+
+class TestAnUnreadableAddressIsAnsweredNotRaised:
+    """`urlsplit(...).port` raises `ValueError` for a port outside 0-65535, and that read happens on the
+    transport, not in the socket. The probe's guard therefore covers the address read itself: one extra
+    digit in a configured port must cost that destination's sentence and nothing else, never the boot."""
+
+    def test_an_out_of_range_port_answers_rather_than_replacing_the_boot(self, tmp_path, caplog):
+        stream = _armed(tmp_path, webhook_url="https://127.0.0.1:99999/ingest")
+        with caplog.at_level(logging.WARNING, logger="venya.server"):
+            RT.announce_arm(stream, "127.0.0.1", timeout_seconds=PROBE_BOUND)  # must not raise
+
+        down = _messages(caplog, "is armed and currently unreachable")
+        assert len(down) >= 1, [r.getMessage() for r in caplog.records]
+        webhook = next(r for r in caplog.records if "webhook to" in r.getMessage())
+        assert "ValueError" in webhook.getMessage(), webhook.getMessage()
+        assert "99999" not in webhook.getMessage(), "the line echoed URL material it was not given"
+
+    def test_one_unreadable_destination_does_not_silence_its_neighbour(self, tmp_path, monkeypatch):
+        """The reason the pair is bound INSIDE the guard: a bad webhook port must not skip the syslog dial."""
+        dials: list[tuple] = []
+        real = socket.create_connection
+
+        def spy(address, *a, **k):
+            dials.append(address)
+            return real(address, *a, **dict(k, timeout=0.2))
+
+        monkeypatch.setattr(RT.socket, "create_connection", spy)
+        stream = _armed(tmp_path, webhook_url="https://127.0.0.1:99999/ingest")
+        answers = RT._arm_probe(stream, timeout_seconds=0.2)
+
+        assert sorted(dials) == [("127.0.0.1", SIEM_TLS_PORT)], dials
+        assert answers["syslog"][1] is None or "OSError" not in answers["syslog"][1].split(":")[0], answers
+        assert set(answers) == {"syslog", "webhook"}, answers
+        assert answers["webhook"][1].startswith("ValueError"), answers["webhook"]
+
+    def test_the_largest_valid_port_and_a_bare_host_are_still_oserror_roads(self, tmp_path):
+        """The negative that keeps the new guard from becoming a catch-all: valid ports still dial, and
+        what they raise is the kernel's `OSError`, not the config's `ValueError`."""
+        for url, expect in (
+            ("https://127.0.0.1:65535/ingest", "ConnectionRefusedError"),
+            ("https://no-such-host.invalid/ingest", "gaierror"),
+        ):
+            answers = RT._arm_probe(_armed(tmp_path, webhook_url=url), timeout_seconds=0.2)
+            assert answers["webhook"][1].startswith(expect), (url, answers["webhook"])
+
+
+# -------------------------------------------------------------------------------------------
+# cell K — a named port 0 is dialled as 0, never as 443 (review F-3)
+# -------------------------------------------------------------------------------------------
+
+
+class TestAPortOfZeroIsNotRewritten:
+    def test_port_zero_is_the_dial_target_and_defaults_apply_only_when_absent(self, tmp_path):
+        zero = SiemWebhookTransport(_config(tmp_path, webhook_url="https://127.0.0.1:0/ingest"))
+        assert zero.dial_target == ("127.0.0.1", 0), zero.dial_target
+        absent = SiemWebhookTransport(_config(tmp_path, webhook_url="https://127.0.0.1/ingest"))
+        assert absent.dial_target == ("127.0.0.1", 443), absent.dial_target
+
+    def test_the_probe_asks_the_destination_a_zero_port_named_and_not_443(self, tmp_path, monkeypatch):
+        """Row 3 of the review's table: dialing 443 for a `:0` config could print an all-clear over a
+        destination every send to it refuses."""
+        dials: list[tuple] = []
+
+        def spy(address, *a, **k):
+            dials.append(address)
+            return contextlib.nullcontext()
+
+        monkeypatch.setattr(RT.socket, "create_connection", spy)
+        stream = _armed(tmp_path, webhook_url="https://127.0.0.1:0/ingest")
+        answers = RT._arm_probe(stream, timeout_seconds=0.2)
+
+        assert ("127.0.0.1", 0) in dials, dials
+        assert ("127.0.0.1", 443) not in dials, dials
+        assert answers["webhook"][0] == "127.0.0.1:0", answers["webhook"]

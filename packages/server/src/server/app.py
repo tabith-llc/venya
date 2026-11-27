@@ -563,7 +563,6 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         # printed as armed and then never mentioned again.
         announce_arm(siem_stream, config.siem.collector_host if config.siem else "-")
         siem_task = asyncio.create_task(siem_stream_loop(siem_stream, backend.get_session), name="siem-stream-drain")
-        siem_task = asyncio.create_task(siem_stream_loop(siem_stream, backend.get_session), name="siem-stream-drain")
 
     # #603 AC2 step 2: the revocation-liveness snapshot publisher, beside the shipped
     # cleanup-loop idiom. It owns the poll's population read from here on — the route
