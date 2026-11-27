@@ -37,6 +37,7 @@ documented, gaps named. No end-to-end exactly-once wording appears here or in th
 from __future__ import annotations
 
 import ast
+import inspect
 import ipaddress
 import json
 import socket
@@ -1041,3 +1042,84 @@ def rig(tls_files):
     r = _Rig(tls_files)
     yield r
     r.close()
+
+
+class TestTheSpanIsTheBatchNotTheOrderItArrivedIn:
+    """`F-flash1-1939R-1`, leg 1959. A parked copy released after newer rows landed is APPENDED below
+    them, so the batch the drain works is not in id order. The span half of the delivery statements was
+    read from POSITION (`rows[0]`, `rows[-1]`) at three sites, and a positional read of `[2, 3, 4, 1]`
+    hands `build_delivery_state_fields` a `last` that precedes its `first`: it raises, `run_cycle`
+    contains it, nothing clears, the batch is re-offered forever and the resume statement is never
+    journalled. min/max is the fix, and it is the read the skipped-span accumulator already used.
+    """
+
+    #: The batch of the repro: ids 2, 3, 4 staged, then the released park 1 appended last.
+    OUT_OF_ORDER = (2, 3, 4, 1)
+
+    def _two_arm_drain(self, script_webhook, script_syslog, rows):
+        """A real drain over two scripted arms and a real emitter, with the give-up bound at one attempt."""
+        env = {SIEM_ENV_KEYS["delivery_attempt_bound"]: "1"}
+        e = new_emitter(list(rows))
+        drain = new_drain(
+            e, {"syslog": _ScriptedTransport(script_syslog), "webhook": _ScriptedTransport(script_webhook)}, env
+        )
+        return drain, e
+
+    def test_an_out_of_order_batch_that_resumes_is_announced_and_clears(self):
+        """The repro itself, and the claim it was built to fail: ONE resume row, a 1..4 span, empty buffer."""
+        drain, e = self._two_arm_drain(
+            [_conn_fail(), len(self.OUT_OF_ORDER)], [len(self.OUT_OF_ORDER), 1], [row(i) for i in self.OUT_OF_ORDER]
+        )
+        first = drain.cycle()
+        assert drain.state("webhook").lapsed is True, "the arm was expected to lapse on pass one"
+        assert [a["fields"]["span_first_id"] for a in announcements_of(first, DELIVERY_GAVE_UP_EVENT_TYPE)] == [
+            1
+        ], "the lapsed statement named a span that starts above where it ends"
+
+        e.add(row(5))
+        second = drain.cycle()  # raises before this leg's fix; the raise IS the defect
+        resumed = announcements_of(second, DELIVERY_GAVE_UP_EVENT_TYPE)
+        f = [a["fields"] for a in resumed if a["fields"]["destination_state"] == "resumed"]
+        assert f, [a["fields"] for a in resumed]
+        assert (f[0]["span_first_id"], f[0]["span_last_id"]) == (1, 4), f[0]
+        assert drain.state("webhook").lapsed is False
+        assert e.take_pending() == [], "a contained failure left the batch in the buffer forever"
+
+    def test_the_give_up_statement_names_min_and_max_of_the_batch_it_failed(self):
+        """Face B of the same read: with BOTH arms down the lapsed statement is minted from the batch, and
+        a positional read of `[2, 3, 4, 1]` raises on the way out of the cycle."""
+        drain, _e = self._two_arm_drain([_conn_fail()], [_conn_fail()], [row(i) for i in self.OUT_OF_ORDER])
+        out = drain.cycle()
+        gave_up = announcements_of(out, DELIVERY_GAVE_UP_EVENT_TYPE)
+        assert gave_up, out
+        for a in gave_up:
+            assert (a["fields"]["span_first_id"], a["fields"]["span_last_id"]) == (1, 4), a["fields"]
+
+    def test_an_in_order_batch_announces_what_position_always_named(self):
+        """The paired negative that keeps this a stall fix, not a semantics change: for a batch already in
+        id order, min/max and `rows[0]`/`rows[-1]` are the same two numbers."""
+        drain, e = self._two_arm_drain([_conn_fail(), 1], [4, 1], [row(i) for i in [1, 2, 3, 4]])
+        first = drain.cycle()
+        assert [a["fields"]["span_first_id"] for a in announcements_of(first, DELIVERY_GAVE_UP_EVENT_TYPE)] == [1]
+        e.add(row(5))
+        second = drain.cycle()
+        f = [a["fields"] for a in second.announcements if a["fields"].get("destination_state") == "resumed"]
+        assert f and (f[0]["span_first_id"], f[0]["span_last_id"]) == (1, 4), f
+
+    def test_a_batch_of_one_is_legal_and_travels(self):
+        """`first == last` is the ordinary case, and it must not be reframed as a hole of width two."""
+        # Both arms down on pass one: nothing clears, so the resume on pass two names the span from the
+        # BATCH (the state carries no hole), which is the other half of the positional read.
+        drain, _e = self._two_arm_drain([_conn_fail(), 1], [_conn_fail(), 1], [row(7)])
+        drain.cycle()
+        second = drain.cycle()
+        f = [a["fields"] for a in second.announcements if a["fields"].get("destination_state") == "resumed"]
+        assert f and (f[0]["span_first_id"], f[0]["span_last_id"]) == (7, 7), f
+
+    def test_the_span_is_read_once_per_batch_not_once_per_destination(self):
+        """Where the numbers come from, pinned so a future edit cannot put the positional read back in one
+        site only: one min/max pair per cycle, and no `rows[0]`/`rows[-1]` span read left in the drain."""
+        src = inspect.getsource(SiemDrain.cycle)
+        assert src.count("batch_first") >= 3 and src.count("batch_last") >= 3, src.count("batch_first")
+        for stale in ("rows[0].event_id", "rows[-1].event_id"):
+            assert stale not in src, f"the positional span read is back at {stale}"

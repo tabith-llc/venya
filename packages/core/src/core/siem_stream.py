@@ -1582,6 +1582,12 @@ class SiemDrain:
 
         outcomes: list[SiemDeliveryOutcome] = []
         confirmed: set[str] = set()
+        #: The span an announcement names is the hole the batch covers, and a batch is not always in id
+        #: order: releasing a parked copy appends its older row BELOW the newer ones already staged
+        #: (`#824`, leg 1959). min/max, read once — the skipped-span accumulator at the foot of this
+        #: method has always read it this way; the positional reads did not, and a positional read of an
+        #: out-of-order batch hands `build_delivery_state_fields` a `last` that precedes its `first`.
+        batch_first, batch_last = min(row.event_id for row in rows), max(row.event_id for row in rows)
 
         for name, transport in self._transports.items():
             state = self._state[name]
@@ -1607,8 +1613,8 @@ class SiemDrain:
                     # The hole closes. The span named is the ids it missed while it was lapsed; if
                     # nothing cleared without it, the closure names the batch that proved it alive, so
                     # the resume is announced either way and is never a silent flag flip.
-                    first = state.span_first_id if state.span_first_id is not None else rows[0].event_id
-                    last = state.span_last_id if state.span_last_id is not None else rows[-1].event_id
+                    first = state.span_first_id if state.span_first_id is not None else batch_first
+                    last = state.span_last_id if state.span_last_id is not None else batch_last
                     announced.append(
                         _announcement(
                             DELIVERY_GAVE_UP_EVENT_TYPE,
@@ -1667,8 +1673,8 @@ class SiemDrain:
                                 destination_state="lapsed",
                                 attempt_count=state.attempts,
                                 last_error_class=kind,
-                                span_first_id=rows[0].event_id,
-                                span_last_id=rows[-1].event_id,
+                                span_first_id=batch_first,
+                                span_last_id=batch_last,
                             ),
                         )
                     )
@@ -1705,7 +1711,7 @@ class SiemDrain:
             for name, state in self._state.items():
                 if name in confirmed:
                     continue
-                first, last = rows[0].event_id, rows[-1].event_id
+                first, last = batch_first, batch_last
                 state.span_first_id = first if state.span_first_id is None else min(state.span_first_id, first)
                 state.span_last_id = last if state.span_last_id is None else max(state.span_last_id or last, last)
         return SiemDrainResult(cleared_rows=cleared, outcomes=tuple(outcomes), cleared_ids=cleared_ids)
