@@ -398,6 +398,34 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     )
     app.state.backend = backend  # type: ignore[attr-defined]
 
+    # The SIEM audit stream (`R-3082` crit 3). Built here and nowhere else, and only when the operator
+    # configured the section: `build_siem_stream` returns None otherwise, so an unarmed core opens no
+    # socket, attaches no session listener, starts no task, and its audit path is what it was before a
+    # stream existed. Armed, this is the one place the sender and the drain meet the ledger — the
+    # emitter, the transports and the arithmetic are `core.siem_stream`'s, tested by its own suite.
+    # Cancelled on shutdown the same way `cleanup_task` is; the feed comes off with it, because a
+    # stopped stream that kept listening would stage rows for a buffer nobody drains.
+    #
+    # The block sits ABOVE the boot ingests below it, not at the end of startup, and that placement is
+    # the whole of the #824 boot-window fix (`R-3150`): `ingest_relay_credential`, `ingest_admin_credential`
+    # and `ingest_seed_roles` each commit an audit row during startup, and a row committed on a Session
+    # with no listeners reaches the ledger and no witness, with no delivery or suppression row to say so
+    # (report 469 §1, estate row 1200). Built before the first writer, those rows fire this feed like any
+    # other write. `build_siem_stream` needs only the config, the listeners only the Session class, and
+    # the drain task only `backend.get_session` — all present here. The announcement and the task follow
+    # the install in that order so a drain never exists over a buffer nobody feeds, and the feed never
+    # exists over a destination the boot line has not asked once (`#824`, leg 1950).
+    siem_stream = build_siem_stream(config.siem)
+    siem_task = None
+    if siem_stream is not None:
+        app.state.siem_stream = siem_stream  # type: ignore[attr-defined]
+        install_siem_stream_feed(siem_stream)
+        # The armed line is a claim about a road, so the road is asked once before the claim is made
+        # (`#824`, leg 1950): a destination that does not answer is named as unreachable rather than
+        # printed as armed and then never mentioned again.
+        announce_arm(siem_stream, config.siem.collector_host if config.siem else "-")
+        siem_task = asyncio.create_task(siem_stream_loop(siem_stream, backend.get_session), name="siem-stream-drain")
+
     # #597: register the relay CLIENT credential this core presents at executor :8443.
     # It is minted by the installer with openssl and historically entered no table, so
     # it had no revocation path. Placed here — after the DB is up, before anything can
@@ -557,24 +585,6 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
 
     cleanup_task = asyncio.create_task(session_cleanup_loop(), name="session-cleanup")
     cleanup_task._created_at = time.monotonic()  # type: ignore[attr-defined]
-
-    # The SIEM audit stream (`R-3082` crit 3). Built here and nowhere else, and only when the operator
-    # configured the section: `build_siem_stream` returns None otherwise, so an unarmed core opens no
-    # socket, attaches no session listener, starts no task, and its audit path is what it was before a
-    # stream existed. Armed, this is the one place the sender and the drain meet the ledger — the
-    # emitter, the transports and the arithmetic are `core.siem_stream`'s, tested by its own suite.
-    # Cancelled on shutdown the same way `cleanup_task` is; the feed comes off with it, because a
-    # stopped stream that kept listening would stage rows for a buffer nobody drains.
-    siem_stream = build_siem_stream(config.siem)
-    siem_task = None
-    if siem_stream is not None:
-        app.state.siem_stream = siem_stream  # type: ignore[attr-defined]
-        install_siem_stream_feed(siem_stream)
-        # The armed line is a claim about a road, so the road is asked once before the claim is made
-        # (`#824`, leg 1950): a destination that does not answer is named as unreachable rather than
-        # printed as armed and then never mentioned again.
-        announce_arm(siem_stream, config.siem.collector_host if config.siem else "-")
-        siem_task = asyncio.create_task(siem_stream_loop(siem_stream, backend.get_session), name="siem-stream-drain")
 
     # #603 AC2 step 2: the revocation-liveness snapshot publisher, beside the shipped
     # cleanup-loop idiom. It owns the poll's population read from here on — the route
