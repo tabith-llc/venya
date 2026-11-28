@@ -2143,9 +2143,123 @@ class AdminRevokeCertResponse(BaseModel):
     already_revoked: bool = False
 
 
+#: The named refusal for a machine-plane certificate reaching outside its own slot (the O1582
+#: consult, answered A: the drafter called the shipped asymmetry a defect — creation of an admin credential needs
+#: a human session plus a ceremony, destruction needed neither). Same refusal-string shape as
+#: ``REFUSE_UNREGISTERED_ADMIN_CERT`` above, so a test pins the vocabulary and not the prose.
+REFUSE_CROSS_SLOT_ADMIN_CERT = "REFUSE_CROSS_SLOT_ADMIN_CERT"
+
+#: Cause, consequence, remedy — the one sentence, spelled for the caller who CAN repair it.
+_ADMIN_CROSS_SLOT_DETAIL = (
+    f"{REFUSE_CROSS_SLOT_ADMIN_CERT}: serial {{serial}} belongs to the admin slot '{{slot}}', which "
+    "this certificate's slot does not cover. A machine-plane admin credential revokes only its own "
+    "slot, so its rotation stays drivable and no other slot is reachable with it. Repair: revoke it "
+    "as a person — a login session and the elevation token from the security-key ceremony, the same "
+    "two credentials POST /api/v1/admin/recovery-code/reissue asks for."
+)
+
+#: The second refusal sentence, on the arm where the caller IS a person and the ceremony is what is
+#: missing. The sibling 401 text (``routes/admin_certs.py``, ``routes/secrets.py``) is kept in shape —
+#: cause, the one-touch rule, the repair — because an invalid token is a different answer from no token.
+_ADMIN_ELEVATION_INVALID_DETAIL = (
+    "Invalid or expired elevation token — one touch revokes one certificate, and a token bound to "
+    "another user or already spent revokes nothing. Repair: pass a fresh ceremony token in "
+    "X-Elevation-Token."
+)
+
+#: The header carrying the single-use ceremony token. One string, shared with the sibling routes
+#: (`routes/admin_certs.py::_ELEVATION_HEADER`, `routes/secrets.py`); named here rather than imported
+#: from a private constant so this route's gate reads on its own page.
+_ELEVATION_HEADER = "X-Elevation-Token"
+
+
+def _record_revoke_refusal(db: Session, admin: dict, serial: str, slot: str | None, reason: str) -> None:
+    """Put the refused attempt in the ledger, commit it, and let the caller raise.
+
+    WHY THE ROW COMMITS BEFORE THE RAISE: `get_db` rolls back anything escaping the route, so an
+    add-then-raise evaporates the record — the `unmask_disclosure_refused` and
+    `recovery_code_reissue_denied` idiom this site copies. A cross-slot attempt is exactly the signal
+    the drafter names ("a repeat attempt from a different identity is reconnaissance"), and silence in
+    the ledger is the answer this leg exists to stop. Nothing is revoked here, so an
+    ``ADMIN_CERT_REVOKED`` row would state a fact that did not happen: hence its own name.
+
+    Value-free by the same pin as the rows it pairs with: the serial, the slot the registry names, the
+    caller's own identity, and which arm refused. Never a token, never a digest of one.
+    """
+    from ..audit_lifecycle import ADMIN_CERT_REVOKE_REFUSED
+
+    try:
+        audit_lifecycle(
+            db,
+            ADMIN_CERT_REVOKE_REFUSED,
+            admin.get("user_id"),
+            {
+                "outcome": "refused",
+                "reason": reason,
+                "serial_number": serial,
+                "common_name": slot,
+                "endpoint": "/api/v1/admin/certs/revoke",
+            },
+        )
+        db.commit()
+    except Exception:
+        # fail-closed-log: a broken ledger never upgrades the refusal, and never un-refuses it.
+        logger.exception("Audit write failed on a refused admin-cert revoke (still refusing)")
+
+
+def _require_revoke_elevation(request: Request, db: Session, admin: dict, serial: str, slot: str) -> None:
+    """Spend one ceremony to revoke OUTSIDE the caller's own slot, or refuse.
+
+    The exact sibling composition (`routes/admin_certs.py::_consume_elevation_token`, and the reissue
+    route in this file): match on token hash + THIS caller + unused + unexpired, flip `used`, FLUSH
+    only. The flush is what makes the burn ride the revocation's commit — a refusal below or a fault
+    above rolls the touch back, so a failed request never silently spends a ceremony (#296 Q10,
+    #292/H1). Zero matched rows is where the token was unknown, spent, expired, or bound to someone
+    else; on that arm there is no burn in this transaction to land, so the refusal row commits clean.
+    """
+    from core.iam.models import ElevationToken
+    from sqlalchemy import update
+
+    elevation_token = request.headers.get(_ELEVATION_HEADER)
+    if not elevation_token:
+        _record_revoke_refusal(db, admin, serial, slot, reason="elevation_required")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_ADMIN_CROSS_SLOT_DETAIL.format(serial=serial, slot=slot),
+        )
+
+    token_hash = hashlib.sha256(elevation_token.encode()).hexdigest()
+    server_config = getattr(request.app.state, "config", None)
+    tolerance = (
+        server_config.clock_skew.token_tolerance_seconds
+        if server_config and hasattr(server_config, "clock_skew")
+        else 60
+    )
+    expiry_cutoff = datetime.now(UTC) - timedelta(seconds=tolerance)
+    result = db.execute(
+        update(ElevationToken)
+        .where(
+            ElevationToken.token_hash == token_hash,
+            ElevationToken.user_id == admin.get("user_id"),
+            ElevationToken.used.is_(False),
+            ElevationToken.expires_at > expiry_cutoff,
+        )
+        .values(used=True)
+    )
+    db.flush()
+
+    if result.rowcount == 0:
+        _record_revoke_refusal(db, admin, serial, slot, reason="elevation_invalid")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=_ADMIN_ELEVATION_INVALID_DETAIL,
+        )
+
+
 @router.post("/admin/certs/revoke")
 async def admin_revoke_admin_cert(
     req: AdminRevokeCertRequest,
+    request: Request,
     admin: dict = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> AdminRevokeCertResponse:
@@ -2168,6 +2282,27 @@ async def admin_revoke_admin_cert(
     | present OR absent | present | 200 ``revoked=true, already_revoked=true`` — idempotent, unchanged (``revoked=False`` is not this route's shipped face) |
     | ABSENT | absent | **403 ``REFUSE_UNREGISTERED_ADMIN_CERT``**, nothing written, nothing audited |
     | — | — | malformed serial -> 400 before any lookup |
+
+    SLOT SCOPE (the O1582 consult, answered A) applies to the row the registry DOES name, and it runs
+    AFTER the membership read above so an unknown serial keeps its shipped refusal byte-for-byte.
+    The caller's slot is the identity the middleware read off its VERIFIED certificate and matched
+    against ``known_admin_ids``; the target's slot is that row's registered ``common_name``. Equal is
+    self-slot — which is what keeps a slot's own rotation (a prior generation, same name) drivable by
+    that slot's cert with no exception and no bootstrap arm.
+
+    | caller | serial's registered admin | outcome |
+    |---|---|---|
+    | machine-plane certificate | its own slot | 200, unchanged |
+    | machine-plane certificate | another slot | **403 ``REFUSE_CROSS_SLOT_ADMIN_CERT``**, no revocation row, one ``admin_cert_revoke_refused`` row |
+    | human (session, or human-plane certificate) | its own credential | 200, unchanged |
+    | human | another admin's credential, no token | **403 refused**, ``reason=elevation_required``, no revocation row |
+    | human | another admin's credential, token spent | 200, ``reason=elevation_*`` row NOT written |
+
+    A machine-plane certificate is refused OUTRIGHT across a slot rather than offered the ceremony: the
+    elevation token is bound to a person's ``user_id`` (``core.iam.models.ElevationToken``), and there is
+    no person behind a hostname-shaped slot (RF-6 §3.2, ruling 1). That is the asymmetry this route had
+    — creation of an admin credential already refused a certificate-only caller (#340-A) while
+    destruction accepted one.
 
     The already-revoked arm stays reachable without a registry row on purpose: a
     credential revoked by a boot predating the 041 population is a fact already recorded,
@@ -2228,6 +2363,29 @@ async def admin_revoke_admin_cert(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=_ADMIN_UNREGISTERED_DETAIL.format(serial=serial),
         )
+
+    # SLOT SCOPE (O1582). The registry row names the slot the credential belongs to (its
+    # ``common_name`` — the same value the middleware read off the presented certificate and checked
+    # against ``known_admin_ids``), so the relation is derived here and never asked of the caller.
+    # Only the MACHINE plane is slot-shaped: a person's session carries a user_id that is not and must
+    # not be an enumerated slot (RF-6 §3.2), and require_admin has already run that person's role
+    # lookup per use (§3.3). A human-plane certificate is person-shaped for the same reason.
+    from ..ca import PLANE_HUMAN
+
+    caller_identity = admin.get("user_id")
+    if known.common_name != caller_identity:
+        if admin.get("caller") == "admin" and admin.get("plane") != PLANE_HUMAN:
+            # A MACHINE certificate has no legitimate flow outside its own slot (drafter Q3), and no
+            # ceremony to spend — there is no person behind it. Refused outright.
+            _record_revoke_refusal(db, admin, serial, known.common_name, reason="cross_slot")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=_ADMIN_CROSS_SLOT_DETAIL.format(serial=serial, slot=known.common_name),
+            )
+        # Everything else is a person: a bearer session, or a human-plane certificate whose identity
+        # IS that person's user_id (RF-6 §2.1). Across a slot, that person spends a ceremony — the
+        # mint route (#340-A) and the reissue route both require it of the same act.
+        _require_revoke_elevation(request, db, admin, serial, known.common_name)
 
     # Insert new revocation
     now = datetime.now(UTC)

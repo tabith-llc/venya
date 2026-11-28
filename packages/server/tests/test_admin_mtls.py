@@ -1162,7 +1162,9 @@ def _create_revoke_test_app(populated=True):
                 return mock_q
             if model is AdminCredential:
                 mock_q = MagicMock()
-                row = SimpleNamespace(serial_number="ab12ab12ab12ab12", common_name="test-admin") if populated else None
+                # common_name names the CALLER'S OWN slot: leg 2013 (O1582) scoped the verb, so a population row
+                # naming a different admin would make every accept arm below a cross-slot refusal.
+                row = SimpleNamespace(serial_number="ab12ab12ab12ab12", common_name="admin") if populated else None
                 mock_q.filter.return_value.first.return_value = row
                 return mock_q
             mock_q = MagicMock()
