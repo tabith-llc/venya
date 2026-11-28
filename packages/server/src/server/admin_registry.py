@@ -57,6 +57,8 @@ from core.utils.cert_serial import canonical_serial
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
+from .audit_lifecycle import ADMIN_CERT_REGISTERED, audit_lifecycle
+
 logger = logging.getLogger("venya.server")
 
 #: Where the core's own machine-plane admin credential lives, in the ONE way server source is
@@ -85,6 +87,16 @@ SOURCE_REGISTER_ROUTE = "register-route"
 #: its own operator's working credential, which is the exact failure this row's shape exists
 #: to avoid, and the reason the dispatch calls it out as worse than the bug.
 SOURCE_OBSERVED_ADMISSION = "observed-admission"
+
+#: The two roads whose caller states the credential in the ledger on its own: the mint writes
+#: ``admin_cert_issued`` beside the row it inserts, and ``POST /admin/certs/register`` writes an
+#: ``admin_cert_registered`` row for every outcome it meets (``routes/admin_certs.py``). The
+#: writer below says nothing for those, so one appearance keeps exactly one statement. The boot
+#: read and the admission observation have no statement of their own at all, which is why the
+#: emission lives HERE rather than at their call sites: a credential cannot enter the
+#: population through them without a ledger row, and a future writer that names a new source is
+#: covered by the same rule instead of by remembering one.
+SOURCES_THE_ROUTE_STATES: frozenset[str] = frozenset({SOURCE_ISSUE_ROUTE, SOURCE_REGISTER_ROUTE})
 
 #: The one existing row the register verb is allowed to UPGRADE (leg 1903, #684 follow-through).
 #: The admission writer below creates this source WITHOUT a human having enrolled anything, and the
@@ -152,7 +164,12 @@ def read_admin_credential(path: str | Path) -> AdminCredentialFacts:
     return facts_from_certificate(cert)
 
 
-def register_admin_credential(session: Any, facts: AdminCredentialFacts, source: str) -> str:
+def register_admin_credential(
+    session: Any,
+    facts: AdminCredentialFacts,
+    source: str,
+    actor_user_id: str | None = None,
+) -> str:
     """Insert-or-touch one credential's registry row. Returns ``"created"``, ``"enrolled"`` or ``"present"``.
 
     Matched with the tolerant ``serial_match_clause``, not string equality: the caller may
@@ -164,6 +181,14 @@ def register_admin_credential(session: Any, facts: AdminCredentialFacts, source:
     the population, and (unlike a naive upsert) it cannot clear anything either. Revocation
     is not this table's business at all: there is no ``revoked_at`` column here, and
     ``AdminCertRevocation`` remains the single revocation record the CRL builder reads.
+
+    A row this function ADDS is stated once, in the same transaction, as
+    ``admin_cert_registered`` — for the sources no route states (see
+    ``SOURCES_THE_ROUTE_STATES``). ``audit_lifecycle`` only ``add()``s, so the statement
+    commits with the population row or not at all, and ``actor_user_id`` is the principal per
+    the ruled convention: the presenting identity for an admission, ``None`` for a boot step
+    that has no principal. The two roads a route states stay silent here, because their
+    caller already wrote the row that says the same thing.
 
     The ONE exception, and why it is safe (leg 1903): when the caller is the authenticated
     register verb (``source == SOURCE_REGISTER_ROUTE``) and the row it met carries a source in
@@ -203,6 +228,18 @@ def register_admin_credential(session: Any, facts: AdminCredentialFacts, source:
             not_after=facts.not_after,
         )
     )
+    if source not in SOURCES_THE_ROUTE_STATES:
+        audit_lifecycle(
+            session,
+            ADMIN_CERT_REGISTERED,
+            actor_user_id,
+            {
+                "serial_number": facts.serial_number,
+                "common_name": facts.common_name,
+                "created": True,
+                "enrolled": False,
+            },
+        )
     return "created"
 
 
@@ -221,6 +258,10 @@ def ingest_admin_credential(
 
     Non-fatal by design, exactly like #597's relay ingest: a missing registry row is a lost
     revocation path for that one credential, not a reason to take a working core down.
+
+    A leaf this step ADDS to the population is stated once, as ``admin_cert_registered``, in the
+    boot's own transaction and with no actor — there is no principal at boot, and the row says
+    what the boot did rather than who did it.
     """
     path = cert_path or os.environ.get(ADMIN_CERT_PATH_ENV)
     if not path:
