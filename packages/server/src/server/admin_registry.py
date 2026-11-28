@@ -168,7 +168,6 @@ def register_admin_credential(
     session: Any,
     facts: AdminCredentialFacts,
     source: str,
-    *,
     actor_user_id: str | None = None,
 ) -> str:
     """Insert-or-touch one credential's registry row. Returns ``"created"``, ``"enrolled"`` or ``"present"``.

@@ -233,12 +233,7 @@ def _verify_forwarded_cert(request: Request, cert: x509.Certificate, ca_certs: l
     return False
 
 
-def _register_observed_admin_credential(
-    backend: Any,
-    cert: Any,
-    presented_serial: str,
-    principal: str,
-) -> None:
+def _register_observed_admin_credential(backend: Any, cert: Any, presented_serial: str, principal: str) -> None:
     """Record a just-VERIFIED admin credential in the #684 population. Best-effort.
 
     Two deliberate properties, each because the wrong version of this would be worse than
@@ -254,28 +249,16 @@ def _register_observed_admin_credential(
       can un-revoke anything, and ``AdminCertRevocation`` stays the single revocation
       authority the CRL builder reads.
 
-    ``register_admin_credential`` is an insert-or-``present`` no-op keyed on the canonical
-    serial, so repeats cost one indexed lookup and create no duplicate row. Admin routes are
-    operator-driven and low-volume, so that is the whole cost; no cache is added.
-
-    The row this writer ADDS is stated by that call as ``admin_cert_registered``, in this same
-    transaction, with ``principal`` (the SAN or CN of the certificate that just verified) as the
-    actor: this population entry has no route writing a statement for it, and an admin
-    credential the ledger cannot name is one an operator auditing admin access cannot find.
-    The principal is required rather than defaulted — a caller that cannot name who it admitted
-    has not finished admitting them.
+    ``register_admin_credential`` is an insert-or-``present`` no-op keyed on the canonical serial: one
+    lookup per repeat, no duplicate row, and one appearance stated — what this road ADDS rides the
+    ledger as ``admin_cert_registered``, with ``principal`` as its actor. Low-volume routes; no cache.
     """
     try:
         from ..admin_registry import SOURCE_OBSERVED_ADMISSION, facts_from_certificate, register_admin_credential
 
         session = backend.get_session()
         try:
-            register_admin_credential(
-                session,
-                facts_from_certificate(cert),
-                SOURCE_OBSERVED_ADMISSION,
-                actor_user_id=principal,
-            )
+            register_admin_credential(session, facts_from_certificate(cert), SOURCE_OBSERVED_ADMISSION, principal)
             session.commit()
         finally:
             session.close()
