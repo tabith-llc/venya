@@ -406,8 +406,8 @@ class TestCeilingIsCaptured:
         pack that shipped nothing at base now shipped exactly its own issuance row — self-inclusion by the
         back door. The bound is now the smaller of the two, so the pack is empty again, the row is still
         written, and the echo still states the ask as it was given (`R-2950`, no clamp on the STATED span).
-        Drop the bound at `siem_export_sign.py:434` back to the caller's `last_id` and the three artifact
-        asserts below go red.
+        Drop the `stated`/`min` pair in `sign_export_pack` back to the caller's `last_id` and the three
+        artifact asserts below go red.
         """
         from core.iam.models import AuditEvent
 

@@ -417,7 +417,9 @@ def sign_export_pack(
     `R-3137` C4 this call writes a ledger row of its own and an open-ended walk would fetch it into the
     pack's own span. The shipped surface passes the ceiling it read before the mint — `0` when the ledger
     held nothing, since "no id existed" bounds the walk below every id — and a hand-built caller that
-    supplies neither leaves the walk open, which is the pre-1997 posture. `requested_last_id` in the
+    supplies neither leaves the walk open, which is the pre-1997 posture. The road that supplies
+    `last_id` alone is bounded by that ask, so a pack can still reach its own row there; no shipped
+    caller takes it, since the surface always states a bound. `requested_last_id` in the
     manifest is unaffected: the echo states the ASK, this states the bound (`R-2950`).
 
     Returns the manifest it signed. The signature is detached, over exactly

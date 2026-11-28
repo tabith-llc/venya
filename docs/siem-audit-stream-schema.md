@@ -372,7 +372,7 @@ tells a reader how far the pack reached into the ledger, and the row count is wh
 lines are in it. A pack whose `row_count` is lower than its `total` states that divergence instead of
 hiding it, which is what the reader needs after a row type is added to the ledger — an issuance record such
 as `export_pack_leaf_issued` takes an id on every pack build, and `total` is measured from the ids the pack
-actually rendered, so that row widens the span only when it ships in the pack: an id it occupies below the
+actually rendered, so that row widens the span only when it ships in the pack: an id it occupies above the
 walk's bound leaves `total` where it was. No rename of `total` would change that. Neither field is a row count
 of the other, and `total` keeps its ruled meaning.
 
