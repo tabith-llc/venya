@@ -76,6 +76,8 @@ REVOKE_PATH = "/api/v1/admin/certs/revoke"
 #: each of them used to be able to silence the others.
 SLOT_A = "admin@venya-core-1"
 SLOT_B = "admin@venya-core-2"
+#: A third slot, so a probe can arrive from an identity that owns neither end of the pair it reached for.
+SLOT_C = "admin@venya-core-3"
 #: The person: holds the admin role, has a live session, and can pass a ceremony.
 HUMAN = "revoke-slot-2013"
 
@@ -376,6 +378,52 @@ def test_cross_slot_refusal_carries_no_credential_material_and_no_token(store, a
         ).one()
         is False
     )
+
+
+def test_two_machines_reaching_one_foreign_serial_write_two_rows_each_naming_its_caller(store, admin_ca):
+    """A repeat attempt from a DIFFERENT identity is a second statement, not a restatement of the first.
+
+    The ledger has to keep the two apart. If the actor rode the row that was reached for instead of the
+    request that reached it, or if repeats on one serial merged, the pair collapses to "someone probed this
+    credential" and the file that was probed is the only fact left standing — the attribution-erasing repeat
+    booked in F-2007, which is what the O1582 consult was asked about.
+
+    The target serial belongs to neither caller: it is slot B's credential and the two callers are slots A and
+    C, both in `known_admin_ids`. That is the choice and its reason — the two requests then differ in exactly
+    one input, the certificate, so a row that named the wrong principal could only have taken it from the
+    request's target rather than from the request. A self-slot caller would have been a 200 and no row at all.
+    """
+    client = _app(store, admin_ca, known_ids=(SLOT_A, SLOT_B, SLOT_C))
+    target = _machine_cert(admin_ca, SLOT_B)
+    target_serial = canonical_serial(target.serial_number)
+    _enroll(store, target)
+
+    first = _revoke(client, _as(_machine_cert(admin_ca, SLOT_A)), target_serial, reason="probe")
+    second = _revoke(client, _as(_machine_cert(admin_ca, SLOT_C)), target_serial, reason="probe")
+
+    for resp in (first, second):
+        assert resp.status_code == 403, resp.text
+        assert admin_routes.REFUSE_CROSS_SLOT_ADMIN_CERT in resp.json()["detail"], resp.json()
+
+    rows = _refusal_rows(store)
+    assert len(rows) == 2, f"each attempt owes a row of its own, got {len(rows)}"
+    by_caller = {row.user_id: _fields(row) for row in rows}
+    assert set(by_caller) == {SLOT_A, SLOT_C}, f"two callers, two names, never one name twice: {sorted(by_caller)}"
+
+    for caller, fields in by_caller.items():
+        assert fields == {
+            "outcome": "refused",
+            "reason": "cross_slot",
+            "serial_number": target_serial,
+            "common_name": SLOT_B,
+            "endpoint": REVOKE_PATH,
+        }, (caller, fields)
+        blob = repr(caller) + repr(fields)
+        for forbidden in ("BEGIN", "PRIVATE KEY", "PUBLIC KEY", "MII"):
+            assert forbidden not in blob, f"the refusal row carries material: {forbidden}"
+
+    assert _revocation_rows(store, target_serial) == [], "two refused attempts revoked nothing"
+    assert _revoked_rows(store) == [], "and wrote no admin_cert_revoked row either"
 
 
 # --------------------------------------------------------------------------------------
