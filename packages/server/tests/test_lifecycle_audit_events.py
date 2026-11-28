@@ -1620,7 +1620,12 @@ class TestRevocationLifecycle:
         # the refusal case, and it is asserted in its own half below.
         db = _keyed_db(
             MagicMock(),
-            {AdminCertRevocation: None, AdminCredential: SimpleNamespace(serial_number="ab12")},
+            # common_name IS the caller's slot (_admin_app's "mtls-admin-id") — leg 2013 scoped the verb, so a
+            # row naming another admin would refuse the arm this cell exists to observe.
+            {
+                AdminCertRevocation: None,
+                AdminCredential: SimpleNamespace(serial_number="ab12", common_name="mtls-admin-id"),
+            },
         )
         client = TestClient(_admin_app(db), raise_server_exceptions=False)
         resp = client.post("/api/v1/admin/certs/revoke", json={"serial": "ab12", "reason": "compromised"})

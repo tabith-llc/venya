@@ -211,6 +211,13 @@ ELEVATION_GRANTED = "elevation_granted"
 EXECUTOR_REVOKED = "executor_revoked"
 EXECUTOR_CERT_REVOKED = "executor_cert_revoked"
 ADMIN_CERT_REVOKED = "admin_cert_revoked"
+# O1582: a revoke refused because the serial belongs to ANOTHER admin slot is not a revocation, so it
+# cannot ride the row above — the same reason #684 refused to audit a revocation that never happened.
+# One name for both refusal arms, and `arm` says which: a machine certificate reaching outside its own
+# slot, or a person-shaped caller arriving without the elevation token the cross-slot case requires.
+# Value-free by the pin on the row below: the serial, the common name the registry names, the endpoint.
+# Never the caller's free-text reason, never an elevation token or a digest of one.
+ADMIN_CERT_REVOKE_REFUSED = "admin_cert_revoke_refused"
 # RF-7 chunk 2 (refs RF-6 §2.8): the issuance side of the same pair. Field table
 # is the §2.8 list — canonical serial, embedded identity, validity window, curve,
 # requesting user_id, mint reason. NEVER the CSR bytes, the public key, or the
@@ -351,6 +358,7 @@ def audit_lifecycle(
         EXECUTOR_REVOKED,
         EXECUTOR_CERT_REVOKED,
         ADMIN_CERT_REVOKED,
+        ADMIN_CERT_REVOKE_REFUSED,
         ADMIN_CERT_ISSUED,
         CORE_RELAY_CERT_REGISTERED,
         CORE_RELAY_CERT_REVOKED,

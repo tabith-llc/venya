@@ -153,12 +153,13 @@ address (`R-2963`'s pinned pair).
 | `user_reenrolled` | `administrative` | target user_id plus credentials_deactivated and tokens_revoked counts |
 | `user_updated` | `administrative` | an account edited: target user_id and which fields changed |
 
-**security** — 46 names, shipped on
+**security** — 47 names, shipped on
 
 | Event type | Class | What it discloses (the one-line reason, `R-2963` cl.1) |
 |---|---|---|
 | `admin_cert_issued` | `security` | an administrator certificate minted: serial, identity and validity window |
 | `admin_cert_registered` | `security` | a serial named to the administrator-allowed set: serial, common name, and which of the three things the call did — added the row, enrolled one the store had only observed, or found the row already enrolled and changed nothing |
+| `admin_cert_revoke_refused` | `security` | a revoke attempt this core refused on scope, not a revocation: the serial, the slot `admin_credentials` names for it, the caller's own identity and which arm refused it — cross-slot for a machine certificate, or a person reaching across a slot without spending the ceremony (the O1582 consult) |
 | `admin_cert_revoked` | `security` | an administrator certificate revoked: serial and the admin's free-text reason |
 | `admin_lockout_denied` | `security` | a lockout action refused: admin identity and target |
 | `audit_delivery_connection_failure` | `security` | a destination could not be reached: which arm, which attempt, and the failure class — no endpoint address and no batch content |
@@ -459,7 +460,7 @@ The floor is a measurement, not a remembered number. Read it at any tip with:
 .venv/bin/python -c "import sys; sys.path.insert(0, 'packages/core/tests'); import test_siem_class_map_1402 as t; from core.siem_stream import classify_event_type; v = t._ledger_vocabulary(); print(len(v), len(t._lifecycle_names()), sorted(n for n in v if classify_event_type(n) is None))"
 ```
 
-which at this tip prints `64 45 []`. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
+which at this tip prints `65 46 []`. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
 pass now records its own counted row (`enrollment_token_origins_nullified`), so the accepted set reads 40. The
 59-to-61 step is leg 1880: a Governance Export Pack is a disclosure that leaves the deployment, and it now
 writes `export_pack_built` on the success road and `export_pack_refused` on the refusal arms, so the accepted set
@@ -474,7 +475,13 @@ joins the accepted set (45) beside its sibling, on `security` for the same reaso
 minted. It is an issuance record and not a revocation one; its home is this ledger, never `admin_credentials` and
 never `ExecutorCertRevocation`, so the revoke path cannot mistake it for something it can revoke, and a reader
 holding the row can tell "this key existed and is now unusable" from "this key was withdrawn before its time"
-(`R-3138`).
+(`R-3138`). The 64-to-65 step is leg 2013 under the O1582 consult: revoking an admin certificate is now scoped to
+the slot the caller presents, and a refusal on that scope is the signal an operator asks about afterwards — "did
+someone reach for a credential that was not theirs?" The row is NOT the revocation record: nothing was revoked,
+so naming it `admin_cert_revoked` would be the same false statement ticket 684 exists to stop. It is value-free by the
+pin its success half carries (serial, the slot named in the registry, the caller's own identity, which arm
+refused), and it never carries the caller's free-text reason, because a refusal is not the place to publish prose
+about someone else's credential.
 The third element is empty because no name sits on no class: the three names that used to print there are in the
 `security` table above (`R-3027`). Two of them arrived after this section was first ruled, which is why the floor
 moved from 56 to 58. A floor that reads higher than the cell expects means the product grew a writer; a floor that

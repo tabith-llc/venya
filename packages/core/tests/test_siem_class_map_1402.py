@@ -220,14 +220,18 @@ class TestMapIsComplete:
         1915 when two refusal roads that had been talking only to the journal gained their own rows — an invalid
         break-glass code (`recovery_code_attempt`, #824) and a refused human unmask (`unmask_disclosure_refused`,
         #602) — again two lifecycle names, both `security`, each pairing a success row that already existed.
+        It moved to 65 at leg 2013: a revoke refused because the serial belongs to ANOTHER admin slot is an
+        attempt an operator reads afterwards, so `admin_cert_revoke_refused` joined the accepted set on
+        `security` beside `admin_cert_revoked` — and it is deliberately NOT that row, because nothing was
+        revoked.
         So the floor is asserted by part — all 5 executor spool
-        types, all 45 lifecycle types, the two egress names by hand, and no name counted twice — and the reading
+        types, all 46 lifecycle types, the two egress names by hand, and no name counted twice — and the reading
         is published as a computation on the schema page, "Keeping this section true", rather than remembered
         here alone.
         """
         vocab = _ledger_vocabulary()
         lifecycle = _lifecycle_names()
-        assert len(lifecycle) == 45, f"the lifecycle accepted set resolved to {len(lifecycle)} names"
+        assert len(lifecycle) == 46, f"the lifecycle accepted set resolved to {len(lifecycle)} names"
         for name in (
             "credential_injected",
             "command_executed",
@@ -239,7 +243,7 @@ class TestMapIsComplete:
         ):
             assert name in vocab, f"the ledger writer's own type {name} is missing from the reader"
         assert lifecycle <= vocab, sorted(lifecycle - vocab)
-        assert len(vocab) == 64, f"vocabulary is {len(vocab)} names, expected 64 — the reader changed, not the ledger"
+        assert len(vocab) == 65, f"vocabulary is {len(vocab)} names, expected 65 — the reader changed, not the ledger"
 
     def test_T1402_the_code_map_and_the_schema_document_agree(self):
         """`R-2963` cl.1: a class assignment and its reason land together, doc first (`R-2956` cl.5)."""

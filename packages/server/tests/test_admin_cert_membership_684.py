@@ -60,7 +60,12 @@ from server.dependencies import get_backend, get_current_user, require_admin
 from server.routes import admin as admin_routes
 from server.routes import admin_certs as admin_certs_routes
 
-ADMIN = {"user_id": "test-admin"}
+#: The caller the revoke cells drive with: a machine-plane admin certificate for the SAME slot as
+#: the credential under test. leg 2013 (the O1582 consult) scoped the verb to the caller's own slot,
+#: so a caller naming a different slot now reads 403 REFUSE_CROSS_SLOT_ADMIN_CERT — and every cell in
+#: this file is about MEMBERSHIP, not about scope. The cross-slot arms, and the human-session
+#: elevation arms beside them, live in test_admin_cert_revoke_slot_scope_2013.py.
+ADMIN = {"user_id": "venya-core-3", "caller": "admin", "plane": "machine"}
 
 #: A serial the population does NOT name. This is the exact shape #684 accepted: valid hex,
 #: valid width, canonicalizable — and belonging to no certificate that ever existed.
@@ -411,7 +416,7 @@ def test_register_route_enrolls_from_the_certificate_then_allows_revoke(env):
     """AC2's remedy path: a pre-existing credential is enrolled by PRESENTING it, and only
     then becomes revocable. Facts come off the PEM, never from the request body."""
     client, _SessionLocal = env
-    cert, _key = _mint_admin_credential(cn="workstation-admin")
+    cert, _key = _mint_admin_credential(cn="venya-core-3")
     serial = canonical_serial(cert.serial_number)
 
     assert _revoke(client, serial).status_code == 403, "unknown before register"
