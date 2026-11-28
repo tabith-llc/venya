@@ -26,12 +26,13 @@ What this module is, and the two things it deliberately is not:
 * **NOT an operator surface.** There is no route, CLI flag or settings section in this file: the surface
   lands as its own leg so the all-six gate runs against a route change deliberately.
 
-Span, not count (`R-3040` Q6): a pack's `total` is derived from the id **span** it rendered —
-`last_id - first_id + 1` — and never from a `COUNT(*)` of a filtered page. The two numbers differ
-whenever an id inside the range is not a row, and the span is the half a receiver can act on, which is
-the same reason `R-2950` made the id span the durable half of the gap promise and `counter_scope` the
-process-lifetime half. The field names are `R-2950`'s (`first_id` / `last_id`); a second vocabulary is
-not invented beside them. A cell mutates a fixture so a count and a span disagree and requires the span.
+Span, not count (`R-3138`, on `R-2950`'s span vocabulary): a pack's `total` is derived from the id
+**span** it rendered — `last_id - first_id + 1` — and never from a `COUNT(*)` of a filtered page. The two
+numbers differ whenever an id inside the range is not a row, and the span is the half a receiver can act
+on, which is the same reason `R-2950` made the id span the durable half of the gap promise and
+`counter_scope` the process-lifetime half. The field names are `R-2950`'s (`first_id` / `last_id`); a second
+vocabulary is not invented beside them. A cell mutates a fixture so a count and a span disagree and requires
+the span.
 
 Settings, never constants (`R-3040` cl.3 rider, `R-3058` cl.1): the walk's page bound is read from the
 `VENYA_SIEM_*` block **at every page decision**, so an operator changing it changes what the next page
@@ -352,6 +353,13 @@ def render_export_pack(
         "build_identity": build_identity(),
         "class_selection": "emitter-side",
         "total": span_total(min(bounds) if bounds else None, max(bounds) if bounds else None),
+        # `R-3138`: a second number, beside `total` and never in place of it. `total` is the id SPAN
+        # (`span_total` counts ids, not rows — its own docstring says so); `row_count` is how many ledger
+        # rows were actually rendered, summed from the per-class entries above. Carried artifacts are
+        # excluded by construction here: they enter `per_class`, not `files`, and hold no row_count.
+        # Both numbers are stated because both are true, and after a row type joins the ledger the gap
+        # between them is the fact a reader needs — see docs/siem-audit-stream-schema.md §5.
+        "row_count": sum(entry["row_count"] for entry in files.values()),
         "files": per_class,
     }
     # A disclosure that contradicts the classes just rendered is a manifest claim about files that are

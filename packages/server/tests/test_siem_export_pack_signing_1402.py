@@ -44,12 +44,14 @@ from __future__ import annotations
 import ast
 import contextlib
 import hashlib
+import json
 import re
 import stat
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from core.siem_export_pack import (
@@ -73,6 +75,9 @@ INSTALLER = REPO / "install-venya-core.sh"
 DEPLOYMENT_CONFIG = REPO / "docs" / "deployment-config.md"
 CA_PASSPHRASE = "test-pack-anchor-passphrase-" + "x" * 24  # synthetic dev-test literal, never a live value
 TS = datetime(2026, 11, 22, 9, 0, 0, tzinfo=UTC)
+#: The identity the seam must carry on every issuance row (`R-3137` C4: a security-class disclosure names
+#: its actor). Named once so a cell can assert the same value reached the row rather than retype it.
+ACTOR = "pack-actor-8f2c"
 _TERM = '" <<<"$CA_KEY_PASSPHRASE"'
 _CA_DIR_LITERAL = "/var/lib/venya/ca"
 
@@ -92,11 +97,21 @@ def ca(tmp_path, monkeypatch) -> CAManager:
 
 
 class _FakeSession:
-    """The one statement `capture_export_revocations` runs: order, cap + 1, all."""
+    """The one statement `capture_export_revocations` runs: order, cap + 1, all.
+
+    It also RECORDS (`R-3137` C4, leg 1997): the mint seam now writes an issuance row and commits it, so a
+    sink that discarded both would make every C4b assertion unfalsifiable — the code could write nothing and
+    all of it would still pass. `added` holds what the seam passed to `db.add`, `commits` counts the commits
+    it asked for, and `commit_snapshots` records how many objects were still unflushed at each commit, which
+    is the instrument behind `test_nothing_else_is_pending_on_the_session_at_the_seam`.
+    """
 
     def __init__(self, rows: list) -> None:
         self.rows = rows
         self.statements = 0
+        self.added: list = []
+        self.commits = 0
+        self.commit_snapshots: list[int] = []
 
     def query(self, _model):
         self.statements += 1
@@ -111,6 +126,34 @@ class _FakeSession:
 
     def all(self):
         return self.rows[: self._n]
+
+    def add(self, obj) -> None:
+        # Records, never discards: a no-op sink would let the seam write nothing and still read green.
+        self.added.append(obj)
+
+    def commit(self) -> None:
+        self.commits += 1
+        self.commit_snapshots.append(len(self.added))
+
+
+def issued_rows(session: _FakeSession) -> list:
+    """The issuance rows the seam wrote, with `fields` decoded (`R-3137` C4b's reading face).
+
+    The model's `fields` column is `Text` and its `@validates` hook serializes a dict on assignment, so an
+    object read back off `_FakeSession.added` holds the JSON string, not the mapping. Decoding here is the
+    same move `_export_pack_rows` makes in the surface suite for the same reason.
+    """
+    out = []
+    for row in session.added:
+        if getattr(row, "event_type", None) != "export_pack_leaf_issued":
+            continue
+        raw = row.fields
+        out.append(
+            SimpleNamespace(
+                event_type=row.event_type, user_id=row.user_id, fields=json.loads(raw) if isinstance(raw, str) else raw
+            )
+        )
+    return out
 
 
 class _Rev:
@@ -148,16 +191,25 @@ def _fetch(rows: list[dict]):
 
 
 def _close(tmp_path, ca, *, rows=None, revocations=(), generation=1, **kw):
+    """Close one pack and hand back the pack directory and its manifest."""
+    out, manifest, _ = _close_recorded(tmp_path, ca, rows=rows, revocations=revocations, generation=generation, **kw)
+    return out, manifest
+
+
+def _close_recorded(tmp_path, ca, *, rows=None, revocations=(), generation=1, **kw):
+    """The same close, and the session that saw it (`R-3137` C4b reads `session.added`)."""
     out = tmp_path / "pack"
+    session = _FakeSession(list(revocations))
     manifest = S.sign_export_pack(
         ca=ca,
-        db_session=_FakeSession(list(revocations)),
+        db_session=session,
         fetch=_fetch(rows if rows is not None else rows_of(1, 2, 3)),
         out_dir=out,
         anchor_generation=generation,
+        actor_user_id=ACTOR,
         **kw,
     )
-    return out, manifest
+    return out, manifest, session
 
 
 def _modes(root: Path) -> dict[str, int]:
@@ -247,6 +299,7 @@ class TestAnchorFields:
                     fetch=_fetch(rows_of(1)),
                     out_dir=tmp_path / f"p{bad}",
                     anchor_generation=bad,
+                    actor_user_id=ACTOR,
                 )
 
     def test_a_pack_missing_an_anchor_field_is_refused_not_judged_on_the_rest(self, tmp_path, ca):
@@ -665,6 +718,7 @@ class TestEphemeralKeyAndDeclines:
                     fetch=_fetch(rows_of(1)),
                     out_dir=tmp_path / "p",
                     anchor_generation=1,
+                    actor_user_id=ACTOR,
                 )
         elif road == "stale-capture":
             with pytest.raises(ValueError, match="past the"):
@@ -674,6 +728,7 @@ class TestEphemeralKeyAndDeclines:
                     fetch=_fetch(rows_of(1)),
                     out_dir=tmp_path / "p",
                     anchor_generation=1,
+                    actor_user_id=ACTOR,
                     now=datetime.now(UTC) + timedelta(hours=2),
                 )
         elif road == "render-refusal":
@@ -688,6 +743,7 @@ class TestEphemeralKeyAndDeclines:
                     fetch=_fetch(rows_of(1)),
                     out_dir=tmp_path / "p",
                     anchor_generation=1,
+                    actor_user_id=ACTOR,
                     selected_classes=("security",),
                 )
         else:
@@ -893,8 +949,176 @@ def _close2(tmp_path, ca):
         fetch=_fetch(rows_of(1, 2)),
         out_dir=out,
         anchor_generation=1,
+        actor_user_id=ACTOR,
     )
     return out, manifest
+
+
+# -------------------------------------------------------------------------------------------
+# 6b. the issuance record at the mint seam (`R-3137` road B, leg 1997 C4b/C4c)
+# -------------------------------------------------------------------------------------------
+
+
+class TestIssuanceRecordAtTheSeam:
+    """The row is written at the mint, and it is written whatever road the build takes out.
+
+    C4b's three states, printed rather than asserted in prose: the success road, the CRL-truncation
+    refusal (`siem_export_sign.py`'s over-ceiling arm) and the dropped-buffer refusal
+    (`siem_export_pack.py:323`). In all three the leaf was minted, so in all three the ledger has to say
+    so — and in none of them does the build write the sibling `export_pack_built` row before its own
+    render succeeds. The fixture RECORDS (`_FakeSession.add`), so a seam that wrote nothing would be red
+    here instead of passing on an empty list.
+    """
+
+    def test_state_1_the_success_road_records_the_mint_and_not_the_build(self, tmp_path, ca):
+        out, manifest, session = _close_recorded(tmp_path, ca)
+        assert (out / "manifest.sig").is_file(), "this state is the success road only if a pack was signed"
+        rows = issued_rows(session)
+        assert len(rows) == 1, f"a successful close wrote {len(rows)} issuance rows, expected exactly 1"
+        row = rows[0]
+        assert row.user_id == ACTOR, "the issuance row must name the officer the route handed down"
+        assert row.fields["serial"] and len(row.fields["serial"]) == 16, row.fields
+        assert row.fields["anchor_generation"] == 1 and row.fields["pack_dir"] == "pack", row.fields
+        assert row.fields["not_after"].endswith("+00:00"), f"root §13: {row.fields['not_after']}"
+        assert manifest["total"] >= 1, "the success road built nothing, so this state is not the success road"
+        # The row is the ONLY lifecycle write the close makes. `export_pack_built` is the route's row, and
+        # it is absent here by construction — the close never writes it, which is what makes the refusal
+        # states below falsifiable rather than tautological.
+        assert not [r for r in session.added if getattr(r, "event_type", None) == "export_pack_built"]
+        assert session.commits == 1, f"the seam committed {session.commits} times; the record is one commit"
+
+    def test_state_2_the_truncation_refusal_still_records_the_mint(self, tmp_path, ca, monkeypatch):
+        """The over-ceiling arm raises AFTER the mint. A leaf that existed and shipped no pack is the case
+        `R-3137` exists to cover, so the row has to be there and the build row has to be not."""
+        monkeypatch.setattr("server.routes.executors.MAX_CRL_ENTRIES", 1)
+        session = _FakeSession([_Rev(1), _Rev(2)])
+        with pytest.raises(ValueError, match="entry \n?ceiling"):
+            S.sign_export_pack(
+                ca=ca,
+                db_session=session,
+                fetch=_fetch(rows_of(1, 2, 3)),
+                out_dir=tmp_path / "p",
+                anchor_generation=1,
+                actor_user_id=ACTOR,
+            )
+        rows = issued_rows(session)
+        assert len(rows) == 1, "the truncation refusal minted a leaf and recorded nothing"
+        assert rows[0].user_id == ACTOR and len(rows[0].fields["serial"]) == 16, rows[0].fields
+        assert not [
+            r for r in session.added if getattr(r, "event_type", None) == "export_pack_built"
+        ], "a refused build wrote a disclosure row: the refusal road would then claim a pack it never made"
+        assert session.commits == 1, f"the refusal road committed {session.commits} times"
+        assert not list((tmp_path / "p").glob("manifest.json")), "the refusal shipped an index"
+
+    def test_state_3_the_dropped_buffer_refusal_still_records_the_mint(self, tmp_path, ca, monkeypatch):
+        """The third road raises `RuntimeError`, which the admin route does not catch.
+
+        This is the road the seam COMMIT exists for: the route's two mapped arms (`ValueError`,
+        `RevocationReadUnavailable`) would have flushed the row anyway, and this one does not — it escapes
+        to `get_db`, which rolls the session back. The fake's `commits` counter is the instrument that
+        shows the write left the transaction before the raise, and the surface suite's
+        `test_the_issuance_row_survives_the_route_rollback_on_the_dropped_buffer_road` proves the same thing
+        on a real session at the HTTP face.
+        """
+        import core.siem_export_pack as pack
+
+        real_init = pack.SiemEmitter.__init__
+
+        def _one_line_buffer(self, *, selected_classes, max_buffer_size, source_host):
+            # The plant: a buffer bound of 1 while the walk hands over three rows, so `dropped_total`
+            # climbs and the render refuses. Nothing else about the emitter is altered.
+            real_init(self, selected_classes=selected_classes, max_buffer_size=1, source_host=source_host)
+
+        monkeypatch.setattr(pack.SiemEmitter, "__init__", _one_line_buffer)
+        session = _FakeSession([])
+        with pytest.raises(RuntimeError, match="dropped"):
+            S.sign_export_pack(
+                ca=ca,
+                db_session=session,
+                fetch=_fetch(rows_of(1, 2, 3)),
+                out_dir=tmp_path / "p",
+                anchor_generation=1,
+                actor_user_id=ACTOR,
+            )
+        rows = issued_rows(session)
+        assert len(rows) == 1, "the dropped-buffer refusal lost the record of a leaf that was minted"
+        assert session.commits == 1, "the row was added but never committed: a rollback would take it"
+        assert not [r for r in session.added if getattr(r, "event_type", None) == "export_pack_built"]
+
+    def test_the_actor_is_required_and_no_default_leaves_the_seam_identityless(self, tmp_path, ca):
+        """The paired negative for §1 of the ruling: the parameter has NO default.
+
+        A defaulted `actor_user_id` is option (ii) under option (i)'s name — every shipped row would read
+        `user_id=NULL` and the cell above would still pass, because the test itself supplies the value. So
+        what is tested here is the SIGNATURE: calling the close the way the surface calls it, without an
+        actor, must be a `TypeError` at call time rather than a silent NULL in the ledger.
+        """
+        import inspect
+
+        params = inspect.signature(S.sign_export_pack).parameters
+        assert params["actor_user_id"].default is inspect.Parameter.empty, "actor_user_id grew a default back"
+        with pytest.raises(TypeError, match="actor_user_id"):
+            S.sign_export_pack(
+                ca=ca,
+                db_session=_FakeSession([]),
+                fetch=_fetch(rows_of(1)),
+                out_dir=tmp_path / "p",
+                anchor_generation=1,
+            )
+
+    def test_nothing_else_is_pending_on_the_session_at_the_seam(self, tmp_path, ca):
+        """C4c-1: the seam commit is not a free ride on somebody else's transaction.
+
+        `db_session.commit()` writes EVERYTHING pending on that session, so the claim has to be measured:
+        the fake records the pending count at each commit, and the seam's commit must carry exactly the one
+        issuance row. The walk and the CRL capture are SELECTs and the route's disclosure row is written
+        after the close returns, so the expected answer is 1 — and 1 is what this asserts, not what the
+        docstring says.
+        """
+        session = _FakeSession([])
+        S.sign_export_pack(
+            ca=ca,
+            db_session=session,
+            fetch=_fetch(rows_of(1, 2, 3)),
+            out_dir=tmp_path / "p",
+            anchor_generation=1,
+            actor_user_id=ACTOR,
+        )
+        assert session.commit_snapshots == [1], (
+            f"the seam commit carried {session.commit_snapshots}: objects other than the issuance row were "
+            "pending on the caller's session, so the commit publishes state the pack has not decided on"
+        )
+
+    def test_the_walk_takes_the_bound_the_caller_read(self, tmp_path, ca):
+        """C4c-2, the seam's half: the bound is the caller's stated number, not the ceiling it also reports.
+
+        `render_bound_id` and `ledger_ceiling` are two arguments because they answer two questions — where
+        the walk stops, and how far the ledger had gone. The row states the first so a reader can reconcile
+        the pack against it, and the requested span is still echoed AS GIVEN (`R-2950`: the bound is a walk
+        fact, not a rewrite of the ask). The self-inclusion arithmetic on a real ledger is held by
+        `test_the_issuance_row_sits_outside_the_pack_it_belongs_to` in the surface suite, which is the face
+        where the walk actually reads the row back.
+        """
+        _, manifest, session = _close_recorded(tmp_path, ca, ledger_ceiling=9, render_bound_id=3)
+        row = issued_rows(session)[0]
+        assert row.fields["render_bound_id"] == 3, row.fields
+        assert row.fields["ledger_ceiling_at_capture"] == 9, row.fields
+        assert manifest["requested_last_id"] is None, "the bound must not rewrite the stated span"
+        assert manifest["total"] == 3, f"the walk ran past its bound: total {manifest['total']}"
+        for entry in manifest["files"]:
+            if entry["class"] is not None and entry["last_id"] is not None:
+                assert entry["last_id"] <= 3, f"the walk crossed the bound it was given: {entry}"
+
+    def test_an_open_road_still_walks_when_no_ceiling_was_read(self, tmp_path, ca):
+        """The paired negative: the bound only applies when a caller says it read one.
+
+        A hand-built close that supplies neither `last_id` nor `render_bound_id` keeps the pre-1997
+        open walk — 3 rows in, 3 rows rendered — which is what proves the bound is a stated fact from the
+        caller and not a clamp the signing step invented on its own.
+        """
+        _, manifest, _ = _close_recorded(tmp_path, ca)
+        assert manifest["total"] == 3 and manifest["row_count"] == 3, (manifest["total"], manifest["row_count"])
+        assert manifest["ledger_ceiling_at_capture"] is None
 
 
 # -------------------------------------------------------------------------------------------
