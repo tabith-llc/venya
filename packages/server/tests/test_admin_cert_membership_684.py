@@ -33,6 +33,7 @@ output, and ``audit_events`` — and a mocked session would pin the mocks, not t
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -563,7 +564,7 @@ def test_observed_admission_registers_a_verified_credential(env):
     serial = canonical_serial(cert.serial_number)
     backend = SimpleNamespace(get_session=SessionLocal)
 
-    _register_observed_admin_credential(backend, cert, serial)
+    _register_observed_admin_credential(backend, cert, serial, "admin@example.com")
 
     s = SessionLocal()
     row = s.query(AdminCredential).filter_by(serial_number=serial).one()
@@ -589,7 +590,7 @@ def test_observed_admission_is_idempotent(env):
     backend = SimpleNamespace(get_session=SessionLocal)
 
     for _ in range(5):
-        _register_observed_admin_credential(backend, cert, serial)
+        _register_observed_admin_credential(backend, cert, serial, "admin@example.com")
 
     s = SessionLocal()
     assert s.query(AdminCredential).count() == 1
@@ -612,7 +613,7 @@ def test_observed_admission_never_denies_on_a_registry_fault(caplog):
     boom.get_session.side_effect = RuntimeError("db is down")
 
     with caplog.at_level(logging.WARNING, logger="venya.server"):
-        _register_observed_admin_credential(boom, cert, serial)  # must NOT raise
+        _register_observed_admin_credential(boom, cert, serial, "admin@example.com")  # must NOT raise
 
     joined = " ".join(r.getMessage() for r in caplog.records)
     assert "could not record the admitted credential" in joined, joined
@@ -641,6 +642,182 @@ def test_boot_ingest_with_no_configured_path_registers_nothing(env, monkeypatch,
     s = SessionLocal()
     assert s.query(AdminCredential).count() == 0, "no path must never mean a guessed row"
     s.close()
+
+
+# --------------------------------------------------------------------------------------
+# Every appearance is stated. Two of the four writers put a credential in the population
+# without ever writing a ledger row for it, so an operator auditing admin access from the
+# stream was blind to exactly those credentials (#824, leg 2006).
+# --------------------------------------------------------------------------------------
+
+
+def _appearance_rows(s):
+    """The ``admin_cert_registered`` statements on the ledger, oldest first."""
+    return s.query(AuditEvent).filter_by(event_type="admin_cert_registered").order_by(AuditEvent.id).all()
+
+
+def test_boot_ingest_states_the_credential_it_added(env, tmp_path):
+    """A leaf the boot read into the population is a lifecycle fact, and it now reads as one.
+
+    The row is value-free in the register route's own shape: the serial, the common name, and
+    what the write did. No principal exists at boot, so the actor is NULL rather than a guessed
+    one, and no certificate material is carried.
+    """
+    from server.admin_registry import ingest_admin_credential
+
+    _client, SessionLocal = env
+    cert, _key = _mint_admin_credential(cn="venya-core-3")
+    leaf = tmp_path / "admin.crt"
+    leaf.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    serial = canonical_serial(cert.serial_number)
+
+    ingest_admin_credential(SimpleNamespace(), SimpleNamespace(get_session=SessionLocal), cert_path=str(leaf))
+
+    s = SessionLocal()
+    try:
+        rows = _appearance_rows(s)
+        assert len(rows) == 1, [r.fields for r in rows]
+        assert rows[0].user_id is None, "a boot step has no principal to name"
+        assert json.loads(rows[0].fields) == {
+            "serial_number": serial,
+            "common_name": "venya-core-3",
+            "created": True,
+            "enrolled": False,
+        }, rows[0].fields
+    finally:
+        s.close()
+
+
+def test_boot_ingest_of_a_leaf_already_in_the_population_states_nothing(env, tmp_path):
+    """The paired negative, and the one a naive fix breaks: ``present`` is a NO-OP.
+
+    Drives the shipped ingest twice over ONE leaf — the plain-restart shape the estate shows —
+    and the count moves by exactly one across both runs, not two. A statement per BOOT would
+    bury the appearance under noise and read as a credential that keeps arriving.
+    """
+    from server.admin_registry import ingest_admin_credential
+
+    _client, SessionLocal = env
+    cert, _key = _mint_admin_credential()
+    leaf = tmp_path / "admin.crt"
+    leaf.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    backend = SimpleNamespace(get_session=SessionLocal)
+
+    assert ingest_admin_credential(SimpleNamespace(), backend, cert_path=str(leaf)) is not None
+    assert ingest_admin_credential(SimpleNamespace(), backend, cert_path=str(leaf)) is not None
+
+    s = SessionLocal()
+    try:
+        assert s.query(AdminCredential).count() == 1, "two boots, one population row"
+        rows = _appearance_rows(s)
+        assert len(rows) == 1, [r.fields for r in rows]
+    finally:
+        s.close()
+
+
+def test_observed_admission_states_the_credential_it_admitted(env):
+    """The fourth writer states its appearance too, and names the principal it verified.
+
+    Here the actor is NOT NULL: this road has just cryptographically verified a certificate and
+    knows whose it is, which is the fact an admin-access audit is read for.
+    """
+    from server.middleware.auth import _register_observed_admin_credential
+
+    _client, SessionLocal = env
+    cert, _key = _mint_admin_credential(cn="venya-core-3")
+    serial = canonical_serial(cert.serial_number)
+    backend = SimpleNamespace(get_session=SessionLocal)
+
+    _register_observed_admin_credential(backend, cert, serial, "admin@example.com")
+
+    s = SessionLocal()
+    try:
+        rows = _appearance_rows(s)
+        assert len(rows) == 1, [r.fields for r in rows]
+        assert rows[0].user_id == "admin@example.com", "the admitted principal, verbatim"
+        assert json.loads(rows[0].fields) == {
+            "serial_number": serial,
+            "common_name": "venya-core-3",
+            "created": True,
+            "enrolled": False,
+        }, rows[0].fields
+        assert "BEGIN" not in rows[0].fields and "PRIVATE KEY" not in rows[0].fields, "no certificate material"
+    finally:
+        s.close()
+
+
+def test_repeated_admission_of_one_credential_states_one_appearance(env):
+    """Five admissions of the same certificate write ONE statement, not five.
+
+    The ledger half of the population-idempotency cell above it: an outcome that added no
+    credential emits nothing, so the stream counts credentials rather than requests.
+    """
+    from server.middleware.auth import _register_observed_admin_credential
+
+    _client, SessionLocal = env
+    cert, _key = _mint_admin_credential()
+    serial = canonical_serial(cert.serial_number)
+    backend = SimpleNamespace(get_session=SessionLocal)
+
+    for _ in range(5):
+        _register_observed_admin_credential(backend, cert, serial, "admin@example.com")
+
+    s = SessionLocal()
+    try:
+        rows = _appearance_rows(s)
+        assert len(rows) == 1, [r.fields for r in rows]
+    finally:
+        s.close()
+
+
+def test_the_registry_writer_adds_no_second_row_to_a_route_that_already_stated_it(env):
+    """The collision this placement had to avoid, asserted rather than assumed.
+
+    The register verb writes its own ``admin_cert_registered`` row (see
+    ``test_register_emits_its_own_audit_event``) and the mint states the same credential as
+    ``admin_cert_issued``, so ``register_admin_credential`` stays silent for both of those
+    sources. A row arriving under either name writes nothing here: two statements for one
+    appearance is the same defect wearing a uniform.
+    """
+    from server.admin_registry import SOURCE_ISSUE_ROUTE, SOURCE_REGISTER_ROUTE
+
+    _client, SessionLocal = env
+    s = SessionLocal()
+    try:
+        for source in (SOURCE_REGISTER_ROUTE, SOURCE_ISSUE_ROUTE):
+            cert, _key = _mint_admin_credential()
+            assert _register(s, cert, source) == "created", source
+        assert len(_appearance_rows(s)) == 0, "a route-stated appearance was stated twice"
+    finally:
+        s.close()
+
+
+def test_the_appearance_statement_is_class_security_and_shipped(env, tmp_path):
+    """The row reaches the stream, and reaches it under the class the shipped map assigns it.
+
+    Read off ``classify_event_type``, not off a comment: an unenumerated type maps to no class
+    and SUPPRESSES to zero bytes, which is how a stated appearance could go missing again while
+    the writer still looked correct.
+    """
+    from core.siem_stream import DEFAULT_SELECTED_CLASSES, classify_event_type
+    from server.admin_registry import ingest_admin_credential
+
+    _client, SessionLocal = env
+    assert classify_event_type("admin_cert_registered") == "security"
+    assert "security" in DEFAULT_SELECTED_CLASSES, "the class this row rides is selected by default"
+
+    cert, _key = _mint_admin_credential()
+    leaf = tmp_path / "admin.crt"
+    leaf.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    ingest_admin_credential(SimpleNamespace(), SimpleNamespace(get_session=SessionLocal), cert_path=str(leaf))
+
+    s = SessionLocal()
+    try:
+        rows = _appearance_rows(s)
+        assert len(rows) == 1, "the written row is the one this cell classifies"
+        assert classify_event_type(rows[0].event_type) == "security", rows[0].event_type
+    finally:
+        s.close()
 
 
 def test_server_source_names_no_leaf_destination_in_the_new_module():

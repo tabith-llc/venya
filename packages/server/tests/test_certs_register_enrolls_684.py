@@ -483,7 +483,12 @@ def test_admission_alone_never_upgrades_its_own_row(core, caplog):
 
 def test_register_audit_row_records_the_upgrade(core):
     """The audit side of the truthfulness rule: ``created:false`` becomes readable as an enrollment
-    rather than a refusal, and the row still carries no key material."""
+    rather than a refusal, and the row still carries no key material.
+
+    Three rows, not two, since leg 2006: the admission that seeded this row now states it
+    (``created:true``) instead of passing silently, and the two register calls beneath it keep
+    their own rows. The count is the point — each appearance is named once and once only.
+    """
     from core.iam.models import AuditEvent
     from server.audit_lifecycle import ADMIN_CERT_REGISTERED
 
@@ -497,11 +502,12 @@ def test_register_audit_row_records_the_upgrade(core):
 
     s = SessionLocal()
     try:
-        rows = s.query(AuditEvent).filter_by(event_type=ADMIN_CERT_REGISTERED).all()
-        assert len(rows) == 2, [r.fields for r in rows]
-        first, second = (r.fields for r in rows)
-        assert serial in first and '"enrolled": true' in first, first
-        assert '"enrolled": false' in second, second
-        assert "private" not in (first + second).lower(), "no key material in an audit row"
+        rows = s.query(AuditEvent).filter_by(event_type=ADMIN_CERT_REGISTERED).order_by(AuditEvent.id).all()
+        assert len(rows) == 3, [r.fields for r in rows]
+        admitted, enrolled, no_op = (r.fields for r in rows)
+        assert serial in admitted and '"created": true' in admitted, admitted
+        assert serial in enrolled and '"enrolled": true' in enrolled, enrolled
+        assert '"enrolled": false' in no_op, no_op
+        assert "private" not in (admitted + enrolled + no_op).lower(), "no key material in an audit row"
     finally:
         s.close()
