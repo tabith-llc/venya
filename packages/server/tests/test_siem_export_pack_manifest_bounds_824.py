@@ -69,6 +69,7 @@ from tests.test_siem_export_pack_surface_1402 import (  # the shipped harness, n
     CA_PASSPHRASE,
     TS,
     _build_app,
+    _export_pack_rows,
     _post,
     _seed_ledger,
 )
@@ -325,7 +326,9 @@ class TestOldPacksStillVerify:
         # dict, and BOTH the manifest bytes and the signature are rewritten from THAT dict: the file keeps
         # the mode the renderer gave it (`write_bytes` truncates, it does not recreate), and the signature
         # is taken over exactly the bytes that land. What the verifier is handed is one artifact, one key
-        # set, one signature over those bytes — not a file carrying a key this census denies.
+        # set, one signature over those bytes — not a file carrying a key this census denies. That denial is
+        # this fixture's own assert below and nothing more: the shipped verifier ignores a manifest key it has
+        # never heard of, so a pack carrying `row_count` is refused here, not by `verify_export_pack_at_T`.
         base_era = {k: v for k, v in manifest.items() if k not in NEW_MANIFEST_KEYS}
         assert set(base_era) == BASE_MANIFEST_KEYS, sorted(set(base_era) - BASE_MANIFEST_KEYS)
         base_bytes = export_pack_manifest_bytes(base_era)
@@ -394,6 +397,47 @@ class TestCeilingIsCaptured:
             session.close()
         assert manifest["ledger_ceiling_at_capture"] == 9
         assert now_max > 9, "the request wrote its own disclosure row, so the ledger moved"
+
+    def test_a_caller_ask_past_the_ceiling_still_stops_at_the_ceiling(self, core):
+        """F-1 (leg 2000 review), closed: an ask that reaches past the ceiling does not drag the walk with it.
+
+        Ledger seeded 3/6/9, so the bound the surface reads before the mint is 9 and the issuance row this
+        build writes lands at 10. Asked for 10..20, the walk used to take the ASK as its bound, which meant a
+        pack that shipped nothing at base now shipped exactly its own issuance row — self-inclusion by the
+        back door. The bound is now the smaller of the two, so the pack is empty again, the row is still
+        written, and the echo still states the ask as it was given (`R-2950`, no clamp on the STATED span).
+        Drop the bound at `siem_export_sign.py:434` back to the caller's `last_id` and the three artifact
+        asserts below go red.
+        """
+        from core.iam.models import AuditEvent
+
+        resp = _post(core.client, destination="past", first_id=10, last_id=20)
+        assert resp.status_code == 201, resp.text
+        manifest = read_manifest(core.pack_root / "past")
+
+        assert manifest["total"] == 0, f"the walk ran past the ceiling: total {manifest['total']}"
+        assert manifest["row_count"] == 0, f"the pack rendered its own issuance row: {manifest['row_count']}"
+        assert manifest["requested_last_id"] == 20, "the echo is the ask, and the fix must not clamp it"
+        assert manifest["requested_first_id"] == 10
+        assert manifest["ledger_ceiling_at_capture"] == 9
+        for entry in manifest["files"]:
+            if entry["class"] is None:
+                continue
+            assert entry["sha256"] == EMPTY_SHA256, f"{entry['name']} is not the empty file"
+            assert (core.pack_root / "past" / entry["name"]).read_bytes() == b"", entry["name"]
+
+        # The issuance record is a fact about the mint, not a member of the span: bounding the walk must not
+        # remove it. One row, stated at the bound the walk actually took, and its id sits above the span.
+        leaf_rows = _export_pack_rows(core.factory, "export_pack_leaf_issued")
+        assert len(leaf_rows) == 1, f"{len(leaf_rows)} issuance rows for one build — the seam's write moved"
+        assert leaf_rows[0].fields["render_bound_id"] == 9, leaf_rows[0].fields
+
+        session = core.factory()
+        try:
+            leaf_id = max(row.id for row in session.query(AuditEvent).all())
+        finally:
+            session.close()
+        assert leaf_id > 9, f"the ledger high water is {leaf_id}, inside the span the bounded walk refused"
 
     def test_the_ceiling_rides_the_session_the_walk_rides(self, core, monkeypatch):
         """Which session, answered by instrument rather than by prose (#824: same session, same transaction).

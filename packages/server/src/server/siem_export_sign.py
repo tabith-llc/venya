@@ -428,10 +428,14 @@ def sign_export_pack(
     """
     dest = Path(out_dir)
     anchor = capture_export_anchor(ca)
-    # The bound the walk takes: the caller's `last_id` when it supplied one, else the bound the caller read
-    # before the mint. `None` only for a hand-built caller that supplied neither, where the walk stays open
-    # exactly as it was before this leg.
-    render_last_id = last_id if last_id is not None else render_bound_id
+    # The bound the walk takes: the SMALLER of the caller's `last_id` and the bound the caller read before
+    # the mint. The ask alone is not a bound -- on the caller-supplied `last_id` road it can sit at or above
+    # the id this seam is about to write, which would pull the issuance row into its own pack (F-1, leg 2000
+    # review). The pre-mint bound is the one that excludes it. `None` only for a hand-built caller that
+    # supplied neither, where the walk stays open exactly as it was before this leg. `requested_last_id` in
+    # the manifest still echoes the ASK verbatim (`R-2950`, no clamp on the stated span).
+    stated = [bound for bound in (last_id, render_bound_id) if bound is not None]
+    render_last_id = min(stated) if stated else None
     # The `try` opens BEFORE the mint, not around the write. The leaf exists from the moment
     # `mint_ephemeral_signing_leaf` returns, and three roads after that raise out of this function — the
     # over-ceiling and stale-capture refusals in `capture_export_revocations` and anything `render_export_pack`
