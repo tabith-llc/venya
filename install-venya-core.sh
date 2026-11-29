@@ -1113,7 +1113,7 @@ CORE_ENV_KEYS_MANAGED="VENYA_CA_KEY_PASSPHRASE VENYA_ADMIN_CA_KEY_PASSPHRASE"
 # unmanaged when admin mTLS is off means the installer never touches an operator's own setting for
 # a credential this run did not mint (#684, estate bug A of leg 1911).
 if [ "$ADMIN_MTLS_ENABLED" = "true" ]; then
-    CORE_ENV_KEYS_MANAGED="$CORE_ENV_KEYS_MANAGED VENYA_ADMIN_CERT"
+    CORE_ENV_KEYS_MANAGED="$CORE_ENV_KEYS_MANAGED VENYA_ADMIN_CERT VENYA_ADMIN_KEY"
 fi
 CORE_ENV_CARRY_HEADER="# --- operator-added keys preserved across re-run (installer) ---"
 CORE_ENV_PRESERVED=""
@@ -1188,6 +1188,10 @@ if [ "$ADMIN_MTLS_ENABLED" = "true" ]; then
     # packages/server/src), so the installer that chose the destination states it, where the daemon
     # reads.
     printf 'VENYA_ADMIN_CERT=%s/admin.crt\n' "$ADMIN_CERT_DIR" >> /etc/venya/venya-core.env
+    # #841: the key beside it, same gate. `api_client.py` refuses either name alone, and this file is
+    # also the one docs/BACKUPS.md tells an operator to source, so a lone pointer made that documented
+    # shell unable to build a client. A path, not a secret; the 0640 below is what fences it.
+    printf 'VENYA_ADMIN_KEY=%s/admin.key\n' "$ADMIN_CERT_DIR" >> /etc/venya/venya-core.env
 fi
 # Re-appended after the two managed writes and before the mode pin, so a carried line is
 # covered by chmod 0640 exactly like the lines above it. The header line is excluded from

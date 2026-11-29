@@ -30,7 +30,10 @@ the later value both ways round). The managed writes run before the carried re-a
 would let an incumbent line outrank this run's value. That is why the new key joins
 ``CORE_ENV_KEYS_MANAGED`` *conditionally*: with admin mTLS on this run owns the pointer (it minted the
 credential), and with the knob off it does not, so an operator's own ``VENYA_ADMIN_CERT`` is carried and
-untouched either way.
+untouched either way. Since #841 the pair joins that list together — ``APIClient.__init__`` refuses
+either name alone, so a carrier that owned one half and left the other to be carried would let a stale
+key outrank the credential this run minted. The pair's own cells are in
+``test_installer_core_env_admin_pair_841.py``; the faces this file pins now carry both names.
 """
 
 import subprocess
@@ -48,9 +51,23 @@ ADMIN_CERT_ENV = "VENYA_ADMIN_CERT"
 #: The value the mint writes and the banner prints, in one place so a drift is a red cell.
 ADMIN_CERT_VALUE = "/etc/venya/admin/admin.crt"
 ADMIN_CERT_LINE = f"{ADMIN_CERT_ENV}={ADMIN_CERT_VALUE}"
+#: #841: the credential has no use on its own. `APIClient.__init__` refuses either name alone, so the
+#: carrier that gained the pointer in #684 gained the key beside it. The pair's own cells live in
+#: `test_installer_core_env_admin_pair_841.py`; the faces THIS file pins carry both names.
+ADMIN_KEY_ENV = "VENYA_ADMIN_KEY"
+ADMIN_KEY_LINE = f"{ADMIN_KEY_ENV}=/etc/venya/admin/admin.key"
 PASSPHRASE_KEYS = ("VENYA_CA_KEY_PASSPHRASE", "VENYA_ADMIN_CA_KEY_PASSPHRASE")
 ROOT_PP = "installer-root-pp-1912"
 ADMIN_PP = "installer-admin-pp-1912"
+PAIR_NAMES = (ADMIN_CERT_ENV, ADMIN_KEY_ENV)
+#: The whole face an admin-mTLS run writes, in order: the two passphrases, then both halves of the
+#: pair. A census rather than a sample, so a stacked or dropped line reddens either file that reads it.
+FULL_FACE = [
+    f"{PASSPHRASE_KEYS[0]}={ROOT_PP}",
+    f"{PASSPHRASE_KEYS[1]}={ADMIN_PP}",
+    ADMIN_CERT_LINE,
+    ADMIN_KEY_LINE,
+]
 
 
 def _source() -> str:
@@ -116,16 +133,18 @@ class TestThePointerIsWritten:
     """The named road: an installer-created core's daemon is told where its credential is."""
 
     def test_the_managed_writes_carry_exactly_one_admin_cert_line(self, tmp_path):
+        """The carrier's whole face, both halves of the pair, one line each (#841 census).
+
+        Both admin names are pinned here as well as in the #841 file: this cell IS the shipped face,
+        and a face that grew a line in silence is the defect this family of cells exists to catch.
+        """
         proc = _run(tmp_path, None)
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert "REACHED_END=1" in proc.stdout, proc.stdout
         written = _written(tmp_path)
-        assert written.splitlines() == [
-            f"{PASSPHRASE_KEYS[0]}={ROOT_PP}",
-            f"{PASSPHRASE_KEYS[1]}={ADMIN_PP}",
-            ADMIN_CERT_LINE,
-        ], written
-        assert written.count(f"{ADMIN_CERT_ENV}=") == 1, written
+        assert written.splitlines() == FULL_FACE, written
+        for env_name in PAIR_NAMES:
+            assert written.count(f"{env_name}=") == 1, written
 
     def test_running_the_installer_twice_does_not_stack_the_line(self, tmp_path):
         """Ownership proof: the second run replaces its own line, it does not add a second.
@@ -137,12 +156,9 @@ class TestThePointerIsWritten:
         procs = _run(tmp_path, None, times=2)
         assert all(p.returncode == 0 for p in procs), [p.stdout + p.stderr for p in procs]
         written = _written(tmp_path)
-        assert written.count(f"{ADMIN_CERT_ENV}=") == 1, written
-        assert written.splitlines() == [
-            f"{PASSPHRASE_KEYS[0]}={ROOT_PP}",
-            f"{PASSPHRASE_KEYS[1]}={ADMIN_PP}",
-            ADMIN_CERT_LINE,
-        ], written
+        for env_name in PAIR_NAMES:
+            assert written.count(f"{env_name}=") == 1, written
+        assert written.splitlines() == FULL_FACE, written
         assert CARRY_HEADER not in written, written
 
     def test_an_incumbent_admin_cert_line_is_owned_not_carried(self, tmp_path):
@@ -164,7 +180,8 @@ class TestTheKnobOffFaceWritesNoPointer:
         proc = _run(tmp_path, None, admin_mtls="false")
         assert proc.returncode == 0, proc.stdout + proc.stderr
         written = _written(tmp_path)
-        assert ADMIN_CERT_ENV not in written, written
+        for env_name in PAIR_NAMES:
+            assert env_name not in written, written
         assert f"{PASSPHRASE_KEYS[0]}={ROOT_PP}" in written, written
 
     def test_admin_mtls_off_carries_an_operators_own_pointer_untouched(self, tmp_path):
@@ -206,7 +223,8 @@ class TestTheOrderAndTheOwnerArePinned:
 
         The script opens this same condition nine times, so the cell locates the printf and reads its
         OWN enclosing block backwards to the nearest gate line and forwards to the nearest ``fi``; a
-        pointer parked outside the gate (or inside a different one) reddens here.
+        pointer parked outside the gate (or inside a different one) reddens here. #841 walked the key
+        line through this same gate: two names split across two blocks are not a pair.
         """
         src = _source()
         lines = src.splitlines()
@@ -215,6 +233,7 @@ class TestTheOrderAndTheOwnerArePinned:
         stop = min(i for i in range(at + 1, len(lines)) if lines[i] == "fi")
         body = "\n".join(lines[start : stop + 1])
         assert f"printf '{ADMIN_CERT_ENV}=%s/admin.crt\\n' \"$ADMIN_CERT_DIR\"" in body, body
+        assert f"printf '{ADMIN_KEY_ENV}=%s/admin.key\\n' \"$ADMIN_CERT_DIR\"" in body, body
         assert "VENYA_ADMIN_CA_KEY_PASSPHRASE=" in body, body
         assert src.count('if [ "$ADMIN_MTLS_ENABLED" = "true" ]; then') > 1, "the gate census lost its point"
 
@@ -234,16 +253,19 @@ class TestTheOrderAndTheOwnerArePinned:
         assert len(plain) == 1, plain
         for name in PASSPHRASE_KEYS:
             assert name in plain[0], f"{name} left the managed list: {plain[0]}"
-        assert (
-            ADMIN_CERT_ENV not in plain[0]
-        ), "the admin pointer was made unconditional — the knob-off face would drop it"
+        for name in PAIR_NAMES:
+            assert (
+                name not in plain[0]
+            ), f"{name} was made unconditional — the knob-off face would drop an operator's own value"
         conditional = [
-            ln
-            for ln in src.splitlines()
-            if ln.strip() == 'CORE_ENV_KEYS_MANAGED="$CORE_ENV_KEYS_MANAGED ' + ADMIN_CERT_ENV + '"'
+            ln for ln in src.splitlines() if ln.strip().startswith('CORE_ENV_KEYS_MANAGED="$CORE_ENV_KEYS_MANAGED ')
         ]
         assert len(conditional) == 1, conditional
-        assert f'{ADMIN_CERT_ENV}"' in conditional[0], conditional
+        # #841: the pair is owned together or not at all. One name managed and the other carried would
+        # let an incumbent key outrank the credential this run minted — the ordering fault #684 was
+        # written against, arriving through the half of the pair nobody declared.
+        for name in PAIR_NAMES:
+            assert f"{name} " in conditional[0] or conditional[0].endswith(f'{name}"'), conditional[0]
         lines = src.splitlines()
         at = next(i for i, ln in enumerate(lines) if ln.strip() == conditional[0].strip())
         start = max(i for i in range(at) if lines[i] == 'if [ "$ADMIN_MTLS_ENABLED" = "true" ]; then')
@@ -253,12 +275,17 @@ class TestTheOrderAndTheOwnerArePinned:
 
     def test_the_mint_writes_the_path_the_pointer_names(self):
         """The two halves agree because one variable carries them: the mint's destination is the
-        banner's path is the daemon's pointer. A drift here is the bug returning in a new costume."""
+        banner's path is the daemon's pointer. A drift here is the bug returning in a new costume.
+        #841: the key is pinned the same way, because a pointer to a credential whose key nobody wrote
+        is a fresh defect of exactly this shape — mint, carrier and banner all read one variable.
+        """
         src = _source()
         assert src.count('ADMIN_CERT_DIR="/etc/venya/admin"') == 1, "ADMIN_CERT_DIR is defined more than once"
         assert 'Path(\\"$2/admin.crt\\").write_bytes(cert_pem)' in src, "the mint no longer writes admin.crt under $2"
+        assert 'Path(\\"$2/admin.key\\").write_bytes(key_pem)' in src, "the mint no longer writes admin.key under $2"
         assert '"$ADMIN_CA_DIR" "$ADMIN_CERT_DIR" "$ADMIN_IDENTITY"' in src, "the mint lost its cert dir argument"
         assert f"VENYA_ADMIN_CERT={ADMIN_CERT_VALUE}" in src, "the banner no longer names the delivered path"
+        assert "VENYA_ADMIN_KEY=/etc/venya/admin/admin.key" in src, "the banner no longer names the delivered key"
 
     def test_the_server_still_names_no_destination(self):
         """The reason this line is the installer's: server source may not say it.
