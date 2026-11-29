@@ -384,6 +384,37 @@ class TestUntouchedArms836:
         )
         assert revocation_read.is_missing_source(raised.value) is True
 
+    def test_the_runbook_and_the_help_line_both_name_the_third_cause(self):
+        """The two shipped sentences about this series must describe it as it now is.
+
+        #657 established the rule this cell copies: an operator reads the runbook table and the
+        ``# HELP`` line, so a new arm that lands in code and not in those two rows is an alert that
+        reads wrong at the moment it first fires. Both names must be present, and the arm count in
+        the table must count this one.
+        """
+        from pathlib import Path
+
+        from prometheus_client import REGISTRY, generate_latest
+
+        runbook = (Path(__file__).resolve().parents[3] / "docs" / "revocation-table-operations-runbook.md").read_text(
+            encoding="utf-8"
+        )
+        assert "42P01" in runbook, "the admin arm table does not name the gone-source shape (#836)"
+        assert "Four arms on that path" in runbook, "the table still counts three arms"
+        assert (
+            "unchanged by #658 |\n\nThe middle two rows" in runbook
+        ), "the runbook no longer says which rows are availability rather than policy"
+
+        help_line = next(
+            line
+            for line in generate_latest(REGISTRY).decode().splitlines()
+            if line.startswith("# HELP venya_revocation_read_refusals_total")
+        )
+        assert "gone source" in help_line.lower(), help_line
+        assert (
+            "lock" in help_line.lower() and "snapshot" in help_line.lower()
+        ), f"naming the third cause removed one of the first two: {help_line}"
+
 
 class TestSourceClassifier836:
     """The predicate itself, on the shipped walker: 42P01 yes, the neighbours no."""

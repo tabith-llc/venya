@@ -162,13 +162,17 @@ CRL_TRUNCATED_TOTAL = Counter(
 # #657: the SAME series now also carries the snapshot-stale arm — the refusal a starved pool or a
 # dead publisher actually produces — under its own ``site`` value
 # (``revocation_snapshot.POLL_REFUSAL_SITE`` = ``poll/revocation-list``). The name and the label
-# set are unchanged; the help text names both arms so a reader of the scrape is not told a lie.
+# set are unchanged; the help text names every arm so a reader of the scrape is not told a lie.
 # Adding a second series here would be wrong in the other direction: an alert pointed at a name
 # that does not exist is the defect this plane keeps re-fixing.
+# #836 adds the third cause on the same rule: a revocation SOURCE relation that does not exist
+# (SQLSTATE 42P01) at the admin-mTLS arm. Permanent, not transient — and it names the SOURCE, never
+# the caller's certificate, because the sentence this arm replaced told an operator to rotate a
+# credential that had just verified. Still no new name, no new label.
 REVOCATION_READ_REFUSALS_TOTAL = Counter(
     "venya_revocation_read_refusals_total",
-    "Revocation-plane reads refused with no answer: lock deadline (#603 AC1) or stale/missing "
-    "snapshot (#657); 'site' names which path refused",
+    "Revocation-plane reads refused with no answer: lock deadline (#603 AC1), stale/missing "
+    "snapshot (#657), or a gone source relation (#836); 'site' names which path refused",
     ["site"],
 )
 
