@@ -61,7 +61,7 @@ LIBRARY_FINGERPRINT = "not encrypted"
 
 
 def _args(ca_dir: Path, out: Path) -> object:
-    return type("Args", (), {"identity": "admin@example.com", "ca_dir": str(ca_dir), "output_dir": str(out)})()
+    return type("Args", (), {"identity": "admin@example.com", "ca_dir": str(ca_dir), "output_dir": str(out), "machine_plane": True})()
 
 
 def _ca_args(output_dir) -> object:

@@ -131,6 +131,10 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/executor/src/executor/daemon.py:1407": (D, "CA certificate expired", 1, "pin"),
     # ---- installers and CA
     "install-venya-core.sh:1367": (HC, "-CA /var/lib/venya/ca/ca.crt -CAkey /var/lib/venya/ca/ca.key", 2, "pin"),
+    # #835 (R-3159): the installer's own sign call and the marker line the CLI mint now
+    # mirrors — both cited by the corrected beta-terms workaround, both live coordinates.
+    "install-venya-core.sh:774": (HC, "cert, key_pem, cert_pem = cm.sign_admin_cert(sys.argv[1])", 1, "pin"),
+    "ca.py:1247": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
     "install-venya-core.sh:1369": (HC, '-CAcreateserial -out "$RELAY_DIR/relay-client.crt" -days 365', 1, "pin"),
     "install-venya-core.sh:1360": (HC, '-subj "/O=Venya/CN=${CORE_HOSTNAME}-relay"', 1, "pin"),
     "install-venya-core.sh:1352": (HC, '-out "$RELAY_DIR/relay-client.key"', 1, "pin"),
@@ -252,7 +256,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
 #: rework of that same entry moved it again, 1062 -> 1064: two lines added above the heading. The
 #: leg-1915 non-event entry (a client-local `--unmask` refusal, ticket 602) is a live entry above the
 #: heading and added 28 lines, so the boundary re-derived from the page reads 1092.
-DATED_BLOCK_FIRST_PAGE_LINE = 1092
+DATED_BLOCK_FIRST_PAGE_LINE = 1097
 
 #: Tokens deliberately outside the pin set, with the reason. Anything else that is neither
 #: manifest nor dated makes the guard RED rather than being quietly skipped.

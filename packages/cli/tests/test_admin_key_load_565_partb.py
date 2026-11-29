@@ -76,7 +76,9 @@ def _admin_pair(tmp_path):
     assert cmd_admin_init_admin_ca(SimpleNamespace(output_dir=str(ca_dir))) == 0
     out = tmp_path / "leaf"
     assert (
-        cmd_admin_generate_admin_cert(SimpleNamespace(identity=IDENTITY, ca_dir=str(ca_dir), output_dir=str(out))) == 0
+        cmd_admin_generate_admin_cert(
+        SimpleNamespace(identity=IDENTITY, ca_dir=str(ca_dir), output_dir=str(out), machine_plane=True)
+    ) == 0
     )
     return ca_dir / "admin-ca.crt", out / "admin.crt", out / "admin.key"
 
@@ -241,7 +243,9 @@ def test_read_door_remedy_names_its_next_command_and_the_ca_door_keeps_the_mint(
     # here, so the leaf guard ahead of it does not answer first)
     monkeypatch.setenv("VENYA_ADMIN_CA_KEY_PASSPHRASE", LEAF_PASSPHRASE)
     rc = cmd_admin_generate_admin_cert(
-        SimpleNamespace(identity=IDENTITY, ca_dir=str(tmp_path / "absent-ca"), output_dir=str(tmp_path / "leaf-out"))
+        SimpleNamespace(
+            identity=IDENTITY, ca_dir=str(tmp_path / "absent-ca"), output_dir=str(tmp_path / "leaf-out"), machine_plane=True
+        )
     )
     err = capsys.readouterr().err
     assert rc == 1, f"the CA-absent door stopped refusing: rc={rc} {err[:200]}"

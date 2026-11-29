@@ -5463,6 +5463,65 @@ def _admin_ca_wrong_passphrase_refusal(key_path: str | Path | None = None) -> st
     return f"{headline}\n{matches[0]}"
 
 
+# --- #835: the mint marks its credential plane only when the operator names it ---
+#
+# The reader is ``server.ca.parse_plane_marker`` (packages/server/src/server/ca.py:899):
+# it fails closed on a marker-less admin certificate, and ``middleware/auth.py`` turns
+# that raise into a 403 whose sentence sends the operator back to a security-key ceremony.
+# So a plane-less mint here produced a credential the product refuses on first use —
+# success at the tool, 403 at the gate, discovered one command later. R-3159 chose the
+# opt-in shape: the mint writes the machine-plane marker only under ``--machine-plane``
+# and REFUSES without it; the flag is never implied (the parser at cli.py is the only
+# place it is read — no default, no env var, no other option turns it on).
+#
+# The bytes are repeated HERE on purpose, not imported: this package is barred from
+# importing server (tests/test_capability_isolation.py keeps venya-cli standalone), the
+# same standing that repeats canonical_serial at the two print sites in this file.
+# Keep byte-identical to ``server.ca._plane_marker_extension(ca.PLANE_MACHINE)`` — the
+# arc at ca.py:873, the DER shape at ca.py:879-896, the machine write at ca.py:1247 —
+# carried NON-critical (#588 option A: enforcement is app-side in the parser, and the
+# parser stays criticality-blind). Parity is pinned in a test, both against this face
+# (packages/cli) and against the live server constant (packages/server re-derives it).
+_PLANE_MARKER_OID = x509.ObjectIdentifier("1.3.6.1.4.1.67159.1.1")
+
+
+def _plane_marker_machine_extension() -> x509.UnrecognizedExtension:
+    """The machine-plane marker extension, byte-identical to the server signer's.
+
+    Mirrors ``server.ca._plane_marker_extension`` applied to ``PLANE_MACHINE``
+    (packages/server/src/server/ca.py:879): a DER short-form UTF8String — tag 0x0C,
+    definite short-form length — over the ASCII plane name. Callers add it with
+    ``critical=False``, as the server signer does at ca.py:1247.
+    """
+    body = b"machine"
+    return x509.UnrecognizedExtension(_PLANE_MARKER_OID, bytes([0x0C, len(body)]) + body)
+
+
+def _admin_cert_plane_refusal() -> str:
+    """The ONE refusal for an unflagged ``admin generate-admin-cert`` (#835, R-3159).
+
+    Same family as the #547a doors above it — says what the bound is, then what to
+    run, then what was NOT done — and names the same two-plane bound and the same
+    ceremony the server's 403 names (``middleware/auth.py`` re-issue sentence, the
+    parser's own ``predates the two-plane model`` clause), so an operator hears one
+    story from both ends. No severity language.
+    """
+    return (
+        "REFUSED: the admin gate admits only credentials marked for one of the two\n"
+        "credential planes (machine / human), and this mint writes the machine-plane\n"
+        "marker only when the operator names it — a certificate signed without a plane\n"
+        "marker is refused 403 on its first use, not admitted.\n"
+        "Nothing was written.\n"
+        "To fix it:\n"
+        "  Re-run the same command with --machine-plane to mint a machine-plane admin\n"
+        "  credential, or sign in and pass the security-key ceremony again for a\n"
+        "  short-lived human-plane certificate (the ceremony path is the only way to\n"
+        "  mint that plane; this command never marks one).\n"
+        "Reference: docs/cli-reference.md (venya admin generate-admin-cert) and\n"
+        "docs/cert-rotation-runbook.md."
+    )
+
+
 def cmd_admin_generate_admin_cert(args: Any) -> int:
     """Sign an admin client certificate using the admin CA.
 
@@ -5472,6 +5531,11 @@ def cmd_admin_generate_admin_cert(args: Any) -> int:
     requirement extends to the admin's own private key); with that variable unset,
     empty, or whitespace-only — or set but shorter than the #573 floor — the command
     refuses before touching the filesystem.
+
+    The credential plane is opt-in (#835, R-3159): the mint marks the machine plane
+    only under ``--machine-plane`` and refuses without it, before any filesystem
+    work, because the product's admin gate fails closed on a marker-less leaf — the
+    old success-and-dead-credential shape must not survive here.
     """
     import os
     from datetime import datetime, timedelta
@@ -5498,6 +5562,13 @@ def cmd_admin_generate_admin_cert(args: Any) -> int:
     # #573: the floor on the write door, ahead of the CA reads below and of any write.
     if _passphrase_is_below_floor(leaf_passphrase):
         print(_short_passphrase_refusal("VENYA_ADMIN_CA_KEY_PASSPHRASE"), file=sys.stderr)
+        return 1
+    # #835 (R-3159): the plane door, behind the two passphrase doors above (M7: this
+    # change must not move those earlier) and ahead of every filesystem write below.
+    # ``getattr`` with the refusing default is the parser-only reading of #3: an absent
+    # attribute is "the operator did not name the plane", never an implied one.
+    if not getattr(args, "machine_plane", False):
+        print(_admin_cert_plane_refusal(), file=sys.stderr)
         return 1
 
     # Resolve admin CA directory
@@ -5640,6 +5711,15 @@ def cmd_admin_generate_admin_cert(args: Any) -> int:
                 x509.SubjectAlternativeName([x509.DNSName(identity)]),
                 critical=False,
             )
+            # #835: reached only under --machine-plane (the refusal door above), and
+            # it grants admission to the plane CHECK and nothing else — the leaf keeps
+            # the four shipped extensions, the 90-day window, and the machine-plane
+            # allowlist + revocation lookups the gate runs on that plane (auth.py:520
+            # onward). Mirrored bytes; see _plane_marker_machine_extension's note.
+            .add_extension(
+                _plane_marker_machine_extension(),
+                critical=False,
+            )
         ).sign(ca_key, hashes.SHA256())
 
         # Create output directory
@@ -5693,6 +5773,8 @@ def cmd_admin_generate_admin_cert(args: Any) -> int:
         print(f"Admin certificate signed for '{identity}'")
         print(f"  Serial:   {serial_hex}")
         print(f"  Expires:  {not_after.isoformat()}")
+        print("  Plane:    machine (marked at the operator's request — #835; the admin "
+              "gate admits this credential on the machine-plane rules only)")
         print(f"  Key:      {key_path} (permissions: 600)")
         print(f"  Cert:     {cert_path} (permissions: 644)")
         print(_admin_leaf_key_encrypted_notice(key_path))

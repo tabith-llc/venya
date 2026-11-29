@@ -250,8 +250,9 @@ EXAMPLES: dict[tuple[str, ...], list[tuple[list[str], str]]] = {
     ],
     ("admin", "generate-admin-cert"): [
         (
-            ["admin", "generate-admin-cert", "admin1", "--output-dir", "/etc/venya/admin"],
-            "sign an admin client certificate (identity = CN + SAN DNS name)",
+            ["admin", "generate-admin-cert", "admin1", "--output-dir", "/etc/venya/admin", "--machine-plane"],
+            "sign an admin client certificate marked for the machine plane (identity = CN + SAN DNS name; the "
+            "flag is opt-in — without --machine-plane the command refuses and writes nothing, #835)",
         ),
     ],
     ("admin", "revoke-admin-cert"): [

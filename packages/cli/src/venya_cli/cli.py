@@ -512,6 +512,20 @@ def create_parser() -> argparse.ArgumentParser:
         required=True,
         help="Directory to write admin cert/key to",
     )
+    # #835 (R-3159): the plane is opt-in and implied by nothing — a boolean flag, no
+    # default, no environment variable, no other option turns it on; this parser is the
+    # ONLY place it is read. Without it the command refuses (see the plane door in
+    # cmd_admin_generate_admin_cert) because the admin gate 403s an unmarked leaf.
+    gen_admin_cert_parser.add_argument(
+        "--machine-plane",
+        action="store_true",
+        help=(
+            "Mark the minted certificate for the machine credential plane. Opt-in: without "
+            "this flag the command refuses and writes nothing — the admin gate admits only "
+            "plane-marked credentials (two-plane model, RF-6). Human-plane certificates come "
+            "from the sign-in security-key ceremony, never from this command."
+        ),
+    )
 
     # admin revoke-admin-cert
     revoke_admin_cert_parser = admin_sub.add_parser(

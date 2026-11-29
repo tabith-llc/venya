@@ -81,7 +81,9 @@ def _init_ca(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _gen_args(ca_dir: Path, out_dir: Path) -> CmdArgs:
-    return CmdArgs(identity="admin@venya.test", ca_dir=str(ca_dir), output_dir=str(out_dir))
+    return CmdArgs(
+        identity="admin@venya.test", ca_dir=str(ca_dir), output_dir=str(out_dir), machine_plane=True
+    )
 
 
 def _armor_kept(data: bytes, body: str) -> bytes:
