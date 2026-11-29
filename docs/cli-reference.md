@@ -894,11 +894,12 @@ venya admin generate-admin-cert <IDENTITY> --output-dir OUTPUT_DIR [OPTIONS]
 | `IDENTITY` (positional) | **yes** | string | — | Admin identity (used as CN and SAN DNS name) |
 | `--ca-dir` | no | string | — | Admin CA directory path (default: $VENYA_ADMIN_CA_DIR or /var/lib/venya/ca/admin-ca) |
 | `--output-dir` | **yes** | string | — | Directory to write admin cert/key to |
+| `--machine-plane` | no | flag | false (flag) | Mark the minted certificate for the machine credential plane. Opt-in: without this flag the command refuses and writes nothing — the admin gate admits only plane-marked credentials (two-plane model, RF-6). Human-plane certificates come from the sign-in security-key ceremony, never from this command. |
 
 **Examples**
 
 ```bash
-venya admin generate-admin-cert admin1 --output-dir /etc/venya/admin  # sign an admin client certificate (identity = CN + SAN DNS name)
+venya admin generate-admin-cert admin1 --output-dir /etc/venya/admin --machine-plane  # sign an admin client certificate marked for the machine plane (identity = CN + SAN DNS name; the flag is opt-in — without --machine-plane the command refuses and writes nothing, ticket 835)
 ```
 
 ### `venya admin revoke-admin-cert`

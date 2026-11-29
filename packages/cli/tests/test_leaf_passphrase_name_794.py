@@ -119,7 +119,7 @@ def _mint_admin_ca(tmp_path: Path) -> Path:
 
 
 def _generate_args(ca_dir: Path, out: Path, identity: str = "admin@example.com") -> SimpleNamespace:
-    return SimpleNamespace(identity=identity, ca_dir=str(ca_dir), output_dir=str(out))
+    return SimpleNamespace(identity=identity, ca_dir=str(ca_dir), output_dir=str(out), machine_plane=True)
 
 
 def _renew_with(tmp_path, capsys, passphrase, monkeypatch):

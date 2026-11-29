@@ -145,6 +145,7 @@ class TestGenerateAdminCert:
                 "identity": "admin@example.com",
                 "ca_dir": admin_ca_initialized,
                 "output_dir": output_dir,
+        "machine_plane": True,
             },
         )()
         result = cmd_admin_generate_admin_cert(args)
@@ -165,6 +166,7 @@ class TestGenerateAdminCert:
                 "identity": "operator@venya.internal",
                 "ca_dir": admin_ca_initialized,
                 "output_dir": output_dir,
+        "machine_plane": True,
             },
         )()
         cmd_admin_generate_admin_cert(args)
@@ -199,6 +201,7 @@ class TestGenerateAdminCert:
                 "identity": "test-admin",
                 "ca_dir": admin_ca_initialized,
                 "output_dir": output_dir,
+        "machine_plane": True,
             },
         )()
         cmd_admin_generate_admin_cert(args)
@@ -224,6 +227,7 @@ class TestGenerateAdminCert:
                 "identity": "test",
                 "ca_dir": str(tmp_path / "nonexistent"),
                 "output_dir": output_dir,
+        "machine_plane": True,
             },
         )()
         result = cmd_admin_generate_admin_cert(args)
@@ -243,6 +247,7 @@ class TestGenerateAdminCert:
                 "identity": "test",
                 "ca_dir": admin_ca_initialized,
                 "output_dir": output_dir,
+        "machine_plane": True,
             },
         )()
         result = cmd_admin_generate_admin_cert(args)
@@ -278,6 +283,7 @@ class TestSecretFileCreationModes:
                 "identity": "modes@example.com",
                 "ca_dir": admin_ca_initialized,
                 "output_dir": str(out),
+        "machine_plane": True,
             },
         )()
         old = os.umask(0o022)
@@ -302,6 +308,7 @@ class TestSecretFileCreationModes:
                 "identity": "replace@example.com",
                 "ca_dir": admin_ca_initialized,
                 "output_dir": str(out),
+        "machine_plane": True,
             },
         )()
         old = os.umask(0o022)

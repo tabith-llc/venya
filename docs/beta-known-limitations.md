@@ -467,11 +467,16 @@ invalid — the fix is in how the marker is carried, and old bytes keep the old 
 
 **Workaround:** re-mint the credential. For the core's own machine-plane pair, re-run the core
 installer: a re-run preserves the certificate authority and issues that pair again
-unconditionally, so the new leaf carries the marker the accepted way. To mint one directly,
-the same call the installer makes is
+unconditionally, so the new leaf carries the marker the accepted way. The installer's call is
+`AdminCAManager.sign_admin_cert` in a child process (`install-venya-core.sh:774` →
+`packages/server/src/server/ca.py:1140`), which writes the marker at `ca.py:1247`. To mint one
+directly, the CLI verb produces the same credential **when the operator names the plane** —
+under ticket 835 (`venya admin generate-admin-cert` marks the machine plane only on an explicit
+`--machine-plane` and refuses without it, rather than writing a certificate the admin gate
+would refuse):
 
 ```bash
-venya admin generate-admin-cert <identity> --output-dir /etc/venya/admin
+venya admin generate-admin-cert <identity> --output-dir /etc/venya/admin --machine-plane
 ```
 
 which needs the admin CA passphrase and the leaf-key passphrase in its environment and refuses

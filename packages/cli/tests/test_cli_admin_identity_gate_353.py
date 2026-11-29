@@ -17,7 +17,7 @@ from venya_cli.commands import cmd_admin_generate_admin_cert, cmd_admin_init_adm
 
 
 def _args(identity, ca_dir, output_dir):
-    return type("Args", (), {"identity": identity, "ca_dir": ca_dir, "output_dir": str(output_dir)})()
+    return type("Args", (), {"identity": identity, "ca_dir": ca_dir, "output_dir": str(output_dir), "machine_plane": True})()
 
 
 @pytest.fixture

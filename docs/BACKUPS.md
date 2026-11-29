@@ -150,8 +150,11 @@ its modes — `install-venya-core.sh:569` unpacks `cert, key_pem, cert_pem`, `:5
 `admin.key`, `:574-575` set `0644`/`0600`, inside the `0700` directory the same script creates with
 `install -d -m 0700 -o venya -g venya "$ADMIN_CERT_DIR"` (`:431` names the path, `:433` opens the admin-mTLS
 block). **What replaces a lost copy is a re-mint, not a restore:** re-running the core installer preserves an
-existing CA and re-issues that pair unconditionally, and the same call can be made directly —
-`venya admin generate-admin-cert <identity> --output-dir /etc/venya/admin` (see
+existing CA and re-issues that pair unconditionally, and the same credential can be minted
+directly — `venya admin generate-admin-cert <identity> --output-dir /etc/venya/admin
+--machine-plane` — where the CLI's signer writes the same machine-plane marker the installer's
+call carries (ticket 835: the verb marks the plane only when the operator names it, and refuses
+without the flag rather than writing an unmarked credential the admin gate would refuse; see
 [beta-known-limitations.md](beta-known-limitations.md)). That is what the installer's own line means when it
 prints "never copied off this core" (`install-venya-core.sh:580`).
 

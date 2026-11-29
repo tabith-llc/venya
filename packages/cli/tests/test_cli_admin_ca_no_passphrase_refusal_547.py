@@ -54,7 +54,7 @@ def _admin_ca(tmp_path: Path, phrase: str) -> Path:
 
 
 def _gen_args(ca_dir: Path, out: Path) -> object:
-    return type("Args", (), {"identity": "admin@example.com", "ca_dir": str(ca_dir), "output_dir": str(out)})()
+    return type("Args", (), {"identity": "admin@example.com", "ca_dir": str(ca_dir), "output_dir": str(out), "machine_plane": True})()
 
 
 def _args(output_dir) -> object:
