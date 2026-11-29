@@ -260,12 +260,34 @@ class TestAdminRevocationReadTruthTable658:
         end = text.index("async def dispatch", start)
         block = text[start:end]
         bounded = block.index("except RevocationReadUnavailable")
-        generic = block.index("except Exception:")
+        # The needle names the generic arm as it is written: #836 binds its exception so the arm can
+        # ask a SQLSTATE, which retypes the line and not the ordering this cell exists to guard.
+        generic = block.index("except Exception as exc:")
         assert bounded < generic, (
             "the bounded-refusal arm now sits BELOW the generic fail-closed arm, so a lock-wait "
             "refusal is answered with the credential 403 instead of the list-state 503 (#658 AC6)"
         )
         assert block.count("except RevocationReadUnavailable") == 1, "two arms for one fault class"
+
+    def test_the_gone_source_branch_precedes_the_shipped_credential_pair(self):
+        """#836's own ordering pin: inside the generic arm, the gone-source check runs FIRST.
+
+        Python evaluates the body, so an arm that logged the fail-closed line before asking the
+        SQLSTATE would journal a credential sentence for a certificate that verified — the shipped
+        fault in new clothes. Read from the tracked text for the same reason as the cell above:
+        both shapes behave, only one tells the truth.
+        """
+        text = AUTH_FILE.read_text()
+        start = text.index("async def _validate_admin_mtls")
+        block = text[start : text.index("async def dispatch", start)]
+        arm = block.index("except Exception as exc:")
+        branch = block.index("if is_missing_source(exc):", arm)
+        shipped = block.index('"Admin access requires valid client certificate"', arm)
+        assert branch < shipped, (
+            "the gone-source branch moved BELOW the shipped credential pair, so a renamed or "
+            "dropped revocation table answers the credential 403 again (#836)"
+        )
+        assert block.count("if is_missing_source(exc):") == 1, "two branches for one fault class"
 
     def test_the_admin_plane_extends_the_seam_and_does_not_fork_it(self, counter):
         """AC's "extend, do not fork": no second deadline mechanism may appear in this middleware.
@@ -331,6 +353,11 @@ class TestAdminRevocationReadTruthTable658:
         assert "REVOCATION_UNAVAILABLE_DETAIL" in text[start:end], (
             "the admin bounded-refusal arm no longer answers the shared sentence — a second wording "
             "for one fault class"
+        )
+        # #836: the gone-source arm joins the SAME sentence, so it is counted beside the others.
+        assert text[start:end].count("REVOCATION_UNAVAILABLE_DETAIL") == 2, (
+            "the admin plane no longer answers one sentence for the unavailable revocation plane "
+            "(lock arm + gone-source arm = 2 uses; a third is a second rulebook)"
         )
         assert REVOCATION_UNAVAILABLE_DETAIL == (
             "Revocation list stale or unavailable — request refused (no revocation asserted)"

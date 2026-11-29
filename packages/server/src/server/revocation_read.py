@@ -149,6 +149,11 @@ _refusal_warned = False
 _scan_refusal_warned = False
 _scan_unreadable_warned = False
 
+#: The #836 latch, separate on purpose: a seat that read the lock-deadline line tunes
+#: ``revocation_read_lock_timeout_ms``, and a relation that does not exist has no deadline to tune.
+#: The counter beside it is SHARED with the lock arm; only the line is its own.
+_source_missing_warned = False
+
 #: The #478 latch, separate again on purpose: an operator who reads the unreadable-GUC line tunes a
 #: session GUC, and neither of those is the fault this one names (a bind that cannot say its dialect).
 #: The counter beside it is never latched — the count survives the latch, which is #651's lesson.
@@ -166,6 +171,12 @@ LOCK_TIMEOUT_SQLSTATE = "55P03"
 #: PostgreSQL ``query_canceled`` — the SQLSTATE a ``statement_timeout`` cancellation carries. Its
 #: own name, never a value inside the lock class: see property 4 above.
 SCAN_TIMEOUT_SQLSTATE = "57014"
+
+#: PostgreSQL ``undefined_table`` — the revocation SOURCE relation is not there at all: renamed,
+#: dropped, or a migration that did not land. #836 measured this shape on a live core answering
+#: the credential 403 for a certificate that verified. It is a permanent fault, not a deadline, so
+#: it carries its own name beside the two above and its own line in ``note_source_missing``.
+MISSING_SOURCE_SQLSTATE = "42P01"
 
 #: The ONE refusal sentence for a revocation-plane read that could not be answered — shared by
 #: the stale-snapshot 503 and the bounded-read 503, because both are LIST-STATE faults and ops
@@ -293,13 +304,19 @@ def is_scan_refusal_warned() -> bool:
     return _scan_refusal_warned
 
 
+def is_source_missing_warned() -> bool:
+    """True once the gone-source line has been journalled this process (the #836 latch)."""
+    return _source_missing_warned
+
+
 def reset_read_deadline_state() -> None:
     """Clear the latches and restore both default deadlines. A test seam mirroring
     ``revocation_snapshot.reset_snapshot_state``; never called by product code."""
     global _refusal_warned, _scan_refusal_warned, _scan_unreadable_warned
-    global _unbounded_dialect_warned
+    global _unbounded_dialect_warned, _source_missing_warned
     global _lock_timeout_ms, _scan_timeout_ms
     _refusal_warned = False
+    _source_missing_warned = False
     _scan_refusal_warned = False
     _scan_unreadable_warned = False
     _unbounded_dialect_warned = False
@@ -439,6 +456,18 @@ def is_query_canceled(exc: BaseException) -> bool:
     return _sqlstate_hit(exc, SCAN_TIMEOUT_SQLSTATE)
 
 
+def is_missing_source(exc: BaseException) -> bool:
+    """True for a revocation read whose SOURCE relation does not exist (SQLSTATE 42P01), same
+    bounded walker the two deadline classes use.
+
+    Asked at the CALLER's arm, never answered inside ``bounded_read``. The physical fault is the
+    same at every bounded site, but re-classifying another plane's gone relation from its current
+    driver error to the unavailable 503 is a change #836 did not measure and no cell of this leg
+    proves intended, so the seam keeps re-raising it unchanged everywhere else.
+    """
+    return _sqlstate_hit(exc, MISSING_SOURCE_SQLSTATE)
+
+
 def note_refusal(site: str, exc: BaseException) -> None:
     """Count EVERY refusal (cumulative, never latched) and WARN once (latched).
 
@@ -486,6 +515,31 @@ def note_scan_refusal(site: str, exc: BaseException) -> None:
             "venya_revocation_read_scan_refusals_total{site=} (refs #654). Underlying fault: %r",
             site,
             _scan_timeout_ms,
+            exc,
+        )
+
+
+def note_source_missing(site: str, exc: BaseException) -> None:
+    """Count a gone-source refusal on the SAME #603 series, and warn once in its own wording.
+
+    The counter is shared with the lock arm on purpose (#836 AC: the alerting surface must not stay
+    blind to the permanent fault) and ``site`` already tells the paths apart — #657 settled that
+    this series carries more than one arm while its name and label set stay fixed. The LINE is its
+    own, because the repair for a relation that does not exist is the migration, never a deadline
+    number: a seat that read the lock line would tune ``revocation_read_lock_timeout_ms`` for it.
+    """
+    metrics.REVOCATION_READ_REFUSALS_TOTAL.labels(site=site).inc()
+    global _source_missing_warned
+    if not _source_missing_warned:
+        _source_missing_warned = True
+        logger.warning(
+            "Revocation read at '%s' found NO SOURCE relation (SQLSTATE %s) — the revocation plane "
+            "is UNAVAILABLE. That is not a revocation and not an all-clear: callers answer the "
+            "shipped stale-class 503, and the caller's certificate is not the thing to fix here. "
+            "This line fires ONCE per process by design; the alerting surface is the cumulative "
+            "counter venya_revocation_read_refusals_total{site=} (refs #836). Underlying fault: %r",
+            site,
+            MISSING_SOURCE_SQLSTATE,
             exc,
         )
 
