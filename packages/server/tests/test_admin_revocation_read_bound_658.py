@@ -13,21 +13,30 @@ that read and with it the single-worker core event loop — the same freeze #603
 executor plane, on a different table and a different plane.
 
 The fix routes that read through the SHIPPED seam (``revocation_read.bounded_read`` with the
-existing deadline config) and adds a third arm. It is an availability fix, not a policy change, and
-these cells are the proof of that claim. The truth table is three rows and there is no silent
-fourth:
+existing deadline config) and adds an availability arm. It is an availability fix, not a policy
+change, and these cells are the proof of that claim. The truth table is four rows and there is no
+silent fifth:
 
 | arm | verdict | status | shape |
 |---|---|---|---|
-| serial on the list | refused | ``403`` | ``"Admin certificate revoked"`` — byte-identical to before this change |
-| read could not answer in time | refused | ``503`` | the shared list-state sentence; counted at ``{site="admin-mtls"}`` |
-| any other lookup fault | refused | ``403`` | ``"Admin access requires valid client certificate"`` — unchanged |
+| (a) serial on the list | refused | ``403`` | ``"Admin certificate revoked"`` — byte-identical to before this change |
+| (b) read could not answer in time | refused | ``503`` | the shared list-state sentence; counted at ``{site="admin-mtls"}`` |
+| the source relation is gone (``42P01``) | refused | ``503`` | the same shared sentence, same counter, and the journal names the source |
+| (c) any other lookup fault | refused | ``403`` | ``"Admin access requires valid client certificate"`` — unchanged, and every fault not named above |
 
-The row that matters most is the third. ``RevocationReadUnavailable`` is a ``RuntimeError``, so a
+The unlettered row is #836's. That arm has no cell in this file because it is decided in
+``test_admin_revocation_source_gone_836.py``, whose table has one further entry — a certificate that
+does not verify, refused before this read runs. The two files differ in denominator and not in
+behavior: four arms answer the read, five answer the route.
+
+The row that matters most is the last one: ``RevocationReadUnavailable`` is a ``RuntimeError``, so a
 generic ``except Exception`` placed FIRST swallows the bounded refusal into the credential 403, and
 one placed too BROAD converts an unrelated fault into an availability answer — which reads as "we
-could not check" when in fact the check ran and said no. Arm order is asserted structurally as well
-as behaviorally, because an arm order is exactly the kind of thing a later leg "tidies".
+could not check" when in fact the check ran and said no. That is why the gone-source row claims
+itself by SQLSTATE rather than by breadth, and why ``(c)`` reads "every fault not named above": the
+arm order is asserted structurally as well as behaviorally — both the bounded arm over the generic
+one, and the ``42P01`` test inside the generic one — because an arm order is exactly the kind of
+thing a later leg "tidies".
 
 Nothing here reaches a database server: rows (a) and (c) run the middleware over the real SQLite
 table (the ``func.upper()`` match key cannot be evaluated by a mock — house precedent, and the
@@ -144,7 +153,11 @@ def _clear_passphrase_env(monkeypatch):
 
 
 class TestAdminRevocationReadTruthTable658:
-    """The three rows. Each one REFUSES; that is the whole point of the row."""
+    """The truth table's rows: each one REFUSES, and that is the whole point of the row.
+
+    The #836 gone-source arm has no behavioral cell here — it is decided in
+    ``test_admin_revocation_source_gone_836.py`` — but its place in the arm order is pinned below.
+    """
 
     def test_row_a_revoked_serial_still_refuses_403_byte_identically(self, admin_ca_dir, admin_ca_security, tmp_path):
         """A genuine admin-leaf revocation refuses exactly as it did before #658 existed.
@@ -327,7 +340,7 @@ class TestAdminRevocationReadTruthTable658:
         """The paired positive half of every row above: nothing here broke admission.
 
         With a clean SQLite table and a verified, allowlisted, unrevoked machine cert the request
-        must still reach the handler with ``caller=admin`` — otherwise the three refusals above
+        must still reach the handler with ``caller=admin`` — otherwise the refusals above
         would be indistinguishable from a middleware that refuses everyone.
         """
         prefix = make_cert_prefix(tmp_path)
