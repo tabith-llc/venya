@@ -153,7 +153,7 @@ block). **What replaces a lost copy is a re-mint, not a restore:** re-running th
 existing CA and re-issues that pair unconditionally, and the same credential can be minted
 directly — `venya admin generate-admin-cert <identity> --output-dir /etc/venya/admin
 --machine-plane` — where the CLI's signer writes the same machine-plane marker the installer's
-call carries (#835: the verb marks the plane only when the operator names it, and refuses
+call carries (ticket 835: the verb marks the plane only when the operator names it, and refuses
 without the flag rather than writing an unmarked credential the admin gate would refuse; see
 [beta-known-limitations.md](beta-known-limitations.md)). That is what the installer's own line means when it
 prints "never copied off this core" (`install-venya-core.sh:580`).

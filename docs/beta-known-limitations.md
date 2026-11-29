@@ -471,7 +471,7 @@ unconditionally, so the new leaf carries the marker the accepted way. The instal
 `AdminCAManager.sign_admin_cert` in a child process (`install-venya-core.sh:774` →
 `packages/server/src/server/ca.py:1140`), which writes the marker at `ca.py:1247`. To mint one
 directly, the CLI verb produces the same credential **when the operator names the plane** —
-under #835 (`venya admin generate-admin-cert` marks the machine plane only on an explicit
+under ticket 835 (`venya admin generate-admin-cert` marks the machine plane only on an explicit
 `--machine-plane` and refuses without it, rather than writing a certificate the admin gate
 would refuse):
 
