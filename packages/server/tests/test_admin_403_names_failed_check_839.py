@@ -200,7 +200,7 @@ class TestDisclosureBound839:
 
 
 class TestCensusHeld839:
-    """AC5: the six sites stay ONE measurement, and a seventh collision cannot hide.
+    """AC5: the four certificate sites stay ONE measurement, and a fifth collision cannot hide.
 
     Read from the tracked text rather than carried in prose, so the count moves the moment a site is
     added, removed, or re-worded — which is exactly how #790's figure and this row's figure were
