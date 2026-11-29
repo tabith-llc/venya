@@ -899,7 +899,7 @@ venya admin generate-admin-cert <IDENTITY> --output-dir OUTPUT_DIR [OPTIONS]
 **Examples**
 
 ```bash
-venya admin generate-admin-cert admin1 --output-dir /etc/venya/admin --machine-plane  # sign an admin client certificate marked for the machine plane (identity = CN + SAN DNS name; the flag is opt-in — without --machine-plane the command refuses and writes nothing, ticket 835)
+venya admin generate-admin-cert admin1 --output-dir /etc/venya/admin --machine-plane  # sign an admin client certificate marked for the machine plane (identity = CN + SAN DNS name; the flag is opt-in — without --machine-plane the command refuses and writes nothing, ticket 835). A marked mint is not admission: the admin gate also requires this identity to be on the server's admin allow-list (VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS), and the command says nothing about whether it is, because it cannot read the server's configuration (ticket 838)
 ```
 
 ### `venya admin revoke-admin-cert`
