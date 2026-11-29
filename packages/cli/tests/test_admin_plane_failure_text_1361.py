@@ -1,6 +1,6 @@
 """Leg 1361 — the admin-plane client text: 1A sentence, 1B 403 guidance, 1C per-site repair.
 
-Three faces of the same walk-through finding, all CLIENT-side; the server's six 403
+Three faces of the same walk-through finding, all CLIENT-side; the server's four certificate
 answers stay byte-identical (spec §1B: collapsing them or leaking which one fired is
 the same enumeration door as 1A, and the operator's own machine already knows the two
 locally-knowable cases without asking the core).
@@ -126,7 +126,7 @@ class Test1ALoginFailureSentenceNamesTheId:
 
 
 class Test1B403GuidanceIsClientSide:
-    """`venya admin list` answers HTTP 403 with ONE string for SIX server outcomes.
+    """`venya admin list` answers HTTP 403 with ONE string for FOUR server outcomes.
     Two of them — pair unset, pair expired — the operator's own machine can already
     answer. The client points at the read-local check; the server says nothing new."""
 
@@ -169,7 +169,7 @@ class Test1B403GuidanceIsClientSide:
             msg = str(excinfo.value)
             assert "venya admin cert status" not in msg, (
                 "guidance is keyed to the admin-pair string only — a server that leaks "
-                "which of its six sites fired is the enumeration door 1A keeps shut"
+                "which of its four sites fired is the enumeration door 1A keeps shut"
             )
         finally:
             client.close()

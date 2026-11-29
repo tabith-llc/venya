@@ -1127,12 +1127,12 @@ class APIClient:
             # the 401 refresh path below is unchanged.
             error_msg = f"HTTP {e.response.status_code}: {error_msg}"
 
-            # Leg 1361 (1B): the admin middleware answers SIX outcomes with this ONE
+            # Leg 1361 (1B): the admin middleware answers FOUR outcomes with this ONE
             # string. Two of them — the pair unset in this shell, and an expired pair —
             # the operator's own machine can already answer without asking the core, so
             # the client points at the read-local check. Deliberately keyed to this
             # exact detail: a client hint that fired on any 403 would leak which of the
-            # six sites answered, the same enumeration door login/start keeps shut.
+            # four sites answered, the same enumeration door login/start keeps shut.
             if e.response.status_code == 403 and error_msg.endswith("Admin access requires valid client certificate"):
                 error_msg += (
                     "\nTwo of the causes are answerable on this workstation without contacting "

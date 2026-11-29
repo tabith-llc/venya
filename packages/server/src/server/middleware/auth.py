@@ -55,6 +55,21 @@ logger = logging.getLogger("venya.server")
 #: sentences about the same fault.
 ADMIN_MTLS_REVOCATION_SITE = "admin-mtls"
 
+#: #839 — the admin allow-list arm's own sentence, used at BOTH allow-list sites (empty slot list
+#: and an identity the list does not name). The certificate arm's sentence is a claim about a check
+#: that on this path PASSED: the chain verified, the plane marker parsed, and the identity read
+#: cleanly enough that the journal can name it. An operator following the old wire text checks the
+#: certificate, the key and the CA — the three things that were fine — while the fix is a config
+#: slot. It names the failed check and the slot that holds it, and it echoes no identity and no list
+#: contents, so it cannot be read as an allow-list oracle. Same 403 as before: this is wording, not
+#: semantics. Pinned by tests/test_admin_403_names_failed_check_839.py.
+ADMIN_ALLOWLIST_403_DETAIL = (
+    "Admin access requires a listed admin identity — this certificate verified against the admin "
+    "CA, but its identity is not on this core's admin allow-list "
+    "(VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS). Repair: add that identity to the slot on the core; the "
+    "installer writes it from VENYA_ADMIN_IDENTITY."
+)
+
 
 def _extract_identity_from_cert(cert: x509.Certificate) -> str:
     """Extract admin identity from a client certificate.
@@ -418,7 +433,10 @@ class SessionMiddleware(BaseHTTPMiddleware):
         2. Extract identity from the VERIFIED certificate (SAN RFC822 → SAN
            DNS → CN, _extract_identity_from_cert), check against
            known_admin_ids — an EMPTY allowlist FAILS CLOSED (ticket
-           sec-admin-mtls-allowlist-revocation #15)
+           sec-admin-mtls-allowlist-revocation #15). Both allow-list arms answer 403 with
+           ``ADMIN_ALLOWLIST_403_DETAIL``, the sentence that names the list (#839): a verified
+           certificate is never refused with a claim about the certificate. The body names the
+           slot, never its contents.
         3. Check the verified certificate's serial against
            AdminCertRevocation — in-process revocation enforcement, under the
            bounded revocation-read deadline (#658) and through the same
@@ -532,13 +550,13 @@ class SessionMiddleware(BaseHTTPMiddleware):
                 )
                 return JSONResponse(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    content={"detail": "Admin access requires valid client certificate"},
+                    content={"detail": ADMIN_ALLOWLIST_403_DETAIL},
                 )
             if identity not in known_ids:
                 logger.warning("Admin route %s: identity '%s' not in known_admin_ids", path, identity)
                 return JSONResponse(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    content={"detail": "Admin access requires valid client certificate"},
+                    content={"detail": ADMIN_ALLOWLIST_403_DETAIL},
                 )
         elif not known_ids:
             # Records that an empty slot list no longer stands between a HUMAN

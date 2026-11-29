@@ -30,7 +30,7 @@ from fastapi import FastAPI, Request
 from server.ca import PLANE_MACHINE, AdminCAManager
 from server.config import AdminMTLSConfig, CASecurityConfig, InnerTLSConfig, ServerConfig
 from server.dependencies import get_current_user, require_admin
-from server.middleware.auth import SessionMiddleware
+from server.middleware.auth import ADMIN_ALLOWLIST_403_DETAIL, SessionMiddleware
 from starlette.testclient import TestClient
 
 try:
@@ -741,7 +741,10 @@ class TestAdminMTLSMiddleware:
         assert resp.status_code == 403
 
     def test_unknown_identity_rejected(self, admin_ca_dir, admin_ca_security, tmp_path):
-        """Valid Admin-CA chain, identity NOT in known_admin_ids → 403."""
+        """Valid Admin-CA chain, identity NOT in known_admin_ids → 403.
+
+        #839: the body now names the ALLOW-LIST, not the certificate. This cell used to assert the
+        certificate sentence here, which was the defect — the certificate had just verified."""
         prefix = make_cert_prefix(tmp_path)
         cert = _admin_leaf(admin_ca_dir, admin_ca_security, cn="rogue@attacker.internal")
         app = _create_admin_mtls_app(
@@ -753,7 +756,7 @@ class TestAdminMTLSMiddleware:
         client = TestClient(app, raise_server_exceptions=False)
         resp = client.get("/api/v1/admin/test", headers=forwarded_headers(prefix, cert))
         assert resp.status_code == 403
-        assert "client certificate" in resp.json()["detail"].lower()
+        assert resp.json()["detail"] == ADMIN_ALLOWLIST_403_DETAIL
 
     def test_san_preferred_over_cn(self, admin_ca_dir, admin_ca_security, tmp_path):
         """Identity extraction on the VERIFIED cert prefers SAN over CN."""
@@ -772,14 +775,15 @@ class TestAdminMTLSMiddleware:
         assert resp.json()["user"]["user_id"] == "admin@example.com"
 
     def test_unknown_identity_rejected_signed_cert(self, admin_ca_dir, admin_ca_security, tmp_path):
-        """Unknown identity is rejected even with a CA-signed cert."""
+        """Unknown identity is rejected even with a CA-signed cert — and #839 says so with the
+        allow-list sentence, since a CA-signed cert is exactly the case that verified."""
         prefix = make_cert_prefix(tmp_path)
         cert = _admin_leaf(admin_ca_dir, admin_ca_security, cn="unknown@identity.internal")
         app = _create_admin_mtls_app(admin_ca_dir, "admin@example.com", cert_prefix=prefix)
         client = TestClient(app, raise_server_exceptions=False)
         resp = client.get("/api/v1/admin/test", headers=forwarded_headers(prefix, cert))
         assert resp.status_code == 403
-        assert "client certificate" in resp.json()["detail"].lower()
+        assert resp.json()["detail"] == ADMIN_ALLOWLIST_403_DETAIL
 
     def test_non_admin_route_unaffected(self, admin_ca_dir, admin_ca_security, tmp_path):
         """Non-admin routes do not require the forwarded cert."""
