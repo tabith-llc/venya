@@ -433,7 +433,10 @@ class SessionMiddleware(BaseHTTPMiddleware):
         2. Extract identity from the VERIFIED certificate (SAN RFC822 → SAN
            DNS → CN, _extract_identity_from_cert), check against
            known_admin_ids — an EMPTY allowlist FAILS CLOSED (ticket
-           sec-admin-mtls-allowlist-revocation #15)
+           sec-admin-mtls-allowlist-revocation #15). Both allow-list arms answer 403 with
+           ``ADMIN_ALLOWLIST_403_DETAIL``, the sentence that names the list (#839): a verified
+           certificate is never refused with a claim about the certificate. The body names the
+           slot, never its contents.
         3. Check the verified certificate's serial against
            AdminCertRevocation — in-process revocation enforcement, under the
            bounded revocation-read deadline (#658) and through the same
