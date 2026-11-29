@@ -5536,6 +5536,11 @@ def cmd_admin_generate_admin_cert(args: Any) -> int:
     only under ``--machine-plane`` and refuses without it, before any filesystem
     work, because the product's admin gate fails closed on a marker-less leaf — the
     old success-and-dead-credential shape must not survive here.
+
+    A marked mint is still not admission (#838): the machine-plane rules also check the
+    identity against the server's ``VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS``, which this
+    command cannot see. The success readout says so in plain words and never says whether
+    the identity is on that list — the CLI has no sight of the server's configuration.
     """
     import os
     from datetime import datetime, timedelta
@@ -5773,8 +5778,21 @@ def cmd_admin_generate_admin_cert(args: Any) -> int:
         print(f"Admin certificate signed for '{identity}'")
         print(f"  Serial:   {serial_hex}")
         print(f"  Expires:  {not_after.isoformat()}")
-        print("  Plane:    machine (marked at the operator's request — #835; the admin "
-              "gate admits this credential on the machine-plane rules only)")
+        print(
+            "  Plane:    machine (marked at the operator's request — #835; the admin "
+            "gate admits this credential on the machine-plane rules only)"
+        )
+        # #838: the plane line above names WHICH rules admit the credential; this one names
+        # what those rules still ask for. The allow-list lives in the server's configuration
+        # and this command never reads it, so the note states the condition and disclaims the
+        # answer — a shipped claim of membership would be an unverifiable assertion (report
+        # 473 §3, measured as a 403 with the mint printing success).
+        print(
+            "  Note:     the admin gate also requires this identity to be on the server's\n"
+            "            admin allow-list (VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS). This command\n"
+            "            cannot read that list, so it says nothing about whether the\n"
+            "            identity is on it."
+        )
         print(f"  Key:      {key_path} (permissions: 600)")
         print(f"  Cert:     {cert_path} (permissions: 644)")
         print(_admin_leaf_key_encrypted_notice(key_path))
