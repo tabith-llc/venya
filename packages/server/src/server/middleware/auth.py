@@ -39,6 +39,8 @@ from ..revocation_read import (
     bounded_read,
     current_lock_timeout_ms,
     for_site,
+    is_missing_source,
+    note_source_missing,
 )
 
 logger = logging.getLogger("venya.server")
@@ -669,7 +671,27 @@ class SessionMiddleware(BaseHTTPMiddleware):
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={"detail": REVOCATION_UNAVAILABLE_DETAIL},
             )
-        except Exception:
+        except Exception as exc:
+            # #836: a revocation SOURCE that is gone is an availability fault, not a statement about
+            # the credential. A renamed or dropped ``admin_cert_revocations`` — or a migration that
+            # never landed — raises SQLSTATE 42P01 here, and the caller's certificate verified
+            # minutes before and will again. So this arm answers the SAME list-state 503 the lock
+            # and scan refusals answer, on the SAME counter, and names the source in the journal:
+            # an operator reading "bring a valid client certificate" would rotate a good
+            # certificate and the fault would stay. It is still a refusal, never an all-clear.
+            # Any other fault keeps the shipped fail-closed pair below it, byte-for-byte.
+            if is_missing_source(exc):
+                note_source_missing(ADMIN_MTLS_REVOCATION_SITE, exc)
+                logger.warning(
+                    "Admin route %s: the revocation source is missing — failing closed as "
+                    "UNAVAILABLE, not as a revocation and not as a credential fault: %r",
+                    path,
+                    exc,
+                )
+                return JSONResponse(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    content={"detail": REVOCATION_UNAVAILABLE_DETAIL},
+                )
             logger.exception("Admin route %s: revocation lookup failed — failing closed", path)
             return JSONResponse(
                 status_code=status.HTTP_403_FORBIDDEN,

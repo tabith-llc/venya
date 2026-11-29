@@ -316,7 +316,7 @@ def _seam_site_labels_in_root(src_root: Path) -> tuple[set[str], list[str]]:
 
 
 #: Every site in the shipped tree whose label this collector cannot resolve statically, by name.
-#: Three of these are the seam's own metric emission points (``labels(site=site)`` — the value is a
+#: Most of these are the seam's own metric emission points (``labels(site=site)`` — the value is a
 #: function parameter, chosen by the caller at run time), and one is the middleware's computed
 #: executor-path label, whose four possible outputs are pinned by the cell beside the baseline.
 #: A NEW entry means a new way to hand the seam a label, and it must be added here with that reason,
@@ -329,7 +329,12 @@ _UNRESOLVED_SITE_BASELINE = (
     # run time, so the collector cannot read a literal and counts it instead of skipping it — which is
     # this baseline's whole purpose. No new label VALUE is reachable from it: the four are bounded by
     # the closed vocabulary above, and the cell beside this one is what proves that.
-    "revocation_read.py labels(site=site) [4 sites]",
+    #
+    # 4 → 5 sites on leg 2025 (#836): `note_source_missing` is the fifth, and it emits on the SAME
+    # `venya_revocation_read_refusals_total` series as `note_refusal` — the point of #836's arm is
+    # that the permanent fault reaches the alert the operators already run. Same reason for counting
+    # it, and again no new label VALUE is reachable: the caller passes ADMIN_MTLS_REVOCATION_SITE.
+    "revocation_read.py labels(site=site) [5 sites]",
     "revocation_snapshot.py labels(site=site) [1 site]",
 )
 
