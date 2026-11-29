@@ -161,7 +161,7 @@ for _venya_tool in $VENYA_PREFLIGHT_TOOLS; do
         while IFS= read -r _venya_path; do
             error "  $_venya_path"
         done <<< "$_venya_bad"
-        error "Nothing was deleted: the existing install is UNTOUCHED and the already-installed venya CLI still runs."
+        error "Nothing was deleted: the existing install is UNTOUCHED."
         error "Remediation — restore ownership (needs root, e.g. with sudo), then re-run this installer:"
         error "  sudo chown -R $(id -un):$(id -gn) $_venya_dir"
         if printf '%s\n' "$_venya_bad" | grep -qxF "$UV_TOOL_ROOT"; then
