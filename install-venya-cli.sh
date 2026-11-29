@@ -104,6 +104,73 @@ VENYA_PATH_INHERITED="$PATH"
 export PATH="$HOME/.local/bin:$PATH"
 venya_install_uv
 
+# --- Preflight: an existing tool venv must be fully removable (ticket #840) ---
+# `uv tool install --force` deletes the current per-user environment before it
+# builds the new one. An earlier `sudo venya ...` can leave root-owned files
+# inside the tool dir, and the delete then aborts mid-unpack ("failed to
+# remove directory ~/.local/share/uv/tools/venya-cli/lib: Permission denied
+# (os error 13)"), leaving the PREVIOUSLY WORKING CLI unrunnable. Testing
+# removability BEFORE anything is deleted means a refused run leaves the
+# existing install exactly as found. This script never escalates — the chown
+# line printed on refusal is for the operator to run themselves.
+venya_tool_unremovable() {
+    # Prints every directory in the tree of $1 (plus its parent) whose
+    # entries this user could not delete. POSIX gates removal on the
+    # CONTAINING directory: write+search to unlink an entry, plus read for
+    # a recursive delete that must enumerate it; a sticky directory
+    # additionally requires the child to be owned by this user. A file's
+    # own permissions never gate its removal, so files are not listed.
+    # shortcut: a sticky parent is flagged for ANY foreign child, not only
+    # the tool dir — over-strict, never over-permissive; upgrade if a
+    # sticky uv tools root is ever measured.
+    local _root="$1" _parent _d _me _foreign
+    _parent="$(dirname "$_root")"
+    _me="$(id -u)"
+    while IFS= read -r -d '' _d; do
+        _foreign=""
+        if [ -k "$_d" ]; then
+            _foreign="$(find "$_d" -mindepth 1 -maxdepth 1 ! -user "$_me" -print -quit 2>/dev/null || true)"
+        fi
+        if [ "$_d" = "$_parent" ]; then
+            # from the parent only the tool-dir entry itself is removed: w+x.
+            if [ ! -w "$_d" ] || [ ! -x "$_d" ] || [ -n "$_foreign" ]; then
+                printf '%s\n' "$_d"
+            fi
+        elif [ ! -r "$_d" ] || [ ! -w "$_d" ] || [ ! -x "$_d" ] || [ -n "$_foreign" ]; then
+            printf '%s\n' "$_d"
+        fi
+    done < <(printf '%s\0' "$_parent"; find "$_root" -type d -print0 2>/dev/null || true)
+}
+
+UV_TOOL_ROOT="$(uv tool dir 2>/dev/null || true)"
+if [ -z "$UV_TOOL_ROOT" ]; then
+    UV_TOOL_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/uv/tools"
+fi
+VENYA_PREFLIGHT_TOOLS="venya-cli"
+if [ "${VENYA_INSTALL_MCP:-yes}" != "no" ]; then
+    # the mcp venv is force-replaced too, so it must be removable as well —
+    # checking both before installing either keeps a refused run mutation-free.
+    VENYA_PREFLIGHT_TOOLS="$VENYA_PREFLIGHT_TOOLS venya-mcp"
+fi
+for _venya_tool in $VENYA_PREFLIGHT_TOOLS; do
+    _venya_dir="$UV_TOOL_ROOT/$_venya_tool"
+    [ -d "$_venya_dir" ] || continue
+    _venya_bad="$(venya_tool_unremovable "$_venya_dir")"
+    if [ -n "$_venya_bad" ]; then
+        error "Preflight: the existing $_venya_tool install at $_venya_dir has entries $(id -un) cannot remove:"
+        while IFS= read -r _venya_path; do
+            error "  $_venya_path"
+        done <<< "$_venya_bad"
+        error "Nothing was deleted: the existing install is UNTOUCHED and the already-installed venya CLI still runs."
+        error "Remediation — restore ownership (needs root, e.g. with sudo), then re-run this installer:"
+        error "  sudo chown -R $(id -un):$(id -gn) $_venya_dir"
+        if printf '%s\n' "$_venya_bad" | grep -qxF "$UV_TOOL_ROOT"; then
+            error "  sudo chown -R $(id -un):$(id -gn) $UV_TOOL_ROOT"
+        fi
+        exit 1
+    fi
+done
+
 # --- Download + verify (sha256: explicit pin, else same-origin sidecar; fail-closed) ---
 venya_download_tarball cli
 
