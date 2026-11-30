@@ -131,7 +131,10 @@ Key environment variables (all optional):
 | `VENYA_DB_PASSPHRASE` | (prompt) | server encryption passphrase — NO default (the former dev default was removed 2026-09-19 (`3c74b80`, first shipped 2026-09-20 on the pre-beta alpha line, tag `v0.1.0alpha12` — that line is withdrawn, so the tag names the release that proved it, not one to install from) and a **15-character minimum** refused by the installer before any mutation, the same floor the core enforces at boot; 64 is the length Venya guarantees to support, not an enforced maximum; on re-runs the stored value is reused and an explicit value must MATCH it or the install aborts, and a re-run reusing a stored passphrase under the floor refuses at that gate |
 | `CORE_HOSTNAME` | `$(hostname)` | TLS cert SAN and relay CN base |
 | `VENYA_ADMIN_MTLS_ENABLED` | `true` | admin client-cert enforcement |
-| `VENYA_ADMIN_CA_PASSPHRASE` | auto-generated | stored in `/etc/venya/venya-core.env` (0640), and reused from it on a re-run. The two CA-key passphrases (`VENYA_CA_KEY_PASSPHRASE` and this one) travel with the CA when the core uninstaller keeps it: they are copied to `/var/lib/venya/ca/ca-key-passphrases.env` (0600 root) before `/etc/venya` is removed, so a later unattended reinstall can still open the CA it finds there. `VENYA_PURGE_CA=yes` removes both together, and a reinstall that can find no passphrase stops before it changes anything (#749, #770) |
+| `VENYA_ADMIN_CA_PASSPHRASE` | auto-generated | stored in `/etc/venya/venya-core.env` (0640), and reused from it on a re-run. The two CA-key passphrases (`VENYA_CA_KEY_PASSPHRASE` and this one) travel with the CA **when the core uninstaller is told to keep it** (`VENYA_PURGE_CA=no`): they are copied to `/var/lib/venya/ca/ca-key-passphrases.env` (0600 root) before `/etc/venya` is removed, so a later unattended reinstall can still open the CA it finds there. Leaving that variable unset takes the CA, its passphrases and the durable revocation record down with the database, and a reinstall that can find no passphrase stops before it changes anything (ticket 749, ticket 770, ticket 751) |
+| `VENYA_REVOCATION_RECORD__DIR` | `/var/lib/venya/revocation` | Where the durable revocation record lives — the append-only file beside the CA anchor that keeps a revocation true across a dropped database. Created 0700 with the record at 0600; the installer pins the directory, and a core installed by an older one creates it on the first revoke (ticket 751) |
+| `VENYA_REVOCATION_RECORD__READ_TIMEOUT_MS` | `1000` | How long one admission read of that record may take. Past it the request is refused in the same list-state 503 a stalled revocation read already uses — never an all-clear, never a claim about the certificate (ticket 751) |
+| `VENYA_REVOCATION_RECORD__ENABLED` | `true` | Set to `false` to retire BOTH halves of the record: the revoke verbs stop writing it and admission stops consulting it, which reproduces the face from before ticket 751 where revocation truth lives only in the database. A diagnostic switch, not an operator setting |
 
 Verify:
 
@@ -976,13 +979,23 @@ curl -fsSL https://github.com/tabith-llc/venya/releases/latest/download/uninstal
 curl -fsSL https://github.com/tabith-llc/venya/releases/latest/download/uninstall-venya-cli.sh | VENYA_SKIP_PROMPT=yes bash
 ```
 
-The core uninstaller also drops the PostgreSQL database and role. It **keeps
-`/var/lib/venya/ca`** — the estate CA the rest of the estate was enrolled against,
-and its keys — and copies the two CA-key passphrases from `/etc/venya/venya-core.env`
-to `/var/lib/venya/ca/ca-key-passphrases.env` (0600 root) in the same act, because a
-kept key whose passphrase was deleted cannot be installed over (`#770`). The run
-prints the path it left behind; remove the CA and its passphrase deliberately with
-`VENYA_PURGE_CA=yes`, which is a separate choice from `VENYA_SKIP_PROMPT` (`#749`).
+The core uninstaller also drops the PostgreSQL database and role, and it **takes
+`/var/lib/venya` with that database** — the estate CA the rest of the estate was
+enrolled against, its keys, and the durable revocation record under
+`/var/lib/venya/revocation` (ticket 751). That pairing is the point: revocation truth and
+trust anchor now leave together, so an uninstall cannot leave a CA still verifying
+credentials that no store remembers revoking.
+
+Where an estate genuinely must outlive this core's service, say so with
+`VENYA_PURGE_CA=no`, and the uninstaller keeps the CA **and the record beside it** as
+one pair — keeping an anchor while sweeping the record next to it would reopen exactly
+the gap the default closes. On that arm the two CA-key passphrases from
+`/etc/venya/venya-core.env` are copied to `/var/lib/venya/ca/ca-key-passphrases.env`
+(0600 root) in the same act, because a kept key whose passphrase was deleted cannot be
+installed over (ticket 770). Leaving the variable unset, or setting it to anything other than
+the exact word `no`, removes the state directory. The run prints the paths it left, and
+it fails the run if a keep asked for a pair and got one. The choice is separate from
+`VENYA_SKIP_PROMPT` (ticket 749, ticket 751).
 The executor
 uninstaller **keeps `/var/lib/venya`** — the executor CA and its enrollment state —
 and says so in its own output; remove it deliberately with
@@ -993,15 +1006,32 @@ executor's certificate is a core-side admin operation. Uninstallers are
 **self-contained** — they embed their own helpers and fetch nothing at runtime,
 so they work offline and after the serving origin is gone.
 
-### Reinstalling does not revoke anything
+### Reinstalling does not revive a revoked credential
 
-Uninstalling the core drops the database, and the revocation records live in that
-database. Reinstalling over a kept CA therefore comes back with an empty revocation
-table, and a client certificate that CA signed before the drop is still accepted: the
-core asks whether the serial appears among the revoked rows, and an empty table answers
-that nothing has been revoked. So a reinstall changes your code and your records, not who
-can connect. If you want to close the door as well as rebuild the machine, say so with
-the verbs, before the wipe:
+Every revocation is written to two places now. One is the database you know about:
+the revoked rows and the `revoked_at` columns. The other is the **durable revocation
+record** — one append-only file beside the CA anchor, under
+`/var/lib/venya/revocation/revocations.jsonl` (directory 0700, file 0600, the anchor's
+custody style), holding the revoked serial, that certificate's expiry, and the moment it
+was revoked (ticket 751).
+
+Each of these verbs writes it, before it commits anything:
+`venya admin revoke-admin-cert`, `venya admin revoke-executor` (identity form and
+`--serial` form), `venya admin core-relay-cert revoke`, and `venya admin remove-executor`,
+which implies a revocation. A revoke that cannot be written there fails rather than
+reporting a revocation no file knows about.
+
+Every admission check then consults **both** stores and refuses a serial either one names:
+an administrator, an executor and a core-relay credential revoked before a database loss
+stay revoked after it, and a credential that was never revoked is still admitted — the
+record can only ever add a refusal, never remove one. An entry leaves the record when the
+certificate it names reaches its own expiry and never because the file grew; there is no
+count cap, and the served CRL's 1000-entry presentation limit is not one. If the record
+cannot be read, admission is refused as unavailable (503) — never waved through.
+
+So a reinstall that follows the documented route takes the anchor, the record and the
+database down together, and a fresh install mints a matched set with nothing left to
+revive. If you want to close a specific door before a wipe anyway, the verbs are:
 
 - `venya admin revoke-admin-cert --serial <SERIAL>` — one admin client certificate;
 - `venya admin revoke-executor <EXECUTOR-ID>` — one executor and its certificate, or
@@ -1015,11 +1045,11 @@ the verbs, before the wipe:
 Two things are worth knowing before you choose. Nothing in the product lists the admin
 client certificates that stay valid while the registry no longer knows them, so after a
 wipe and reinstall those credentials are only as visible as your own records.
-`VENYA_PURGE_CA=yes` does settle the question, by retiring the CA along with everything
-signed under it — and that asks every workstation, executor and relay credential to
-enroll again against a new anchor, so it is a planned move rather than a shortcut.
-Restoring the database instead keeps the history you already wrote down; see
-`docs/BACKUPS.md`.
+Retiring the anchor with everything signed under it is now the uninstaller's default, and
+it asks every workstation, executor and relay credential to enroll again against a new
+anchor — so keeping one with `VENYA_PURGE_CA=no` is the planned move, and it is safe
+precisely because the record is kept beside it. Restoring the database instead keeps the
+history you already wrote down; see `docs/BACKUPS.md`.
 
 ## Air-gapped networks
 
