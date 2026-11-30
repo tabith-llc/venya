@@ -130,15 +130,15 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/executor/src/executor/daemon.py:1950": (D, "relay_client_ids is empty", 1, "pin"),
     "packages/executor/src/executor/daemon.py:1407": (D, "CA certificate expired", 1, "pin"),
     # ---- installers and CA
-    "install-venya-core.sh:1371": (HC, "-CA /var/lib/venya/ca/ca.crt -CAkey /var/lib/venya/ca/ca.key", 2, "pin"),
+    "install-venya-core.sh:1405": (HC, "-CA /var/lib/venya/ca/ca.crt -CAkey /var/lib/venya/ca/ca.key", 2, "pin"),
     # #835 (R-3159): the installer's own sign call and the marker line the CLI mint now
     # mirrors — both cited by the corrected beta-terms workaround, both live coordinates.
-    "install-venya-core.sh:774": (HC, "cert, key_pem, cert_pem = cm.sign_admin_cert(sys.argv[1])", 1, "pin"),
+    "install-venya-core.sh:805": (HC, "cert, key_pem, cert_pem = cm.sign_admin_cert(sys.argv[1])", 1, "pin"),
     "packages/server/src/server/ca.py:1428": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
-    "install-venya-core.sh:1373": (HC, '-CAcreateserial -out "$RELAY_DIR/relay-client.crt" -days 365', 1, "pin"),
-    "install-venya-core.sh:1364": (HC, '-subj "/O=Venya/CN=${CORE_HOSTNAME}-relay"', 1, "pin"),
-    "install-venya-core.sh:1356": (HC, '-out "$RELAY_DIR/relay-client.key"', 1, "pin"),
-    "install-venya-core.sh:1316": (HC, "-out /etc/venya/tls/server.key", 1, "pin"),
+    "install-venya-core.sh:1407": (HC, '-CAcreateserial -out "$RELAY_DIR/relay-client.crt" -days 365', 1, "pin"),
+    "install-venya-core.sh:1398": (HC, '-subj "/O=Venya/CN=${CORE_HOSTNAME}-relay"', 1, "pin"),
+    "install-venya-core.sh:1390": (HC, '-out "$RELAY_DIR/relay-client.key"', 1, "pin"),
+    "install-venya-core.sh:1350": (HC, "-out /etc/venya/tls/server.key", 1, "pin"),
     ":967": (HC, "chmod 600 /etc/venya/tls/server.key", 1, "pin"),
     ":1007": (HC, 'chmod 600 "$RELAY_DIR/relay-client.key"', 1, "pin"),
     ":1063": (HC, '-out "$INNER_DIR/inner.key"', 1, "pin"),
@@ -178,9 +178,9 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/core/src/core/iam/models.py:382": (M, "Revoked executor certificate serial numbers", 1, "pin"),
     f"{M}:379": (M, "class ExecutorCertRevocation", 1, "pin"),
     f"{M}:613": (M, "class AdminCertRevocation", 1, "pin"),
-    "packages/server/src/server/middleware/auth.py:943": (A, "async def _validate_executor_mtls", 1, "pin"),
-    "packages/server/src/server/middleware/auth.py:1058": (A, "rev = executor_revocation_state(", 1, "pin"),
-    "packages/server/src/server/middleware/auth.py:575": (
+    "packages/server/src/server/middleware/auth.py:964": (A, "async def _validate_executor_mtls", 1, "pin"),
+    "packages/server/src/server/middleware/auth.py:1079": (A, "rev = executor_revocation_state(", 1, "pin"),
+    "packages/server/src/server/middleware/auth.py:576": (
         A,
         "ssl_crl, so this lookup is the enforcement point",
         1,
