@@ -1167,10 +1167,12 @@ second time. Eleven cites on ten lines moved, covering nine distinct coordinates
 times) and the administrator sign call 31 deeper (`774 -> 805`); the file grew +34 net between the
 face `147a40f5` (which `d16c75b8` struck against) and this one, from `bf524e46` (ticket 845, the
 admin CA passphrase carried across an admin-mTLS-off run) and `4fea042c` (ticket 751, the anchor
-and the durable record taken with the database on uninstall). In
-`packages/server/src/server/middleware/auth.py`
-the executor gate and its serial lookup are +21 (`943 -> 964`, `1058 -> 1079`) and the admin-door
-comment is +1 (`575 -> 576`), from `e24109e1` and `c28fcf67`, both ticket 751. Every other coordinate
+and the durable record taken with the database on uninstall) — on their own faces those two are
++19 and +15, which is the +34, and they sit on parallel branches rather than one after the other.
+In `packages/server/src/server/middleware/auth.py` the executor gate and its serial lookup are +21
+(`943 -> 964`, `1058 -> 1079`) and the admin-door comment is +1 (`575 -> 576`), and all three come
+from `e24109e1` (ticket 751): the later commit in range that touches the same file, `c28fcf67`,
+moves none of them. Every other coordinate
 re-resolved to the line it already printed, so those digits are verified at this face rather than
 carried forward from an older one. `PINNED_AT` now names `8c687105`, the face the strike was taken
 against, which is what makes the strict cell live again — it had been reading against
