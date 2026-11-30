@@ -83,6 +83,11 @@ UNKNOWN_NOT_AFTER_DAYS = 90
 #: not open the file per request.
 _CACHE_TTL_SECONDS = 0.25
 
+#: Clock seam, the same one ``revocation_read`` carries: product code calls it directly and a
+#: cell may patch THIS name to pin an elapsed read without reaching into the stdlib ``time``
+#: module that every other seat in the process shares.
+_monotonic = time.monotonic
+
 _WRITE_FLAGS = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW
 
@@ -197,7 +202,7 @@ def record_revocation(
     Raises whatever :func:`append` and the read raise. A record this core cannot read is not a
     record it may skip: the read failure propagates and the verb fails, which is REQ-3.
     """
-    if not str(record_path(dir_path)):
+    if record_path(dir_path) is None:
         return False
     existing = revocation_for(dir_path, serial, timeout_ms=timeout_ms)
     if existing is not None:
@@ -219,7 +224,7 @@ def warn_on_disabled_record() -> bool:
     it — so it is journalled once rather than refused, and the return value is what a cell asserts.
     """
     path = record_path(_DIR)
-    if _ENABLED or not str(path) or not path.exists():
+    if _ENABLED or path is None or not path.exists():
         return False
     logger.warning(
         "Durable revocation record: %s is on disk while the record is DISABLED, so the doors are not "
@@ -235,10 +240,15 @@ def now_utc() -> datetime:
     return datetime.now(UTC)
 
 
-def record_path(dir_path: str | os.PathLike[str] | None) -> Path:
-    """The record file for a record directory. An empty/None directory means no record."""
-    if not dir_path:
-        return Path()
+def record_path(dir_path: str | os.PathLike[str] | None) -> Path | None:
+    """The record file for a record directory, or ``None`` when no record is configured.
+
+    ``None`` rather than ``Path()``: an empty string renders as ``"."`` through ``Path``, and a
+    caller that tested the string would find it truthy and open the working directory instead of
+    the record. Every read and write in this module branches on ``is None`` for that reason.
+    """
+    if dir_path is None or not str(dir_path).strip():
+        return None
     return Path(dir_path) / RECORD_FILE_NAME
 
 
@@ -313,7 +323,7 @@ def append(
             log line but can never admit or refuse a credential.
     """
     path = record_path(dir_path)
-    if not str(path):
+    if path is None:
         return None
 
     serial = canonical_serial(serial)
@@ -367,7 +377,7 @@ def _read_lines(path: Path, timeout_s: float) -> list[str]:
     a permission refusal, a symlink, an I/O error, a deadline it blew — raises
     ``RevocationReadUnavailable``, which every door already answers as the list-state 503.
     """
-    started = time.monotonic()
+    started = _monotonic()
     try:
         fd = os.open(path, _READ_FLAGS)
     except FileNotFoundError:
@@ -377,7 +387,7 @@ def _read_lines(path: Path, timeout_s: float) -> list[str]:
     try:
         chunks: list[bytes] = []
         while True:
-            if time.monotonic() - started > timeout_s:
+            if _monotonic() - started > timeout_s:
                 raise RevocationReadUnavailable(
                     f"durable revocation record did not answer inside its {timeout_s * 1000:.0f} ms deadline"
                 )
@@ -470,7 +480,7 @@ def _live_entries(
     cannot answer inside ``timeout_ms`` — C8/N8's availability fault, never an all-clear.
     """
     path = record_path(dir_path)
-    if not str(path):
+    if path is None:
         return []
     deadline = (timeout_ms or _TIMEOUT_MS) / 1000.0
     stamp = now_utc() if now is None else _aware_utc(now, field="now")
@@ -493,16 +503,16 @@ def _cached_live_entries(
     global _cache
 
     path = record_path(dir_path)
-    if not str(path) or now is not None:
+    if path is None or now is not None:
         return _live_entries(dir_path, timeout_ms=timeout_ms, now=now)
 
     key = str(path)
     cached = _cache
-    if cached is not None and cached[0] > time.monotonic() and cached[1] == key:
+    if cached is not None and cached[0] > _monotonic() and cached[1] == key:
         return cached[2]
     entries = _live_entries(dir_path, timeout_ms=timeout_ms, now=now)
     with _cache_lock:
-        _cache = (time.monotonic() + _CACHE_TTL_SECONDS, key, entries)
+        _cache = (_monotonic() + _CACHE_TTL_SECONDS, key, entries)
     return entries
 
 
@@ -583,6 +593,9 @@ def note_admission_refusal(dir_path: str | os.PathLike[str] | None, serial: Any)
     stale-snapshot warning. The serial is the only load-bearing word: it is what an operator
     correlates against the revoke verb, and no certificate content, path or identity rides it.
     """
+    # Latched on the match key (so any spelling of one credential logs once) and PRINTED as the
+    # canonical serial, because that is the spelling an operator greps for in the revocation table,
+    # in the revoke verb's own line, and in venya-cli's output.
     key = serial_match_key(serial)
     with _refused_lock:
         if key in _refused:
@@ -591,5 +604,5 @@ def note_admission_refusal(dir_path: str | os.PathLike[str] | None, serial: Any)
     logger.warning(
         "Admission refused by the durable revocation record: serial %s is revoked, and no database "
         "row was needed to say so (#751).",
-        key,
+        canonical_serial(serial),
     )
