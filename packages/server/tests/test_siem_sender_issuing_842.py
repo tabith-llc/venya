@@ -201,8 +201,8 @@ class TestTheMintWritesNoKey:
         cert_pem, key_pem, not_after = ca.mint_siem_sender_leaf(1)
         # Shape asserted without a PEM header literal: the scanner owns the header string and the baseline
         # is not this leg to edit, so the same fact is read off the two ends of the block.
-        assert cert_pem.startswith(b"-----BEGIN") and cert_pem.count(b"-----") == 2
-        assert key_pem.startswith(b"-----BEGIN") and b"KEY-----" in key_pem and b"CERTIFICATE" not in key_pem
+        assert cert_pem.count(b"-----BEGIN") == 1 and b"-----END CERTIFICATE-----" in cert_pem
+        assert key_pem.count(b"-----BEGIN") == 1 and b"-----END" in key_pem and b"CERTIFICATE" not in key_pem
         assert not_after.tzinfo is not None and not_after.utcoffset() == timedelta(0)
         assert self._tree(ca) == before, "the sender mint wrote a file; the ruling keeps the pair in memory"
 
