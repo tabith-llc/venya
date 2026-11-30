@@ -426,11 +426,12 @@ class RevocationRecordConfig(BaseModel):
       which puts the core back on the pre-#751 face (revocation truth in the database only). It
       exists to reproduce that face, not as an operator knob.
     * `dir` — the record's directory, mode 0700, a sibling of the anchor under the same custody
-      argument: CA-adjacent state survives what the database does not. The suite carries it to a
-      per-cell temporary directory (`packages/server/tests/conftest.py`), because an unprivileged
-      test account cannot create `/var/lib/venya` at all — a harness that left the shipped literal
-      in place would turn every revoke cell red for a reason that has nothing to do with the
-      product, which is a false check rather than a passed one.
+      argument: CA-adjacent state survives what the database does not. The server's startup wiring
+      installs it (`app.py`, beside the two bounded-read deadlines this section is a neighbour of),
+      and the suite carries it to a per-cell temporary directory
+      (`packages/server/tests/conftest.py`), because an unprivileged test account cannot create
+      `/var/lib/venya` at all — a harness that left the shipped literal in place would turn every
+      revoke cell red for a reason that has nothing to do with the product.
     * `read_timeout_ms` — how long one admission read of the record may take before it is treated
       as unanswered. That is the same fault as a stalled database read and answers the SAME 503
       sentence (C8/N8); it is a file read, so the deadline holds the read off the core's single
@@ -571,30 +572,6 @@ class ServerConfig(BaseSettings):
         default_factory=RevocationRecordConfig,
         description="Append-only revocation record beside the CA anchor",
     )
-
-    @model_validator(mode="after")
-    def _install_revocation_record(self) -> ServerConfig:
-        """Bind the record to the config that names it, at load, and never later.
-
-        ``revocation_record`` is consulted from sites that hold the config (both mTLS doors, the
-        three revoke verbs) and from one that holds only a database Session —
-        ``revocation_snapshot.relay_revocation_populations``, reached from the publisher task. The
-        import is deferred because ``ca.py`` imports this module at module scope; the value is
-        resolved at load, which is after both modules are in.
-        Loading the config is the install point because a core that never loaded a config has no
-        record to consult either: there is no second writer of this value, and no startup site a
-        later leg could forget to call. A cell that needs another directory sets the env override or
-        the section, and the suite's autouse fixture carries it, which is what keeps an unprivileged
-        harness on the real write path instead of around it.
-        """
-        from .revocation_record import configure
-
-        configure(
-            record_dir=self.revocation_record.dir,
-            read_timeout_ms=self.revocation_record.read_timeout_ms,
-            enabled=self.revocation_record.enabled,
-        )
-        return self
 
     # Admin mTLS
     admin_mtls: AdminMTLSConfig = Field(default_factory=AdminMTLSConfig)

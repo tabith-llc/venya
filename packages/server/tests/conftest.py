@@ -98,9 +98,11 @@ def _durable_record_dir(tmp_path, monkeypatch):
     harness rather than about the product. Moving the path keeps each cell on the real write and
     read code, against a directory it owns; it disables nothing, and
     ``test_revocation_record_751.py`` drives an unwritable directory to prove the failure still
-    fires. Both surfaces are set: the env override (for a cell that constructs its own
-    ``ServerConfig``, which is what installs the value) and the module state (for the callers that
-    hold a Session and no config).
+    fires. Both surfaces are set, because the product has two ways to reach the value: the env
+    override (for the doors and verbs, which resolve the config in hand — ``app.py``'s startup
+    wiring installs it on a real core, and a bare test app never runs that lifespan) and the module
+    state (for the callers that hold a Session and no config: the relay boot upsert and the relay
+    population).
     """
     from server import revocation_record
 

@@ -426,6 +426,24 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         announce_arm(siem_stream, config.siem.collector_host if config.siem else "-")
         siem_task = asyncio.create_task(siem_stream_loop(siem_stream, backend.get_session), name="siem-stream-drain")
 
+    # #751: install the durable revocation record's settings from the config this process loaded,
+    # before the first boot ingest can consult the record and before any request is served. Same
+    # pattern as ``configure_lock_timeout``/``configure_scan_timeout`` further down (one module-level
+    # value, one startup site, a config that omits a key keeps the shipped default rather than
+    # removing the bound) and the same local-import idiom this lifespan uses for its other boot
+    # collaborators. It sits HERE rather than beside those two calls because the block below is the
+    # first reader: `relay_registry.ingest_relay_credential` consults the record so a boot cannot
+    # register a revoked relay credential back to life, and it reads the installed value when it
+    # holds a Session and no config — installing after that would have the first boot of every core
+    # consult the default path instead of the configured one.
+    from .revocation_record import configure as configure_revocation_record
+
+    configure_revocation_record(
+        record_dir=getattr(getattr(config, "revocation_record", None), "dir", None),
+        read_timeout_ms=getattr(getattr(config, "revocation_record", None), "read_timeout_ms", None),
+        enabled=getattr(getattr(config, "revocation_record", None), "enabled", None),
+    )
+
     # #597: register the relay CLIENT credential this core presents at executor :8443.
     # It is minted by the installer with openssl and historically entered no table, so
     # it had no revocation path. Placed here — after the DB is up, before anything can

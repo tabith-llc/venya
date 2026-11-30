@@ -79,6 +79,8 @@ from tests.test_admin_mtls import (  # the shipped door harness, reused not re-i
     _create_admin_mtls_app,
 )
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
 SERIAL = "00000000abcd1234"
 OTHER_SERIAL = "00000000beefbeef"
 FUTURE = "2099-01-01T00:00:00+00:00"
@@ -746,9 +748,28 @@ def test_the_relay_population_includes_the_record_without_losing_the_database_ro
     assert relay_revocation_populations(session) == sorted([from_db, only_record])
 
 
+def test_the_startup_wiring_installs_the_record_before_the_first_reader():
+    """Position is the whole of the narrow `app.py` hunk, so it is asserted, not assumed.
+
+    #751's install sits beside the two bounded-read deadlines in style — one module-level value, one
+    startup site, a config that omits a key keeps the shipped default — but ABOVE the #597 relay boot
+    ingest rather than with those calls, because that ingest is the first consumer that holds a
+    Session and no config: installed later, the first boot of every core with a relocated record
+    would consult the default path and register a revoked relay credential back to life. Precedence
+    over the register route is checked the same way, and nothing else in the file is touched by this
+    row.
+    """
+    src = (REPO_ROOT / "packages" / "server" / "src" / "server" / "app.py").read_text(encoding="utf-8")
+    install = src.index("configure_revocation_record(")
+    reader = src.index("ingest_relay_credential(config, backend)")
+    assert install < reader, "the record is installed after the first config-less reader"
+    assert src.count("configure_revocation_record(") == 1, "a second startup site would be a second value"
+    assert "from .revocation_record import configure as configure_revocation_record" in src
+
+
 def test_the_record_is_keyed_on_serial_never_on_a_name(record):
     """REQ-1's binding clause, as a structural claim: nothing in the envelope carries a CN, so no
-    name can decide a verdict here. An allowlist-shaped key would import iid 2080's class into the
+    name can decide a verdict here. An allowlist-shaped key would import the class filed as iid 846 into the
     mechanism built to close iid 751."""
     revocation_record.append(record, SERIAL, not_after=FUTURE, plane="admin")
     entry = _entry(record)

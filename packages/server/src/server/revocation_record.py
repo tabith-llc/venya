@@ -24,7 +24,7 @@ THREE BONDS THIS MODULE HOLDS, each a clause of the behaviour spec
 
 * **SERIAL-KEYED, never CN-keyed** (REQ-1). The key is ``core.utils.cert_serial.canonical_serial``,
   the form every read side already matches on, so a name can never decide a verdict here — a
-  CN-shaped key would import the allowlist weakness of iid 2080's class into this mechanism.
+  CN-shaped key would import the CN-allowlist weakness of the class filed as iid 846 into this mechanism.
 * **Retention by expiry, never by count** (REQ-5, C7/N7). An entry leaves the record when the
   certificate it names reaches its ``notAfter``, and not one moment earlier. There is no size cap,
   no newest-K window and no "prune above N" anywhere in this module by design; the served CRL's
@@ -99,8 +99,8 @@ _cache_lock = threading.Lock()
 _refused: set[str] = set()
 _refused_lock = threading.Lock()
 
-#: Process state installed at config load (``ServerConfig`` calls ``configure``) and per cell by
-#: the suite's ``pytest_runtest_setup`` hook. It is the FALLBACK surface, not the authority: every
+#: Process state installed once at startup by ``app.py``'s lifespan wiring, and per cell by the
+#: suite's autouse fixture. It is the FALLBACK surface, not the authority: every
 #: door and every revoke verb resolves the config in hand first, so a second app with its own config
 #: never reads a stale path. ``relay_revocation_populations`` and the relay boot upsert are the two
 #: consumers that hold a Session and no config, and this is what answers them.
@@ -117,8 +117,10 @@ def configure(
 ) -> None:
     """Install the record's process-wide settings from a loaded config.
 
-    Called by ``ServerConfig`` at load. A field that is absent or the wrong type leaves the shipped
-    default in place rather than installing ``None``: a mock config in a cell must not turn the
+    Called by the server's startup wiring (``app.py``, beside ``configure_lock_timeout``) before the
+    first boot ingest consults the record, and by the test suite's per-cell fixture. A field absent
+    or the wrong type leaves the shipped default in place rather than installing ``None``: a mock
+    config must not turn the
     record off, and a config that omits a key keeps the shipped posture — the same rule
     ``revocation_read.configure_lock_timeout`` follows. ``enabled=False`` clears the directory, which
     is how "no record" reaches every caller through one value.
