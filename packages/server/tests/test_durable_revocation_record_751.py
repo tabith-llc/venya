@@ -302,7 +302,17 @@ def test_a_disabled_record_writes_nothing_and_refuses_nothing(record):
     try:
         assert revocation_record.append(revocation_record.settings(None)[0], SERIAL, not_after=FUTURE) is None
         assert revocation_record.is_revoked(revocation_record.settings(None)[0], SERIAL) is False
-        assert revocation_record.warn_on_disabled_record() is False
+        # The claim is about the FILE, so it is asked of the config: a disabled plane that wrote
+        # nothing has nothing to report, and this reddens if a verb leaves a record behind.
+        assert (
+            revocation_record.warn_on_disabled_record(
+                ServerConfig(
+                    recovery_code_pepper="test-pepper",
+                    revocation_record={"enabled": False, "dir": str(record)},
+                )
+            )
+            is False
+        )
     finally:
         revocation_record.configure(record_dir=str(record), enabled=True)
 
@@ -710,7 +720,10 @@ def test_the_boot_upsert_does_not_make_a_record_listed_serial_live_again(session
     assert register_relay_credential(session, _facts(revoked_serial)) == "created"
     row = session.query(CoreRelayCredential).filter_by(serial_number=revoked_serial).one()
     assert row.revoked_at is not None, "the boot revived a revoked relay credential"
-    assert row.revoked_at.replace(tzinfo=UTC) == stamp or row.revoked_at == stamp.replace(tzinfo=None)
+    # The driver reads a `DateTime(timezone=True)` column back NAIVE on SQLite — the same artifact
+    # `_aware_utc` normalises on the read side — so the comparison normalises it and does not accept
+    # a stored naive value (root AGENTS.md §13: no tz-stripping `replace` anywhere, tests included).
+    assert row.revoked_at.replace(tzinfo=UTC) == stamp, "the boot stored another revoke moment"
     assert "751" in (row.revoke_reason or "")
     assert relay_revocation_populations(session) == [revoked_serial]
 
