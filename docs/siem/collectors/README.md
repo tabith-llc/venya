@@ -289,7 +289,14 @@ git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collect
 1. Replace the certificate paths. Logstash honours `${ENV}` defaults in its config; **fluentd does
    not expand them in a `.conf`** (measured at leg 1379 — the placeholder resolves as text), so those
    paths are literal and need editing or a config manager.
-2. Point the *sender*-CA parameter at the CA that signed the certificate the **core** presents:
+2. Point the *sender*-CA parameter at the CA that signed the certificate the **core** presents — since
+   `iid 842` that is this core's **deployment CA**, the one whose public half is `ca.crt` in the CA
+   directory (`/var/lib/venya/ca` at the shipped path), because the core now mints the sender leaf it
+   presents instead of being handed a pair. Copy that public half to the collector; no private half moves,
+   and there is no sender key on the core to copy. The leaf's CN is `siem-sender-g<N>`, its extended key
+   usage is client authentication only, and it is valid 30 days, so the name you permit here is a family
+   name with a generation number on it — read it off the running core with
+   `openssl x509 -noout -subject -dates` at the descriptor the stream loads, not from this page.
    `ssl_certificate_authorities` (Logstash), `ca_path` (fluentd — measured trap: `ca_cert_path` is not
    read for peer verification and every legitimate sender gets refused), `rootCA` in the `[tcp-ssl:<port>]`
    stanza (Splunk — `inputs.conf` carries both faces of 9.4.0 and says which program speaks: the runtime
