@@ -268,13 +268,7 @@ is refused, and the only direction the two can disagree is the refusing one.
 | the durable record is present but cannot be read, or its read cannot answer inside `VENYA_REVOCATION_RECORD__READ_TIMEOUT_MS` | `503` | the SAME shared list-state sentence, through the SAME arm and the SAME counter — an unreadable record is a list-state fault, never an all-clear and never a claim about the certificate (ticket 751) |
 | any other backend/lookup fault | `403` | `Admin access requires valid client certificate` — unchanged by #658 |
 
-When the record is the thing that refused, one extra line is journalled per serial per process:
-`Admission refused by the durable revocation record: serial <serial> is revoked, and no database row
-was needed to say so (ticket 751).` That line is how you tell "the row is there" from "the row is gone and
-the anchor's own record is what stopped them" — the second one means the database and the CA have
-parted company, which is a maintenance fact about the host, not about the certificate.
-
-The middle two rows are availability, not policy: a check that cannot run reports itself as unavailable
+The middle three rows are availability, not policy: a check that cannot run reports itself as unavailable
 rather than as a revocation, and rather than as a credential problem the operator would "fix" by
 re-issuing a good certificate. That second row is what ticket 836 fixed — until it, a source the server
 could not find at all took the fourth row's sentence, so a permanent outage read as "your certificate
@@ -282,6 +276,12 @@ is not valid" about a certificate that had just verified. It moves
 `venya_revocation_read_refusals_total{site="admin-mtls"}`, which is how an operator tells the two
 apart on the scrape: the transient shape and the permanent one now both count, and only the journal
 line differs. Nothing about a lock stall, a renamed table, or a missing relation admits a caller.
+
+When the record is the thing that refused, one extra line is journalled per serial per process:
+`Admission refused by the durable revocation record: serial <serial> is revoked, and no database row
+was needed to say so (ticket 751).` That line is how you tell "the row is there" from "the row is gone and
+the anchor's own record is what stopped them" — the second one means the database and the CA have
+parted company, which is a maintenance fact about the host, not about the certificate.
 
 Why `admin_cert_revocations` is not in §2's measured table: those numbers were taken against
 `executor_cert_revocations` on `venya-core-3`, and this seat did not re-run a lock cell on the admin

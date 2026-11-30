@@ -1052,7 +1052,7 @@ class SessionMiddleware(BaseHTTPMiddleware):
         try:
             from core.iam.models import Executor
 
-            from ..revocation import RevocationState, executor_revocation_state
+            from ..revocation import executor_revocation_state
 
             row = db.query(Executor).filter(Executor.id == executor_id).first()
             if row is None:
@@ -1088,6 +1088,7 @@ class SessionMiddleware(BaseHTTPMiddleware):
                 # answer comes back as the same ``RevocationState`` with the same ``"serial"``
                 # reason, so no caller of this door — the advisory heartbeat flag included — learns a
                 # new semantics or a fourth vocabulary (N5).
+                durable_hit = False
                 if not rev.revoked:
                     executor_record_dir, executor_record_timeout_ms = revocation_record.settings(
                         getattr(request.app.state, "config", None)
@@ -1096,20 +1097,27 @@ class SessionMiddleware(BaseHTTPMiddleware):
                         executor_record_dir, presented_serial, timeout_ms=executor_record_timeout_ms
                     ):
                         revocation_record.note_admission_refusal(executor_record_dir, presented_serial)
-                        rev = RevocationState(True, "serial", None)
+                        durable_hit = True
             except RevocationReadUnavailable as e:
                 logger.warning("Executor session path %s: revocation read unavailable — refusing: %s", path, e)
                 return JSONResponse(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     content={"detail": REVOCATION_UNAVAILABLE_DETAIL},
                 )
-            if rev.revoked:
+            # #751: the record's answer JOINS the refusal set rather than replacing the source's
+            # verdict, so every consumer below reads one boolean and the shipped reason vocabulary
+            # ("identity" | "serial") — no second revocation semantics, nothing for a caller to
+            # learn. A durable hit is serial-shaped by construction (the record is keyed on the
+            # serial), which is why it answers with that existing word rather than a new one (N5).
+            revoked_now = rev.revoked or durable_hit
+            refusal_reason = rev.reason if rev.revoked else "serial"
+            if revoked_now:
                 if reject_revoked:
                     logger.warning(
                         "Executor session path %s: CN '%s' revoked (%s)",
                         path,
                         executor_id,
-                        rev.reason,
+                        refusal_reason,
                     )
                     return JSONResponse(
                         status_code=status.HTTP_403_FORBIDDEN,
@@ -1122,7 +1130,7 @@ class SessionMiddleware(BaseHTTPMiddleware):
                 logger.info(
                     "Heartbeat from revoked executor CN '%s' (%s) — passing to route for the advisory flag",
                     executor_id,
-                    rev.reason,
+                    refusal_reason,
                 )
 
             request.state.auth_user = {
@@ -1132,7 +1140,7 @@ class SessionMiddleware(BaseHTTPMiddleware):
                 # (audit ingest) share ONE derivation by construction —
                 # ticket audit-ingest-revoked-serial-flag-divergence, option (a).
                 "presented_serial": presented_serial,
-                "revoked": rev.revoked,
+                "revoked": revoked_now,
             }  # type: ignore[attr-defined]
             return None
         finally:

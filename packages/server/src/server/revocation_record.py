@@ -327,6 +327,13 @@ def append(
         return None
 
     serial = canonical_serial(serial)
+    # Same rule as ``not_after`` below: a stamp that is not a timestamp (a nullable column, a
+    # harness double that answers any attribute) is an UNKNOWN moment, and the safe substitute is
+    # now — retention is keyed on ``not_after``, never on this field, so a fresh stamp can only ever
+    # keep the entry longer, and the journal says when the revoke was recorded rather than a time
+    # nobody observed.
+    if revoked_at is not None and not isinstance(revoked_at, (datetime, str)):
+        revoked_at = None
     stamp = now_utc() if revoked_at is None else _aware_utc(revoked_at, field="revoked_at")
     # A ``not_after`` that is neither a timestamp nor ISO text is treated as UNKNOWN, not as a
     # write failure: the registry columns are nullable and a harness double answers any attribute

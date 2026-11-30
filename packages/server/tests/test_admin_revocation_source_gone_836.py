@@ -402,7 +402,7 @@ class TestUntouchedArms836:
         assert "42P01" in runbook, "the admin arm table does not name the gone-source shape (#836)"
         assert "Four arms on that path" in runbook, "the table still counts three arms"
         assert (
-            "unchanged by #658 |\n\nThe middle two rows" in runbook
+            "unchanged by #658 |\n\nThe middle three rows" in runbook
         ), "the runbook no longer says which rows are availability rather than policy"
 
         help_line = next(

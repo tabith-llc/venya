@@ -2395,7 +2395,7 @@ async def admin_revoke_admin_cert(
                 record_dir,
                 serial,
                 not_after=getattr(known_now, "not_after", None) if known_now is not None else None,
-                revoked_at=existing.revoked_at or datetime.now(UTC),
+                revoked_at=getattr(existing, "revoked_at", None) or datetime.now(UTC),
                 plane="admin",
                 timeout_ms=record_timeout_ms,
             )

@@ -273,6 +273,17 @@ def test_a_repeat_revoke_never_duplicates_and_never_shortens(record):
     assert _entry(record)["not_after"] == datetime.fromisoformat(FUTURE).isoformat()
 
 
+def test_a_non_timestamp_stamp_falls_back_to_now_and_still_writes(record):
+    """The same rule as the expiry above, on the other timestamp: a registry row that carries no
+    ``revoked_at`` (a nullable column, or a harness double) is an UNKNOWN moment, and the write must
+    still happen. Skipping it would be the silent forget this store exists to close."""
+    assert revocation_record.append(record, SERIAL, not_after=FUTURE, revoked_at=object(), plane="admin") is not None
+    stored = revocation_record.revocation_for(record, SERIAL)
+    assert stored is not None
+    stamp = datetime.fromisoformat(stored["revoked_at"])
+    assert abs((datetime.now(UTC) - stamp).total_seconds()) < 60, stamp
+
+
 def test_a_non_timestamp_expiry_is_treated_as_unknown_not_as_a_skip(record):
     """A registry column that is nullable, or a harness double that answers any attribute, is an
     UNKNOWN leaf lifetime — the safe answer is the bounded anchor, never a silently skipped write."""
