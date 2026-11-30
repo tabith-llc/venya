@@ -272,13 +272,19 @@ class TestInstallerOwnedKeysStillMove:
             assert written.count(f"{name}=") == 1, f"{name} twice — a carried copy came back: {written}"
 
     def test_the_admin_line_is_still_written_only_when_the_plane_is_on(self, tmp_path):
-        """Paired negative on the branch: an incumbent admin passphrase is managed, so a run
-        with admin mTLS off drops it rather than carrying a value no plane reads."""
+        """Paired negative on the branch: an off run mints no admin credential, so it writes no admin
+        pointer and no admin passphrase of its own — and since #845 the incumbent passphrase line is
+        CARRIED rather than dropped, which is the whole point: the next admin-mTLS run has to be able
+        to open the CA key this run left on disk. The distinction is write-vs-carry, not present-vs-
+        absent; a carried passphrase is the operator's line, and the pointers that name a credential
+        this run did not mint still do not appear.
+        """
         proc = _run(tmp_path, INCUMBENT, admin_mtls="false")
         assert proc.returncode == 0, proc.stdout
         written = (tmp_path / "venya-core.env").read_text(encoding="utf-8")
-        assert MANAGED[1] not in written, written
-        assert "stale-admin-pp" not in written, written
+        assert "stale-admin-pp" in written, f"the off run deleted the passphrase again (#845): {written}"
+        assert written.count(f"{MANAGED[1]}=") == 1, written
+        assert ADMIN_CERT_LINE not in written and ADMIN_KEY_LINE not in written, written
         assert MANAGED[0] in written, written
         assert "VENYA_SIEM_EXPORT_ENABLED=true" in written, written
 
@@ -425,13 +431,30 @@ class TestShapePins:
         ), "a carried line now lands outside the 0640 pin — the mode is the control here"
         assert src.count(f"chown root:venya {LIVE_PATH}") == 1
 
-    def test_both_passphrase_keys_are_declared_managed(self):
+    def test_the_admin_passphrase_is_declared_managed_only_where_it_is_written(self):
+        """Ownership census, extended from the single-name declaration #684 shipped.
+
+        One conditional line carries the whole admin set — passphrase and pair — because a name the
+        run owns must be managed and a name it leaves to the carrier must not be. #845 moved
+        ``VENYA_ADMIN_CA_KEY_PASSPHRASE`` onto that conditional line: it is written only inside the
+        ``ADMIN_MTLS_ENABLED`` gate, so declaring it managed unconditionally made an off run skip it
+        as owned and write nothing back, which is the deletion the ticket filed.
+        """
         managed_line = [ln for ln in _source().splitlines() if ln.startswith("CORE_ENV_KEYS_MANAGED=")]
         assert len(managed_line) == 1, managed_line
-        for name in MANAGED:
-            assert name in managed_line[0], f"{name} is not declared managed: {managed_line[0]}"
+        assert MANAGED[0] in managed_line[0], f"the root passphrase left the managed list: {managed_line[0]}"
+        # #845: the admin passphrase is now owned on the face that writes it and carried on the face
+        # that does not, so it must NOT sit in the unconditional list.
+        assert MANAGED[1] not in managed_line[0], f"{MANAGED[1]} is still unconditional: {managed_line[0]}"
+        conditional = [
+            ln
+            for ln in _source().splitlines()
+            if ln.strip().startswith('CORE_ENV_KEYS_MANAGED="$CORE_ENV_KEYS_MANAGED ')
+        ]
+        assert len(conditional) == 1, conditional
+        assert MANAGED[1] in conditional[0], conditional[0]
         # Paired negative: the tuning family this ticket is about must NOT be managed.
-        assert "VENYA_SIEM" not in managed_line[0], managed_line[0]
+        assert "VENYA_SIEM" not in conditional[0], conditional[0]
 
     def test_the_summary_section_states_the_count(self):
         src = _source()

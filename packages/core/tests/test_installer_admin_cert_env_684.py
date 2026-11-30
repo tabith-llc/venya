@@ -32,7 +32,9 @@ would let an incumbent line outrank this run's value. That is why the new key jo
 credential), and with the knob off it does not, so an operator's own ``VENYA_ADMIN_CERT`` is carried and
 untouched either way. Since #841 the pair joins that list together — ``APIClient.__init__`` refuses
 either name alone, so a carrier that owned one half and left the other to be carried would let a stale
-key outrank the credential this run minted. The pair's own cells are in
+key outrank the credential this run minted. Since #845 the admin passphrase joins it too: it is written
+inside the same gate, so declaring it managed on every face made an admin-mTLS-OFF run delete the one
+value the next default run needs. The pair's own cells are in
 ``test_installer_core_env_admin_pair_841.py``; the faces this file pins now carry both names.
 """
 
@@ -247,13 +249,14 @@ class TestTheOrderAndTheOwnerArePinned:
         assert write < src.index("chmod 0640 /etc/venya/venya-core.env"), "the pointer escapes the mode pin"
         assert src.index("rm -f /etc/venya/venya-core.env") < write, "the pointer is written before the carrier"
 
-    def test_the_key_is_declared_managed_only_when_this_run_mints(self):
+    def test_the_admin_plane_is_declared_managed_only_when_this_run_mints(self):
         src = _source()
         plain = [ln for ln in src.splitlines() if ln.startswith("CORE_ENV_KEYS_MANAGED=")]
         assert len(plain) == 1, plain
-        for name in PASSPHRASE_KEYS:
-            assert name in plain[0], f"{name} left the managed list: {plain[0]}"
-        for name in PAIR_NAMES:
+        # The root passphrase is this script's line on every face: it is written unconditionally
+        # above, so it is declared managed unconditionally.
+        assert PASSPHRASE_KEYS[0] in plain[0], f"{PASSPHRASE_KEYS[0]} left the managed list: {plain[0]}"
+        for name in (*PASSPHRASE_KEYS[1:], *PAIR_NAMES):
             assert (
                 name not in plain[0]
             ), f"{name} was made unconditional — the knob-off face would drop an operator's own value"
@@ -264,7 +267,10 @@ class TestTheOrderAndTheOwnerArePinned:
         # #841: the pair is owned together or not at all. One name managed and the other carried would
         # let an incumbent key outrank the credential this run minted — the ordering fault #684 was
         # written against, arriving through the half of the pair nobody declared.
-        for name in PAIR_NAMES:
+        # #845: the admin passphrase joined them. Its printf is inside this same gate, so a name
+        # declared managed outside it was skipped by the carrier and never written back on the off
+        # face — managed-always plus gated-write is a deletion, and that is ticket 845.
+        for name in (*PAIR_NAMES, PASSPHRASE_KEYS[1:][0]):
             assert f"{name} " in conditional[0] or conditional[0].endswith(f'{name}"'), conditional[0]
         lines = src.splitlines()
         at = next(i for i, ln in enumerate(lines) if ln.strip() == conditional[0].strip())
