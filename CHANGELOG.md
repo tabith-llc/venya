@@ -2,6 +2,26 @@
 
 Notable changes to Venya will be documented in this file.
 
+## [Unreleased]
+
+### New features
+
+- Revocation no longer depends on a database you have not lost: every credential revoke also writes a durable, append-only record beside the CA anchor at `/var/lib/venya/revocation/revocations.jsonl` (directory 0700, file 0600), holding the revoked serial, that certificate's expiry and the moment it was revoked — and the record is keyed on the serial, never on a name
+
+### Breaking changes
+
+- Uninstalling a core now removes `/var/lib/venya` — the estate CA, its keys and the durable revocation record — together with the database it used to outlive, so if your runbook assumed the CA survived a core uninstall, change it: run the uninstaller with `VENYA_PURGE_CA=no` to keep the CA and the record beside it as one pair, which is the deliberate choice now rather than the accident
+
+### Changed
+
+- Admin, executor and core-relay admission now consult both stores and refuse a serial either one names, so a revocation recorded in the database and a revocation recorded beside the CA have the same effect — with no new response wording and nothing to reconcile between them
+- A credential revoked before a database act stays revoked after it, and a credential that was never revoked is still admitted: the record can only ever add a refusal, never remove one
+
+### Fixed
+
+- Revoking an administrator, an executor or a core relay credential and then losing or restoring the database from an older backup no longer lets that credential sign in again — the anchor kept verifying what only the dropped database had recorded as revoked (ticket 751)
+- A durable record that cannot be read refuses admission with the same availability answer a stalled revocation read already gives, so the new store cannot become a silent pass-through on its own failure path
+
 ## [0.1.0beta3] - 2026-11-18
 
 ### New features

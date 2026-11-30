@@ -5,12 +5,12 @@
 # served .sha256 sidecars AFTER those substitutions. Do not hand-edit this file.
 3ae0faccdbc94d6d58a4e020ea7ff1267e2d27aca7fd276653c3af46656656b6  install-venya-cli.ps1  served Windows installer, conditional by ref
 7369864c61a39e8913a78df1ee6906f7c1062539308248dd491b4dcb5c4a23ff  install-venya-cli.sh  served installer, workstation
-c642eaa4fe12f7756b903d06e5f6c360d03bf84cbebceac8f812140acaba4415  install-venya-core.sh  served installer, root-run
+767827e7a560004371de995132b8511ea7164d3bbd47506d790a2ddcba3d2d5c  install-venya-core.sh  served installer, root-run
 37ecdfdee37a5f7937d9cbffef9ca6376d2ae4b7f13ff5098e42629c96e64ac1  install-venya-executor.sh  served installer, root-run
 2ad8c5372e31202ffbdd4d86f14e705979fa142a99617c06546fc2cee14c8dd6  scripts/deploy-record.sh  repo build helper, not served
 6af34d944411831186653b56058f10e36bf09befa04ff3f82ada6cb38d08263f  scripts/pin-requirements.sh  repo build helper, not served
 42f94eadafac4ade3ba0db5b05b3f3bd1971c41904c637e17dc7d6acca6a8522  uninstall-venya-cli.ps1  served Windows uninstaller, conditional by ref
 7f9285620c14ae931ee3631c6a8b8162a42b21a949119d9fdd75a808a0e86165  uninstall-venya-cli.sh  served uninstaller, workstation
-3240548c33d1211925ba6de549ad2b9c58809734ea3b86527d0f3af869e04db8  uninstall-venya-core.sh  served uninstaller, root-run
+b7c897ab8f197b083b6623e526cad6b6361de4a2ad3e4287291f450616a52e42  uninstall-venya-core.sh  served uninstaller, root-run
 ccc5f0e92a88c163f4a6148a4a9e05c78a7d69bb567074250906eba4b6b01efd  uninstall-venya-executor.sh  served uninstaller, root-run
 108d1816a5d68fe170d2c278ef8570ba702a9f1288137c17fcfc3e64dd166534  venya-common.sh  shared library, fetched by installers

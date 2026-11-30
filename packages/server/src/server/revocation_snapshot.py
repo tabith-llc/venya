@@ -303,11 +303,26 @@ def relay_revocation_populations(db: Session) -> list[str]:
 
     Canonical stored form; readers compare with ``serial_match_key`` (#481), so a legacy
     spelling in a row still matches the credential it names.
+
+    #751 adds the durable record's serials to this population, as the union rule requires: a
+    relay credential revoked before a database act has no ``revoked_at`` to read off any row, and
+    a population that answered from the row alone would publish "nothing revoked about relays" over
+    a credential the anchor's own record names. The record is SERIAL-keyed, and a serial names one
+    credential, so an entry that belongs to another plane can only ever refuse a serial no live
+    relay credential holds — which is the refusing direction, and the reason no primacy rule is
+    needed. A record that cannot be read raises: ``publish_once`` then keeps the LAST good snapshot
+    (an empty population is the most permissive answer available) and the freshness ceiling refuses
+    the poll, so a failed read is never published as an all-clear.
     """
     from core.iam.models import CoreRelayCredential
 
+    from . import revocation_record
+
+    record_dir, record_timeout_ms = revocation_record.settings(None)
+    rows = db.query(CoreRelayCredential).filter(CoreRelayCredential.revoked_at.isnot(None)).all()
     return sorted(
-        r.serial_number for r in db.query(CoreRelayCredential).filter(CoreRelayCredential.revoked_at.isnot(None)).all()
+        {r.serial_number for r in rows}
+        | set(revocation_record.revoked_serials(record_dir, timeout_ms=record_timeout_ms))
     )
 
 

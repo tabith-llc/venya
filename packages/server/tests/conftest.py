@@ -87,6 +87,31 @@ def _executor_ids_resolvable(monkeypatch):
     return real
 
 
+@pytest.fixture(autouse=True)
+def _durable_record_dir(tmp_path, monkeypatch):
+    """Give every cell its own durable revocation record, in its own directory (#751).
+
+    WHY HERE AND NOT CELL BY CELL: the shipped default is ``/var/lib/venya/revocation``, and this
+    box runs the suite as an unprivileged account that cannot create ``/var/lib/venya`` at all. The
+    record write is deliberately load-bearing — a revoke verb FAILS when it cannot record — so
+    leaving the literal in place would turn every revoke cell red for a reason that is about the
+    harness rather than about the product. Moving the path keeps each cell on the real write and
+    read code, against a directory it owns; it disables nothing, and
+    ``test_revocation_record_751.py`` drives an unwritable directory to prove the failure still
+    fires. Both surfaces are set, because the product has two ways to reach the value: the env
+    override (for the doors and verbs, which resolve the config in hand — ``app.py``'s startup
+    wiring installs it on a real core, and a bare test app never runs that lifespan) and the module
+    state (for the callers that hold a Session and no config: the relay boot upsert and the relay
+    population).
+    """
+    from server import revocation_record
+
+    record_dir = tmp_path / "durable-revocation-record"
+    monkeypatch.setenv("VENYA_REVOCATION_RECORD__DIR", str(record_dir))
+    revocation_record.configure(record_dir=str(record_dir))
+    return record_dir
+
+
 # ---------------------------------------------------------------------------
 # #314 end-to-end mTLS test helpers — forwarded-PEM plumbing shared by the
 # admin-mTLS, session-middleware, and executor-identity suites.

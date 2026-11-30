@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .. import metrics
+from .. import metrics, revocation_record
 from ..audit_lifecycle import (
     ADMIN_CERT_REVOKED,
     COMMAND_POLICY_CHANGED,
@@ -1395,7 +1395,15 @@ async def admin_list_executors(
     return AdminExecutorListResponse(executors=result)
 
 
-def _revoke_record_serial(db: Session, executor_id: str, serial_number: str, revoked_at: datetime, reason: str) -> bool:
+def _revoke_record_serial(
+    db: Session,
+    executor_id: str,
+    serial_number: str,
+    revoked_at: datetime,
+    reason: str,
+    *,
+    not_after: datetime | None = None,
+) -> bool:
     """Add an ExecutorCertRevocation row for a record serial unless one exists.
 
     Shared by identity-form admin revoke and admin executor removal (ticket
@@ -1408,12 +1416,29 @@ def _revoke_record_serial(db: Session, executor_id: str, serial_number: str, rev
     cert-serial-canonicalization-mismatch #481) so a legacy spelling of the same
     serial is recognized instead of inserting a second row the lookups ignore.
 
+    #751: this helper is also where the executor plane writes the DURABLE record, for the same
+    reason it owns the row — one implementation, so the revoke route and the removal route cannot
+    drift apart on the durability plane either. The write lands BEFORE the caller's commit and a
+    failure raises out of the verb, so no committed row exists that the record does not name.
+    `not_after` is the certificate's own expiry when the caller holds it; an unknown expiry is
+    anchored to ``revocation_record.UNKNOWN_NOT_AFTER_DAYS`` rather than guessed at, which keeps
+    the entry longer than it must rather than shorter.
+
     Returns True when a new revocation row was added, False when one was
     already present (idempotent).
     """
     from core.iam.models import ExecutorCertRevocation
 
     serial = canonical_serial(serial_number)
+    record_dir, record_timeout_ms = revocation_record.settings(None)
+    revocation_record.record_revocation(
+        record_dir,
+        serial,
+        not_after=not_after,
+        revoked_at=revoked_at,
+        plane="executor",
+        timeout_ms=record_timeout_ms,
+    )
     existing = (
         db.query(ExecutorCertRevocation)
         .filter(serial_match_clause(ExecutorCertRevocation.serial_number, serial))
@@ -1570,6 +1595,15 @@ async def admin_revoke_executor(
                 reason="Admin revocation (serial form)",
             )
         )
+        record_dir, record_timeout_ms = revocation_record.settings(None)
+        revocation_record.record_revocation(
+            record_dir,
+            serial_arg,
+            not_after=getattr(cert, "not_after", None),
+            revoked_at=now,
+            plane="executor",
+            timeout_ms=record_timeout_ms,
+        )
         audit_lifecycle(
             db,
             EXECUTOR_CERT_REVOKED,
@@ -1598,7 +1632,9 @@ async def admin_revoke_executor(
     if not already and executor_row is not None:
         executor_row.revoked_at = now
 
-    serial_revocation_present = not _revoke_record_serial(db, executor_id, cert.serial_number, now, "Admin revocation")
+    serial_revocation_present = not _revoke_record_serial(
+        db, executor_id, cert.serial_number, now, "Admin revocation", not_after=getattr(cert, "not_after", None)
+    )
     # Q3 (#301): record the attempt — an identity-form duplicate emits with
     # already_revoked visible in fields.
     audit_lifecycle(
@@ -1682,7 +1718,9 @@ async def admin_remove_executor(
     cert = db.query(ExecutorCert).filter(ExecutorCert.executor_id == executor_id).first()
     revoked_serial = cert.serial_number if cert is not None else None
     if cert is not None:
-        _revoke_record_serial(db, executor_id, cert.serial_number, now, "Removed by admin")
+        _revoke_record_serial(
+            db, executor_id, cert.serial_number, now, "Removed by admin", not_after=getattr(cert, "not_after", None)
+        )
 
     certs_removed = db.query(ExecutorCert).filter(ExecutorCert.executor_id == executor_id).delete()
     db.delete(executor_row)
@@ -2340,6 +2378,27 @@ async def admin_revoke_admin_cert(
 
     if existing:
         # Q3 (#301): duplicate attempt still recorded, no-op visible.
+        #
+        # #751: a repeat revoke re-seeds the durable record too, and that is deliberate rather than
+        # incidental. An operator who finds a revocation missing from the record — a directory moved
+        # by hand, a restore that took the database and not the anchor — has ONE supported way to put
+        # it back, and it is the verb they already know. The registry row is read here for the leaf
+        # lifetime only; a serial this core holds no registration for falls back to the bounded
+        # anchor in ``revocation_record.UNKNOWN_NOT_AFTER_DAYS``, which is the same 90 days
+        # ``CRLConfig`` makes the database tables hold to.
+        record_dir, record_timeout_ms = revocation_record.settings(None)
+        if record_dir is not None:
+            known_now = (
+                db.query(AdminCredential).filter(serial_match_clause(AdminCredential.serial_number, serial)).first()
+            )
+            revocation_record.record_revocation(
+                record_dir,
+                serial,
+                not_after=getattr(known_now, "not_after", None) if known_now is not None else None,
+                revoked_at=getattr(existing, "revoked_at", None) or datetime.now(UTC),
+                plane="admin",
+                timeout_ms=record_timeout_ms,
+            )
         audit_lifecycle(
             db,
             ADMIN_CERT_REVOKED,
@@ -2391,6 +2450,21 @@ async def admin_revoke_admin_cert(
     now = datetime.now(UTC)
     revocation = AdminCertRevocation(serial_number=serial, reason=req.reason, revoked_at=now)
     db.add(revocation)
+    # #751: the durable record is written BEFORE the commit. A record this core could not write
+    # raises here, so the verb fails and no revocation row is committed that the record does not
+    # name — the direction the union rule needs, and the reason an operator's revoke never has to
+    # be repeated "just in case" (REQ-3). The leaf lifetime is read with getattr because the
+    # registry column is nullable: an absent or non-timestamp value is an UNKNOWN expiry, which the
+    # record anchors to its bounded 90-day floor rather than skipping the write.
+    record_dir, record_timeout_ms = revocation_record.settings(None)
+    revocation_record.record_revocation(
+        record_dir,
+        serial,
+        not_after=getattr(known, "not_after", None),
+        revoked_at=now,
+        plane="admin",
+        timeout_ms=record_timeout_ms,
+    )
     audit_lifecycle(
         db,
         ADMIN_CERT_REVOKED,

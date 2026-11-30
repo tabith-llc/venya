@@ -76,6 +76,9 @@ _EXPECTED_DIR_SURFACES = {
     "/var/lib/venya/ca",
     "/var/lib/venya/ca/admin-ca",
     "/var/lib/venya/executor",
+    # #751: the durable revocation record's directory, created beside the anchor at 0700. It joins
+    # the enumeration so its mode is guarded by the same rule rather than waved past it.
+    "/var/lib/venya/revocation",
     "/etc/venya",
     "/etc/venya/admin",
 }

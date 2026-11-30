@@ -427,6 +427,32 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         announce_arm(siem_stream, config.siem.collector_host if config.siem else "-")
         siem_task = asyncio.create_task(siem_stream_loop(siem_stream, backend.get_session), name="siem-stream-drain")
 
+    # #751: install the durable revocation record's settings from the config this process loaded,
+    # before the first boot ingest can consult the record and before any request is served. Same
+    # pattern as ``configure_lock_timeout``/``configure_scan_timeout`` further down (one module-level
+    # value, one startup site, a config that omits a key keeps the shipped default rather than
+    # removing the bound) and the same local-import idiom this lifespan uses for its other boot
+    # collaborators. It sits HERE rather than beside those two calls because the block below is the
+    # first reader: `relay_registry.ingest_relay_credential` consults the record so a boot cannot
+    # register a revoked relay credential back to life, and it reads the installed value when it
+    # holds a Session and no config — installing after that would have the first boot of every core
+    # consult the default path instead of the configured one.
+    from .revocation_record import configure as configure_revocation_record
+    from .revocation_record import warn_on_disabled_record
+
+    configure_revocation_record(
+        record_dir=getattr(getattr(config, "revocation_record", None), "dir", None),
+        read_timeout_ms=getattr(getattr(config, "revocation_record", None), "read_timeout_ms", None),
+        enabled=getattr(getattr(config, "revocation_record", None), "enabled", None),
+    )
+    # The same block carries the one claim `docs/revocation-table-operations-runbook.md` makes about
+    # a disabled plane — "if a core runs with the record disabled while the file exists, the boot says
+    # so in the journal rather than passing silently" — and this is where it becomes true. It reads
+    # the config in hand rather than the installed value, because installing a disabled plane clears
+    # the installed directory by design. A journal line, never a refusal: the switch is legitimate for
+    # reproducing the pre-#751 face, and a core that boots with the plane off is the operator's call.
+    warn_on_disabled_record(config)
+
     # #597: register the relay CLIENT credential this core presents at executor :8443.
     # It is minted by the installer with openssl and historically entered no table, so
     # it had no revocation path. Placed here — after the DB is up, before anything can

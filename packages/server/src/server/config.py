@@ -222,7 +222,9 @@ class CRLConfig(BaseModel):
         ``CA_VALIDITY_DAYS`` (3650) does NOT enter the anchor: that is the ISSUER lifetime, and no
         code path writes a CA serial into either revocation table. Relay credentials do not enter
         it either — ``revocation_snapshot.relay_revocation_populations`` reads
-        ``CoreRelayCredential.revoked_at`` off the registry row, not off a revocation table.
+        ``CoreRelayCredential.revoked_at`` off the registry row, not off a revocation table, and the
+        durable record it unions in since #751 is bounded the same way by each entry's own
+        ``notAfter`` rather than by a window here.
 
         **STRICT ``>=``, NOT ``>`` — this is the load-bearing character.** The shipped default
         (90) equals the admin anchor (90), so a strict-greater comparison would refuse the
@@ -413,6 +415,55 @@ class AdminMTLSConfig(BaseModel):
     )
 
 
+class RevocationRecordConfig(BaseModel):
+    """Durable revocation record beside the CA anchor (iid 751, `R-3173` shape 2).
+
+    The record is the store that answers when the database does not: it lives beside the anchor, so
+    a dropped or older-restored database cannot take it down, and every credential-revoke verb
+    writes it. Three settings, and the shipped defaults need no operator action:
+
+    * `enabled` — False retires BOTH halves: the verbs stop writing and the doors stop reading,
+      which puts the core back on the pre-#751 face (revocation truth in the database only). It
+      exists to reproduce that face, not as an operator knob.
+    * `dir` — the record's directory, mode 0700, a sibling of the anchor under the same custody
+      argument: CA-adjacent state survives what the database does not. The server's startup wiring
+      installs it (`app.py`, beside the two bounded-read deadlines this section is a neighbour of),
+      and the suite carries it to a per-cell temporary directory
+      (`packages/server/tests/conftest.py`), because an unprivileged test account cannot create
+      `/var/lib/venya` at all — a harness that left the shipped literal in place would turn every
+      revoke cell red for a reason that has nothing to do with the product.
+    * `read_timeout_ms` — how long one admission read of the record may take before it is treated
+      as unanswered. That is the same fault as a stalled database read and answers the SAME 503
+      sentence (C8/N8); it is a file read, so the deadline holds the read off the core's single
+      event loop rather than narrowing a SQL GUC.
+
+    Env overrides: VENYA_REVOCATION_RECORD__ENABLED, VENYA_REVOCATION_RECORD__DIR,
+    VENYA_REVOCATION_RECORD__READ_TIMEOUT_MS.
+    """
+
+    enabled: bool = Field(
+        default=True,
+        description="Write and consult the durable revocation record",
+    )
+    dir: str = Field(
+        default="/var/lib/venya/revocation",
+        description=(
+            "Directory for the durable revocation record, beside /var/lib/venya/ca and written 0700 "
+            "with the record file at 0600 — the anchor's custody style, because this is the state "
+            "that has to outlive the database (refs #751)"
+        ),
+    )
+    read_timeout_ms: int = Field(
+        default=1000,
+        ge=100,
+        le=10000,
+        description=(
+            "Milliseconds one admission read of the record may take. Past it the request is refused "
+            "in the shared list-state 503 — never an all-clear (refs #751)"
+        ),
+    )
+
+
 class InnerTLSConfig(BaseModel):
     """Inner nginx→uvicorn mTLS channel (end-to-end-mtls-header-trust-removal).
 
@@ -515,6 +566,12 @@ class ServerConfig(BaseSettings):
 
     # CORS
     cors: CORSConfig = Field(default_factory=CORSConfig)
+
+    # Durable revocation record (iid 751, `R-3173` shape 2)
+    revocation_record: RevocationRecordConfig = Field(
+        default_factory=RevocationRecordConfig,
+        description="Append-only revocation record beside the CA anchor",
+    )
 
     # Admin mTLS
     admin_mtls: AdminMTLSConfig = Field(default_factory=AdminMTLSConfig)

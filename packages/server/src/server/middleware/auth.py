@@ -32,6 +32,7 @@ from fastapi import Request, status
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import JSONResponse, Response
 
+from .. import revocation_record
 from ..ca import PLANE_MACHINE, parse_plane_marker
 from ..revocation_read import (
     REVOCATION_UNAVAILABLE_DETAIL,
@@ -614,13 +615,28 @@ class SessionMiddleware(BaseHTTPMiddleware):
             # "this credential is not authorized", and an operator who reads the second one will go
             # and rotate a perfectly good certificate. It is never an all-clear and never a
             # pass-through: the request is REFUSED either way.
+            record_dir, record_timeout_ms = revocation_record.settings(config)
+            durable_hit = False
             with bounded_read(db, site=ADMIN_MTLS_REVOCATION_SITE):
                 revoked = (
                     db.query(AdminCertRevocation)
                     .filter(serial_match_clause(AdminCertRevocation.serial_number, presented_serial))
                     .first()
                 )
+                # #751 (shape 2): the durable record is the second store, and the admission rule is
+                # the UNION of refusals — a serial either store names is refused, with no primacy
+                # between them. It is consulted only where the database said nothing, so a row that
+                # already answers keeps its own sentence and its own reason, and it is consulted
+                # BEFORE the admission logging below, because a serial the record names was never
+                # "admitted as UNKNOWN-BUT-UNREVOKED" and saying so would be the false line this row
+                # exists to remove. A record this door cannot read raises
+                # ``RevocationReadUnavailable`` into the SAME arm the bounded database read uses, so
+                # an unreadable record answers the list-state 503 and never an all-clear (C8/N8).
                 if revoked is None:
+                    durable_hit = revocation_record.is_revoked(
+                        record_dir, presented_serial, timeout_ms=record_timeout_ms
+                    )
+                if revoked is None and not durable_hit:
                     # One line at the enforcement point, naming WHICH no-match this is
                     # (#481). #481's reasoning was that an empty revocation table means a
                     # FRESH INSTALL. #751 retires that premise: the documented fleet wipe
@@ -718,12 +734,17 @@ class SessionMiddleware(BaseHTTPMiddleware):
         finally:
             db.close()
 
-        if revoked is not None:
+        if revoked is not None or durable_hit:
+            if durable_hit and revoked is None:
+                # One journalled line per serial per process, saying which store refused: after a
+                # database act the row is GONE, and an operator who reads only "revoked" will go
+                # looking for a row that was never the problem (#751).
+                revocation_record.note_admission_refusal(record_dir, presented_serial)
             logger.warning(
                 "Admin route %s: certificate serial %s is revoked (reason: %s)",
                 path,
                 presented_serial,
-                revoked.reason,
+                revoked.reason if revoked is not None else revocation_record.RECORD_REFUSAL_REASON,
             )
             return JSONResponse(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -1058,19 +1079,45 @@ class SessionMiddleware(BaseHTTPMiddleware):
                     rev = executor_revocation_state(
                         db, executor_id, presented_serial=presented_serial, executor_row=row
                     )
+                # #751 (shape 2): the union of refusals on this plane, added as ONE MORE INPUT to
+                # the refusal set rather than as a second revocation source, and kept INSIDE the try
+                # above so a record this door cannot read is answered by the arm that already exists
+                # — the shipped list-state 503, counted, never an all-clear (C8/N8). The consult runs
+                # only where the ONE source answered "not revoked", so the ruled order inside
+                # ``server/revocation.py`` (identity flag, then serial history) is untouched, and the
+                # answer comes back as the same ``RevocationState`` with the same ``"serial"``
+                # reason, so no caller of this door — the advisory heartbeat flag included — learns a
+                # new semantics or a fourth vocabulary (N5).
+                durable_hit = False
+                if not rev.revoked:
+                    executor_record_dir, executor_record_timeout_ms = revocation_record.settings(
+                        getattr(request.app.state, "config", None)
+                    )
+                    if revocation_record.is_revoked(
+                        executor_record_dir, presented_serial, timeout_ms=executor_record_timeout_ms
+                    ):
+                        revocation_record.note_admission_refusal(executor_record_dir, presented_serial)
+                        durable_hit = True
             except RevocationReadUnavailable as e:
                 logger.warning("Executor session path %s: revocation read unavailable — refusing: %s", path, e)
                 return JSONResponse(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     content={"detail": REVOCATION_UNAVAILABLE_DETAIL},
                 )
-            if rev.revoked:
+            # #751: the record's answer JOINS the refusal set rather than replacing the source's
+            # verdict, so every consumer below reads one boolean and the shipped reason vocabulary
+            # ("identity" | "serial") — no second revocation semantics, nothing for a caller to
+            # learn. A durable hit is serial-shaped by construction (the record is keyed on the
+            # serial), which is why it answers with that existing word rather than a new one (N5).
+            revoked_now = rev.revoked or durable_hit
+            refusal_reason = rev.reason if rev.revoked else "serial"
+            if revoked_now:
                 if reject_revoked:
                     logger.warning(
                         "Executor session path %s: CN '%s' revoked (%s)",
                         path,
                         executor_id,
-                        rev.reason,
+                        refusal_reason,
                     )
                     return JSONResponse(
                         status_code=status.HTTP_403_FORBIDDEN,
@@ -1083,7 +1130,7 @@ class SessionMiddleware(BaseHTTPMiddleware):
                 logger.info(
                     "Heartbeat from revoked executor CN '%s' (%s) — passing to route for the advisory flag",
                     executor_id,
-                    rev.reason,
+                    refusal_reason,
                 )
 
             request.state.auth_user = {
@@ -1093,7 +1140,7 @@ class SessionMiddleware(BaseHTTPMiddleware):
                 # (audit ingest) share ONE derivation by construction —
                 # ticket audit-ingest-revoked-serial-flag-divergence, option (a).
                 "presented_serial": presented_serial,
-                "revoked": rev.revoked,
+                "revoked": revoked_now,
             }  # type: ignore[attr-defined]
             return None
         finally:

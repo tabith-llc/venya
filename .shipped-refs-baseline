@@ -6,9 +6,9 @@
   "note": "Grandfathered residual, not permission. An entry may be lowered or removed; it may never be raised except to the number this predicate counts in HEAD's OWN text, which is how a guard that had been blind corrects its arithmetic without covering new prose. The census predicate printed beside every verdict is reported, never enforced.",
   "results": {
     "docs/beta-known-limitations.md": 63,
-    "docs/installation.md": 26,
+    "docs/installation.md": 23,
     "docs/deployment-config.md": 19,
-    "docs/revocation-table-operations-runbook.md": 19,
+    "docs/revocation-table-operations-runbook.md": 18,
     "docs/cert-rotation-runbook.md": 16,
     "docs/design-secure-memory-kek.md": 16,
     "install-scripts-README.md": 12,

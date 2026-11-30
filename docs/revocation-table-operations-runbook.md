@@ -254,16 +254,21 @@ stall on one plane is never misread as a stall on the other:
 `venya_revocation_read_refusals_total{site="admin-mtls"}` against the executor plane's
 `{site="heartbeat"|"executor-mtls"|"audit-ingest"|"executor-session"|"crl"|"register/…"|"dial/…"}`.
 
-Four arms on that path, and **all four refuse**:
+Four arms on that path, and **all four refuse**. The first arm has two sources since ticket 751, which
+is a change of input, not of vocabulary: the table answers, or the durable record beside the CA
+anchor answers, and either one produces the same `403` with the same sentence. There is no fifth
+row, no "revoked elsewhere" claim, and no precedence to reason about — a serial either store names
+is refused, and the only direction the two can disagree is the refusing one.
 
 | What happened | Answer | Detail the operator reads |
 |---|---|---|
-| the serial is on the admin list | `403` | `Admin certificate revoked` — unchanged by #658 |
+| the serial is on the admin list, **or in the durable revocation record** | `403` | `Admin certificate revoked` — unchanged by ticket 658, unchanged by ticket 751 |
 | the read could not answer inside the deadline | `503` | the shared list-state sentence, `… request refused (no revocation asserted)` |
 | the revocation SOURCE is gone — `42P01`: renamed, dropped, a migration that did not land | `503` | the SAME shared list-state sentence — ticket 836, counted on the same series, and the journal names the relation rather than the credential |
+| the durable record is present but cannot be read, or its read cannot answer inside `VENYA_REVOCATION_RECORD__READ_TIMEOUT_MS` | `503` | the SAME shared list-state sentence, through the SAME arm and the SAME counter — an unreadable record is a list-state fault, never an all-clear and never a claim about the certificate (ticket 751) |
 | any other backend/lookup fault | `403` | `Admin access requires valid client certificate` — unchanged by #658 |
 
-The middle two rows are availability, not policy: a check that cannot run reports itself as unavailable
+The middle three rows are availability, not policy: a check that cannot run reports itself as unavailable
 rather than as a revocation, and rather than as a credential problem the operator would "fix" by
 re-issuing a good certificate. That second row is what ticket 836 fixed — until it, a source the server
 could not find at all took the fourth row's sentence, so a permanent outage read as "your certificate
@@ -272,11 +277,88 @@ is not valid" about a certificate that had just verified. It moves
 apart on the scrape: the transient shape and the permanent one now both count, and only the journal
 line differs. Nothing about a lock stall, a renamed table, or a missing relation admits a caller.
 
+When the record is the thing that refused, one extra line is journalled per serial per process:
+`Admission refused by the durable revocation record: serial <serial> is revoked, and no database row
+was needed to say so (ticket 751).` That line is how you tell "the row is there" from "the row is gone and
+the anchor's own record is what stopped them" — the second one means the database and the CA have
+parted company, which is a maintenance fact about the host, not about the certificate.
+
 Why `admin_cert_revocations` is not in §2's measured table: those numbers were taken against
 `executor_cert_revocations` on `venya-core-3`, and this seat did not re-run a lock cell on the admin
 table. The lock classes are the same for any PostgreSQL table (§2 facts 1–3 are about `ACCESS
 EXCLUSIVE` and the queue, not about that one relation), so treat §3–§5 as applying here too —
 including fact 3, that merely **asking** for the exclusive lock is the hazard.
+
+## 6a. The durable revocation record beside the anchor (ticket 751)
+
+Everything above this section is about rows **inside** the database. This section is about the one
+revocation store that is not, and it exists because a row is only durable for as long as the
+database it lives in is: the documented core reinstall drops the database and used to keep
+`/var/lib/venya`, where the CA lives, so every credential revoked before that act came back valid
+against an anchor that still verified it.
+
+**What it is.** One append-only file, `/var/lib/venya/revocation/revocations.jsonl`
+(`VENYA_REVOCATION_RECORD__DIR`), one JSON object per line: the revoked serial in the one canonical
+form (ticket 481), that certificate's `notAfter`, the moment it was revoked, and which plane wrote it. It
+is keyed on the **serial** and holds no common name — a name-shaped key would import the allowlist
+weakness into the mechanism that closes this row. Custody is the anchor's: directory 0700, file
+0600, owned by the service account, never read or written through a symlink.
+
+**Who writes it.** Every credential-revoke verb, before its commit: `venya admin revoke-admin-cert`,
+`venya admin revoke-executor` in both forms, `venya admin remove-executor` (which implies a
+revocation), and `venya admin core-relay-cert revoke`. Token, key-version and session-secret
+revocations are not credential revocations and are not recorded here. A verb whose write fails
+fails the request; it does not commit a row the record does not know about.
+
+**Who reads it.** Admission, on every presentation: the admin mTLS door, the executor mTLS door, and
+the core-relay plane (the boot registry ingest, and the relay population the executors poll). The
+rule is a union of refusals — refused by the database **or** by the record means refused. There is no
+reconciliation step to run, no primacy to configure, and nothing to repair when the two differ: the
+only way they can differ is by one of them holding a revocation the other has lost, which is a
+refusal either way.
+
+**Retention: by expiry, never by count.** An entry leaves the record when the certificate it names
+reaches its `notAfter`, and not before. There is no size cap, no newest-K window and no "prune above
+N": the served CRL's 1000-entry limit (`MAX_CRL_ENTRIES`) is a presentation cap on a different
+artifact and reading it as a record cap is the defect iid 688 is open for. The prune happens on the
+read, so the file cannot grow past the population of credentials that are both revoked and still
+alive.
+
+**Reading it yourself.**
+
+```bash
+sudo jq -c . /var/lib/venya/revocation/revocations.jsonl        # every entry
+sudo grep -c . /var/lib/venya/revocation/revocations.jsonl      # how many
+sudo jq -c 'select(.serial | test("ABCD1234$"; "i"))' /var/lib/venya/revocation/revocations.jsonl
+```
+
+Serials are matched case- and padding-insensitively, so the spelling in your notes is fine.
+
+**Maintenance, and the two ways to get hurt.**
+
+- **Never delete this file to fix something.** Removing it does not un-revoke anything in the
+  database; it removes the copy that survived the database. If a revocation must be undone, that is
+  an un-revoke, and there is none in alpha on either plane — same law as `Executor.revoked_at`.
+- **Never edit a line in place.** Append only. A line this core cannot parse makes the record
+  unreadable, and an unreadable record refuses admission with the list-state `503` until it is
+  repaired — that is deliberate: a store that cannot answer is not a store that says "nothing is
+  revoked". Repair by restoring the file from the same backup that carries the CA (see
+  `docs/BACKUPS.md`), then re-run the revoke verb for anything the restore lost.
+- The record and the anchor belong to **one** backup set. Restoring the CA without the record
+  restores an anchor over a revocation list that only exists in a database that may be older still.
+- The supported uninstall keeps that pairing too: by default it removes `/var/lib/venya` (anchor,
+  record, service state) with the database, and the `VENYA_PURGE_CA=no` arm keeps the anchor and the
+  record together or fails the run. See `docs/installation.md`.
+- A re-run of a revoke verb re-seeds a missing entry, which is the supported repair path: if you
+  know a serial was revoked and you cannot find it in the record, call the verb again. It stays
+  idempotent (`revoked=true, already_revoked=true`) and the record gets its line back.
+
+**Turning it off.** `VENYA_REVOCATION_RECORD__ENABLED=false` retires both halves — the verbs stop
+writing and the doors stop reading — which reproduces the face from before ticket 751 exactly, where revocation
+truth lives only in the database. It is a diagnostic switch for reproducing that face, not a
+supported posture: on it, a CA-preserving database loss is a resurrection path again. If a core runs
+with the record disabled while the file exists, the boot says so in the journal rather than passing
+silently.
 
 ## 7. Deciding to stop the daemons for a window
 

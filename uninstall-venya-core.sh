@@ -15,13 +15,21 @@ set -euo pipefail
 #   - venya-core systemd service + unit
 #   - Nginx site (sites-available/enabled + client-CA files) and reload
 #   - /opt/venya, /etc/venya, /var/log/venya
-#   - /var/lib/venya, except /var/lib/venya/ca (see VENYA_PURGE_CA below)
+#   - /var/lib/venya, INCLUDING /var/lib/venya/ca and the durable revocation record
+#     under /var/lib/venya/revocation (see VENYA_PURGE_CA below)
 #   - /var/backups/venya (pre-upgrade pg_dump snapshots from installer re-runs)
 #
-# When the CA is kept, the two CA-key passphrase lines from
+# Removing the state directory with the database is the point, not a side effect: the
+# revocation list and the trust anchor must not be able to disagree about which
+# credentials are dead. A run that dropped the database and kept /var/lib/venya used to
+# leave every credential revoked before that act able to sign in again, because the
+# anchor still verified what no table named (iid 751).
+#
+# When the CA is kept instead, the two CA-key passphrase lines from
 # /etc/venya/venya-core.env are copied to /var/lib/venya/ca/ca-key-passphrases.env
 # (0600 root) before anything is removed, because an encrypted key whose passphrase
-# was just deleted is not a preserved CA. VENYA_PURGE_CA=yes removes both together.
+# was just deleted is not a preserved CA — and the durable revocation record is kept
+# beside it, never apart from it: the record is the half that outlives the database.
 #   - /var/www/.well-known/venya-ca.crt
 #   - Venya CA trust-store entries (+ update-ca-certificates)
 #   - PostgreSQL database + role (venya)
@@ -36,10 +44,13 @@ set -euo pipefail
 #
 # Environment variables:
 #   VENYA_SKIP_PROMPT - Set to "yes" to skip the confirmation prompt
-#   VENYA_PURGE_CA    - Set to "yes" to remove /var/lib/venya/ca too. A separate
-#                       choice, separate from the one above: skipping the prompt
-#                       does not purge the CA, and purging the CA does not skip
-#                       the prompt.
+#   VENYA_PURGE_CA    - "no" keeps /var/lib/venya/ca and /var/lib/venya/revocation;
+#                       anything else, including leaving it unset, removes the state
+#                       directory with the database. The default flipped for #751: the
+#                       supported route no longer leaves an anchor standing over a
+#                       dropped database. A separate choice from the prompt above:
+#                       skipping the prompt does not keep the CA, and keeping the CA
+#                       does not skip the prompt.
 ###############################################################################
 
 # --- Self-contained helpers (inlined from venya-common.sh, which stays the
@@ -69,20 +80,28 @@ venya_check_root() {
 venya_print_colors
 venya_check_root
 
-# /var/lib/venya/ca holds the estate root CA and the admin CA. Dropping it takes
-# the trust of every other host down with this service's, so it needs its own
-# opt-in, named for what it removes. VENYA_SKIP_PROMPT answers a prompt; it does
-# not authorise this.
-PURGE_CA="no"
-if [ "${VENYA_PURGE_CA:-}" = "yes" ]; then
-    PURGE_CA="yes"
+# /var/lib/venya/ca holds the estate root CA and the admin CA, and /var/lib/venya/revocation
+# holds the durable revocation record that keeps those CAs honest over a dropped database.
+# Keeping them takes the trust of every other host down with this service's staying enrolled,
+# so it is the choice that needs to be spelled out: VENYA_PURGE_CA=no. Leaving the variable
+# unset removes the state directory with the database. VENYA_SKIP_PROMPT answers a prompt; it
+# does not keep this.
+PURGE_CA="yes"
+if [ "${VENYA_PURGE_CA:-}" = "no" ]; then
+    PURGE_CA="no"
 fi
 
 # Read before any removal, so the closing report and the verify block can tell
-# "kept" from "never installed here".
+# "kept" from "never installed here". The record gets the same reading for the same
+# reason: an absent record after a keep run is a removal, not an absence (#751).
 CA_PRESENT="no"
 if [ -d /var/lib/venya/ca ]; then
     CA_PRESENT="yes"
+fi
+RECORD_DIR="/var/lib/venya/revocation"
+RECORD_PRESENT="no"
+if [ -d "$RECORD_DIR" ]; then
+    RECORD_PRESENT="yes"
 fi
 
 # #755: a state path that is a symlink is not this machine's state, and neither
@@ -90,13 +109,13 @@ fi
 # given as its starting point, and `rm -rf` on a symlink unlinks the NAME, not
 # the tree it points at. So against a linked /var/lib/venya the preserve sweep
 # removed nothing, the survivor probe named nothing, and the run still printed
-# "Venya Core uninstalled."; on the VENYA_PURGE_CA=yes arm it reported the
+# "Venya Core uninstalled."; on the default-wipe arm it reported the
 # estate CA gone while the key material stayed on disk. Refuse both paths before
 # anything is touched, on the same -L test venya-common.sh uses for a symlinked
 # file:// tarball (#327) — a dangling link is refused too, because -L is an lstat
 # and reads true where -e would read "gone".
 STATE_TYPE_REFUSED=""
-for state_path in /var/lib/venya /var/lib/venya/ca; do
+for state_path in /var/lib/venya /var/lib/venya/ca /var/lib/venya/revocation; do
     [ -L "$state_path" ] || continue
     link_target="$(readlink -f -- "$state_path" 2> /dev/null || true)"
     error "State path is a symlink: $state_path${link_target:+ -> $link_target} — refusing to follow it (#755)."
@@ -114,7 +133,7 @@ fi
 # reinstall minted a fresh passphrase beside its own "Admin CA already exists - preserved"
 # and stopped at admin-cert signing, with the venv built and no unit. Both lines are
 # carried into the directory that survives, BEFORE anything is removed, and the run stops
-# before touching state when that cannot be done. VENYA_PURGE_CA=yes takes the CA and the
+# before touching state when that cannot be done. VENYA_PURGE_CA unset takes the CA and the
 # passphrase down together, so the purge arm needs none of this.
 CA_PRESERVED_FILE="/var/lib/venya/ca/ca-key-passphrases.env"
 CORE_ENV_FILE="/etc/venya/venya-core.env"
@@ -152,7 +171,7 @@ if [ "$PURGE_CA" != "yes" ] && [ "$CA_PRESENT" = "yes" ]; then
         if [ -z "$CA_PRESERVED_TMP" ]; then
             error "Could not create a fresh passphrase file beside $CA_PRESERVED_FILE."
             error "Nothing was removed. Either copy $CORE_ENV_FILE aside and re-run, or re-run with"
-            error "VENYA_PURGE_CA=yes to remove the CA as well — a kept CA you cannot open is the state this fixes."
+            error "the CA with everything else — a kept CA you cannot open is the state this fixes."
             exit 1
         fi
         if ! grep -E '^VENYA_(ADMIN_)?CA_KEY_PASSPHRASE=' "$CORE_ENV_FILE" > "$CA_PRESERVED_TMP" \
@@ -161,8 +180,8 @@ if [ "$PURGE_CA" != "yes" ] && [ "$CA_PRESENT" = "yes" ]; then
             || ! mv -T "$CA_PRESERVED_TMP" "$CA_PRESERVED_FILE"; then
             rm -f "$CA_PRESERVED_TMP" 2> /dev/null || true
             error "Could not preserve the CA key passphrases at $CA_PRESERVED_FILE."
-            error "Nothing was removed. Either copy $CORE_ENV_FILE aside and re-run, or re-run with"
-            error "VENYA_PURGE_CA=yes to remove the CA as well — a kept CA you cannot open is the state this fixes."
+            error "Nothing was removed. Either copy $CORE_ENV_FILE aside and re-run, or drop the"
+            error "VENYA_PURGE_CA=no keep — a CA you cannot open is the state this fixes."
             exit 1
         fi
         CA_PRESERVED_LINES="$(grep -cE '^VENYA_(ADMIN_)?CA_KEY_PASSPHRASE=' "$CA_PRESERVED_FILE" 2> /dev/null || true)"
@@ -184,14 +203,20 @@ if [ "${VENYA_SKIP_PROMPT:-}" != "yes" ]; then
         exit 1
     fi
     echo "This will REMOVE Venya Core from $(hostname): service, /opt/venya,"
-    echo "/etc/venya, /var/lib/venya (except the CA), nginx site, trust entries,"
+    echo "/etc/venya, /var/lib/venya, nginx site, trust entries,"
     echo "the PostgreSQL database 'venya', and the venya user."
     if [ "$PURGE_CA" = "yes" ]; then
-        echo "VENYA_PURGE_CA=yes: /var/lib/venya/ca goes too, and with it every"
-        echo "certificate the rest of the estate was enrolled against."
+        echo "/var/lib/venya goes with the database: the estate CA and the durable"
+        echo "revocation record under /var/lib/venya/revocation are removed together,"
+        echo "and with them every certificate the rest of the estate was enrolled"
+        echo "against. That pairing is the point (#751): an anchor left standing over a"
+        echo "dropped database has nothing left to tell it which credentials are dead."
+        echo "Set VENYA_PURGE_CA=no to keep the CA and the record beside it instead."
     else
-        echo "/var/lib/venya/ca (the estate CA) is kept. Set VENYA_PURGE_CA=yes"
-        echo "to remove it."
+        echo "VENYA_PURGE_CA=no: /var/lib/venya/ca and /var/lib/venya/revocation are kept"
+        echo "together, and everything else this install created goes. The record is kept"
+        echo "beside the CA it guards because separating the two is how a revoked"
+        echo "credential comes back (#751)."
         if [ "$CA_PRESERVED_STATE" = "yes" ]; then
             echo "So are its key passphrases: $CA_PRESERVED_FILE ($CA_PRESERVED_LINES line(s), 0600 root)."
         elif [ "$CA_PRESERVED_STATE" = "already" ]; then
@@ -229,12 +254,16 @@ info "Removing directories..."
 rm -rf /opt/venya /etc/venya /var/log/venya
 if [ "$PURGE_CA" = "yes" ]; then
     rm -rf /var/lib/venya
-    info "Removed /var/lib/venya including the estate CA (VENYA_PURGE_CA=yes)."
+    info "Removed /var/lib/venya: the estate CA, the durable revocation record, and the service's own state."
+    info "That is the atomic wipe — the anchor and the revocation record do not outlive the database they must agree with (#751)."
 else
-    # Everything the service owned under the state dir goes; the CA directory
-    # is the one thing left in place.
+    # Everything the service owned under the state dir goes; the CA directory and the
+    # durable revocation record are the two things left in place, and they are left as a
+    # pair. Keeping an anchor without the record would re-create the loss this run exists
+    # to close: the database is about to go, and the record is the only thing that will
+    # still know what was revoked (#751).
     if [ -d /var/lib/venya ]; then
-        find /var/lib/venya -mindepth 1 -maxdepth 1 ! -name ca -exec rm -rf {} +
+        find /var/lib/venya -mindepth 1 -maxdepth 1 ! -name ca ! -name revocation -exec rm -rf {} +
     fi
 fi
 rm -rf /var/backups/venya
@@ -288,19 +317,26 @@ fi
 # is still there and nothing else is.
 if [ "$PURGE_CA" = "yes" ]; then
     if [ -e /var/lib/venya ] || [ -L /var/lib/venya ]; then
-        error "/var/lib/venya still present after VENYA_PURGE_CA=yes — inspect manually."
+        error "/var/lib/venya still present after the default wipe — inspect manually."
         VERIFY_FAILED=1
     fi
 else
     if [ "$CA_PRESENT" = "yes" ] && [ ! -d /var/lib/venya/ca ]; then
-        error "estate CA missing at /var/lib/venya/ca — removed without VENYA_PURGE_CA=yes."
+        error "estate CA missing at /var/lib/venya/ca — removed while VENYA_PURGE_CA=no asked to keep it."
         VERIFY_FAILED=1
     fi
     while IFS= read -r leftover; do
         [ -n "$leftover" ] || continue
         error "$(basename "$leftover") still present at $leftover — inspect manually."
         VERIFY_FAILED=1
-    done < <(find /var/lib/venya -mindepth 1 -maxdepth 1 ! -name ca 2> /dev/null || true)
+    done < <(find /var/lib/venya -mindepth 1 -maxdepth 1 ! -name ca ! -name revocation 2> /dev/null || true)
+    # #751: the keep arm keeps the pair or it keeps nothing. A preserved CA whose durable
+    # revocation record was swept anyway is the resurrection path with the paperwork done
+    # politely, so the survivor this arm must fail on is the ABSENT record.
+    if [ "$RECORD_PRESENT" = "yes" ] && [ ! -d "$RECORD_DIR" ]; then
+        error "durable revocation record missing at $RECORD_DIR — removed while VENYA_PURGE_CA=no asked to keep it (#751)."
+        VERIFY_FAILED=1
+    fi
     # Finding 244: the CA and the material that opens it are kept as one pair, so the pair
     # is verified as one pair. A preserved key with no preserved passphrase is the state
     # this run exists to prevent, and a broad mode is the state #606/#610 prevent.
@@ -345,9 +381,20 @@ fi
 
 info "Venya Core uninstalled."
 if [ "$PURGE_CA" = "yes" ]; then
-    echo "Removed as asked (VENYA_PURGE_CA=yes): /var/lib/venya"
+    echo "Removed as asked (the default): /var/lib/venya — the estate CA and the durable"
+    echo "revocation record went with the database, so nothing here can present an old"
+    echo "certificate to a store that has forgotten it was revoked (#751)."
 elif [ "$CA_PRESENT" = "yes" ]; then
     echo "Left in place: /var/lib/venya/ca (the estate CA)."
+    if [ "$RECORD_PRESENT" = "yes" ]; then
+        echo "Left in place: $RECORD_DIR (the durable revocation record) — kept beside the"
+        echo "CA it guards, because a preserved anchor with a swept record is the resurrection"
+        echo "path this run exists to close (#751)."
+    else
+        echo "Not present to keep: $RECORD_DIR — this core wrote no durable revocation record,"
+        echo "so a credential revoked before this run is revoked only in the database being"
+        echo "dropped. Revoke again after a reinstall if that matters (#751)."
+    fi
     if [ "$CA_PRESERVED_STATE" = "yes" ]; then
         echo "Left in place: $CA_PRESERVED_FILE ($CA_PRESERVED_LINES passphrase line(s), 0600 root) — the"
         echo "material that opens that CA's keys, kept beside it so an unattended reinstall"
@@ -358,6 +405,8 @@ elif [ "$CA_PRESENT" = "yes" ]; then
         warn "No CA key passphrase found on this machine ($CORE_ENV_FILE is gone), so none was kept:"
         warn "the CA stays encrypted and unreadable to a reinstall that does not supply its passphrase."
     fi
-    echo "To remove the CA and its preserved passphrase deliberately, re-run with VENYA_PURGE_CA=yes."
+    echo "To remove the CA, its preserved passphrase and the revocation record beside it,"
+    echo "re-run without VENYA_PURGE_CA=no — that is the default, and it is the face that"
+    echo "leaves no path from a dropped database back to a revoked credential."
 fi
 echo "Kept (shared infrastructure): nginx + postgresql packages."

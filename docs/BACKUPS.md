@@ -8,7 +8,7 @@
 > test at the end of this doc before you depend on any of it. Where this page and your live
 > host disagree (`ls -l`, `sudo -u postgres psql`), the host wins.
 
-Venya splits its critical state across **four** places, and they only work **together**. A
+Venya splits its critical state across **five** places, and they only work **together**. A
 database backup alone is worthless: the secrets in it are ciphertext that cannot be
 decrypted without the passphrase in `/opt/venya/.env`. Read "The pairings" before you back
 up anything. Per-surface file *modes* are stated in their own table — see "Delivered modes,
@@ -22,6 +22,7 @@ per CA-material surface", which also covers `/etc/venya/admin/`.
 | 2 | **Server env file** | `/opt/venya/.env` (mode `0600`, `venya:venya`) | **No** | Holds `VENYA_DB__PASSPHRASE` (the KEK input that decrypts every secret), `VENYA_RECOVERY_CODE_PEPPER`, and the DB URL+password. |
 | 3 | **CA passphrase env file** | `/etc/venya/venya-core.env` (mode `0640`, `root:venya`) | **No** | Holds `VENYA_CA_KEY_PASSPHRASE` and `VENYA_ADMIN_CA_KEY_PASSPHRASE` — the only things that can decrypt the CA private keys — and, since ticket 684's boot-registration fix, the admin credential pair `VENYA_ADMIN_CERT` and `VENYA_ADMIN_KEY` (ticket 841): two paths, not secrets, that tell the core where the credential the installer minted lives and name the same pair to any shell that sources the file. The CLI requires both halves together, so one without the other makes an admin command die at construction rather than at the server. On an admin-mTLS core those names are the installer's own lines — it mints the credential and rewrites the pair on every run — and on a core with admin mTLS off, the installer writes no such line and leaves an operator's own value exactly as it found it. Since ticket 845 the same is true of `VENYA_ADMIN_CA_KEY_PASSPHRASE`: a run with admin mTLS off owns none of the three admin names and carries the passphrase it did not mint, so turning the gate off and back on needs nothing supplied — the value that opens the admin CA key stays where the next run looks for it. |
 | 4 | **CA material** | `/var/lib/venya/ca/` (mode `0700`) — `ca.crt` (mode `0644`) + **encrypted** `ca.key` (mode `0600`), and `admin-ca/` (mode `0700`) — `admin-ca.crt` (mode `0644`) + **encrypted** `admin-ca.key` (mode `0600`) | **No** | The root CA signs server TLS certs, relay client certs, and every executor cert. The Admin CA signs admin mTLS certs. Lose the CA → every certificate is unverifiable and nothing can be re-issued. |
+| 5 | **Durable revocation record** | `/var/lib/venya/revocation/` (mode `0700`) — `revocations.jsonl` (mode `0600`) | **No** | The revocations that must outlive the database (ticket 751): one append-only line per revoked credential, keyed on the serial, carrying that certificate's expiry and the moment it was revoked. **Back it up with the CA, never apart from it** — the anchor and the record are one custody pair, because a restored CA with no record verifies credentials nothing left can name as revoked. Restore into the same directory with the same modes, and let the core re-narrow them on its next write. |
 
 ### Delivered modes, per CA-material surface
 
@@ -33,6 +34,7 @@ directory, which this document did not previously list. Each row names the pin t
 |---|---|---|---|---|
 | `/var/lib/venya/ca/` | **`0700`** | `venya:venya` | `chmod 700 /var/lib/venya/ca` in `venya_create_directories` (`venya-common.sh`), plus `os.chmod(str(ca_dir), 0o700)` in the CA-generation step (`install-venya-core.sh`) | **yes, unconditionally** — neither pin is inside the admin-mTLS block |
 | `/var/lib/venya/ca/admin-ca/` | **`0700`** | `venya:venya` | `install -d -m 0700 -o venya -g venya "$ADMIN_CA_DIR"` (`install-venya-core.sh`) | every admin-mTLS run — `install -d` re-applies the mode to an existing directory. Skipped when admin mTLS is off. |
+| `/var/lib/venya/revocation/` | **`0700`** | `venya:venya` | `install -d -m 0700 -o venya -g venya /var/lib/venya/revocation` (`install-venya-core.sh`), and the product re-narrows the directory to `0700` and the record file to `0600` on every append (ticket 751) | every run — `install -d` re-applies the mode to an existing directory, and a core installed by an older script creates it on its first revoke |
 | `/etc/venya/admin/` | **`0700`** | `venya:venya` | `install -d -m 0700 -o venya -g venya "$ADMIN_CERT_DIR"` (`install-venya-core.sh`); inside it the mint writes `admin.crt` `0644` and `admin.key` `0600` — that pair is **excluded from the backup set**, see "The machine-plane admin pair is excluded from the backup set" below | every admin-mTLS run. Skipped when admin mTLS is off. |
 | `/opt/venya/.env` | `0600` | `venya:venya` | item 2 above (`chmod 600`) | every run |
 | `/etc/venya/venya-core.env` | `0640` | `root:venya` | item 3 above (`chmod 0640`) | every run |
@@ -70,7 +72,11 @@ signs them before your backup's CA material is put back, so after restoring the 
 re-issue them from the restored CAs — see step 5 of "Restore".
 
 ## The pairings — why a partial backup is a lost backup
-
+- **Revocations** survive only with **#4 (the CA) + #5 (the durable record) together** (ticket 751).
+  Either half alone is a hazard: a CA restored without its record verifies credentials that only the
+  dropped database knew were revoked, and a record restored beside a different anchor names serials
+  that anchor never signed. Back them up in one archive — the command in "What must be backed up"
+  takes both — and restore them as the same pair.
 - **Secrets** recover only with **#1 (DB: ciphertext + KEK salt) + #2 (`VENYA_DB__PASSPHRASE`)**.
   Envelope encryption: a random DEK per secret is wrapped by the KEK (AES-256-KW); the KEK
   is derived from the passphrase **and** a salt stored in the DB (`venya_config`). Missing
@@ -192,7 +198,8 @@ sudo tar -czpf /root/venya-backup/venya-secrets-$(date -u +%Y%m%dT%H%M%SZ).tar.g
   -C / \
   opt/venya/.env \
   etc/venya/venya-core.env \
-  var/lib/venya/ca
+  var/lib/venya/ca \
+  var/lib/venya/revocation
 ```
 
 Verify the archive captured the CA key and both env files:

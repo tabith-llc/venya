@@ -10,7 +10,7 @@ Mechanism, measured before it was written down. `find` with the default `-P` doe
 given as its starting point, and `rm -rf` on a symlink unlinks the NAME, not the tree it points at. So when
 `/var/lib/venya` is a symlink instead of a directory, the #749 preserve sweep (`find ... -mindepth 1
 -maxdepth 1 ! -name ca -exec rm -rf {} +`) removes nothing, the survivor probe names nothing, and the run
-prints "Venya Core uninstalled." over a state tree it never touched. On the VENYA_PURGE_CA=yes arm the same
+prints "Venya Core uninstalled." over a state tree it never touched. On the default wipe arm the same
 shape reads the other way: `rm -rf /var/lib/venya` takes the link, the closing `[ -e ]` verify answers GONE,
 and the estate CA — ca.key and admin-ca/admin-ca.key included — is still on disk at the target while the run
 reports a purge that did not happen. Either way the operator is told the machine is clean.
@@ -105,11 +105,12 @@ def _break_symlink_guard(h: _RootHarness) -> None:
 
 
 def test_real_state_dir_and_real_ca_are_not_refused() -> None:
-    """No false positive on the preserve arm: a real /var/lib/venya with a real
-    ca/ inside runs the whole uninstall, keeps the CA, never mentions a refusal."""
+    """No false positive on the keep arm (#751 made the wipe the default, so this is the
+    arm that preserves now): a real /var/lib/venya with a real ca/ inside runs the whole
+    uninstall, keeps the CA and the durable record, never mentions a refusal."""
     with tempfile.TemporaryDirectory() as tmp:
         h = _core(tmp)
-        r = h.run()
+        r = h.run(purge="no")
         assert r.returncode == 0, r.stdout + r.stderr
         assert "refusing to follow it" not in r.stdout, r.stdout
         assert "Venya Core uninstalled." in r.stdout
@@ -118,11 +119,11 @@ def test_real_state_dir_and_real_ca_are_not_refused() -> None:
 
 
 def test_real_state_dir_still_purges_on_the_opt_in() -> None:
-    """No false positive on the other arm: the guard does not blunt a legitimate
-    VENYA_PURGE_CA=yes run against real directories."""
+    """No false positive on the other arm: the guard does not blunt the default wipe —
+    or the VENYA_PURGE_CA=yes spelling of it — against real directories."""
     with tempfile.TemporaryDirectory() as tmp:
         h = _core(tmp)
-        r = h.run(purge="yes")
+        r = h.run()
         assert r.returncode == 0, r.stdout + r.stderr
         assert not (h.root / _STATE).exists()
         assert "Removed as asked" in r.stdout
@@ -241,7 +242,8 @@ def test_shipped_bytes_guard_both_paths_and_the_ticket() -> None:
     """The refusal is judged against the literal paths an operator's machine holds,
     not a rebased tmp copy, and it cites the ticket it closes."""
     src = _source()
-    assert "for state_path in /var/lib/venya /var/lib/venya/ca; do" in src, src
+    # #751: the record directory is a state path too, so the same refusal reaches it.
+    assert "for state_path in /var/lib/venya /var/lib/venya/ca /var/lib/venya/revocation; do" in src, src
     assert '[ -L "$state_path" ] || continue' in src, src
     assert "#755" in src
     assert "Nothing was removed:" in src
@@ -251,7 +253,7 @@ def test_guard_precedes_every_removal_line() -> None:
     """Position is part of the guard: it must sit before the first removal in the
     script, or it is a report and not a refusal."""
     src = _source()
-    guard = src.index("for state_path in /var/lib/venya /var/lib/venya/ca; do")
+    guard = src.index("for state_path in /var/lib/venya /var/lib/venya/ca /var/lib/venya/revocation; do")
     first_rm = min(src.index(m) for m in ("rm -f /etc/systemd", "rm -rf /opt/venya", "rm -rf /var/lib/venya"))
     assert guard < first_rm, "the guard sits after a removal"
     assert src.index("exit 1", guard) < first_rm

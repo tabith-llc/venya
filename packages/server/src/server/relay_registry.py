@@ -34,6 +34,14 @@ Revocation is TERMINAL and never inferred here: this module writes registration
 facts and nothing else. It will not clear ``revoked_at`` on a row it re-sees, so a
 rebooted core cannot un-revoke itself (``revoke`` is the only writer of that column,
 and there is no un-revoke in alpha — same law as ``Executor.revoked_at``).
+
+#751 adds the boundary case the sentence above does not reach. A row that is ABSENT because the
+database was dropped or restored from an older backup is indistinguishable, off the registry alone,
+from a credential that was never revoked — so the boot that re-registers it IS the resurrection. The
+module now consults the durable revocation record before it CREATES a row, and on a hit creates it
+already revoked, carrying the record's own timestamp and reason. That is a recorded fact copied
+forward, not an inference: nothing here ever decides that a credential is revoked, and nothing here
+ever clears a revocation.
 """
 
 from __future__ import annotations
@@ -41,6 +49,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -154,9 +163,29 @@ def register_relay_credential(session: Any, facts: RelayCredentialFacts) -> str:
     ``"present"`` on a row that already exists for this serial — and the existing
     ``revoked_at`` is LEFT EXACTLY AS IT IS. That is the load-bearing half: a boot
     must never be able to un-revoke a credential by re-registering it.
+
+    #751 adds the other half, which the shipped guard did not reach: a row that is ABSENT because
+    the database was dropped or restored from an older backup, for a serial the durable record
+    names. Registering that serial live would make the boot itself the resurrection — the registry
+    row IS this plane's revocation truth, so an absent row is indistinguishable from a never-revoked
+    one. The durable record is consulted before the insert and, on a hit, the row is created
+    ALREADY REVOKED with the record's own timestamp and no other change, so the module's invariant
+    ("exists on disk => exists here") holds and the terminal flag stays terminal. A genuinely
+    never-seen serial is not in the record and onboards through this same path unchanged — refusing
+    all unknowns at boot would be the blanket-refusal defect on the wrong plane.
+
+    The record resolves from the installed config rather than from an argument, which is what keeps
+    this signature (and every caller of it, the boot ingest and the register route alike) exactly as
+    #597 shipped it.
+
+    Raises ``RevocationReadUnavailable`` when a record is configured and cannot be read: not
+    registering is the fail-closed answer there, and the app-level arm already turns that into the
+    shipped list-state 503 for the register route (refs #751).
     """
     from core.iam.models import CoreRelayCredential
     from core.utils.cert_serial import serial_match_clause
+
+    from . import revocation_record
 
     # Matched with the tolerant clause, not by string equality: the caller may hand us a
     # serial spelled any way (#481 is exactly the class where a differently-spelled
@@ -169,20 +198,36 @@ def register_relay_credential(session: Any, facts: RelayCredentialFacts) -> str:
     if existing is not None:
         return "present"
 
-    session.add(
-        CoreRelayCredential(
-            serial_number=facts.serial_number,
-            common_name=facts.common_name,
-            hostname=facts.hostname,
-            cert_fingerprint=facts.cert_fingerprint,
-            public_key_hash=facts.public_key_hash,
-            signing_ca_subject=facts.signing_ca_subject,
-            signing_ca_aki=facts.signing_ca_aki,
-            issued_at=facts.issued_at,
-            not_after=facts.not_after,
-        )
+    record_dir, record_timeout_ms = revocation_record.settings(None)
+    durable = (
+        revocation_record.revocation_for(record_dir, facts.serial_number, timeout_ms=record_timeout_ms)
+        if record_dir
+        else None
     )
+    row = CoreRelayCredential(
+        serial_number=facts.serial_number,
+        common_name=facts.common_name,
+        hostname=facts.hostname,
+        cert_fingerprint=facts.cert_fingerprint,
+        public_key_hash=facts.public_key_hash,
+        signing_ca_subject=facts.signing_ca_subject,
+        signing_ca_aki=facts.signing_ca_aki,
+        issued_at=facts.issued_at,
+        not_after=facts.not_after,
+    )
+    if durable is not None:
+        row.revoked_at = datetime.fromisoformat(durable["revoked_at"])
+        row.revoke_reason = revocation_record.RECORD_REFUSAL_REASON
+    session.add(row)
     session.commit()
+    if durable is not None:
+        logger.warning(
+            "Relay credential registry: created REVOKED serial=%s CN=%s — the durable revocation "
+            "record names this credential and the registry row does not, which is the shape of a "
+            "database act. The boot did not revive it (#751).",
+            facts.serial_number,
+            facts.common_name,
+        )
     return "created"
 
 
