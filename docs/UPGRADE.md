@@ -208,12 +208,15 @@ Notes:
 
 ## Operator keys in the unit EnvironmentFile
 
-`/etc/venya/venya-core.env` is regenerated on a re-run too, and it holds the two
-CA-key passphrases (`VENYA_CA_KEY_PASSPHRASE`, `VENYA_ADMIN_CA_KEY_PASSPHRASE`).
-Those two names are owned by the installer and follow it; **every other line is
-the operator's and is carried across the rewrite** (ticket 824) — assignment or
-comment, byte-for-byte, under the marker; blank lines are not re-emitted, because a
-blank line sets nothing:
+`/etc/venya/venya-core.env` is regenerated on a re-run too. The installer owns four
+names in it where admin mTLS is enabled — the two CA-key passphrases
+(`VENYA_CA_KEY_PASSPHRASE`, `VENYA_ADMIN_CA_KEY_PASSPHRASE`) and the two admin
+credential paths (`VENYA_ADMIN_CERT`, `VENYA_ADMIN_KEY`), two passphrases plus two
+paths — and two where it is not: the passphrases alone. `CORE_ENV_KEYS_MANAGED` in
+`install-venya-core.sh` is that list. Those names are owned by the installer and follow
+it; **every other line is the operator's and is carried across the rewrite** (ticket
+824) — assignment or comment, byte-for-byte, under the marker; blank lines are not
+re-emitted, because a blank line sets nothing:
 
 ```
 # --- operator-added keys preserved across re-run (installer) ---
