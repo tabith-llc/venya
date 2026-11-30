@@ -30,6 +30,7 @@ Nothing here stubs the code under test.
 
 import ipaddress
 import logging
+import pathlib
 import socket
 import ssl
 import threading
@@ -44,6 +45,7 @@ from core.siem_stream import (
     SiemDeliveryRefused,
     SiemEmitter,
     SiemSender,
+    SiemSenderIdentity,
     SiemStreamConfig,
     classify_event_type,
     frame_octet_count,
@@ -128,16 +130,25 @@ def mtls(tmp_path_factory):
     }
 
 
+def _identity(cert_path, key_path):
+    """The fixture pair presented the way the product presents its own: from memory, never a path.
+
+    `iid 842` / `R-3171` cl.3 removed `client_cert_path` and `client_key_path`, so a cell that wants a
+    particular client half hands over the two PEMs and the stream loads them through a memfd. A pytest
+    fixture has no deployment CA to mint against, hence the read; on a running core the pair comes from
+    `CAManager.mint_siem_sender_leaf` and is never read from a file at all.
+    """
+    cert_pem = pathlib.Path(cert_path).read_bytes()
+    key_pem = pathlib.Path(key_path).read_bytes()
+    not_after = x509.load_pem_x509_certificate(cert_pem).not_valid_after_utc
+    return SiemSenderIdentity(lambda: (cert_pem, key_pem, not_after))
+
+
 def _sender(mtls, client=None):
     cert, key = mtls["client_refused"] if client is None else client
-    return SiemSender(
-        SiemStreamConfig(
-            collector_host="127.0.0.1",
-            ca_cert_path=mtls["ca_trusted"],
-            client_cert_path=cert,
-            client_key_path=key,
-        )
-    )
+    config = SiemStreamConfig(collector_host="127.0.0.1", ca_cert_path=mtls["ca_trusted"])
+    config.attach_sender_identity(_identity(cert, key))
+    return SiemSender(config)
 
 
 def _line(n=1):

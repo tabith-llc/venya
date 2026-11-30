@@ -123,6 +123,43 @@ is no evidence that the relay arm is receiving. The boot read is `systemctl is-e
 arm you did not choose has to be disabled, not stopped, or it re-arms at boot and races the other one for
 the socket.
 
+## Who signs the sender, and what that admission covers
+
+Read this before widening any anchor here, because it is a stated consequence of how the sender credential
+is made and not a property of these files.
+
+The core mints the client certificate it presents on this stream itself, under the **deployment CA** — the
+same CA that signs executor leaves and Governance Export Pack leaves (`iid 842` at `R-3171`; the mint is
+`CAManager.mint_siem_sender_leaf`, the holder is `core.siem_stream.SiemSenderIdentity`). Pointing a
+collector's trust anchor at that CA is what lets a sender through, and an anchor admits a **chain**, so the
+thing this posture creates is a cross-class admission: at an intake that verifies chains rather than
+purposes, any leaf that CA signs chains — an executor leaf, a pack leaf, a sender leaf. That is not the
+state of the release before this change: the worked example here anchors on a test fixture
+(`CN=VENYA-TEST-CA-1921`), and pack leaves chain at the pack verifier and not at the sink. Adopting the
+deployment CA as the collector anchor is the act that makes the overlap real, and it is worth having on its
+own terms rather than on a claim that nothing changed:
+
+- **The privilege a presented leaf buys is a bounded one: posting to a log sink.** Nothing in the venya API
+  admits a caller to a vault read, a command execution or an admin plane on the strength of a certificate
+  this sink saw; the executor plane and the admin plane each check their own thing, and the sender's leaf is
+  not one of them.
+- **The leaf says what it is, twice.** Its common name is `siem-sender-g<N>` — the same generation suffix
+  the pack leaves carry, with a prefix that names the family, so one inspection command over the anchor tells
+  a reader which class a leaf belongs to — and its extended key usage is client authentication ONLY. An
+  executor leaf carries server authentication as well; a sender leaf never does, so it cannot present itself
+  as an endpoint even to an intake that looks at chains.
+- **Every credential in that family is short-lived.** 30 days, re-minted ahead of the bound by the sender and
+  ending on its own for the others. A forgeable window shrinks instead of sitting open until someone rotates
+  it.
+- **The next step is already named.** A dedicated sender CA (road (v) in the `iid 842` decision space) is the
+  post-beta upgrade, and nothing in the shipped sender path bricks it: the anchor is one file to swap and the
+  credential is re-minted from the CA the operator points at, so the upgrade is a re-anchor, not a rewrite.
+
+So the residual is stated rather than inherited: mutual TLS on this stream is real authentication against a
+log sink, and it is bought by making the deployment CA an anchor the sink trusts. If a deployment cannot
+accept that, the answer is a dedicated sender CA, and the collector keeps its own fixture anchor until one
+exists — not a widened bundle here, and not a disabled verification (root §4).
+
 ## What the measurement settled (and who measured it)
 
 Legs 1379 and 1388 ran real Logstash 9.0.4 and real fluentd 1.19.4 on a disposable guest with

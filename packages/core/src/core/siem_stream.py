@@ -53,16 +53,17 @@ import logging
 import os
 import socket
 import ssl
+import threading
 from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx2
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
 logger = logging.getLogger("venya.siem.emitter")
 
@@ -233,6 +234,198 @@ def classify_event_type(event_type: str) -> str | None:
     return _EVENT_TYPE_CLASS.get(event_type)
 
 
+#: How far before its own `notAfter` an armed stream re-mints its sender credential (`R-3171` cl.5). One
+#: day, stated as a spec constant and read as a number nowhere else: the rule is PROACTIVE, so a delivery
+#: failure is never what triggers a mint, and a margin short enough to let a leaf die mid-session would turn
+#: hygiene into the outage it exists to avoid.
+SIEM_SENDER_REMINT_MARGIN_SECONDS = 24 * 60 * 60
+
+#: What the anonymous in-memory file carrying the presented credential is named, so `readlink` on its
+#: `/proc/self/fd/N` says what it holds. Content-free on purpose: no serial, no host, no path anyone can open.
+SIEM_SENDER_MEMFD_NAME = "venya-siem-sender"
+
+
+class SiemSenderUnmintable(RuntimeError):
+    """The stream could not put a live sender credential on its own TLS context.
+
+    One name for the roads that are the same customer sentence: the deployment CA is unusable, the mint
+    refused the generation it was given, or the credential handed back is not presentable. It is a
+    `RuntimeError` and deliberately NOT a new announced class — `R-3040` cl.9 ruled exactly two announced
+    failure types and `R-3171` cl.5 reuses the shipped terminal state. The transports surface it as the
+    `SiemHandshakeFailure` it is ("a registration problem named as one, never as an outage"), so the
+    destination is counted, announced, and lapses on `delivery_attempt_bound` like any other refusal.
+    """
+
+
+@dataclass(frozen=True)
+class SiemSenderCredential:
+    """One sender leaf and its private half, both held as bytes in this process's memory.
+
+    The private half is what `load_cert_chain` reads and what `destroy()` drops. It is never a path, never a
+    `tempfile`, never a filesystem object: `R-3171` cl.4 forbids the `tempfile.mkstemp` shape on this road
+    because key material reaching a filesystem is `iid 843`'s defect class, and that row stays open after
+    this leg — road (iv) makes its product half reachable, it does not discharge it.
+
+    `not_after` is offset-aware UTC (root §13). A naive bound compared against `datetime.now(UTC)` raises,
+    which is the right outcome and the wrong reason, so the shape is checked where it can be named.
+    """
+
+    cert_pem: bytes
+    key_pem: bytes
+    not_after: datetime
+
+    def __post_init__(self) -> None:
+        if not self.cert_pem or not self.key_pem:
+            raise ValueError(
+                "a sender credential carries a certificate half AND a key half; an empty half is no credential"
+            )
+        if self.not_after.tzinfo is None or self.not_after.tzinfo.utcoffset(self.not_after) is None:
+            raise ValueError("siem sender notAfter must be offset-aware UTC (root §13) — refusing to hold it")
+
+
+class SiemSenderIdentity:
+    """The armed stream's credential holder: one mint, presented from memory, re-minted before it lapses.
+
+    Three rules live here and nowhere else on this surface.
+
+    1. **Custody** (`R-3171` cl.4). The credential comes from the caller's `mint` — on the shipped road the
+       deployment CA's own `CAManager.mint_siem_sender_leaf`, so the core signs its own sender and no CA half
+       and no sender half travels between hosts — and it is presented by writing both halves into an
+       anonymous memory fd and giving `load_cert_chain` the `/proc/self/fd/N` name. Both halves of that route
+       are MEASURED at leg 2076 (python 3.14.4, on `PROTOCOL_TLS_CLIENT`, the purpose this arm uses):
+       `load_cert_chain` refuses a Python file object and accepts a memfd path, and the fd may be CLOSED
+       IMMEDIATELY AFTER THE LOAD with the context still presenting the credential to a `CERT_REQUIRED`
+       listener. So the key is in memory for the length of one call and never at a path that outlives it.
+       # shortcut: the memory fd is created with MFD_CLOEXEC only — no sealing and no mlock — so the pages
+       holding the private half stay swappable for the length of that one call; upgrade when page-locked
+       sender key custody is ruled as a product requirement (the post-beta road, `R-3164`'s road table).
+    2. **Proactive re-mint** (`R-3171` cl.5). A credential inside `margin` of its own `notAfter` is replaced
+       BEFORE the attempt that would have used it. A delivery failure is never the trigger: a failing send
+       re-dials the same live credential on the shipped backoff, which is what keeps an outage distinguishable
+       from a registration problem in the announced rows. Sink-side expiry refusal stays as it shipped — the
+       margin is hygiene, not a replacement for the sink enforcing the bound.
+    3. **One credential, one host** (`iid 842` C4). One holder per stream, and both transports are handed that
+       one holder, so the syslog arm and the webhook arm present the same leaf and no private half goes near a
+       sink. `destroy()` is the shutdown road and the cell that wants the release stated.
+    """
+
+    def __init__(
+        self,
+        mint: Callable[[], tuple[bytes, bytes, datetime]],
+        *,
+        margin_seconds: float = SIEM_SENDER_REMINT_MARGIN_SECONDS,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        """`mint` takes no argument and returns (cert_pem, key_pem, not_after): it IS the deployment's mint.
+
+        `clock` exists so a cell can stand inside the margin and outside it without waiting 29 days. The
+        product passes nothing and gets `datetime.now(UTC)`, and a caller that passed a naive clock would be
+        refused by the comparison below rather than silently drifting (root §13).
+        """
+        if not callable(mint):
+            raise TypeError("SiemSenderIdentity takes a callable mint returning (cert_pem, key_pem, not_after)")
+        if margin_seconds <= 0:
+            raise ValueError(f"the re-mint margin must be > 0, got {margin_seconds!r} — a zero margin is no margin")
+        self._mint = mint
+        self._margin = timedelta(seconds=margin_seconds)
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._lock = threading.Lock()
+        self._credential: SiemSenderCredential | None = None
+        # Mints this holder has performed. The cell grading "the margin fired a re-mint, not a lapse" reads
+        # this, because the count is the only visible difference between those two roads.
+        self.mint_count = 0
+
+    @property
+    def credential(self) -> SiemSenderCredential | None:
+        """What is held right now, without triggering a mint. None after a failure or a destroy."""
+        return self._credential
+
+    def current(self) -> SiemSenderCredential:
+        """The live credential: minted once, re-minted proactively, never carried past its own bound.
+
+        The lock is held across the mint deliberately. Two transports reach one holder, and a check-then-mint
+        with no gate would let both find the same stale credential and mint twice for one cycle — a second
+        private half nobody holds and nothing destroys. A mint that fails leaves NO credential behind rather
+        than carrying the old one on as a maybe-live one.
+        """
+        now = self._clock()
+        if now.tzinfo is None or now.tzinfo.utcoffset(now) is None:
+            raise ValueError("the SIEM sender clock must be offset-aware UTC (root §13)")
+        held = self._credential
+        if held is not None and now < held.not_after - self._margin:
+            return held
+        with self._lock:
+            held = self._credential
+            if held is not None and now < held.not_after - self._margin:
+                return held
+            try:
+                cert_pem, key_pem, not_after = self._mint()
+            except Exception as exc:
+                self._credential = None
+                raise SiemSenderUnmintable(
+                    f"the SIEM sender credential could not be minted ({type(exc).__name__}: {exc}); "
+                    "nothing is presented and no delivery is claimed"
+                ) from exc
+            try:
+                credential = SiemSenderCredential(cert_pem=cert_pem, key_pem=key_pem, not_after=not_after)
+            except ValueError as exc:
+                self._credential = None
+                raise SiemSenderUnmintable(f"the minted SIEM sender credential is not presentable: {exc}") from exc
+            if now >= credential.not_after:
+                # Inside the margin is hygiene and re-mints; past the bound at the moment of minting is a
+                # refusal. The two are different sentences and only one of them is a healthy stream.
+                self._credential = None
+                raise SiemSenderUnmintable(
+                    f"the minted SIEM sender credential is already past its own notAfter "
+                    f"({credential.not_after.isoformat()}): the deployment clock and the CA disagree"
+                )
+            self._credential = credential
+            self.mint_count += 1
+            logger.info(
+                "SIEM sender: minted a sender credential valid to %s (%d in this process).",
+                credential.not_after.isoformat(),
+                self.mint_count,
+            )
+            return credential
+
+    def load_into(self, ctx: ssl.SSLContext) -> None:
+        """Put the live credential on `ctx` through an anonymous memory fd, and close the fd.
+
+        The order IS the custody claim: mint, write, load, close. `os.memfd_create` rather than
+        `tempfile` because a memfd has no directory entry at all — `readlink` on the proc name answers
+        `/memfd:venya-siem-sender (deleted)` — so there is no window in which a key half sits at a path
+        another process could open, and `MFD_CLOEXEC` keeps even the descriptor out of any child.
+
+        A load that fails is reported as `SiemSenderUnmintable` and never swallowed into a dial with no
+        certificate: presenting nothing is the fail-open `iid 842` was filed against.
+        """
+        credential = self.current()
+        fd: int | None = None
+        try:
+            fd = os.memfd_create(SIEM_SENDER_MEMFD_NAME, os.MFD_CLOEXEC)
+            with os.fdopen(fd, "wb", closefd=False) as handle:
+                handle.write(credential.cert_pem)
+                handle.write(credential.key_pem)
+                handle.flush()
+            ctx.load_cert_chain(f"/proc/self/fd/{fd}")
+        except (OSError, ValueError) as exc:
+            self._credential = None
+            raise SiemSenderUnmintable(
+                f"the SIEM sender credential could not be put on the TLS context ({type(exc).__name__}: {exc}); "
+                "nothing is presented and no delivery is claimed"
+            ) from exc
+        finally:
+            if fd is not None:
+                # Measured at leg 2076: the credential survives this close, so the key need not stay
+                # reachable for the life of the session it was loaded for.
+                os.close(fd)
+
+    def destroy(self) -> None:
+        """Drop the credential. The next `current()` mints again; nothing here can be re-loaded later."""
+        with self._lock:
+            self._credential = None
+
+
 class SiemStreamConfig(BaseModel):
     """The emitter's transport configuration. HTTPS-precedent shape (``AuditForwarderConfig``):
     a remote without a CA path is refused at load, and a CA path that does not exist is refused too.
@@ -246,8 +439,18 @@ class SiemStreamConfig(BaseModel):
 
     collector_host: str = Field(min_length=1)
     ca_cert_path: str = Field(description="CA that signed the collector's leaf — mandatory (`R-2941`)")
-    client_cert_path: str | None = None
-    client_key_path: str | None = None
+    #: The sender's client credential is NOT configured. `iid 842` / `R-3171` cl.3 removed
+    #: ``client_cert_path`` and ``client_key_path`` and their ``VENYA_SIEM__*`` spellings rather than
+    #: adapting them, because the guard that read them was a conjunction: an armed stream with one name set
+    #: dialled with NO client certificate and the failure still looked like a healthy session. An armed
+    #: stream self-mints now, so there is no operator-supplied pair to half-set and no private half for an
+    #: operator to place on a filesystem.
+    #:
+    #: What replaces them is WIRING, not a setting, and it is a private attribute so it cannot be mistaken
+    #: for one: it is not a `model_field`, it takes no env name, it is not dumped, and the section refuses
+    #: any key an operator writes in that namespace exactly as it refused the pair. See
+    #: `attach_sender_identity`.
+    _sender_identity: SiemSenderIdentity | None = PrivateAttr(default=None)
     #: The webhook destination (`R-3040` Q1=A: one sender, two transports). HTTPS only — a plaintext
     #: endpoint is refused at config load, the same shape as the shipped
     #: ``AuditForwarderConfig::_require_verified_https_remote`` (root §4, `R-3040` Q2: mTLS only, no
@@ -326,18 +529,40 @@ class SiemStreamConfig(BaseModel):
             )
         return v
 
+    def attach_sender_identity(self, identity: SiemSenderIdentity) -> SiemStreamConfig:
+        """Hand the armed stream the holder that mints what it presents. Returns self, for the seam.
+
+        One call site (`server.siem_stream_runtime.build_siem_stream`, the product's only construction
+        site) and one direction: the holder is built from the deployment CA, never from a file an operator
+        named, so the identity a stream presents is the identity this core signed and nothing else. Attaching
+        twice is refused rather than last-write-wins: two holders on one config means two private halves in
+        one process and no answer to which one a sink saw.
+        """
+        if self._sender_identity is not None:
+            raise ValueError(
+                "this SIEM stream already holds a sender identity; replacing it would leave the minted "
+                "half of the one it presented with no owner to destroy"
+            )
+        self._sender_identity = identity
+        return self
+
     def build_tls_context(self) -> ssl.SSLContext:
         """Client context with verification ON, hostname checking ON, CA file mandatory.
 
         There is deliberately NO parameter on this function that can turn any of that off
         (root §4: a cell that passes by disabling verification is a defect).
+
+        The client half is presented from this core's own mint (`SiemSenderIdentity`), never from a
+        configured path, and an armed stream with no identity is a bug rather than a posture: it raises
+        rather than dialling unauthenticated. The failure reaches the drain as a handshake failure, which
+        is the announced name for "a registration problem, never an outage", and the destination lapses on
+        the shipped attempt bound (`R-3171` cl.5, cl.6).
         """
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.check_hostname = True
         ctx.verify_mode = ssl.CERT_REQUIRED
         ctx.load_verify_locations(cafile=str(Path(self.ca_cert_path).expanduser()))
-        if self.client_cert_path and self.client_key_path:
-            ctx.load_cert_chain(self.client_cert_path, self.client_key_path)
+        self._require_sender_identity().load_into(ctx)
         return ctx
 
     def build_webhook_tls_context(self) -> ssl.SSLContext:
@@ -345,16 +570,35 @@ class SiemStreamConfig(BaseModel):
 
         One context carries both directions (the shipped precedent is
         ``packages/executor/src/executor/audit.py::_build_forward_ssl_context``, `R-3040` cl.8), and
-        there is NO parameter here that can turn verification off.
+        there is NO parameter here that can turn verification off. One identity serves both arms: one
+        core, one sender credential (`iid 842` C4).
         """
         anchor = self.webhook_ca_cert_path or self.ca_cert_path
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.check_hostname = True
         ctx.verify_mode = ssl.CERT_REQUIRED
         ctx.load_verify_locations(cafile=str(Path(anchor).expanduser()))
-        if self.client_cert_path and self.client_key_path:
-            ctx.load_cert_chain(self.client_cert_path, self.client_key_path)
+        self._require_sender_identity().load_into(ctx)
         return ctx
+
+    def _require_sender_identity(self) -> SiemSenderIdentity:
+        """The armed stream's credential holder, or the refusal that says one was never attached.
+
+        Its own method because two context builders need the same sentence, and a bare ``assert`` would
+        vanish under ``python -O`` — an optimised interpreter turning "we have no credential" into "dial
+        with none" is the fail-open `iid 842` exists to end.
+        """
+        identity = self._sender_identity
+        if identity is None:
+            raise SiemSenderUnmintable(
+                "the SIEM stream has no sender identity to present: an armed stream self-mints its client "
+                "credential (iid 842, R-3171 cl.3) and never dials without one. Attach one at the seam — "
+                "server.siem_stream_runtime.build_siem_stream is that place, and it attaches a holder whose "
+                "mint refuses by name when the deployment handed it none, so this arm is a wiring fault. "
+                "The name is deliberate: an unarmed-by-mistake stream must reach the announced handshake "
+                "road, not escape the cycle as a bare ValueError and park rows forever in silence."
+            )
+        return identity
 
 
 def utc_iso(ts: datetime) -> str:
@@ -1367,7 +1611,14 @@ class SiemWebhookTransport:
         if not rows:
             return 0
         body = frame_webhook_batch([row.event_object for row in rows])
-        ctx = self._config.build_webhook_tls_context()
+        try:
+            ctx = self._config.build_webhook_tls_context()
+        except SiemSenderUnmintable as exc:
+            # `R-3171` cl.5's one clause, and it is a routing sentence rather than a new state: a sender this
+            # core cannot mint is a registration problem named as one, so it enters the announced handshake
+            # road the drain already counts, already announces and already lapses on the bound. No second
+            # event class, no second config key, and no dial that presents nothing.
+            raise SiemHandshakeFailure(f"SIEM webhook has no sender credential to present: {exc}") from exc
         try:
             with httpx2.Client(verify=ctx, timeout=timeout_seconds) as client:
                 response = client.post(self.url, content=body, headers={"Content-Type": self.CONTENT_TYPE})
@@ -1422,6 +1673,13 @@ class SiemSyslogTransport:
             return self._sender.send_lines([row.syslog_line for row in rows])
         except (SiemHandshakeFailure, SiemConnectionFailure, SiemDeliveryRefused):
             raise  # already in the announced vocabulary
+        except SiemSenderUnmintable as exc:
+            # The same one clause as the webhook arm (`R-3171` cl.5): unmintable is the sending side naming a
+            # registration problem, and the shipped `lapsed` road is where it belongs. Deliberately ABOVE the
+            # OSError branch in intent, though the classes do not overlap — `SiemSenderUnmintable` is a
+            # `RuntimeError`, so without this arm it would escape the cycle uncounted and unannounced, which
+            # is silence on the one road C6 refuses.
+            raise SiemHandshakeFailure(f"SIEM collector has no sender credential to present: {exc}") from exc
         except ssl.SSLError as exc:
             # The shipped fault table's own three states — expired leaf, wrong CA, hostname mismatch —
             # arrive here as the `ssl.SSLError` they are (`R-2958` cl.1 says so explicitly), and that is

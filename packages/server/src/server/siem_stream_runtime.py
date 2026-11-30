@@ -45,7 +45,9 @@ import logging
 import socket
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from core.siem_stream import (
@@ -57,6 +59,7 @@ from core.siem_stream import (
     SiemDrain,
     SiemEmitter,
     SiemSender,
+    SiemSenderIdentity,
     SiemStreamConfig,
     SiemSyslogTransport,
     SiemWebhookTransport,
@@ -95,21 +98,29 @@ SIEM_STREAM_STATEMENT_TYPES: frozenset[str] = frozenset(
     }
 )
 
-#: The destination names an armed deployment writes, and they are the accepted spellings:
-#: `O1507`, landed as `R-3098`, which discharged `R-3040` cl.1 Q7 for exactly these four and declined the
-#: flat `VENYA_SIEM_*` destination alternative. They are the section form the mount on `ServerConfig.siem`
-#: produces from the field names already spelled on `SiemStreamConfig`, held in one block so a reader meets
-#: the whole surface at once. `test_the_block_is_what_the_section_mount_derives` fails if the mount and this
-#: block ever disagree, and `test_the_reference_page_lists_the_accepted_names` binds this set to the
-#: configuration reference.
+#: The destination names an armed deployment writes, and they are the accepted spellings that survive
+#: `iid 842`: `O1507`, landed as `R-3098`, discharged `R-3040` cl.1 Q7 for the four section names and
+#: declined the flat `VENYA_SIEM_*` destination alternative. Two of those four are now REMOVED (see
+#: `REMOVED_SENDER_ENV_NAMES` below), so this block carries the two an operator still writes. They are the
+#: section form the mount on `ServerConfig.siem` produces from the field names spelled on
+#: `SiemStreamConfig`, held in one block so a reader meets the whole surface at once.
+#: `test_the_block_is_what_the_section_mount_derives` fails if the mount and this block ever disagree, and
+#: `test_the_reference_page_lists_the_accepted_names` binds this set to the configuration reference.
 DESTINATION_ENV_NAMES: frozenset[str] = frozenset(
     {
         "VENYA_SIEM__COLLECTOR_HOST",
         "VENYA_SIEM__CA_CERT_PATH",
-        "VENYA_SIEM__CLIENT_CERT_PATH",
-        "VENYA_SIEM__CLIENT_KEY_PATH",
     }
 )
+
+#: The two section names `iid 842` took out of this block, and they are recorded here as REMOVED NAMES, not
+#: as accepted spellings: `VENYA_SIEM__CLIENT_CERT_PATH` and `VENYA_SIEM__CLIENT_KEY_PATH` no longer name a
+#: field, the model refuses them as unknown keys, and an armed stream self-mints instead
+#: (`core.siem_stream.SiemSenderIdentity`, `R-3171` cl.3). The conjunction guard that read them failed open —
+#: one name set and the stream dialled with no client certificate — so the pair is gone rather than adapted.
+#: The shipped defect is `iid 843`'s custody class and that row stays OPEN: this leg makes its product half
+#: reachable, it does not close it.
+REMOVED_SENDER_ENV_NAMES: frozenset[str] = frozenset({"VENYA_SIEM__CLIENT_CERT_PATH", "VENYA_SIEM__CLIENT_KEY_PATH"})
 
 #: How long a cycle with nothing to send waits before looking again. Not an operator knob: the four
 #: timings an operator moves live in `SIEM_ENV_KEYS` and the drain re-reads them every cycle. This one
@@ -781,7 +792,55 @@ class SiemStream:
         return landed
 
 
-def build_siem_stream(config: SiemStreamConfig | None) -> SiemStream | None:
+def _no_sender_mint(reason: str) -> Callable[[], tuple[bytes, bytes, datetime]]:
+    """The mint that only refuses, and says why. Used when the section is armed and no CA came with it.
+
+    An armed stream is never allowed to dial without a client certificate — that half-open posture is the
+    shipped defect `iid 842` was filed against, and the guard that made it reachable is the pair of config
+    fields this leg removed. So the arm is still built (the core starts, the ledger still journals, the rows
+    stay buffered), and every attempt raises here, which the transport announces as a handshake failure and
+    the destination lapses on the shipped bound. Silence was the bug; a named refusal is the fix.
+    """
+
+    def _refuse() -> tuple[bytes, bytes, datetime]:
+        raise RuntimeError(reason)
+
+    return _refuse
+
+
+def deployment_sender_mint(ca_dir: str) -> Callable[[], tuple[bytes, bytes, datetime]]:
+    """The mint of an armed deployment: one sender leaf under this core's own CA, returned as memory.
+
+    A closure rather than a credential, for two ruled reasons: the stream is built earlier in `app.py`'s
+    lifespan than the CA manager, and `R-3171` cl.5 rules the re-mint PROACTIVE — so the holder calls this
+    about once every 29 days and the CA is read at that moment, not snapshotted at boot.
+
+    The generation in the CN comes from the append-only roster the pack road already keeps
+    (`siem_export_pack_surface.anchor_generation_for`), so `siem-sender-gN` names the SAME deployment
+    generation as `siem-export-pack-gN` and one inspection grammar parses both families. No second anchor is
+    created here: `R-3171` cl.1 keeps road (v) — a dedicated sender CA — as the post-beta upgrade, and
+    nothing in this closure bricks it.
+
+    An unusable CA is not caught here. It propagates to `SiemSenderIdentity`, which names it
+    `SiemSenderUnmintable`, and the transport announces that as the registration problem it is.
+    """
+
+    def _mint() -> tuple[bytes, bytes, datetime]:
+        from cryptography.x509 import load_pem_x509_certificate
+
+        from .ca import CAManager
+        from .siem_export_pack_surface import anchor_generation_for
+
+        ca = CAManager(ca_dir)
+        fingerprint = CAManager.compute_fingerprint(load_pem_x509_certificate(ca.get_ca_cert_pem()))
+        return ca.mint_siem_sender_leaf(anchor_generation_for(ca, fingerprint))
+
+    return _mint
+
+
+def build_siem_stream(
+    config: SiemStreamConfig | None, *, sender_mint: Callable[[], tuple[bytes, bytes, datetime]] | None = None
+) -> SiemStream | None:
     """The one construction site. None when the section is absent, and then nothing else happens.
 
     Returning None is the entire default-off posture: no emitter, no transport, no socket, no listener,
@@ -803,6 +862,16 @@ def build_siem_stream(config: SiemStreamConfig | None) -> SiemStream | None:
     """
     if config is None:
         return None
+
+    # The sender identity is attached HERE, at the one construction site, because the context builders
+    # refuse to dial without one. A deployment that armed the section and handed no mint is still built — the
+    # core starts and the ledger is unaffected — and its holder refuses by name on every attempt, so the
+    # operator reads which knob is missing instead of watching a stream that looks armed and sends nothing.
+    identity = SiemSenderIdentity(
+        sender_mint
+        or _no_sender_mint(f"no deployment CA was configured for the siem stream at {config.collector_host}")
+    )
+    config.attach_sender_identity(identity)
 
     emitter = SiemEmitter(
         selected_classes=config.selected_classes,

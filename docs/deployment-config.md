@@ -258,7 +258,7 @@ scope boundary (#653 AC5), pinned by that same test, not an oversight to fill in
 
 ---
 
-## SIEM Audit Stream — the section that arms the stream, and the four names it reads
+## SIEM Audit Stream — the section that arms the stream, and the two names it reads
 
 **Config key:** `[siem]` section in the core's environment file (`/opt/venya/.env` under
 `VENYA_ENV_DIR`), read by `ServerConfig.siem` as `SiemStreamConfig`.
@@ -266,23 +266,41 @@ scope boundary (#653 AC5), pinned by that same test, not an oversight to fill in
 **The posture first, because it is the reassuring half: an installation that never writes this section
 sends nothing.** No emitter is built, no transport is constructed, no socket is opened, no background task
 is started, and the audit write path behaves exactly as it did before a stream existed. Nothing in this
-section defaults to on, and no installer writes it today — the four names below are operator-written, so a
+section defaults to on, and no installer writes it today — the two names below are operator-written, so a
 deployment turns the stream on with its eyes open.
 
 | Name | Required | Shipped default | What it does |
 |---|---|---|---|
 | `VENYA_SIEM__COLLECTOR_HOST` | yes | none — a section without it refuses to load | The collector this core sends to, as a bare host name. A scheme, a port or a slash in the value is refused at load: the transport is TLS 6514 only and takes no other address form (`R-2941`). |
 | `VENYA_SIEM__CA_CERT_PATH` | yes | none — required, and the file must exist | The CA that signed the collector's leaf. A path that does not exist refuses to load rather than starting a stream that verifies nothing (`R-2941`). |
-| `VENYA_SIEM__CLIENT_CERT_PATH` | for mutual TLS | unset | This core's client certificate, presented with the key below. Mutual TLS is the shipped posture, so a collector that requires our certificate needs both names set. |
-| `VENYA_SIEM__CLIENT_KEY_PATH` | for mutual TLS | unset | The private key for the certificate above. Set it with the certificate: one without the other is refused at load rather than silently downgraded to an unauthenticated dial. |
 
-**Read at load, and only at load, on purpose.** These four name the destination and its trust anchors, and
+**The certificate this core presents is not a setting.** Mutual TLS is the shipped posture on both arms, and
+the credential that makes it true is minted by this core, under its own deployment CA, when the stream needs
+it: minted in memory, presented from memory, dropped there. `VENYA_SIEM__CLIENT_CERT_PATH` and
+`VENYA_SIEM__CLIENT_KEY_PATH` are therefore **removed**, not deprecated — an armed stream always self-mints,
+so there is no pair left to point at, no half-set combination, and no key for an operator to place on a
+filesystem. Two consequences in the operator's own terms:
+
+- **The leaf states a window you can read.** Its common name is `siem-sender-g<N>`, carrying the same
+  generation number the Governance Export Pack leaves carry, so one inspection command names both families;
+  it is valid for 30 days; and it carries the client-authentication purpose alone, never server
+  authentication. The core re-mints it before that window closes — a day of margin, checked ahead of an
+  attempt rather than after a failure — so a long-running core never presents an expired credential, and a
+  restart mints a fresh one. Nothing is stored for it to come back from: no sender key exists on disk
+  anywhere, on this host or on the sink's.
+- **A stream that cannot mint says so.** If the deployment CA is unusable, the destination is announced as a
+  handshake failure — a registration problem named as one, never as an outage — and it lapses on the shipped
+  attempt bound like any other unreachable sink. It does not dial with no certificate, which is what the
+  removed pair made possible: one name set and the other unset sent the audit trail unauthenticated while
+  looking healthy.
+
+**Read at load, and only at load, on purpose.** These two name the destination and its trust anchor, and
 an installer step that swaps a certificate is a restart event, so the section is validated once when the
 core starts and a bad value stops the process instead of running with a degraded posture. The four values an
 operator changes while the stream runs — the backoff base and cap, the request timeout and the delivery
 attempt bound — are a different block: they are read fresh from the live environment on every cycle, and
 they are spelled `VENYA_SIEM_*` with one underscore, because the `[siem]`-section namespace belongs to
-these four destination names and the model refuses unknown keys. Both blocks are listed here so the
+these two destination names and the model refuses unknown keys. Both blocks are listed here so the
 spelling difference is visible where an operator reads it: the section keys configure the destination, the
 one-underscore keys configure the retry behaviour, and a name in the wrong namespace refuses the config
 load by naming itself.
@@ -291,7 +309,7 @@ load by naming itself.
 syslog over TLS 6514. The same section also carries a webhook destination — the `webhook_url` field, and
 optionally its own trust anchor `webhook_ca_cert_path` — and when those are set the same events are posted
 there as newline-delimited JSON objects, `https://` only. Those two field names are written here rather
-than as environment names on purpose: `R-3098` accepted the four destination spellings above and no others,
+than as environment names on purpose: `R-3098` accepted the destination spellings above and no others,
 so the webhook environment spelling awaits the same word and is not listed as a knob until it lands. Both
 destinations read one buffer and one
 cleared decision per row, so at-least-once means the same thing on both arms; one of them being down does

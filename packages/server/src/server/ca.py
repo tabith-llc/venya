@@ -51,6 +51,28 @@ EXECUTOR_VALIDITY_DAYS = 30  # 30 days
 # This is the single source of truth — do not inline the OIDs elsewhere.
 EXECUTOR_LEAF_EKU = [ExtendedKeyUsageOID.SERVER_AUTH, ExtendedKeyUsageOID.CLIENT_AUTH]
 
+# --- iid 842 / R-3171 road (iv): the SIEM sender's own issuance profile ---------------------------
+#
+# The core mints the credential it presents at a log sink. These three values are the whole profile and
+# they are read nowhere else: one EKU constant and one lifetime constant, on the ADMIN_LEAF_EKU /
+# sign_admin_csr precedent — the house form for "a leaf whose purpose is narrower than the executor's gets
+# a constant and a method, not a new argument on sign_csr".
+
+#: EKU for a sender leaf: CLIENT_AUTH only. `EXECUTOR_LEAF_EKU` carries SERVER_AUTH as well, and a sender
+#: has no listener to authenticate as — that bit would let a minted leaf impersonate a core endpoint for no
+#: reason the sender needs. The same least-privilege sentence the admin plane records beside ADMIN_LEAF_EKU.
+SIEM_SENDER_EKU = [ExtendedKeyUsageOID.CLIENT_AUTH]
+
+#: Validity of a sender leaf. 30 days is `R-3171` cl.2's own number held in its OWN constant: the value
+#: coinciding with `EXECUTOR_VALIDITY_DAYS` is a choice, not a dependency, and moving the executor plane's
+#: window must not quietly move the sender's. A cell proves it by patching the other constant.
+SIEM_SENDER_VALIDITY_DAYS = 30
+
+#: CN prefix of a sender leaf, on the pack leaf's `siem-export-pack-gN` grammar (`PACK_LEAF_CN_PREFIX` in
+#: `siem_export_sign.py`): a distinct prefix on the SHARED `gN` generation suffix, so one inspection regex
+#: parses pack leaves and sender leaves alike and a reader can still tell which family a leaf belongs to.
+SIEM_SENDER_CN_PREFIX = "siem-sender"
+
 # Accepted CSR public-key curves. SINGLE SOURCE OF TRUTH (refs #503 option A):
 # both CAManager.sign_csr (the vault) and
 # routes/executors.validate_csr_key_strength (the promise the registration
@@ -68,6 +90,33 @@ ACCEPTED_CSR_CURVE_LABELS: dict[str, str] = {
 def accepted_csr_curve_names() -> tuple[str, ...]:
     """Return the curve names a CSR public key may use."""
     return tuple(ACCEPTED_CSR_CURVE_LABELS)
+
+
+def siem_sender_cn(anchor_generation: int) -> str:
+    """The CN a sender leaf carries for one roster generation (`siem-sender-gN`).
+
+    One home for the grammar, beside the pack leaf's `PACK_LEAF_CN_PREFIX` shape, so an inspector that
+    parses one parses both: the prefix names the family, the shared `gN` suffix the generation.
+    """
+    return f"{SIEM_SENDER_CN_PREFIX}-g{anchor_generation}"
+
+
+def _sender_leaf_curve() -> ec.EllipticCurve:
+    """The curve a sender keypair is generated on: the CA's own, read off the accepted list.
+
+    `ACCEPTED_CSR_CURVE_LABELS` is the CA's promise about what it will sign (#503), and `initialize` mints
+    the CA itself on P-256, which is that list's head. Taking the curve from the list rather than naming a
+    curve literal keeps the sender inside the promise without restating it; the map exists because a curve
+    NAME is not something the key generator accepts.
+    """
+    curves = {"secp256r1": ec.SECP256R1(), "secp384r1": ec.SECP384R1(), "secp521r1": ec.SECP521R1()}
+    name = accepted_csr_curve_names()[0]
+    if name not in curves:  # pragma: no cover — reached only if the accepted list grows past this map
+        raise ValueError(
+            f"the CA accepts curve {name!r}, which _sender_leaf_curve cannot build a key on; add it there — "
+            "refusing to pick a curve the CA would reject"
+        )
+    return curves[name]
 
 
 def csr_curve_hint() -> str:
@@ -674,6 +723,138 @@ class CAManager:
 
         cert = builder.sign(ca_key, hashes.SHA256())
         return cert
+
+    def sign_siem_sender_csr(self, csr: x509.CertificateSigningRequest, anchor_generation: int) -> x509.Certificate:
+        """Sign a SIEM sender CSR under the deployment CA (`iid 842`, `R-3171` road (iv)).
+
+        The sender's own issuance path, not a new argument on ``sign_csr``. That method takes no EKU and no
+        validity parameter today, so giving it either would let any executor enrolment caller move the
+        profile of every executor leaf; the two constants this method reads — ``SIEM_SENDER_EKU`` and
+        ``SIEM_SENDER_VALIDITY_DAYS`` — are where the sender's narrower profile lives.
+
+        The subject is CA-written from the roster generation the caller read off the existing append-only
+        roster: ``siem-sender-gN`` beside the pack leaf's ``siem-export-pack-gN``. A request does not name
+        itself (the ``sign_admin_csr`` rule, RF-6 §2.6): every attribute of the CSR subject is discarded and
+        the name is rebuilt here, so the CN grammar stays inspectable from the artifact alone.
+
+        No SAN and no CRL Distribution Point. A sender is a client of a log sink and asserts no hostname, and
+        no collector example in this release carries a CRL arm — so a sink can refuse on chain and validity
+        but never on serial, which is exactly why `R-3171` cl.6 puts the sender's refusal on the SENDING side
+        (announced by the core, in its own audit record) instead of claiming sink-side enforcement.
+
+        Args:
+            csr: The sender CSR to sign, generated in-process by ``mint_siem_sender_leaf``.
+            anchor_generation: The deployment CA generation this leaf speaks for, read from the roster.
+
+        Returns:
+            Signed X.509 certificate — certificate only, never a key.
+
+        Raises:
+            ValueError: If the CSR self-signature does not verify, its public key is not an accepted ECDSA
+                curve, or the generation is not a usable integer. Same error-class contract as ``sign_csr``
+                and ``sign_admin_csr``: this is bad input; a RuntimeError from ``load_ca`` means the CA
+                material itself is unusable and stays a service fault.
+        """
+        # `bool` is an `int` subclass, so a boolean would mint as generation 1 while every reader of the CN
+        # took it for a real roster row. Same rule the pack mint states.
+        if isinstance(anchor_generation, bool) or not isinstance(anchor_generation, int) or anchor_generation < 1:
+            raise ValueError(f"anchor_generation must be an integer >= 1, got {anchor_generation!r}")
+
+        ca_cert, ca_key = self.load_ca()
+        now = datetime.now(UTC)
+        serial = int.from_bytes(secrets.token_bytes(8), "big")
+
+        if not csr.is_signature_valid:
+            raise ValueError("CSR signature verification failed")
+
+        pub_key = csr.public_key()
+        if not isinstance(pub_key, ec.EllipticCurvePublicKey):
+            raise ValueError(  # noqa: TRY004 — CA input validation; ValueError is the bad-input class here
+                f"Unsupported CSR key type: {type(pub_key).__name__}. {csr_curve_hint()}"
+            )
+        if pub_key.curve.name not in accepted_csr_curve_names():
+            raise ValueError(f"Unsupported curve: {pub_key.curve.name}. {csr_curve_hint()}")
+
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, siem_sender_cn(anchor_generation))])
+
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(ca_cert.subject)
+            .public_key(pub_key)
+            .serial_number(serial)
+            .not_valid_before(now)
+            .not_valid_after(now + timedelta(days=SIEM_SENDER_VALIDITY_DAYS))
+            # #504 placement rule, mirrored from sign_csr and sign_admin_csr: SKI from the leaf public key,
+            # AKI from_issuer_public_key.
+            .add_extension(
+                x509.SubjectKeyIdentifier.from_public_key(pub_key),
+                critical=False,
+            )
+            .add_extension(
+                x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_cert.public_key()),
+                critical=False,
+            )
+            .add_extension(
+                x509.BasicConstraints(ca=False, path_length=None),
+                critical=True,
+            )
+            .add_extension(
+                x509.KeyUsage(
+                    digital_signature=True,
+                    key_encipherment=False,
+                    content_commitment=False,
+                    data_encipherment=False,
+                    key_agreement=False,
+                    key_cert_sign=False,
+                    crl_sign=False,
+                    encipher_only=False,
+                    decipher_only=False,
+                ),
+                critical=True,
+            )
+            .add_extension(
+                x509.ExtendedKeyUsage(SIEM_SENDER_EKU),
+                critical=False,
+            )
+        )
+
+        return builder.sign(ca_key, hashes.SHA256())
+
+    def mint_siem_sender_leaf(self, anchor_generation: int) -> tuple[bytes, bytes, datetime]:
+        """Mint one sender keypair and its leaf in this process's memory; hand back both halves as BYTES.
+
+        ``(cert_pem, key_pem, not_after)`` — bytes, never a path. That is the point of the method: `iid 842`
+        road (iv) keeps the sender's private half in process memory, so the tree's existing
+        ``tempfile.mkstemp`` shape (`routes/core_relay_certs.py`, `siem_export_pack_surface.py`) is not used
+        here and a key does not reach a filesystem. The caller loads the pair through a memfd
+        (`core.siem_stream.SiemSenderIdentity`), which exists because `ssl.SSLContext.load_cert_chain`
+        refuses a Python file object and accepts a `/proc/self/fd/N` path.
+
+        The keypair is generated here rather than submitted: the process that presents the credential is the
+        only process that ever holds its private half, so there is no hand-off whose name needs checking.
+        `not_after` comes back beside the bytes because the re-mint rule reads it, and it is offset-aware UTC
+        (`cert.not_valid_after_utc`, root §13) — the naive form is what the margin arithmetic would corrupt.
+
+        Raises:
+            ValueError: a generation this CA will not name a leaf for (`sign_siem_sender_csr`).
+            RuntimeError: unusable CA material (`load_ca`) — a caller announces that as a sender it cannot
+                mint, never as an outage at the sink.
+        """
+        key = ec.generate_private_key(_sender_leaf_curve())
+        csr = (
+            x509.CertificateSigningRequestBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, siem_sender_cn(anchor_generation))]))
+            .sign(key, hashes.SHA256())
+        )
+        cert = self.sign_siem_sender_csr(csr, anchor_generation)
+        return (
+            cert.public_bytes(serialization.Encoding.PEM),
+            key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+            ),
+            cert.not_valid_after_utc,
+        )
 
     def get_ca_cert_pem(self) -> bytes:
         """Get the CA certificate in PEM format.

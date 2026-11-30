@@ -24,6 +24,7 @@ from .revocation_read import configure_lock_timeout, configure_scan_timeout
 from .siem_stream_runtime import (
     announce_arm,
     build_siem_stream,
+    deployment_sender_mint,
     install_siem_stream_feed,
     remove_siem_stream_feed,
     siem_stream_loop,
@@ -415,7 +416,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     # the drain task only `backend.get_session` — all present here. The announcement and the task follow
     # the install in that order so a drain never exists over a buffer nobody feeds, and the feed never
     # exists over a destination the boot line has not asked once (`#824`, leg 1950).
-    siem_stream = build_siem_stream(config.siem)
+    siem_stream = build_siem_stream(config.siem, sender_mint=deployment_sender_mint(config.ca_dir))
     siem_task = None
     if siem_stream is not None:
         app.state.siem_stream = siem_stream  # type: ignore[attr-defined]
