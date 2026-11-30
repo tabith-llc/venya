@@ -40,6 +40,7 @@ import ast
 import inspect
 import ipaddress
 import json
+import pathlib
 import socket
 import ssl
 import threading
@@ -64,6 +65,7 @@ from core.siem_stream import (
     SiemEmitter,
     SiemHandshakeFailure,
     SiemSender,
+    SiemSenderIdentity,
     SiemStreamConfig,
     SiemSyslogTransport,
     SiemWebhookTransport,
@@ -686,10 +688,9 @@ class TestWebhookTransportFaces:
         cfg = SiemStreamConfig(
             collector_host="127.0.0.1",
             ca_cert_path=tls_files["ca_other"],
-            client_cert_path=tls_files["client_ok"][0],
-            client_key_path=tls_files["client_ok"][1],
             webhook_url=f"https://127.0.0.1:{rig.peer.port}/sink",
         )
+        cfg.attach_sender_identity(_identity(*tls_files["client_ok"]))
         transport = SiemWebhookTransport(cfg)
         with pytest.raises(SiemHandshakeFailure):
             transport.send_rows(new_emitter([row(251)]).take_pending(), timeout_seconds=5.0)
@@ -841,12 +842,8 @@ class TestAnnouncementShapes:
         The port is the one nothing listens on, and the anchor is the fixture's real CA: the shipped
         `SiemSender` is the object doing the dialing, unchanged.
         """
-        cfg = SiemStreamConfig(
-            collector_host="127.0.0.1",
-            ca_cert_path=rig.tls_files["ca"],
-            client_cert_path=rig.tls_files["client_ok"][0],
-            client_key_path=rig.tls_files["client_ok"][1],
-        )
+        cfg = SiemStreamConfig(collector_host="127.0.0.1", ca_cert_path=rig.tls_files["ca"])
+        cfg.attach_sender_identity(_identity(*rig.tls_files["client_ok"]))
         sender = SiemSender(cfg)
         transport = SiemSyslogTransport(sender)
         assert transport.sender is sender, "the wrapper replaced the shipped sender"
@@ -1012,6 +1009,20 @@ class _HttpsPeer:
         self._t.join(timeout=2)
 
 
+def _identity(cert_path, key_path):
+    """The fixture pair presented the way the product presents its own: from memory, never a path.
+
+    `iid 842` / `R-3171` cl.3 removed `client_cert_path` and `client_key_path`, so a cell that wants a
+    particular client half hands over the two PEMs and the stream loads them through a memfd. A pytest
+    fixture has no deployment CA to mint against, hence the read; on a running core the pair comes from
+    `CAManager.mint_siem_sender_leaf` and is never read from a file at all.
+    """
+    cert_pem = pathlib.Path(cert_path).read_bytes()
+    key_pem = pathlib.Path(key_path).read_bytes()
+    not_after = x509.load_pem_x509_certificate(cert_pem).not_valid_after_utc
+    return SiemSenderIdentity(lambda: (cert_pem, key_pem, not_after))
+
+
 class _Rig:
     """One live peer, one port nothing listens on, and configs that point at either."""
 
@@ -1025,13 +1036,13 @@ class _Rig:
 
     def config(self, *, client: str = "ok", port: int | None = None) -> SiemStreamConfig:
         cert, key = self.tls_files[f"client_{client}"]
-        return SiemStreamConfig(
+        config = SiemStreamConfig(
             collector_host="127.0.0.1",
             ca_cert_path=self.tls_files["ca"],
-            client_cert_path=cert,
-            client_key_path=key,
             webhook_url=f"https://127.0.0.1:{port if port is not None else self.peer.port}/sink",
         )
+        config.attach_sender_identity(_identity(cert, key))
+        return config
 
     def close(self):
         self.peer.close()

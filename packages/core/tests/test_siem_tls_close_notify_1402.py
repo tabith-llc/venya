@@ -22,6 +22,7 @@ first cell is a measurement, not a tautology.
 """
 
 import ipaddress
+import pathlib
 import socket
 import ssl
 import struct
@@ -34,6 +35,7 @@ from core.siem_stream import (
     SIEM_TLS_PORT,
     SiemDeliveryRefused,
     SiemSender,
+    SiemSenderIdentity,
     SiemStreamConfig,
     frame_octet_count,
     serialize_event,
@@ -298,15 +300,25 @@ def _fresh(tapped):
     return tapped
 
 
-def _sender(pki):
-    return SiemSender(
-        SiemStreamConfig(
-            collector_host="127.0.0.1",
-            ca_cert_path=pki["ca"],
-            client_cert_path=pki["client"][0],
-            client_key_path=pki["client"][1],
-        )
-    )
+def _identity(cert_path, key_path):
+    """The fixture pair, presented the way the product presents its own: from memory, never a path.
+
+    `iid 842` / `R-3171` cl.3 removed `client_cert_path` and `client_key_path`, so a test that wants a
+    specific client half hands over the two PEMs instead and the stream loads them through a memfd. The
+    bytes are read here from the fixture files because a pytest fixture has no CA to mint against; on a
+    running core the pair is minted by `CAManager.mint_siem_sender_leaf` and never read from anywhere.
+    """
+    cert_pem = pathlib.Path(cert_path).read_bytes()
+    key_pem = pathlib.Path(key_path).read_bytes()
+    not_after = x509.load_pem_x509_certificate(cert_pem).not_valid_after_utc
+    return SiemSenderIdentity(lambda: (cert_pem, key_pem, not_after))
+
+
+def _sender(pki, client=None):
+    cert, key = pki["client"] if client is None else client
+    config = SiemStreamConfig(collector_host="127.0.0.1", ca_cert_path=pki["ca"])
+    config.attach_sender_identity(_identity(cert, key))
+    return SiemSender(config)
 
 
 def _lines(count=3):

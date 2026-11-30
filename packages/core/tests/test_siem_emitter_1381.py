@@ -33,6 +33,7 @@ from core.siem_stream import (
     SIEM_TLS_PORT,
     SiemEmitter,
     SiemSender,
+    SiemSenderIdentity,
     SiemStreamConfig,
     build_gap_event_fields,
     classify_event_type,
@@ -484,7 +485,19 @@ class _FaultPeer:
 
 
 def _config(tls_fixture, ca="ca"):
-    return SiemStreamConfig(collector_host="127.0.0.1", ca_cert_path=tls_fixture[ca])
+    """An armed config WITH a sender identity, as `iid 842` makes every armed stream carry.
+
+    The four cells below grade the COLLECTOR\'s leaf (expired, wrong CA, hostname mismatch, good), and the
+    sender now always presents a credential of its own: this fixture\'s CA-signed `good` pair stands in for
+    the leaf `CAManager.mint_siem_sender_leaf` produces on a deployment, held as bytes the way the holder
+    holds them. The peer never checks it, so the fault table\'s verdicts are unchanged.
+    """
+    cert_pem = Path(tls_fixture["good"][0]).read_bytes()
+    key_pem = Path(tls_fixture["good"][1]).read_bytes()
+    not_after = x509.load_pem_x509_certificate(cert_pem).not_valid_after_utc
+    config = SiemStreamConfig(collector_host="127.0.0.1", ca_cert_path=tls_fixture[ca])
+    config.attach_sender_identity(SiemSenderIdentity(lambda: (cert_pem, key_pem, not_after)))
+    return config
 
 
 class TestTlsFaultStates:

@@ -232,7 +232,7 @@ class TestArmedFaceBuildsTheArm:
         never exist over a buffer nobody is feeding, and the feed is detached on the way out.
         """
         body = inspect.getsource(app_module.lifespan)
-        build_at = body.index("build_siem_stream(config.siem)")
+        build_at = body.index("build_siem_stream(config.siem")
         assert body.index("install_siem_stream_feed(") > build_at, "a task could start before the feed exists"
         assert body.index('name="siem-stream-drain"') > body.index("install_siem_stream_feed(")
         assert "remove_siem_stream_feed(" in body, "shutdown leaves a stopped stream listening"
@@ -588,10 +588,7 @@ class TestDestinationNamesAreTheAcceptedSpellings:
     def test_the_block_is_what_the_section_mount_derives(self):
         nested = ServerConfig.model_config["env_nested_delimiter"]
         prefix = ServerConfig.model_config["env_prefix"]
-        derived = {
-            f"{prefix}SIEM{nested}{name.upper()}"
-            for name in ("collector_host", "ca_cert_path", "client_cert_path", "client_key_path")
-        }
+        derived = {f"{prefix}SIEM{nested}{name.upper()}" for name in ("collector_host", "ca_cert_path")}
         assert (
             derived == RT.DESTINATION_ENV_NAMES
         ), f"the mount derives {sorted(derived)} while the block names {sorted(RT.DESTINATION_ENV_NAMES)}"
@@ -628,8 +625,18 @@ class TestDestinationNamesAreTheAcceptedSpellings:
 
         page = (REPO / "docs" / "deployment-config.md").read_text(encoding="utf-8")
         documented = set(re.findall(r"VENYA_SIEM__[A-Z_]+", page))
-        extra = sorted(documented - RT.DESTINATION_ENV_NAMES)
+        extra = sorted(documented - RT.DESTINATION_ENV_NAMES - RT.REMOVED_SENDER_ENV_NAMES)
         assert extra == [], f"the page lists section names no acceptance covers: {extra}"
+        # And the two names the removal took out are allowed ONLY as removals. The instrument is the table:
+        # a row in the section\'s name table IS a knob an operator can set, whatever the prose says, so no
+        # removed name may appear in one, and the retirement has to be stated in words somewhere in the
+        # section. `iid 842`.
+        section = page.split("## SIEM Audit Stream", 1)[1].split("\n## ", 1)[0]
+        for stale in sorted(documented & RT.REMOVED_SENDER_ENV_NAMES):
+            table_rows = [line for line in section.splitlines() if line.strip().startswith("|") and stale in line]
+            assert not table_rows, f"{stale} is still documented as a settable knob: {table_rows[0][:90]}"
+        assert "**removed**" in section, "the section does not say in words that the pair was retired"
+        assert "self-mint" in section.replace("self-mints", "self-mint").replace("self-minting", "self-mint")
 
     def test_the_section_itself_carries_no_default(self):
         """Absent means off; a default here would make 'not configured' ambiguous."""

@@ -713,15 +713,20 @@ The names themselves are in `packages/core/src/core/siem_stream.py::SIEM_ENV_KEY
 `Field` defaults on `SiemDeliverySettings` — this page states **where** a number lives rather than
 repeating it, per `R-2950`'s discipline. Key spellings route to the owner before they enter the
 configuration reference, so he can confirm the docs match what the parser actually reads. That word has
-landed for both blocks: the four timings were accepted as derived at `R-3058` cl.1, and the four
-destination names at `R-3098`, so `docs/deployment-config.md` now carries the section
-names `VENYA_SIEM__COLLECTOR_HOST`, `VENYA_SIEM__CA_CERT_PATH`, `VENYA_SIEM__CLIENT_CERT_PATH` and
-`VENYA_SIEM__CLIENT_KEY_PATH`. A cell in
+landed for both blocks: the four timings were accepted as derived at `R-3058` cl.1, and the destination
+names at `R-3098`, so `docs/deployment-config.md` now carries the section names
+`VENYA_SIEM__COLLECTOR_HOST` and `VENYA_SIEM__CA_CERT_PATH`. The two client-credential names that
+`R-3098` also accepted — `VENYA_SIEM__CLIENT_CERT_PATH` and `VENYA_SIEM__CLIENT_KEY_PATH` — are **removed**
+rather than deprecated: `iid 842` at `R-3171` puts the sender's credential in the core's own memory, minted
+under the deployment CA and presented from there, so an armed stream has no pair to configure and no key for
+an operator to place on a filesystem. A cell in
 `packages/server/tests/test_siem_stream_runtime_1852.py` fails if that page grows a section name the
-acceptance does not cover, or drops one it does.
+acceptance does not cover, or drops one it does; `REMOVED_SENDER_ENV_NAMES` in
+`packages/server/src/server/siem_stream_runtime.py` is the record of the two that went, and a cell beside it
+holds that the model refuses both spellings.
 
 Implementation: `packages/core/src/core/siem_stream.py` (`SiemWebhookTransport`, `SiemSyslogTransport`,
-`SiemDrain`, `SiemDeliverySettings`, `SIEM_ENV_KEYS`, `build_delivery_failure_fields`,
+`SiemDrain`, `SiemDeliverySettings`, `SIEM_ENV_KEYS`, `SiemSenderIdentity`, `build_delivery_failure_fields`,
 `build_delivery_state_fields`, `classify_delivery_error`); cells in
 `packages/core/tests/test_siem_webhook_arm_1402.py`, which drive a real HTTPS listener with real
 certificates for every claim about what the transport accepts or refuses.
