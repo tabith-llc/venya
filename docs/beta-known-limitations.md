@@ -113,7 +113,7 @@ succeeded.
 And the stronger thing, which the page has to say rather than imply: **at this surface the listener
 can name a revoked peer today, from two populations and from no CRL at all.** The service CA that signs the core's
 relay-client credential
-(`-CA /var/lib/venya/ca/ca.crt`, `install-venya-core.sh:1371`) is the same CA that signs executor
+(`-CA /var/lib/venya/ca/ca.crt`, `install-venya-core.sh:1405`) is the same CA that signs executor
 leaves (`CAManager.ca_cert_path`, `packages/server/src/server/ca.py:444`, leaf mint at
 `packages/server/src/server/ca.py:671`), and the CRL that CA mints is populated from
 `ExecutorCertRevocation` alone (`CAManager.generate_crl`,
@@ -153,8 +153,8 @@ and takes connections from the core network (default `host="0.0.0.0"` in `RelayL
 `packages/executor/src/executor/relay_listener.py:663`, and the inbound `8443/tcp` rule for an
 executor in [FIREWALL.md](FIREWALL.md):50). The peer that presents at that door is the
 core's relay-client credential, signed by the core installer with a **365-day** validity
-(`-days 365`, `install-venya-core.sh:1373`), CN `${CORE_HOSTNAME}-relay`
-(`install-venya-core.sh:1364`). So: any core host that still holds a relay-client certificate
+(`-days 365`, `install-venya-core.sh:1407`), CN `${CORE_HOSTNAME}-relay`
+(`install-venya-core.sh:1398`). So: any core host that still holds a relay-client certificate
 that was once signed by your CA, and whose CN is still in the executor's `relay_client_ids`,
 completes the handshake at that executor. **Retiring the machine is no longer silently ignored —
 since #597 a revoked serial of that credential is refused at the accept point — but the handshake
@@ -220,8 +220,8 @@ and it is named here as a trade rather than as a task.
 the page should not let the peer-revocation gap hide them. First, the core's own application gate
 refuses a revoked EXECUTOR serial per request, on the inbound plane, in
 `_validate_executor_mtls` → `executor_revocation_state` with the presented serial
-(`packages/server/src/server/middleware/auth.py:943`, lookup at
-`packages/server/src/server/middleware/auth.py:1058`). Second, the executor daemon stops
+(`packages/server/src/server/middleware/auth.py:964`, lookup at
+`packages/server/src/server/middleware/auth.py:1079`). Second, the executor daemon stops
 cooperatively on a bounded outage rather than serving on an unanswered question —
 `max_revocation_failures`, default 3
 (`packages/executor/src/executor/config.py`, `CertificateRotationConfig.max_revocation_failures`), fed at
@@ -249,7 +249,7 @@ assumption is not:
 - **Re-mint the core's relay pair, and know what that does NOT do.** A completing run of
   `install-venya-core.sh` regenerates the relay key and re-signs the credential with no
   existence guard on the files (`openssl ecparam -genkey ... relay-client.key`,
-  `install-venya-core.sh:1356`, then the sign at `install-venya-core.sh:1373`), while the run
+  `install-venya-core.sh:1390`, then the sign at `install-venya-core.sh:1407`), while the run
   preserves the certificate authority — the same re-run behaviour named in the `#588` entry
   below. So a re-run rotates what the core presents. **Since #597 the previous credential is not
   invisible either — it is in `core_relay_credentials` and is revocable by serial**
@@ -267,7 +267,7 @@ assumption is not:
 **A revoked core relay-client credential is refused at this door, and do not read short-lived
 certificates as the mechanism.** The 30-day short lifetime that exists is the
 EXECUTOR leaf (`EXECUTOR_VALIDITY_DAYS = 30`, `packages/server/src/server/ca.py:47`); the
-core relay-client credential is minted at 365 days (`install-venya-core.sh:1373`). **This bullet used to
+core relay-client credential is minted at 365 days (`install-venya-core.sh:1407`). **This bullet used to
 say the opposite — that no revoked serial of this class existed and that the cell proving a refusal
 could not be written against today's product. Both halves became false at `0c81975`:** the serial is
 nameable now, the door refuses it, and the cell is written
@@ -402,7 +402,7 @@ missing list is answered as a refusal with 503 that asserts no revocation
 — of the three handshake codes, only `CERT_REVOKED` (23) is ever reported as revoked; "unable to
 get CRL" (3) and "CRL expired" (12) are staleness, deliberately never relabelled revocations);
 and on the administrator plane, revocation is a per-request serial lookup at the front door
-(`_validate_admin_mtls`, `packages/server/src/server/middleware/auth.py:575`: "nginx has no
+(`_validate_admin_mtls`, `packages/server/src/server/middleware/auth.py:576`: "nginx has no
 `ssl_crl`, so this lookup is the enforcement point"). Immediate, both directions.
 
 **Mentioned once, so it is not mistaken for the mechanism: the `next_update` stamp.** The
@@ -468,7 +468,7 @@ invalid — the fix is in how the marker is carried, and old bytes keep the old 
 **Workaround:** re-mint the credential. For the core's own machine-plane pair, re-run the core
 installer: a re-run preserves the certificate authority and issues that pair again
 unconditionally, so the new leaf carries the marker the accepted way. The installer's call is
-`AdminCAManager.sign_admin_cert` in a child process (`install-venya-core.sh:774` →
+`AdminCAManager.sign_admin_cert` in a child process (`install-venya-core.sh:805` →
 `packages/server/src/server/ca.py:1321`), which writes the marker at `packages/server/src/server/ca.py:1428`. To mint one
 directly, the CLI verb produces the same credential **when the operator names the plane** —
 under ticket 835 (`venya admin generate-admin-cert` marks the machine plane only on an explicit
@@ -623,7 +623,7 @@ documented once in
 on a host.** The two above are the Python writers of CA and leaf key material — the class #565
 governs. Separately, the core installer mints three TLS machine keys with `openssl ecparam` and
 leaves them unencrypted at rest, each guarded by mode and ownership rather than a passphrase:
-the server leaf key (`install-venya-core.sh:1316`, `chmod 600` at `:967`), the relay client key
+the server leaf key (`install-venya-core.sh:1350`, `chmod 600` at `:967`), the relay client key
 (`:1005`, `:1007`) and the inner-listener key (`:1063`, `:1065`). Those are not #565 sites — no
 `NoEncryption()` call is involved, and a daemon must read them unattended at start — but a partner
 sweeping a core for readable private keys will find them, so they are named here rather than left
@@ -1156,6 +1156,29 @@ ruling asks for at a cut — the numbers are re-pinned at the commit being relea
 inherited from the last one that happened to be re-pinned. The assertion is live at this tree: the
 strict cell diffs that face against `HEAD` over the cited roots, sees the `0.1.0beta2` nameplate
 commit in them, and re-resolves every coordinate here against the tree the release will ship.
+
+**Re-pinned at the merge-534 dev face (2026-12-01).** The generator ran with `--write` at
+`8c687105c363ca5366f1d7f84a5578127b73c74e` and reported `re-pinned 107 cites and re-keyed 9
+manifest keys`; `--check` read `107 cites; would change: True` immediately before that run and
+`would change: False` (manifest keys `src/run: (93, 93)`) immediately after, and wrote nothing the
+second time. Eleven cites on ten lines moved, covering nine distinct coordinates, in two files. In
+`install-venya-core.sh` the relay and TLS block sits 34 lines deeper (`1316 -> 1350`,
+`1356 -> 1390`, `1364 -> 1398`, `1371 -> 1405`, and `1373 -> 1407`, which the page prints three
+times) and the administrator sign call 31 deeper (`774 -> 805`); the file grew +34 net between the
+face `147a40f5` (which `d16c75b8` struck against) and this one, from `bf524e46` (ticket 845, the
+admin CA passphrase carried across an admin-mTLS-off run) and `4fea042c` (ticket 751, the anchor
+and the durable record taken with the database on uninstall) — on their own faces those two are
++19 and +15, which is the +34, and they sit on parallel branches rather than one after the other.
+In `packages/server/src/server/middleware/auth.py` the executor gate and its serial lookup are +21
+(`943 -> 964`, `1058 -> 1079`) and the admin-door comment is +1 (`575 -> 576`), and all three come
+from `e24109e1` (ticket 751): the later commit in range that touches the same file, `c28fcf67`,
+moves none of them. Every other coordinate
+re-resolved to the line it already printed, so those digits are verified at this face rather than
+carried forward from an older one. `PINNED_AT` now names `8c687105`, the face the strike was taken
+against, which is what makes the strict cell live again — it had been reading against
+`938e248c` while the page's numbers had already been re-pinned at `147a40f5` by `d16c75b8`, and
+that gap is the red this entry closes. The paragraph above and the ones below it stay exactly as
+written: they are dated records, and a record's digits are what someone measured then.
 
 **What that does and does not mean.** It means each `:N` on this page matches the tree at the
 commit `PINNED_AT` names — measured, not believed. It does **not** mean the number is true of the
