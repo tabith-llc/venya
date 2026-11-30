@@ -77,7 +77,14 @@ _spec.loader.exec_module(gen)
 #: been. Set by running the generator at the cut commit (`--write`) and filling this in from ITS
 #: OWN stdout, in the same changeset. It is no longer ``None``: the generator ran at `25ece37`
 #: (`d3897ec`, 105 cites re-pinned, manifest 96 -> 93 keys). At the face named below `--write`
-#: reported `re-pinned 107 cites and re-keyed 9 manifest keys at 8c687105…`: eleven cites on ten
+#: reported `re-pinned 107 cites and re-keyed 12 manifest keys at 108bdc49…`: the twelve keys are
+#: all `packages/server/src/server/ca.py`, shifted +25, +29, +193 and nine times +201 by this
+#: branch's own insertions in that file — the sender-CA constants block, the four-line custody
+#: note, the sender-CA mint, and the small edits after them — and no key outside `ca.py` moved,
+#: which is the sign dev moved no symbol this page cites. `--check`
+#: read `would change: True` before that run and `would change: False` after it. The strike before
+#: it, at the face this value named (`8c687105`), `--write` reported
+#: `re-pinned 107 cites and re-keyed 9 manifest keys at 8c687105…`: eleven cites on ten
 #: lines moved, in two classes — `install-venya-core.sh` +34 below the #845 passphrase carrier and
 #: the #751 uninstall block (`1316 -> 1350`, `1356 -> 1390`, `1364 -> 1398`, `1371 -> 1405`,
 #: `1373 -> 1407`) and +31 for the administrator sign call (`774 -> 805`), and
@@ -114,7 +121,7 @@ _spec.loader.exec_module(gen)
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
 PINNED_AT: str | None = (
-    "8c687105c363ca5366f1d7f84a5578127b73c74e"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "b1ba6c63bcd8c14cff66eb1ba3fd5332de4ac618"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.
