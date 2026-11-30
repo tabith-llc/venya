@@ -204,6 +204,12 @@ Notes:
 
 - **Managed-key overrides do not survive** a re-run — the template rewrites
   them. Use non-managed keys for tuning.
+- **Two names are not carried at all**, on either carrier: `VENYA_SIEM__CLIENT_CERT_PATH` and
+  `VENYA_SIEM__CLIENT_KEY_PATH`. `iid 842` removed that sender pair from the config model and the
+  section refuses a name it does not know, so a line spelling either one is a service that will not
+  start. The run leaves them out, prints one `WARN` naming them, and keeps your lines in
+  `/etc/venya/venya-core-refused-keys.env` (0600 root:venya). An armed stream mints its own sender
+  credential now, so there is nothing to re-point; see [deployment-config.md](deployment-config.md).
 - Precedence is dotenv last-wins within the file: the preserved block sits at
   the end, so a duplicate line there wins over a template line above it —
   until the next re-run drops it if it duplicates a managed key.
@@ -250,6 +256,27 @@ that open the CA private keys:
   refusal names the line number, so the repair is one `sed -n '<N>p'` away.
 
 In both cases the carrier is left exactly as found and the run exits 1.
+
+## What "verified" claims (iid 843)
+
+The run asks the installed config model before it restarts anything, and it asks the running
+service before it claims anything.
+
+**Before the restart**, the installer builds `ServerConfig` out of the emitted `EnvironmentFile` and
+`.env` and stops if a name is refused there — one line per name, with the file and line number it
+was written at and what to do about it. A pydantic answer is never pasted at you. If the probe
+cannot decide (a carrier it cannot read, a model it cannot import), it says so in a `WARN` and the
+install continues: an unreadable question is not an answer.
+
+**After the restart**, `Installation verified successfully` prints only if the unit held an active
+state across a settle and, for a core, only if `https://<host>/api/v1/health` answered 200 twice.
+Before this, the claim was about installed files only, and an estate bed printed it while its core
+was in a crash loop. A refusal now exits 1 and prints `systemctl status` and the last 40
+journal lines for the unit, so the reason is on the same screen as the bad news. A host that cannot
+resolve its own name gets a `WARN` saying the door was not probed — the unit state is still proven.
+
+Read the two lines together: `PROOF-OF-FRESH-BYTES` says the process is these bytes, `ALIVE:` says
+the process is up, and only then does the run say it verified.
 
 ## Downgrades
 

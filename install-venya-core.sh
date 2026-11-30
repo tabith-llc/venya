@@ -1052,6 +1052,20 @@ fi
 # EnvironmentFile write and before every openssl/python consumer.
 venya_guard_injection "CA_KEY_PASSPHRASE" "$CA_KEY_PASSPHRASE"
 
+# --- Keys this release refuses, and the copy the operator keeps (iid 843 / leg 2099) ----------
+# `iid 842` took the SIEM sender pair out of the config model, and the section keeps its
+# `extra="forbid"` face (`class SiemStreamConfig` / `model_config = ConfigDict(extra="forbid")` in
+# `core/siem_stream.py`). So a carried line naming either spelling is not tuning the run may keep:
+# it is a boot refusal, and the run that preserved it printed a verified install over a core that
+# never came up. These names are split OUT of both carriers below and left in
+# `$ENV_KEYS_DROPPED_FILE`, a copy of what the run removed and nothing more.
+# `server.siem_stream_runtime.REMOVED_SENDER_ENV_NAMES` is the same list in product code; the census
+# cell in `packages/server/tests/test_installer_refused_siem_keys_843.py` binds the two.
+ENV_KEYS_REFUSED="VENYA_SIEM__CLIENT_CERT_PATH VENYA_SIEM__CLIENT_KEY_PATH"
+ENV_KEYS_DROPPED_FILE="/etc/venya/venya-core-refused-keys.env"
+ENV_KEYS_DROPPED=""
+ENV_KEYS_DROPPED_SOURCES=""
+
 # --- Write .env (core-specific) ---
 # Operator-added config keys survive regeneration (ticket
 # installer-rerun-env-custom-keys-clobbered): the template below owns
@@ -1062,8 +1076,16 @@ venya_guard_injection "CA_KEY_PASSPHRASE" "$CA_KEY_PASSPHRASE"
 MANAGED_ENV_KEYS="VENYA_HOST VENYA_DB_URL VENYA_DB__DATABASE_URL VENYA_DB__PASSPHRASE VENYA_FIDO2__RP_ID VENYA_FIDO2__RP_NAME VENYA_CORS__ORIGINS VENYA_RECOVERY_CODE_PEPPER VENYA_ADMIN_MTLS__ENABLED VENYA_ADMIN_MTLS__CA_CERT VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS VENYA_MTLS_CERT VENYA_MTLS_KEY VENYA_INNER_MTLS__ENABLED VENYA_INNER_MTLS__CERT_FILE VENYA_INNER_MTLS__KEY_FILE VENYA_INNER_MTLS__CLIENT_CA_FILE"
 PRESERVED_ENV_LINES=""
 if [ -f "$STORED_ENV_FILE" ]; then
-    PRESERVED_ENV_LINES=$(awk -F= -v managed="$MANAGED_ENV_KEYS" '
-        BEGIN { n = split(managed, m, " "); for (i = 1; i <= n; i++) skip[m[i]] = 1 }
+    # Read the refused names out first, so the count below never reports a key this release
+    # cannot start with, and the operator's line survives in the copy rather than in the unit.
+    ENV_KEYS_DROPPED="$(awk -F= -v refused="$ENV_KEYS_REFUSED" '
+        BEGIN { n = split(refused, f, " "); for (i = 1; i <= n; i++) drop[f[i]] = 1 }
+        /^VENYA_/ && ($1 in drop)
+    ' "$STORED_ENV_FILE")"
+    [ -n "$ENV_KEYS_DROPPED" ] && ENV_KEYS_DROPPED_SOURCES="$STORED_ENV_FILE"
+    PRESERVED_ENV_LINES=$(awk -F= -v managed="$MANAGED_ENV_KEYS" -v refused="$ENV_KEYS_REFUSED" '
+        BEGIN { n = split(managed, m, " "); for (i = 1; i <= n; i++) skip[m[i]] = 1
+                r = split(refused, f, " "); for (i = 1; i <= r; i++) skip[f[i]] = 1 }
         /^VENYA_/ && !($1 in skip)
     ' "$STORED_ENV_FILE")
 fi
@@ -1188,8 +1210,30 @@ if [ -f /etc/venya/venya-core.env ]; then
     # named separately below: systemd does not read that spelling (measured on the guest — a
     # carrier holding `export PYTHONHASHSEED=1` delivered no value at all), so counting it in
     # the Preserved line would be a promise the unit does not keep.
-    CORE_ENV_PRESERVED="$(awk -v managed="$CORE_ENV_KEYS_MANAGED" -v header="$CORE_ENV_CARRY_HEADER" '
-        BEGIN { n = split(managed, m, " "); for (i = 1; i <= n; i++) skip[m[i]] = 1 }
+    # The refused names get their own pass so the carried set below stays the byte-for-byte copy
+    # it has always been, and a dropped line is named in the open instead of going quietly.
+    CORE_ENV_DROPPED="$(awk -v refused="${ENV_KEYS_REFUSED:-}" '
+        BEGIN { n = split(refused, f, " "); for (i = 1; i <= n; i++) drop[f[i]] = 1 }
+        {
+            line = $0
+            sub(/^[[:space:]]+/, "", line)
+            sub(/^export[[:space:]]+/, "", line)
+            eq = index(line, "=")
+            if (eq > 1) {
+                key = substr(line, 1, eq - 1)
+                sub(/[[:space:]]+$/, "", key)
+                if (key in drop) print
+            }
+        }
+    ' /etc/venya/venya-core.env)"
+    if [ -n "${CORE_ENV_DROPPED:-}" ]; then
+        ENV_KEYS_DROPPED="${ENV_KEYS_DROPPED:+$ENV_KEYS_DROPPED
+}$CORE_ENV_DROPPED"
+        ENV_KEYS_DROPPED_SOURCES="${ENV_KEYS_DROPPED_SOURCES:+$ENV_KEYS_DROPPED_SOURCES }/etc/venya/venya-core.env"
+    fi
+    CORE_ENV_PRESERVED="$(awk -v managed="$CORE_ENV_KEYS_MANAGED" -v refused="${ENV_KEYS_REFUSED:-}" -v header="$CORE_ENV_CARRY_HEADER" '
+        BEGIN { n = split(managed, m, " "); for (i = 1; i <= n; i++) skip[m[i]] = 1
+                r = split(refused, f, " "); for (i = 1; i <= r; i++) drop[f[i]] = 1 }
         /^[[:space:]]*$/ { next }
         $0 == header { next }
         {
@@ -1200,6 +1244,7 @@ if [ -f /etc/venya/venya-core.env ]; then
             if (eq > 1) {
                 key = substr(line, 1, eq - 1)
                 sub(/[[:space:]]+$/, "", key)
+                if (key in drop) next
                 if (key in skip) next
             }
             print
@@ -1242,6 +1287,20 @@ if [ -n "$CORE_ENV_PRESERVED" ]; then
 fi
 chown root:venya /etc/venya/venya-core.env
 chmod 0640 /etc/venya/venya-core.env
+
+# Both carriers have been read by here, so this is the whole set of names the run removed rather
+# than carried. It is stated once, in the open, and the lines themselves are kept: they name paths
+# the operator placed, which is the only thing that lets them see what changed. Nothing else reads
+# this file — it is a record, not a second carrier (finding 244 deleted the second plaintext copy
+# for that reason, and this one holds no passphrase).
+if [ -n "${ENV_KEYS_DROPPED:-}" ]; then
+    ENV_KEYS_DROPPED_NAMES="$(printf '%s\n' "$ENV_KEYS_DROPPED" | sed -E 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/' | tr '\n' ' ')"
+    rm -f "$ENV_KEYS_DROPPED_FILE"
+    printf '%s\n' "$ENV_KEYS_DROPPED" > "$ENV_KEYS_DROPPED_FILE"
+    chown root:venya "$ENV_KEYS_DROPPED_FILE"
+    chmod 0600 "$ENV_KEYS_DROPPED_FILE"
+    warn "Removed ${ENV_KEYS_DROPPED_NAMES}from the carried keys (source: ${ENV_KEYS_DROPPED_SOURCES}) because iid 842 took them out of the config model and the section refuses an unknown name there, so carrying them would stop the service from starting. They set nothing now — an armed SIEM stream mints its own sender credential. Your lines are kept in $ENV_KEYS_DROPPED_FILE (0600 root:venya)."
+fi
 
 # Finding 244, the other half: the copy kept beside a preserved CA exists only to survive
 # the uninstall that deleted /etc/venya. Now that both passphrases are in $CORE_ENV_FILE — this run
@@ -1797,6 +1856,81 @@ systemctl enable venya-core.service
 # site-packages under the LIVE process and `systemctl start` is a no-op on a
 # running unit — detection (start-time vs deploy stamp) + restart with a loud
 # notice, so verification below probes the NEW bytes, never the stale process.
+# --- Prove the emitted config loads, BEFORE this run restarts anything (iid 843) --------------
+# The carriers above drop the names this release refused on purpose. This step catches the rest:
+# a key the service will not accept that this run is about to start it with, found here rather
+# than in a crash loop. The file is read by the probe and never sourced — a carrier line is
+# operator text, and `$(…)` inside one must not be executed by a root shell.
+CORE_PROBE_PY="$INSTALL_DIR/.venv/bin/python3.14"
+if [ -x "$CORE_PROBE_PY" ]; then
+    CORE_PROBE_RC=0
+    CORE_PROBE_OUT="$(sudo -u venya env VENYA_ENV_DIR="$INSTALL_DIR" "$CORE_PROBE_PY" - "$CORE_ENV_FILE" <<'CORE_PROBE_PY'
+import sys
+
+path = sys.argv[1]
+carried = {}
+try:
+    with open(path, encoding="utf-8") as handle:
+        for raw in handle:
+            line = raw.strip()
+            if not line or line[0] in "#;" or line.startswith("export "):
+                continue
+            name, sep, value = line.partition("=")
+            name = name.strip()
+            if sep and name:
+                carried[name] = value.strip().strip('"').strip("'")
+except OSError:
+    print("UNDECIDABLE carrier-unreadable")
+    raise SystemExit(2)
+
+os_environ = __import__("os").environ
+for key, value in carried.items():
+    os_environ[key] = value
+try:
+    from pydantic import ValidationError
+    from server.config import ServerConfig
+except Exception:
+    print("UNDECIDABLE model-unimportable")
+    raise SystemExit(2)
+try:
+    ServerConfig()
+except ValidationError as exc:
+    refused = [e for e in exc.errors() if e["type"] == "extra_forbidden"]
+    if not refused:
+        print("UNDECIDABLE other-validation-error")
+        raise SystemExit(2)
+    for err in refused:
+        loc = "__".join(str(part) for part in err["loc"])
+        print(f"REFUSED VENYA_{loc.upper()}")
+    raise SystemExit(1)
+except Exception:
+    print("UNDECIDABLE load-failed")
+    raise SystemExit(2)
+raise SystemExit(0)
+CORE_PROBE_PY
+)" || CORE_PROBE_RC=$?
+    if [ "$CORE_PROBE_RC" -eq 1 ]; then
+        error "REFUSED BEFORE RESTART: the installed config model rejects a line this run would have started the service with."
+        while read -r _probe_word _probe_name; do
+            [ "${_probe_name:-}" = "" ] && continue
+            # file and line number only, never the value: a refused name can hold a secret.
+            _probe_where="$(grep -nE "^[[:space:]]*(export[[:space:]]+)?${_probe_name}=" "$CORE_ENV_FILE" "$INSTALL_DIR/.env" 2>/dev/null | cut -d: -f1,2 | tr '\n' ' ')"
+            error "  ${_probe_name} — the installed model has no such setting${_probe_where:+, written at: ${_probe_where}}"
+            error "    to fix: delete or rename that line. docs/deployment-config.md lists the names this release reads; for the SIEM sender pair, iid 842 removed it and an armed stream mints its own credential."
+        done <<CORE_PROBE_LINES
+$(printf '%s\n' "$CORE_PROBE_OUT" | grep '^REFUSED ' || true)
+CORE_PROBE_LINES
+        error "  This run performed no restart past this point. If an earlier step stopped the service (the #587 pre-migration stop), start it yourself after fixing the line: sudo systemctl start venya-core"
+        exit 1
+    elif [ "$CORE_PROBE_RC" -ne 0 ]; then
+        warn "Config-model probe NOT RUN (${CORE_PROBE_OUT:-reason unreadable}) — the install continues, and the service's own log is the next place a refused key surfaces."
+    else
+        info "Config-model probe: the emitted environment loads in the installed server model"
+    fi
+else
+    warn "Config-model probe NOT RUN: no Python at $CORE_PROBE_PY to ask."
+fi
+
 touch "$INSTALL_DIR/.deploy-stamp"
 venya_service_sync venya-core "$INSTALL_DIR/.deploy-stamp"
 
@@ -1809,6 +1943,11 @@ VENYA_FRESHNESS_SERVICE=venya-core
 venya_service_freshness venya-core "$INSTALL_DIR/.deploy-stamp" || VENYA_FRESHNESS_RC=$?
 
 # --- Verification ---
+# iid 843: the core is the service this run just restarted and the door above is the one its own
+# nginx vhost serves, so both are named here and the claim is gated on them. The executor caller
+# names neither and keeps its present file-only behaviour.
+VENYA_VERIFY_SERVICE=venya-core
+VENYA_VERIFY_URL="https://$CORE_HOSTNAME/api/v1/health"
 venya_verify_install \
     /etc/nginx/sites-available/venya \
     /etc/systemd/system/venya-core.service
