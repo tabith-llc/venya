@@ -292,6 +292,31 @@ class _TamperedCSR:
 
 
 class TestRemovedNamesAreRefusedAndDocumented:
+    def test_the_live_environment_carrying_an_old_name_refuses_the_mount(self, tmp_path, monkeypatch):
+        """The same refusal at the face an operator actually sets: the section mount off `os.environ`.
+
+        `SiemStreamConfig(..., client_cert_path=...)` is the shape a test can type; the shape a customer
+        ships is a line in `/opt/venya/.env`. Both have to answer the same way, and only the mount proves
+        the nested spelling is what the model sees (root §2's paired negative, taken at the seam rather than
+        at the class).
+        """
+        from server.config import ServerConfig
+
+        anchor = tmp_path / "anchor.pem"
+        anchor.write_bytes(b"not-a-cert")  # the load refuses on the key name before the file is ever read
+        monkeypatch.setenv("VENYA_SIEM__COLLECTOR_HOST", "collector.test")
+        monkeypatch.setenv("VENYA_SIEM__CA_CERT_PATH", str(anchor))
+        monkeypatch.setenv("VENYA_SIEM__CLIENT_CERT_PATH", "/etc/venya/sender.crt")
+        monkeypatch.setenv("VENYA_SIEM__CLIENT_KEY_PATH", "/etc/venya/sender.key")
+        with pytest.raises(Exception) as excinfo:
+            ServerConfig(_env_file=None, recovery_code_pepper="test-pepper-unused")
+        text = str(excinfo.value)
+        # MEASURED, and worth stating because it is what an operator reads: the refusal names the FIELD path
+        # (`siem.client_cert_path`), not the env spelling, so the message is true but the operator has to map
+        # `siem.<name>` back to `VENYA_SIEM__<NAME>` themselves. Both names appear, and neither is accepted.
+        assert "siem.client_cert_path" in text and "siem.client_key_path" in text, text[:400]
+        assert "extra_forbidden" in text and "Extra inputs are not permitted" in text, text[:400]
+
     def test_the_section_refuses_both_old_spellings(self, tmp_path):
         anchor = tmp_path / "anchor.pem"
         anchor.write_bytes(b"not-a-cert")  # the refusal under test is the key name, and it lands first
