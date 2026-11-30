@@ -63,7 +63,10 @@ INSTALLER_ADMIN_PP = "installer-admin-pp-824"
 #: The third line a run with admin mTLS ON writes, and the reason it is pinned by exact list here:
 #: the installer mints the credential at this path in the same gate, so from leg 1912 it owns the key
 #: and the key is declared managed (leg 1912's own cells prove the knob-off face writes no such line).
+#: #841 added its mate: the CLI refuses either name alone, so an exact list that stopped at the cert
+#: would now be a census of half a pair — both lines are pinned below, in order.
 ADMIN_CERT_LINE = "VENYA_ADMIN_CERT=/etc/venya/admin/admin.crt"
+ADMIN_KEY_LINE = "VENYA_ADMIN_KEY=/etc/venya/admin/admin.key"
 
 #: An incumbent face: both managed lines stale, one operator comment, two operator keys, and
 #: one non-VENYA_ name — the shape a systemd EnvironmentFile legitimately holds.
@@ -247,6 +250,7 @@ class TestOperatorKeysSurvive:
             f"{MANAGED[0]}={INSTALLER_ROOT_PP}",
             f"{MANAGED[1]}={INSTALLER_ADMIN_PP}",
             ADMIN_CERT_LINE,
+            ADMIN_KEY_LINE,
         ], written
 
 
@@ -385,6 +389,7 @@ class TestBlankLinesAreNotCarried:
             f"{MANAGED[0]}={INSTALLER_ROOT_PP}",
             f"{MANAGED[1]}={INSTALLER_ADMIN_PP}",
             ADMIN_CERT_LINE,
+            ADMIN_KEY_LINE,
         ], written
 
     def test_the_shipped_faces_name_the_blank_line_the_way_the_code_does(self):
