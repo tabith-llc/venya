@@ -200,7 +200,7 @@ class TestTheMintWritesNoKey:
     def test_the_mint_returns_bytes_and_adds_no_file(self, ca, tmp_path):
         # The sender-CA pair is CA material bootstrapped ONCE by `ensure_sender_ca` (`iid 848` road B),
         # guarded by the same encrypted-at-rest and mode rules as `ca.key`, and graded file-by-file in
-        # `test_siem_sender_ca_2100.py`. This cell owns the narrower claim: the SENDER's own halves never
+        # `test_siem_sender_ca_842.py`. This cell owns the narrower claim: the SENDER's own halves never
         # reach disk. Bootstrap the CA first, then measure the mint itself.
         ca.ensure_sender_ca()
         before = self._tree(ca)
