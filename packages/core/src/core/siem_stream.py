@@ -248,8 +248,10 @@ SIEM_SENDER_MEMFD_NAME = "venya-siem-sender"
 class SiemSenderUnmintable(RuntimeError):
     """The stream could not put a live sender credential on its own TLS context.
 
-    One name for the roads that are the same customer sentence: the deployment CA is unusable, the mint
-    refused the generation it was given, or the credential handed back is not presentable. It is a
+    One name for the roads that are the same customer sentence: the core's CA directory is unusable (the
+    sender-issuing CA it bootstraps there cannot be opened, or the deployment CA behind the roster cannot
+    be read), the mint refused the generation it was given, or the credential handed back is not
+    presentable. It is a
     `RuntimeError` and deliberately NOT a new announced class — `R-3040` cl.9 ruled exactly two announced
     failure types and `R-3171` cl.5 reuses the shipped terminal state. The transports surface it as the
     `SiemHandshakeFailure` it is ("a registration problem named as one, never as an outage"), so the
@@ -289,7 +291,7 @@ class SiemSenderIdentity:
     Three rules live here and nowhere else on this surface.
 
     1. **Custody** (`R-3171` cl.4). The credential comes from the caller's `mint` — on the shipped road the
-       deployment CA's own `CAManager.mint_siem_sender_leaf`, so the core signs its own sender and no CA half
+       sender-issuing CA's own `CAManager.mint_siem_sender_leaf`, so the core signs its own sender and no CA half
        and no sender half travels between hosts — and it is presented by writing both halves into an
        anonymous memory fd and giving `load_cert_chain` the `/proc/self/fd/N` name. Both halves of that route
        are MEASURED at leg 2076 (python 3.14.4, on `PROTOCOL_TLS_CLIENT`, the purpose this arm uses):
@@ -533,8 +535,9 @@ class SiemStreamConfig(BaseModel):
         """Hand the armed stream the holder that mints what it presents. Returns self, for the seam.
 
         One call site (`server.siem_stream_runtime.build_siem_stream`, the product's only construction
-        site) and one direction: the holder is built from the deployment CA, never from a file an operator
-        named, so the identity a stream presents is the identity this core signed and nothing else. Attaching
+        site) and one direction: the holder is built from this core's own CA directory (it bootstraps the
+        sender-issuing CA there, `iid 848` road B), never from a file an operator named, so the identity a
+        stream presents is the identity this core signed and nothing else. Attaching
         twice is refused rather than last-write-wins: two holders on one config means two private halves in
         one process and no answer to which one a sink saw.
         """

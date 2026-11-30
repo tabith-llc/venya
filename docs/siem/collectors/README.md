@@ -125,19 +125,24 @@ the socket.
 
 ## Who signs the sender, and what that admission covers
 
-Read this before widening any anchor here, because it is a stated consequence of how the sender credential
-is made and not a property of these files.
+Read this before widening any anchor here, because what an anchor admits follows from how the sender
+credential is made and is not a property of these files.
 
-The core mints the client certificate it presents on this stream itself, under the **deployment CA** — the
-same CA that signs executor leaves and Governance Export Pack leaves (`iid 842` at `R-3171`; the mint is
-`CAManager.mint_siem_sender_leaf`, the holder is `core.siem_stream.SiemSenderIdentity`). Pointing a
-collector's trust anchor at that CA is what lets a sender through, and an anchor admits a **chain**, so the
-thing this posture creates is a cross-class admission: at an intake that verifies chains rather than
-purposes, any leaf that CA signs chains — an executor leaf, a pack leaf, a sender leaf. That is not the
-state of the release before this change: the worked example here anchors on a test fixture
-(`CN=VENYA-TEST-CA-1921`), and pack leaves chain at the pack verifier and not at the sink. Adopting the
-deployment CA as the collector anchor is the act that makes the overlap real, and it is worth having on its
-own terms rather than on a claim that nothing changed:
+The core mints the client certificate it presents on this stream itself, under a **dedicated sender CA**
+(sender-issuing) that the product bootstraps on first use beside the deployment CA (`iid 842` road (v),
+shipped at `iid 848` road B, leg 2100; the mint is `CAManager.mint_siem_sender_leaf`, the holder is
+`core.siem_stream.SiemSenderIdentity`, and the pair is `siem-sender-ca.key` / `siem-sender-ca.crt` in the
+core's CA directory). The `sender-ca.pem` this directory's files anchor on is a copy of that CA's PUBLIC
+half — nothing else leaves the core, no private half is ever copied, and no ceremony runs on either side.
+An anchor admits a chain, and this chain reaches exactly one leaf class: the sender's. An executor leaf,
+an admin leaf or a Governance Export Pack leaf is signed by the deployment CA and chains nowhere here.
+
+That is not the state of the release before this change: road (iv) minted the sender under the deployment
+CA, and a deployment that anchored a sink on that CA to let the sender through traded a working stream for
+a wider door — at an intake that verifies chains rather than purposes, any leaf the deployment CA signs
+chains, so the thing this posture creates is a cross-class admission. The shipped example does not take
+that trade anymore, and where an existing bed still anchors on the deployment CA, these are the grounds
+that make it survivable — not a claim that nothing changed:
 
 - **The privilege a presented leaf buys is a bounded one: posting to a log sink.** Nothing in the venya API
   admits a caller to a vault read, a command execution or an admin plane on the strength of a certificate
@@ -151,14 +156,15 @@ own terms rather than on a claim that nothing changed:
 - **Every credential in that family is short-lived.** 30 days, re-minted ahead of the bound by the sender and
   ending on its own for the others. A forgeable window shrinks instead of sitting open until someone rotates
   it.
-- **The next step is already named.** A dedicated sender CA (road (v) in the `iid 842` decision space) is the
-  post-beta upgrade, and nothing in the shipped sender path bricks it: the anchor is one file to swap and the
-  credential is re-minted from the CA the operator points at, so the upgrade is a re-anchor, not a rewrite.
+- **The anchor outlives the leaves under it.** The sender CA is a 10-year CA and its leaves are 30-day
+  credentials, so a collector's copied anchor file is a copy-once thing, and a deployment-CA rotation moves
+  the CN's generation number without moving the chain — no sink re-anchor is implied by a leaf re-mint.
 
-So the residual is stated rather than inherited: mutual TLS on this stream is real authentication against a
-log sink, and it is bought by making the deployment CA an anchor the sink trusts. If a deployment cannot
-accept that, the answer is a dedicated sender CA, and the collector keeps its own fixture anchor until one
-exists — not a widened bundle here, and not a disabled verification (root §4).
+So the admission is stated rather than inherited: mutual TLS on this stream is real authentication against a
+log sink, and the shipped anchor bounds it to the sender class. If a deployment instead keeps the
+deployment CA as its sink anchor, the residual above is its live trade, stated per `R-3171` cl.7 — and the
+cure is this release's sender-issuing CA, not a widened bundle here, and not a disabled verification
+(root §4).
 
 ## What the measurement settled (and who measured it)
 
@@ -290,10 +296,11 @@ git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collect
    not expand them in a `.conf`** (measured at leg 1379 — the placeholder resolves as text), so those
    paths are literal and need editing or a config manager.
 2. Point the *sender*-CA parameter at the CA that signed the certificate the **core** presents — since
-   `iid 842` that is this core's **deployment CA**, the one whose public half is `ca.crt` in the CA
-   directory (`/var/lib/venya/ca` at the shipped path), because the core now mints the sender leaf it
-   presents instead of being handed a pair. Copy that public half to the collector; no private half moves,
-   and there is no sender key on the core to copy. The leaf's CN is `siem-sender-g<N>`, its extended key
+   `iid 848` road B that is this core's **sender-issuing CA**, the one whose public half is
+   `siem-sender-ca.crt` in the CA directory (`/var/lib/venya/ca` at the shipped path), bootstrapped by
+   the product itself at the armed stream's first mint — the core mints the sender leaf it presents
+   instead of being handed a pair, and the anchor admits the sender family and nothing else. Copy that
+   public half to the collector; no private half moves, and there is no sender key on the core to copy. The leaf's CN is `siem-sender-g<N>`, its extended key
    usage is client authentication only, and it is valid 30 days, so the name you permit here is a family
    name with a generation number on it — read it off the running core with
    `openssl x509 -noout -subject -dates` at the descriptor the stream loads, not from this page.
