@@ -413,6 +413,47 @@ class AdminMTLSConfig(BaseModel):
     )
 
 
+class RevocationRecordConfig(BaseModel):
+    """Durable revocation record beside the CA anchor (iid 751, `R-3173` shape 2).
+
+    The record is the store that answers when the database does not: it lives under
+    `/var/lib/venya` next to the anchor, so a dropped or older-restored database cannot take it
+    down, and every revoke verb writes it. Three settings, all with a shipped default that needs
+    no operator action:
+
+    * `enabled` — False retires BOTH halves: the verbs stop writing and the doors stop reading,
+      which puts the core back on the pre-751 face (revocation truth in the database only). It
+      exists for a seat that must reproduce that face, not as an operator knob.
+    * `dir` — the record's directory, mode 0700, sibling of `ca_dir` under the same custody
+      argument: CA-adjacent state survives what the database does not.
+    * `read_timeout_ms` — how long one admission read of the record may take before it is treated
+      as unanswered. That is the same fault as a stalled database read and answers the SAME 503
+      sentence (C8/N8); it is a file read, so the deadline holds the read off the core's single
+      event loop rather than narrowing a SQL GUC.
+
+    Env overrides: VENYA_REVOCATION_RECORD__ENABLED, VENYA_REVOCATION_RECORD__DIR,
+    VENYA_REVOCATION_RECORD__READ_TIMEOUT_MS.
+    """
+
+    enabled: bool = Field(
+        default=True,
+        description="Write and consult the durable revocation record",
+    )
+    dir: str = Field(
+        default="/var/lib/venya/revocation",
+        description="Directory for the durable revocation record (0700, the anchor's custody style)",
+    )
+    read_timeout_ms: int = Field(
+        default=1000,
+        ge=100,
+        le=10000,
+        description=(
+            "Milliseconds one admission read of the record may take. Past it the request is "
+            "refused in the shared list-state 503 — never an all-clear (refs #751)"
+        ),
+    )
+
+
 class InnerTLSConfig(BaseModel):
     """Inner nginx→uvicorn mTLS channel (end-to-end-mtls-header-trust-removal).
 
@@ -515,6 +556,12 @@ class ServerConfig(BaseSettings):
 
     # CORS
     cors: CORSConfig = Field(default_factory=CORSConfig)
+
+    # Durable revocation record (iid 751, `R-3173` shape 2)
+    revocation_record: RevocationRecordConfig = Field(
+        default_factory=RevocationRecordConfig,
+        description="Append-only revocation record beside the CA anchor",
+    )
 
     # Admin mTLS
     admin_mtls: AdminMTLSConfig = Field(default_factory=AdminMTLSConfig)
