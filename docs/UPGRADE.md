@@ -26,10 +26,12 @@ installer reads a CA-key passphrase from `/etc/venya/venya-core.env` where it
 finds one, and otherwise from `/var/lib/venya/ca/ca-key-passphrases.env` (0600
 root), which the core uninstaller writes beside a CA it keeps (`#749`, `#770`).
 When neither carries a passphrase and the run is unattended, it stops before the
-service account, the packages, the venv and the database, and prints the three
-ways forward: re-run with `VENYA_CA_KEY_PASSPHRASE` and
-`VENYA_ADMIN_CA_PASSPHRASE`, restore that file, or uninstall once more with
-`VENYA_PURGE_CA=yes` and let a fresh install mint a matched pair. A refusal that
+service account, the packages, the venv and the database, and prints the ways
+forward it can see: re-run with `VENYA_CA_KEY_PASSPHRASE` and
+`VENYA_ADMIN_CA_PASSPHRASE`, or uninstall once more with `VENYA_PURGE_CA=yes` and
+let a fresh install mint a matched pair — and, only when that kept file is
+actually on the host, restore it (ticket 845; the core installer never writes it
+and a completing install removes it). A refusal that
 leaves a half-built core behind is not an outcome this path offers.
 
 One credential is not preserved: every run of the core installer mints a **new**
@@ -212,11 +214,16 @@ Notes:
 names in it where admin mTLS is enabled — the two CA-key passphrases
 (`VENYA_CA_KEY_PASSPHRASE`, `VENYA_ADMIN_CA_KEY_PASSPHRASE`) and the two admin
 credential paths (`VENYA_ADMIN_CERT`, `VENYA_ADMIN_KEY`), two passphrases plus two
-paths — and two where it is not: the passphrases alone. `CORE_ENV_KEYS_MANAGED` in
-`install-venya-core.sh` is that list. Those names are owned by the installer and follow
-it; **every other line is the operator's and is carried across the rewrite** (ticket
-824) — assignment or comment, byte-for-byte, under the marker; blank lines are not
-re-emitted, because a blank line sets nothing:
+paths — and one where it is not: the root passphrase. The admin passphrase
+(`VENYA_ADMIN_CA_KEY_PASSPHRASE`) is the installer's line only on the face that
+writes it; with admin mTLS off the run mints no admin credential, owns none of
+those three names, and carries whatever is there exactly as found (ticket 845) —
+so flipping the gate off and back on is a supported action and needs no extra
+variable. `CORE_ENV_KEYS_MANAGED` in `install-venya-core.sh` is that list. Those
+names are owned by the installer and follow it; **every other line is the
+operator's and is carried across the rewrite** (ticket 824) — assignment or
+comment, byte-for-byte, under the marker; blank lines are not re-emitted, because
+a blank line sets nothing:
 
 ```
 # --- operator-added keys preserved across re-run (installer) ---

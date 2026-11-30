@@ -409,6 +409,23 @@ venya_ca_passphrase_for() {
     sed -n "s/^${line_name}=//p" "$source_file" | head -n1
 }
 
+venya_ca_remedy_lines() {
+    # $1 = the knob a re-run takes. #845: name only the roads that exist. The kept-CA passphrase file
+    # is written by the core UNINSTALLER and a completing install deletes it, so on a bed that only
+    # ever installed — the common case, and the one report 478 measured — "restore it" pointed at a
+    # path with nothing behind it, and the operator had no way to tell before trying it.
+    if [ -f "$CA_PRESERVED_FILE" ]; then
+        error "Nothing else has been changed. Three ways forward:"
+        error "  1. re-run with $1 set to the passphrase you kept,"
+        error "  2. restore $CA_PRESERVED_FILE — the core uninstaller writes it beside a CA it keeps, or"
+        error "  3. re-run the core uninstaller with VENYA_PURGE_CA=yes, then install fresh."
+    else
+        error "Nothing else has been changed. Two ways forward:"
+        error "  1. re-run with $1 set to the passphrase you kept, or"
+        error "  2. re-run the core uninstaller with VENYA_PURGE_CA=yes, then install fresh."
+    fi
+}
+
 venya_ca_key_precheck() {
     # $1 plane, $2 key path, $3 candidate passphrase, $4 knob name, $5 prompt door.
     # Refuses when the key already exists and the candidate cannot open it. openssl is the
@@ -424,18 +441,17 @@ venya_ca_key_precheck() {
             return 0
         fi
         error "A ${plane} CA key exists at $key_path but this run has no passphrase for it."
-        error "Nothing else has been changed. Three ways forward:"
-        error "  1. re-run with $knob set to the passphrase you kept,"
-        error "  2. restore $CA_PRESERVED_FILE — the core uninstaller writes it beside a CA it keeps, or"
-        error "  3. re-run the core uninstaller with VENYA_PURGE_CA=yes, then install fresh."
+        venya_ca_remedy_lines "$knob"
         exit 1
     fi
     if ! VENYA_CA_PROBE_PASSPHRASE="$candidate" openssl pkey -in "$key_path" \
         -passin env:VENYA_CA_PROBE_PASSPHRASE -noout > /dev/null 2>&1; then
         error "The ${plane} CA passphrase this run resolved does not open $key_path."
-        error "Nothing else has been changed. Retry with the correct passphrase ($knob), restore it"
-        error "from $CA_PRESERVED_FILE, or remove the CA with the core uninstaller's"
-        error "VENYA_PURGE_CA=yes and let a fresh install mint a matched pair."
+        error "Nothing else has been changed. Retry with the correct passphrase ($knob), or remove the CA"
+        error "with the core uninstaller's VENYA_PURGE_CA=yes and let a fresh install mint a matched pair."
+        if [ -f "$CA_PRESERVED_FILE" ]; then
+            error "A kept CA carries its own copy: restore it from $CA_PRESERVED_FILE and re-run."
+        fi
         exit 1
     fi
     info "Existing ${plane} CA key opens with the passphrase this run resolved."
@@ -1104,16 +1120,19 @@ fi
 # only things that open the CA private keys, so losing the file is not an acceptable
 # outcome of an upgrade. Preserving the readable case is the plan (option 2); stopping on
 # an unreadable or unparseable carrier is the fallback (option 4), never a silent drop.
-CORE_ENV_KEYS_MANAGED="VENYA_CA_KEY_PASSPHRASE VENYA_ADMIN_CA_KEY_PASSPHRASE"
-# The admin-credential pointer is a third managed key, but ONLY on the face that writes it.
-# systemd honours the LAST assignment in an EnvironmentFile (measured here: systemd 259, two
-# spellings of one key, the later value is what the service received), so an un-owned key would
-# either stack this run's own line behind the incumbent's on every re-run or let the stale carried
-# line win. Declaring it managed when admin mTLS is on gives one line with one value; leaving it
-# unmanaged when admin mTLS is off means the installer never touches an operator's own setting for
-# a credential this run did not mint (#684, estate bug A of leg 1911).
+CORE_ENV_KEYS_MANAGED="VENYA_CA_KEY_PASSPHRASE"
+# The admin plane owns three keys in this file — its passphrase and the two credential pointers — and
+# it owns them ONLY on the face that writes them. #845: the passphrase used to sit in the
+# unconditional list while its printf stayed inside the gate, so an admin-mTLS-OFF run skipped it as
+# managed and wrote nothing in its place, deleting the one value the next default run needs to open
+# the admin CA key it preserved. systemd honours the LAST assignment in an EnvironmentFile (measured
+# here: systemd 259, two spellings of one key, the later value is what the service received), so on
+# the face that DOES write them an un-owned key would either stack this run's own line behind the
+# incumbent's on every re-run or let the stale carried line win; on the face that writes nothing they
+# are the operator's lines and the carrier block above keeps them byte-for-byte, which is the road
+# #684 chose for the pair (#684, estate bug A of leg 1911; #845).
 if [ "$ADMIN_MTLS_ENABLED" = "true" ]; then
-    CORE_ENV_KEYS_MANAGED="$CORE_ENV_KEYS_MANAGED VENYA_ADMIN_CERT VENYA_ADMIN_KEY"
+    CORE_ENV_KEYS_MANAGED="$CORE_ENV_KEYS_MANAGED VENYA_ADMIN_CA_KEY_PASSPHRASE VENYA_ADMIN_CERT VENYA_ADMIN_KEY"
 fi
 CORE_ENV_CARRY_HEADER="# --- operator-added keys preserved across re-run (installer) ---"
 CORE_ENV_PRESERVED=""
@@ -1210,10 +1229,10 @@ chown root:venya /etc/venya/venya-core.env
 chmod 0640 /etc/venya/venya-core.env
 
 # Finding 244, the other half: the copy kept beside a preserved CA exists only to survive
-# the uninstall that deleted /etc/venya. Now that this run has written both passphrases
-# back to $CORE_ENV_FILE, a second plaintext copy would be a second file to audit and a
-# second file to go stale if an operator ever rotates one. The core uninstaller writes it
-# again whenever it keeps a CA, so removing it here loses nothing.
+# the uninstall that deleted /etc/venya. Now that both passphrases are in $CORE_ENV_FILE — this run
+# either wrote them or carried them across as found — a second plaintext copy would be a second file
+# to audit and a second file to go stale if an operator ever rotates one. The core uninstaller writes
+# it again whenever it keeps a CA, so removing it here loses nothing.
 if [ -L "$CA_PRESERVED_FILE" ]; then
     warn "$CA_PRESERVED_FILE is a symlink — not touching it (#755)."
 elif [ -f "$CA_PRESERVED_FILE" ]; then
