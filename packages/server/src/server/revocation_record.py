@@ -62,6 +62,12 @@ from .revocation_read import RevocationReadUnavailable
 
 logger = logging.getLogger("venya.server")
 
+#: What a durable-record refusal is called in the shipped admin sentence
+#: ``"Admin route %s: certificate serial %s is revoked (reason: %s)"``. The SENTENCE is the shipped
+#: one (C4 adds no fourth claim); this fills only the reason slot, and it says which store refused,
+#: because after a database act there is no row to go and find.
+RECORD_REFUSAL_REASON = "durable revocation record (#751)"
+
 #: One record file per core. A second name would be a second record to keep in step.
 RECORD_FILE_NAME = "revocations.jsonl"
 
@@ -80,13 +86,148 @@ _CACHE_TTL_SECONDS = 0.25
 _WRITE_FLAGS = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW
 
-#: ``(expiry_mono, path, match_keys)`` — see ``_CACHE_TTL_SECONDS``. Cleared by ``clear_cache``.
-_cache: tuple[float, str, frozenset[str]] | None = None
+#: ``(expiry_mono, path, live entries)`` — see ``_CACHE_TTL_SECONDS``. Cleared by ``reset``.
+_cache: tuple[float, str, list[dict[str, Any]]] | None = None
 _cache_lock = threading.Lock()
 
 #: Serials already journalled at a door. Cleared by ``reset_refusal_latch``.
 _refused: set[str] = set()
 _refused_lock = threading.Lock()
+
+#: Process state installed at config load (``ServerConfig`` calls ``configure``) and per cell by
+#: the suite's ``pytest_runtest_setup`` hook. It is the FALLBACK surface, not the authority: every
+#: door and every revoke verb resolves the config in hand first, so a second app with its own config
+#: never reads a stale path. ``relay_revocation_populations`` and the relay boot upsert are the two
+#: consumers that hold a Session and no config, and this is what answers them.
+DEFAULT_ENABLED = True
+DEFAULT_DIR = "/var/lib/venya/revocation"
+DEFAULT_READ_TIMEOUT_MS = 1000
+_ENABLED = DEFAULT_ENABLED
+_DIR = DEFAULT_DIR
+_TIMEOUT_MS = DEFAULT_READ_TIMEOUT_MS
+
+
+def configure(
+    *, record_dir: str | None = None, read_timeout_ms: int | None = None, enabled: bool | None = None
+) -> None:
+    """Install the record's process-wide settings from a loaded config.
+
+    Called by ``ServerConfig`` at load. A field that is absent or the wrong type leaves the shipped
+    default in place rather than installing ``None``: a mock config in a cell must not turn the
+    record off, and a config that omits a key keeps the shipped posture — the same rule
+    ``revocation_read.configure_lock_timeout`` follows. ``enabled=False`` clears the directory, which
+    is how "no record" reaches every caller through one value.
+    """
+    global _ENABLED, _DIR, _TIMEOUT_MS
+    if enabled is not None:
+        _ENABLED = bool(enabled)
+    if isinstance(record_dir, str) and record_dir.strip():
+        _DIR = record_dir.strip()
+    if isinstance(read_timeout_ms, int) and read_timeout_ms > 0:
+        _TIMEOUT_MS = read_timeout_ms
+    if not _ENABLED:
+        _DIR = ""
+    reset()
+
+
+def reset() -> None:
+    """Drop the memoized read and the refusal latch, so the next consult opens the file again.
+
+    Every mutation of the record — an append, a prune, a config install — goes through here. The
+    short window inside ``revoked_match_keys`` is what keeps an admission burst off the disk, and a
+    cell that rewrote the file behind this module's back gets the same guarantee.
+    """
+    global _cache
+    with _cache_lock:
+        _cache = None
+
+
+def defaults() -> None:
+    """Restore the shipped values. For the cell that needs the pre-#751 face, not for production."""
+    global _ENABLED, _DIR, _TIMEOUT_MS
+    _ENABLED, _DIR, _TIMEOUT_MS = DEFAULT_ENABLED, DEFAULT_DIR, DEFAULT_READ_TIMEOUT_MS
+    reset()
+    reset_refusal_latch()
+
+
+def settings(config: Any = None) -> tuple[str | None, int]:
+    """``(dir, read_timeout_ms)`` for this call — the config in hand, else the installed default.
+
+    A ``None`` dir means no record is consulted and nothing is written: the plane is off, or nothing
+    names a directory. A config object that is not a loaded ``ServerConfig`` — a mock, a namespace,
+    a harness that never reached the install validator — resolves to the installed default instead
+    of raising, because the doors reach this on every request and a wrong type there must not become
+    either an all-clear or a 500. The discriminator is the TYPE of ``dir``, the same rule #603 AC2
+    applies to ``get_liveness_session``: a MagicMock answers any attribute name.
+    """
+    section = getattr(config, "revocation_record", None) if config is not None else None
+    if section is not None and isinstance(getattr(section, "dir", None), str):
+        if not getattr(section, "enabled", True):
+            return None, _TIMEOUT_MS
+        timeout = getattr(section, "read_timeout_ms", None)
+        timeout_ms = timeout if isinstance(timeout, int) and timeout > 0 else _TIMEOUT_MS
+        return (section.dir.strip() or None), timeout_ms
+    return (_DIR if _ENABLED else None), _TIMEOUT_MS
+
+
+def is_enabled(config: Any = None) -> bool:
+    """True when a record is configured for this call."""
+    return settings(config)[0] is not None
+
+
+def record_revocation(
+    dir_path: str | os.PathLike[str] | None,
+    serial: Any,
+    *,
+    not_after: Any = None,
+    revoked_at: Any = None,
+    plane: str | None = None,
+    timeout_ms: int | None = None,
+) -> bool:
+    """Make one revocation durable, once. Returns True when a line was written.
+
+    The revoke verbs call this. It is the deduplicating front door to :func:`append`: a repeat
+    revoke of the same serial (an idempotent arm of every verb) must not add a second line, and
+    "already recorded here" is decided on the match key, so a row stored under another spelling
+    of the serial counts as recorded. A re-mint or a re-issued leaf whose ``not_after`` is LATER
+    than the stored entry DOES rewrite it, because keeping the shorter lifetime would prune the
+    revocation while the credential is still inside its own window — that is C7's defect, not an
+    optimization.
+
+    Raises whatever :func:`append` and the read raise. A record this core cannot read is not a
+    record it may skip: the read failure propagates and the verb fails, which is REQ-3.
+    """
+    if not str(record_path(dir_path)):
+        return False
+    existing = revocation_for(dir_path, serial, timeout_ms=timeout_ms)
+    if existing is not None:
+        stored = existing["not_after"]
+        proposed = (
+            revoked_at if not_after is None else not_after
+        )  # an unknown new expiry never shortens a known stored one
+        if not_after is None or _aware_utc(stored, field="not_after") >= _aware_utc(proposed, field="not_after"):
+            return False
+    append(dir_path, serial, not_after=not_after, revoked_at=revoked_at, plane=plane)
+    return True
+
+
+def warn_on_disabled_record() -> bool:
+    """Say it out loud when a record is on disk but nothing is consulting it.
+
+    ``enabled=False`` is the pre-#751 face, and on that face a revoked credential that lives only in
+    the record reads as unrevoked. The state is legitimate — a seat reproducing that face asked for
+    it — so it is journalled once rather than refused, and the return value is what a cell asserts.
+    """
+    path = record_path(_DIR)
+    if _ENABLED or not str(path) or not path.exists():
+        return False
+    logger.warning(
+        "Durable revocation record: %s is on disk while the record is DISABLED, so the doors are not "
+        "consulting it and a serial named only there reads as unrevoked. Set "
+        "VENYA_REVOCATION_RECORD__ENABLED=yes, or remove the file deliberately (#751).",
+        path,
+    )
+    return True
 
 
 def now_utc() -> datetime:
@@ -102,10 +243,8 @@ def record_path(dir_path: str | os.PathLike[str] | None) -> Path:
 
 
 def clear_cache() -> None:
-    """Drop the memoized read so the next consult opens the file again."""
-    global _cache
-    with _cache_lock:
-        _cache = None
+    """Deprecated alias of ``reset`` — kept so a caller written against either name works."""
+    reset()
 
 
 def reset_refusal_latch() -> None:
@@ -115,21 +254,25 @@ def reset_refusal_latch() -> None:
 
 
 def _aware_utc(value: Any, *, field: str) -> datetime:
-    """Coerce a timestamp to offset-aware UTC, refusing a naive one.
+    """One aware-UTC reading of a timestamp, accepting the driver artifact and refusing garbage.
 
-    A naive value in the record would be pruned against a clock it cannot be compared to, which is
-    a silent forget — so it raises, and the write site (for a stamp) or the read (for a corrupt
-    line) surfaces it as the fault it is.
+    The product WRITES offset-aware UTC everywhere (root ``AGENTS.md`` §13), but a
+    ``DateTime(timezone=True)`` column comes back NAIVE off SQLite, which is what every unit suite
+    runs on — so a naive ``datetime`` here is the driver's spelling of a UTC instant, normalized the
+    way ``routes/executors.py`` already normalizes ``ExecutorCert.not_after``. That is a read-side
+    coercion, not a stored naive value: what leaves this module is always aware, and the envelope on
+    disk always carries an offset. A value that is not a timestamp at all raises, so a corrupt entry
+    surfaces as the fault it is instead of being pruned against a clock it cannot be compared to.
     """
     if isinstance(value, str):
         try:
-            value = datetime.fromisoformat(value)
+            value = datetime.fromisoformat(value.strip())
         except ValueError as exc:
             raise ValueError(f"record {field} is not an ISO-8601 timestamp: {value!r}") from exc
     if not isinstance(value, datetime):
         raise TypeError(f"record {field} is not a datetime: {value!r}")
     if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError(f"record {field} is naive — the record stores offset-aware UTC only")
+        return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
 
 
@@ -175,6 +318,12 @@ def append(
 
     serial = canonical_serial(serial)
     stamp = now_utc() if revoked_at is None else _aware_utc(revoked_at, field="revoked_at")
+    # A ``not_after`` that is neither a timestamp nor ISO text is treated as UNKNOWN, not as a
+    # write failure: the registry columns are nullable and a harness double answers any attribute
+    # name, and the safe direction for an unknown leaf lifetime is the bounded anchor — staying in
+    # the record LONGER than necessary rather than skipping the write and forgetting a revocation.
+    if not_after is not None and not isinstance(not_after, (datetime, str)):
+        not_after = None
     expiry = (
         stamp + timedelta(days=UNKNOWN_NOT_AFTER_DAYS)
         if not_after is None
@@ -306,42 +455,113 @@ def _prune_expired(entries: list[dict[str, Any]], *, now: datetime, path: Path) 
     return survivors
 
 
+def _live_entries(
+    dir_path: str | os.PathLike[str] | None,
+    *,
+    timeout_ms: int | None = None,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Every entry the record refuses right now, expired ones gone from the file as well.
+
+    This is the one read; :func:`revoked_match_keys`, :func:`revoked_serials` and
+    :func:`revocation_for` are three views of it, so no path through this module reads the file
+    twice. Prune happens here and only here, and the test is EXPIRY alone (REQ-5, C7/N7).
+    Raises ``RevocationReadUnavailable`` when the record is present but unreadable or the read
+    cannot answer inside ``timeout_ms`` — C8/N8's availability fault, never an all-clear.
+    """
+    path = record_path(dir_path)
+    if not str(path):
+        return []
+    deadline = (timeout_ms or _TIMEOUT_MS) / 1000.0
+    stamp = now_utc() if now is None else _aware_utc(now, field="now")
+    entries = _parse_all(_read_lines(path, deadline), now=stamp)
+    return _prune_expired(entries, now=stamp, path=path)
+
+
+def _cached_live_entries(
+    dir_path: str | os.PathLike[str] | None,
+    *,
+    timeout_ms: int | None = None,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """:func:`_live_entries`, memoized for ``_CACHE_TTL_SECONDS`` per path.
+
+    The window is one admission burst rather than a policy, and every write through this module
+    clears it. A caller that passes its own ``now`` is a cell pinning a clock, so it is never
+    served from a cache entry made against a different one.
+    """
+    global _cache
+
+    path = record_path(dir_path)
+    if not str(path) or now is not None:
+        return _live_entries(dir_path, timeout_ms=timeout_ms, now=now)
+
+    key = str(path)
+    cached = _cache
+    if cached is not None and cached[0] > time.monotonic() and cached[1] == key:
+        return cached[2]
+    entries = _live_entries(dir_path, timeout_ms=timeout_ms, now=now)
+    with _cache_lock:
+        _cache = (time.monotonic() + _CACHE_TTL_SECONDS, key, entries)
+    return entries
+
+
 def revoked_match_keys(
     dir_path: str | os.PathLike[str] | None,
     *,
     timeout_ms: int | None = None,
     now: datetime | None = None,
-    use_cache: bool = True,
 ) -> frozenset[str]:
-    """The serials the record refuses right now, as ``serial_match_key`` values.
+    """The serials the record refuses right now, as ``serial_match_key`` values — what a door wants."""
+    return frozenset(
+        serial_match_key(e["serial"]) for e in _cached_live_entries(dir_path, timeout_ms=timeout_ms, now=now)
+    )
 
-    Expired entries leave both the answer and the file (REQ-5, prune by expiry). Raises
-    ``RevocationReadUnavailable`` when the record is present but unreadable, or when the read
-    cannot answer inside ``timeout_ms`` — C8/N8's availability fault, never an all-clear.
+
+def revoked_serials(
+    dir_path: str | os.PathLike[str] | None,
+    *,
+    timeout_ms: int | None = None,
+    now: datetime | None = None,
+) -> list[str]:
+    """The live entries' serials in the canonical WRITE form, sorted — what a population wants.
+
+    Same spelling the revocation tables store, so a snapshot population gains the record's serials
+    without changing the vocabulary its readers already parse. A record that cannot be read raises
+    rather than answering an empty population: the publisher keeps its last good snapshot and the
+    freshness ceiling does the refusing, which is the shipped shape for a failed revocation read.
     """
-    global _cache
+    return sorted(e["serial"] for e in _cached_live_entries(dir_path, timeout_ms=timeout_ms, now=now))
 
-    path = record_path(dir_path)
-    if not str(path):
-        return frozenset()
 
-    key = str(path)
-    mono = time.monotonic()
-    if use_cache:
-        cached = _cache
-        if cached is not None and cached[0] > mono and cached[1] == key:
-            return cached[2]
+def revocation_for(
+    dir_path: str | os.PathLike[str] | None,
+    serial: Any,
+    *,
+    timeout_ms: int | None = None,
+    now: datetime | None = None,
+) -> dict[str, str] | None:
+    """The live record entry naming ``serial``, or None when the record does not refuse it.
 
-    deadline = (timeout_ms or 1000) / 1000.0
-    stamp = now_utc() if now is None else _aware_utc(now, field="now")
-    entries = [_parse_entry(line, now=stamp) for line in _read_lines(path, deadline) if line.strip()]
-    survivors = _prune_expired(entries, now=stamp, path=path)
-    keys = frozenset(serial_match_key(e["serial"]) for e in survivors)
+    Returns the entry rather than a bare bool because the relay boot path has to CARRY a
+    revocation forward with its own timestamp: inventing a revoke time there would put a false
+    fact in the registry. Raises ``RevocationReadUnavailable`` on an unreadable record or a read
+    that cannot answer inside ``timeout_ms`` (C8/N8) — a boot or a door that cannot read the
+    record never treats that as "not revoked".
+    """
+    keys = revoked_match_keys(dir_path, timeout_ms=timeout_ms, now=now)
+    key = serial_match_key(serial)
+    if key not in keys:
+        return None
+    for entry in _cached_live_entries(dir_path, timeout_ms=timeout_ms, now=now):
+        if serial_match_key(entry["serial"]) == key:
+            return {k: v for k, v in entry.items() if not k.startswith("_")}
+    return None
 
-    if use_cache:
-        with _cache_lock:
-            _cache = (time.monotonic() + _CACHE_TTL_SECONDS, key, keys)
-    return keys
+
+def _parse_all(lines: list[str], *, now: datetime) -> list[dict[str, Any]]:
+    """Every line of the record, or a raise on the first one this core cannot read."""
+    return [_parse_entry(line, now=now) for line in lines if line.strip()]
 
 
 def is_revoked(
@@ -352,7 +572,7 @@ def is_revoked(
     now: datetime | None = None,
 ) -> bool:
     """True when the record refuses ``serial``. Any spelling of a stored serial answers the same."""
-    return serial_match_key(serial) in revoked_match_keys(dir_path, timeout_ms=timeout_ms, now=now, use_cache=True)
+    return serial_match_key(serial) in revoked_match_keys(dir_path, timeout_ms=timeout_ms, now=now)
 
 
 def note_admission_refusal(dir_path: str | os.PathLike[str] | None, serial: Any) -> None:

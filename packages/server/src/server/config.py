@@ -222,7 +222,9 @@ class CRLConfig(BaseModel):
         ``CA_VALIDITY_DAYS`` (3650) does NOT enter the anchor: that is the ISSUER lifetime, and no
         code path writes a CA serial into either revocation table. Relay credentials do not enter
         it either — ``revocation_snapshot.relay_revocation_populations`` reads
-        ``CoreRelayCredential.revoked_at`` off the registry row, not off a revocation table.
+        ``CoreRelayCredential.revoked_at`` off the registry row, not off a revocation table, and the
+        durable record it unions in since #751 is bounded the same way by each entry's own
+        ``notAfter`` rather than by a window here.
 
         **STRICT ``>=``, NOT ``>`` — this is the load-bearing character.** The shipped default
         (90) equals the admin anchor (90), so a strict-greater comparison would refuse the
@@ -416,16 +418,19 @@ class AdminMTLSConfig(BaseModel):
 class RevocationRecordConfig(BaseModel):
     """Durable revocation record beside the CA anchor (iid 751, `R-3173` shape 2).
 
-    The record is the store that answers when the database does not: it lives under
-    `/var/lib/venya` next to the anchor, so a dropped or older-restored database cannot take it
-    down, and every revoke verb writes it. Three settings, all with a shipped default that needs
-    no operator action:
+    The record is the store that answers when the database does not: it lives beside the anchor, so
+    a dropped or older-restored database cannot take it down, and every credential-revoke verb
+    writes it. Three settings, and the shipped defaults need no operator action:
 
     * `enabled` — False retires BOTH halves: the verbs stop writing and the doors stop reading,
-      which puts the core back on the pre-751 face (revocation truth in the database only). It
-      exists for a seat that must reproduce that face, not as an operator knob.
-    * `dir` — the record's directory, mode 0700, sibling of `ca_dir` under the same custody
-      argument: CA-adjacent state survives what the database does not.
+      which puts the core back on the pre-#751 face (revocation truth in the database only). It
+      exists to reproduce that face, not as an operator knob.
+    * `dir` — the record's directory, mode 0700, a sibling of the anchor under the same custody
+      argument: CA-adjacent state survives what the database does not. The suite carries it to a
+      per-cell temporary directory (`packages/server/tests/conftest.py`), because an unprivileged
+      test account cannot create `/var/lib/venya` at all — a harness that left the shipped literal
+      in place would turn every revoke cell red for a reason that has nothing to do with the
+      product, which is a false check rather than a passed one.
     * `read_timeout_ms` — how long one admission read of the record may take before it is treated
       as unanswered. That is the same fault as a stalled database read and answers the SAME 503
       sentence (C8/N8); it is a file read, so the deadline holds the read off the core's single
@@ -441,15 +446,19 @@ class RevocationRecordConfig(BaseModel):
     )
     dir: str = Field(
         default="/var/lib/venya/revocation",
-        description="Directory for the durable revocation record (0700, the anchor's custody style)",
+        description=(
+            "Directory for the durable revocation record, beside /var/lib/venya/ca and written 0700 "
+            "with the record file at 0600 — the anchor's custody style, because this is the state "
+            "that has to outlive the database (refs #751)"
+        ),
     )
     read_timeout_ms: int = Field(
         default=1000,
         ge=100,
         le=10000,
         description=(
-            "Milliseconds one admission read of the record may take. Past it the request is "
-            "refused in the shared list-state 503 — never an all-clear (refs #751)"
+            "Milliseconds one admission read of the record may take. Past it the request is refused "
+            "in the shared list-state 503 — never an all-clear (refs #751)"
         ),
     )
 
@@ -562,6 +571,30 @@ class ServerConfig(BaseSettings):
         default_factory=RevocationRecordConfig,
         description="Append-only revocation record beside the CA anchor",
     )
+
+    @model_validator(mode="after")
+    def _install_revocation_record(self) -> ServerConfig:
+        """Bind the record to the config that names it, at load, and never later.
+
+        ``revocation_record`` is consulted from sites that hold the config (both mTLS doors, the
+        three revoke verbs) and from one that holds only a database Session —
+        ``revocation_snapshot.relay_revocation_populations``, reached from the publisher task. The
+        import is deferred because ``ca.py`` imports this module at module scope; the value is
+        resolved at load, which is after both modules are in.
+        Loading the config is the install point because a core that never loaded a config has no
+        record to consult either: there is no second writer of this value, and no startup site a
+        later leg could forget to call. A cell that needs another directory sets the env override or
+        the section, and the suite's autouse fixture carries it, which is what keeps an unprivileged
+        harness on the real write path instead of around it.
+        """
+        from .revocation_record import configure
+
+        configure(
+            record_dir=self.revocation_record.dir,
+            read_timeout_ms=self.revocation_record.read_timeout_ms,
+            enabled=self.revocation_record.enabled,
+        )
+        return self
 
     # Admin mTLS
     admin_mtls: AdminMTLSConfig = Field(default_factory=AdminMTLSConfig)

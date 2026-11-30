@@ -45,6 +45,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from .. import revocation_record
 from ..audit_lifecycle import CORE_RELAY_CERT_REGISTERED, CORE_RELAY_CERT_REVOKED, audit_lifecycle
 from ..dependencies import get_db, require_admin
 
@@ -167,8 +168,25 @@ async def admin_revoke_core_relay_cert(
         )
 
     already = row.revoked_at is not None
+    revoke_stamp = row.revoked_at or datetime.now(UTC)
+    # #751: the durable record is written before anything is committed, on both arms. A repeat
+    # revoke re-seeds it for the same reason the admin verb does — it is the one supported way an
+    # operator puts a missing revocation back — and the timestamp carried is the row's own
+    # ``revoked_at`` when the revoke already landed, so a repeat does not rewrite history and a
+    # first revoke stamps the record and the row with the SAME moment. The leaf lifetime comes off
+    # the registry row, which is what makes this plane's retention an expiry question rather than a
+    # count question.
+    record_dir, record_timeout_ms = revocation_record.settings(None)
+    revocation_record.record_revocation(
+        record_dir,
+        row.serial_number,
+        not_after=getattr(row, "not_after", None),
+        revoked_at=revoke_stamp,
+        plane="relay",
+        timeout_ms=record_timeout_ms,
+    )
     if not already:
-        row.revoked_at = datetime.now(UTC)
+        row.revoked_at = revoke_stamp
         row.revoke_reason = req.reason
         db.commit()
         db.refresh(row)
