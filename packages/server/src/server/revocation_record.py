@@ -32,9 +32,9 @@ THREE BONDS THIS MODULE HOLDS, each a clause of the behaviour spec
   not be read as one here.
 * **A failure is never an all-clear** (REQ-3, C8/N8). A write failure propagates out of the revoke
   verb, which answers the error shape it already ships and leaves no committed database row the
-  record does not know about. A read failure raises ``RevocationReadUnavailable`` — the availability
-  fault the tree already names — so each door's existing arm answers the shared list-state 503 and
-  no door had to learn a fourth claim.
+  record does not know about. A read failure — or a rewrite that cannot be completed — raises
+  ``RevocationReadUnavailable``, the availability fault the tree already names, so each door's
+  existing arm answers the shared list-state 503 and no door had to learn a fourth claim.
 
 CUSTODY. Directory ``0700``, file ``0600``, the anchor's own style, because the reason CA-adjacent
 state lives outside the database's reach is the reason ``/var/lib/venya`` exists.
@@ -50,6 +50,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import tempfile
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -91,6 +92,12 @@ _monotonic = time.monotonic
 _WRITE_FLAGS = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW
 
+#: The temp name a prune used before this module gave every writer its own (#751).
+#: Nothing writes it now, but a core that ran the earlier shape can still carry the file a killed
+#: rewrite left, and that body is dead data sitting beside the live record — so the prune clears
+#: the name rather than leaving it, and refuses if the name will not clear.
+LEGACY_TEMP_SUFFIX = ".new"
+
 #: ``(expiry_mono, path, live entries)`` — see ``_CACHE_TTL_SECONDS``. Cleared by ``reset``.
 _cache: tuple[float, str, list[dict[str, Any]]] | None = None
 _cache_lock = threading.Lock()
@@ -100,10 +107,11 @@ _refused: set[str] = set()
 _refused_lock = threading.Lock()
 
 #: Process state installed once at startup by ``app.py``'s lifespan wiring, and per cell by the
-#: suite's autouse fixture. It is the FALLBACK surface, not the authority: every
-#: door and every revoke verb resolves the config in hand first, so a second app with its own config
-#: never reads a stale path. ``relay_revocation_populations`` and the relay boot upsert are the two
-#: consumers that hold a Session and no config, and this is what answers them.
+#: suite's autouse fixture. It is the FALLBACK surface, not the authority: the two doors resolve the
+#: config in hand first, so a second app with its own config never reads a stale path. The five
+#: revoke verbs and the two config-less consumers (``relay_revocation_populations`` and the relay
+#: boot upsert) read the INSTALLED value, which is the same answer on the one-process-one-config
+#: face a core runs — a second app in-process would have to install its own before its verbs wrote.
 DEFAULT_ENABLED = True
 DEFAULT_DIR = "/var/lib/venya/revocation"
 DEFAULT_READ_TIMEOUT_MS = 1000
@@ -218,15 +226,27 @@ def record_revocation(
     return True
 
 
-def warn_on_disabled_record() -> bool:
+def warn_on_disabled_record(config: Any = None) -> bool:
     """Say it out loud when a record is on disk but nothing is consulting it.
 
     ``enabled=False`` is the pre-#751 face, and on that face a revoked credential that lives only in
     the record reads as unrevoked. The state is legitimate — a seat reproducing that face asked for
     it — so it is journalled once rather than refused, and the return value is what a cell asserts.
+
+    The path is read from the CONFIG, not from the installed default: ``configure`` clears the
+    installed directory when it is told the plane is off (that is how "no record" reaches every
+    caller through one value), so a startup call that looked at the installed value could never see
+    the file it exists to report. A config that is not a loaded ``ServerConfig`` answers False — the
+    same type rule ``settings`` applies, because a mock must not be journalled as a disabled plane.
     """
-    path = record_path(_DIR)
-    if _ENABLED or path is None or not path.exists():
+    section = getattr(config, "revocation_record", None) if config is not None else None
+    if section is None or getattr(section, "enabled", True) or not isinstance(getattr(section, "dir", None), str):
+        return False
+    # Built directly rather than through `record_path`: this function writes one journal line and
+    # decides nothing, and a boot must not fail because a configured path is a link. The first
+    # consult to REACH that path refuses it, in the availability class, where a verdict rides on it.
+    path = Path(section.dir) / RECORD_FILE_NAME
+    if not path.is_file():
         return False
     logger.warning(
         "Durable revocation record: %s is on disk while the record is DISABLED, so the doors are not "
@@ -248,9 +268,21 @@ def record_path(dir_path: str | os.PathLike[str] | None) -> Path | None:
     ``None`` rather than ``Path()``: an empty string renders as ``"."`` through ``Path``, and a
     caller that tested the string would find it truthy and open the working directory instead of
     the record. Every read and write in this module branches on ``is None`` for that reason.
+
+    A record DIRECTORY that is itself a link is refused here, not resolved: ``O_NOFOLLOW`` guards
+    the last component of an ``open``, so every read and write below would happily go through a
+    planted link and consult — or write — revocation truth wherever it pointed. This is the one
+    place every door, every revoke verb and the relay boot resolves its path, so the check sits
+    here rather than at each of them. The check is on the configured directory, the component the
+    config owns; ``install-venya-core.sh`` creates it 0700 root:venya and the uninstaller refuses a
+    symlinked state path under #755, so the exposure needs a host an operator already misconfigured.
     """
     if dir_path is None or not str(dir_path).strip():
         return None
+    if os.path.islink(dir_path):
+        raise RevocationReadUnavailable(
+            f"durable revocation record directory is a symlink ({dir_path}) — refusing to follow it"
+        )
     return Path(dir_path) / RECORD_FILE_NAME
 
 
@@ -436,13 +468,59 @@ def _parse_entry(line: str, *, now: datetime) -> dict[str, Any]:
     return entry
 
 
+def _rewrite(path: Path, body: str) -> None:
+    """Replace the record with ``body``, through a staging file only this writer owns.
+
+    The staging file comes from ``mkstemp``: same directory, a fresh random name, created with
+    ``O_CREAT | O_EXCL`` at mode 0600. One shared name opened ``O_APPEND`` was the defect — two
+    prunes at once (a door read and the snapshot publisher, which is shipped) raced on the rename,
+    and a dead rewrite's leftovers were appended to rather than replaced, which walked entries the
+    record had already dropped back into the live file (#751).
+
+    The name the shared shape used is cleared first: nothing writes it any more, so a file there is
+    the corpse of a rewrite that died mid-flight and it is dead data beside the live record. A name
+    that will NOT clear (a directory, a mode drift, something else owning the path) is a store fault
+    and raises the availability class rather than being written around.
+
+    Every ``OSError`` out of this function is ``RevocationReadUnavailable``, which is the class both
+    doors already answer with the shared list-state 503. A rewrite that did not happen is never
+    reported as one that did (REQ-3): the caller gets no survivors back.
+    """
+    dead = path.with_name(path.name + LEGACY_TEMP_SUFFIX)
+    tmp: str | None = None
+    try:
+        try:
+            dead.unlink()
+        except FileNotFoundError:
+            pass
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=LEGACY_TEMP_SUFFIX)
+        try:
+            os.fchmod(fd, 0o600)
+            os.write(fd, body.encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, path)
+        tmp = None
+    except OSError as exc:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        raise RevocationReadUnavailable(f"durable revocation record could not be rewritten ({exc})") from exc
+
+
 def _prune_expired(entries: list[dict[str, Any]], *, now: datetime, path: Path) -> list[dict[str, Any]]:
     """Rewrite the record without its dead entries, and return the survivors.
 
     The test is EXPIRY and nothing else (REQ-5): no position, no count. The rewrite carries the
     surviving lines through verbatim, so an entry this core read is an entry this core keeps.
     shortcut: a prune racing a concurrent append on the same file can drop that append (the read
-    happened before the replace); single-writer by design, upgrade if a second writer is added.
+    happened before the replace); the second writer is already shipped — the snapshot publisher
+    reads through here off the event loop (``revocation_snapshot.py:556``) — so the limit is a
+    dropped append a later revoke re-seeds, upgrade to a held lock or a compare-and-swap on the
+    file when a dropped append stops being survivable by re-run.
     """
     survivors = [e for e in entries if e["_not_after"] > now]
     if len(survivors) == len(entries):
@@ -456,15 +534,7 @@ def _prune_expired(entries: list[dict[str, Any]], *, now: datetime, path: Path) 
         + "\n"
         for e in survivors
     )
-    tmp = path.with_name(path.name + ".new")
-    fd = os.open(tmp, _WRITE_FLAGS, 0o600)
-    try:
-        os.fchmod(fd, 0o600)
-        os.write(fd, body.encode())
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(tmp, path)
+    _rewrite(path, body)
     logger.info(
         "Durable revocation record: pruned %d expired entr%s from %s",
         len(entries) - len(survivors),

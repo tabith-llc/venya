@@ -437,12 +437,20 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     # holds a Session and no config — installing after that would have the first boot of every core
     # consult the default path instead of the configured one.
     from .revocation_record import configure as configure_revocation_record
+    from .revocation_record import warn_on_disabled_record
 
     configure_revocation_record(
         record_dir=getattr(getattr(config, "revocation_record", None), "dir", None),
         read_timeout_ms=getattr(getattr(config, "revocation_record", None), "read_timeout_ms", None),
         enabled=getattr(getattr(config, "revocation_record", None), "enabled", None),
     )
+    # The same block carries the one claim `docs/revocation-table-operations-runbook.md` makes about
+    # a disabled plane — "if a core runs with the record disabled while the file exists, the boot says
+    # so in the journal rather than passing silently" — and this is where it becomes true. It reads
+    # the config in hand rather than the installed value, because installing a disabled plane clears
+    # the installed directory by design. A journal line, never a refusal: the switch is legitimate for
+    # reproducing the pre-#751 face, and a core that boots with the plane off is the operator's call.
+    warn_on_disabled_record(config)
 
     # #597: register the relay CLIENT credential this core presents at executor :8443.
     # It is minted by the installer with openssl and historically entered no table, so
