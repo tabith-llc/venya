@@ -197,12 +197,13 @@ class _RootHarness:
         if variant == "core":
             self._mk("etc/systemd/system/venya-core.service", "[Unit]\n")
             self._mk("var/www/.well-known/venya-ca.crt")
-            # #749: the estate CA lives under /var/lib/venya/ca. These are marker
-            # files in the fake root, never the real paths; the cells ask only
-            # whether the uninstaller's rm reached them.
+            # #749: the estate CA lives under /var/lib/venya/ca, and #751 put the durable
+            # revocation record beside it. These are marker files in the fake root, never the
+            # real paths; the cells ask only whether the uninstaller's rm reached them.
             self._mk("var/lib/venya/ca/ca.key")
             self._mk("var/lib/venya/ca/ca.crt")
             self._mk("var/lib/venya/ca/admin-ca/admin-ca.key")
+            self._mk("var/lib/venya/revocation/revocations.jsonl", "{}\n")
             self._mk("var/lib/venya/stray-state/notes")
         else:
             for unit in (
@@ -248,9 +249,10 @@ class _RootHarness:
         purge: str | None = None,
         purge_state: str | None = None,
     ) -> subprocess.CompletedProcess:
-        """purge: the VENYA_PURGE_CA value (#749). purge_state: the VENYA_PURGE_STATE
-        value (#757). None leaves either variable out of the environment entirely,
-        which is the default-install case."""
+        """purge: the VENYA_PURGE_CA value — "no" keeps the anchor and the durable record
+        together, anything else (including None, the shipped default) removes the state directory
+        with the database (#749 as composed by #751). purge_state: the VENYA_PURGE_STATE value
+        (#757). None leaves either variable out of the environment entirely."""
         env = {
             "HOME": str(self.tmp),
             "PATH": f"{self.stub}:{os.defpath}:/usr/bin:/bin",
@@ -296,12 +298,11 @@ def test_core_clean_uninstall_rc0_and_claim() -> None:
         assert not (h.root / "etc/systemd/system/venya-core.service").exists()
         for d in ("opt/venya", "etc/venya", "var/log/venya"):
             assert not (h.root / d).exists(), f"survivor: {d}"
-        # #749: the CA is kept by default, so /var/lib/venya surviving is NOT a
-        # survivor and the verify block must not call it one; the service's own
-        # state next to the CA is removed.
-        assert (h.root / "var/lib/venya/ca/ca.key").exists()
-        assert not (h.root / "var/lib/venya/payload").exists()
-        assert not (h.root / "var/lib/venya/stray-state").exists()
+        # #751 composed over #749: the default run takes the state directory with the database,
+        # so neither the anchor nor the durable revocation record survives. A survivor here IS a
+        # survivor, and the verify block says so; the keep arm lives in
+        # test_installer_core_uninstall_preserve_ca_749.py.
+        assert not (h.root / "var/lib/venya").exists(), "the default wipe left the anchor standing"
         assert not (h.root / "usr/local/share/ca-certificates/venya-root-ca.crt").exists()
         assert "userdel -r venya" in h.calls()
 

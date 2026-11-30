@@ -362,13 +362,19 @@ fi
 # --- CA key passphrase sources, and the key check BEFORE any mutation (finding 244) ----
 # Three places on a core host can hold a CA key passphrase, and one precedence reads all
 # of them: the operator's explicit env value, the live EnvironmentFile, and the file the
-# core uninstaller keeps beside a CA it preserves. The third exists because #749 keeps
-# /var/lib/venya/ca while the same run deletes /etc/venya — a preserved key whose
-# passphrase was deleted in the same act is not a preserved CA. Reinstalling over that
-# state minted a fresh passphrase, printed it above its own "Admin CA already exists -
+# core uninstaller keeps beside a CA it preserves. The third exists because an uninstaller
+# run that ASKED to keep the CA (VENYA_PURGE_CA=no) deletes /etc/venya in the same act — a
+# preserved key whose passphrase was deleted with it is not a preserved CA. Reinstalling over
+# that state minted a fresh passphrase, printed it above its own "Admin CA already exists -
 # preserved", and stopped at admin-cert signing with the venv built, the config half-
 # written and no unit. The check below moves that refusal in front of the service account,
 # the packages, the venv and the database, so a mismatched passphrase changes nothing.
+#
+# The default uninstall run no longer leaves a CA standing over a dropped database (iid 751):
+# it takes /var/lib/venya — the anchor and the durable revocation record beside it — down with
+# the database, so a fresh install there mints a matched pair and finds no passphrase to look
+# for. This precedence still answers for a kept CA, and for the CA a re-run finds on a host
+# that was never uninstalled at all.
 CORE_ENV_FILE="/etc/venya/venya-core.env"
 CA_PRESERVED_FILE="/var/lib/venya/ca/ca-key-passphrases.env"
 ROOT_CA_KEY_PATH="/var/lib/venya/ca/ca.key"
@@ -706,6 +712,15 @@ if [ "$ADMIN_MTLS_ENABLED" = "true" ]; then
     # (venya-common.sh, called above this block) is the ownership authority, and
     # the root-CA child runs its chmod as that owner.
     install -d -m 0700 -g venya /var/lib/venya/ca
+    # #751: the durable revocation record sits beside that anchor for the same reason the anchor is
+    # there at all — it has to outlive the database, and the documented uninstall now takes the two
+    # of them down together rather than leaving an anchor over a dropped store. Pinned at creation
+    # (owner venya, 0700, the CA leaf's own custody style) so a core's FIRST revoke writes into a
+    # directory that already has the right owner and mode instead of composing one under the service
+    # account mid-request. The product re-narrows the mode on every append, and a core installed by
+    # an OLDER installer simply creates it on that first revoke — this pin is hygiene, not a
+    # precondition.
+    install -d -m 0700 -o venya -g venya /var/lib/venya/revocation
     # #606: 0700, not 0770 — install -d re-applies this mode on EVERY run and the
     # re-run path skips AdminCAManager.initialize's chmod 0700 (CA preserved), so a
     # group bit here re-widened admin-ca past BACKUPS.md §2 item 4 on every re-run.
