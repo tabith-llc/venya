@@ -24,6 +24,7 @@ certificate in his hand.
 | a zero-top-nibble serial keeps its zero on the status print | the widened echo leaking out of the refusal only, so a 200 answer still names a short value |
 | the refusal body names the certificate's own width | the shipped defect, on the arm the operator actually meets first |
 | the pasted echo finds the row | a fix that prints prettier text than the store resolves — the copy must be USEABLE, not just long |
+| the row keeps #481's write form while the body carries the width | a fix that quietly moves the STORAGE text, which is the half #481 ruled and every exact-match helper in the fleet reads |
 | a 16-hex serial and a 40-hex serial without a leading zero are untouched | width creep: this leg fixes a lost digit, it does not re-pad the fleet's boot credentials |
 | an odd-length input pads up to even | an echo that still cannot be matched to an even-padded DER print |
 | uppercase in, lowercase out; 65 chars still 400 | the two halves of the #481/#684 contract this route already owes, re-pinned so a "fix" cannot quietly move them |
@@ -53,6 +54,7 @@ except ImportError:  # pytest rootdir/tests-path import mode
         env,
     )
 
+from core.iam.models import AdminCertRevocation
 from core.utils.cert_serial import canonical_serial, serial_match_key
 
 #: raw-15's live value, as the certificate and `openssl x509 -serial` name it.
@@ -112,6 +114,25 @@ def test_the_pasted_echo_finds_the_row(env):
     again = _revoke(client, echoed)
     assert again.status_code == 200, again.text
     assert again.json()["already_revoked"] is True, again.json()
+
+
+def test_the_stored_row_keeps_the_481_write_form(env):
+    """Display widens; storage does not. #481 ruled the write form, and helpers elsewhere compare it exactly.
+
+    This is the cell the first cut of this fix failed: widening the value the handler passes
+    downstream also widened the row, and `test_admin_cert_membership_684.py` finds its rows with
+    `filter_by(serial_number=canonical_serial(serial))` — an exact match, so the row went missing on
+    about one random serial in seven.
+    """
+    client, SessionLocal = env
+    _registered(SessionLocal, ZERO_TOP)
+    resp = _revoke(client, ZERO_TOP)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["serial"] == ZERO_TOP, resp.json()
+    s = SessionLocal()
+    rows = s.query(AdminCertRevocation).filter_by(serial_number=canonical_serial(ZERO_TOP)).all()
+    assert len(rows) == 1, f"the row did not keep the write form: {[r.serial_number for r in rows]}"
+    s.close()
 
 
 def test_a_sixteen_digit_serial_is_not_repadded(env):

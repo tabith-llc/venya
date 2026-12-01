@@ -2398,8 +2398,7 @@ async def admin_revoke_admin_cert(
     # nginx $ssl_client_serial is uppercase, and the middleware has since moved to
     # the crypto-forwarded certificate, so it never compares a header value again).
     # Legacy uppercase/unpadded rows keep matching: every reader compares the
-    # case/padding-insensitive match key. The echo an operator reads is the storage form WIDENED to
-    # the value's own nibble count (#862), which that same insensitive key still resolves.
+    # case/padding-insensitive match key.
     provided = req.serial.strip()
     try:
         int(provided, 16)
@@ -2410,7 +2409,11 @@ async def admin_revoke_admin_cert(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid serial format — must be hex string (up to 64 chars)",
         )
-    serial = _echo_serial(provided)
+    serial = canonical_serial(provided)
+    # #862: what the operator READS is the value at its own width. `serial` above stays the #481
+    # write form, so rows, audit fields and the elevation-refusal records do not change text; `echo`
+    # is what the bodies, the response and the journal lines carry.
+    echo = _echo_serial(provided)
 
     # Check if already revoked (idempotent) — same insensitive match as the
     # enforcement lookup, so the answer cannot disagree with what refuses.
@@ -2450,8 +2453,8 @@ async def admin_revoke_admin_cert(
             {"serial_number": serial, "reason": existing.reason, "already_revoked": True},
         )
         db.commit()
-        logger.info("Admin cert %s already revoked (reason: %s)", serial, existing.reason)
-        return AdminRevokeCertResponse(serial=serial, revoked=True, reason=existing.reason, already_revoked=True)
+        logger.info("Admin cert %s already revoked (reason: %s)", echo, existing.reason)
+        return AdminRevokeCertResponse(serial=echo, revoked=True, reason=existing.reason, already_revoked=True)
 
     # MEMBERSHIP, default-deny (#684). Nothing is written and NOTHING IS AUDITED on a
     # miss: an ADMIN_CERT_REVOKED row for a serial that names no credential is the false
@@ -2464,7 +2467,7 @@ async def admin_revoke_admin_cert(
         # anywhere" rather than "this store does not vouch for it, so I will not act on it".
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=_ADMIN_UNREGISTERED_DETAIL.format(serial=serial),
+            detail=_ADMIN_UNREGISTERED_DETAIL.format(serial=echo),
         )
 
     # SLOT SCOPE (O1582). The registry row names the slot the credential belongs to (its
@@ -2483,7 +2486,7 @@ async def admin_revoke_admin_cert(
             _record_revoke_refusal(db, admin, serial, known.common_name, reason="cross_slot")
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=_ADMIN_CROSS_SLOT_DETAIL.format(serial=serial, slot=known.common_name),
+                detail=_ADMIN_CROSS_SLOT_DETAIL.format(serial=echo, slot=known.common_name),
             )
         # Everything else is a person: a bearer session, or a human-plane certificate whose identity
         # IS that person's user_id (RF-6 §2.1). Across a slot, that person spends a ceremony — the
@@ -2517,8 +2520,8 @@ async def admin_revoke_admin_cert(
     )
     db.commit()
 
-    logger.info("Admin cert %s revoked (reason: %s)", serial, req.reason)
-    return AdminRevokeCertResponse(serial=serial, revoked=True, reason=req.reason)
+    logger.info("Admin cert %s revoked (reason: %s)", echo, req.reason)
+    return AdminRevokeCertResponse(serial=echo, revoked=True, reason=req.reason)
 
 
 # --- Recovery-code reissue (ticket recovery-code-reissue #296) ---
