@@ -312,7 +312,7 @@ async def init_reset(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
                     "This core is now already initialized; an unauthenticated reset was refused. "
-                    "Sign in as an admin to reset an initialized core — that reset deletes "
+                    "Sign in as an admin to reset an initialized core — that reset wipes "
                     f"{RESET_WIPE_SCOPE}, with no undo short of restoring a backup."
                 ),
             )
@@ -444,7 +444,7 @@ async def init_core(
                     detail=(
                         f"Core already initialized with admin '{user_id_str}'. "
                         "Use --installation-reset to start over; on a core this far along that "
-                        f"reset needs a signed-in admin and deletes {RESET_WIPE_SCOPE}."
+                        f"reset needs a signed-in admin and wipes {RESET_WIPE_SCOPE}."
                     ),
                 )
 
@@ -689,7 +689,7 @@ async def init_complete(
                 detail=(
                     "Core already initialized with an enrolled admin; enrollment for "
                     f"'{req.user_id}' was refused. Use --installation-reset to start over; that "
-                    f"reset needs a signed-in admin and deletes {RESET_WIPE_SCOPE}."
+                    f"reset needs a signed-in admin and wipes {RESET_WIPE_SCOPE}."
                 ),
             )
 

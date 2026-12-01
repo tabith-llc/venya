@@ -136,6 +136,19 @@ class TestTheFortyNineNamesItsCost:
         assert len(recheck) == 1, self._details()
         assert "RESET_WIPE_SCOPE" in recheck[0], recheck[0]
 
+    def test_the_wire_sentences_carry_no_internals_token(self):
+        """Ticket 511's bound, taken as a premise of the wording rather than discovered at the gate: that
+        suite refuses `insert` / `select` / `delete` / `unique` / `constraint` / `psycopg` / `traceback` in
+        a reset refusal, so these three sentences say `wipes` where the CLI-side text says `deletes`. A
+        reword back to `delete` reddens 511's own cell — this is the reason it is `wipes` here."""
+        banned = ("insert", "select", "delete", "unique", "constraint", "psycopg", "traceback")
+        for untyped in self._details():
+            if "installation-reset" not in untyped and "unauthenticated reset" not in untyped:
+                continue
+            spoken = untyped.replace("RESET_WIPE_SCOPE", init_routes.RESET_WIPE_SCOPE).lower()
+            hits = [tok for tok in banned if tok in spoken]
+            assert not hits, f"{hits} in a reset refusal: {untyped}"
+
     def test_every_reset_hint_names_a_delete(self):
         hints = [d for d in self._details() if "installation-reset" in d]
         assert len(hints) == 2, f"expected the two shipped reset hints, found {len(hints)}"
