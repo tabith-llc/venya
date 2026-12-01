@@ -41,7 +41,12 @@ EXAMPLES: dict[tuple[str, ...], list[tuple[list[str], str]]] = {
         (["init", "jsmith"], "bootstrap the core; jsmith becomes the first admin"),
         (
             ["init", "jsmith", "--installation-reset"],
-            "re-init after wiping users but not roles (avoids uq_roles_name violation)",
+            (
+                "start over on a core that already has an admin: needs a signed-in admin, and the wipe "
+                "deletes every credential, enrollment token, role membership and session, every user "
+                "except system, and the admin and user roles, with no undo short of restoring "
+                "a backup"
+            ),
         ),
     ],
     ("store",): [

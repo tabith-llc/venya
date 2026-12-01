@@ -392,7 +392,12 @@ def cmd_init(client: APIClient, args: Any) -> int:
     # Run installation reset if requested
     if getattr(args, "installation_reset", False):
         try:
-            print("Resetting core to pre-initialization state...")
+            print(
+                "Resetting core to pre-initialization state: this deletes every credential, "
+                "enrollment token, role membership and session, every user except system, and "
+                "the admin and user roles. On an initialized core it needs a signed-in admin, "
+                "and there is no undo short of restoring a backup."
+            )
             reset_result = client.post("/api/v1/init/reset")
             print(f"Reset complete: {reset_result.get('message', 'ok')}")
         except APIClientError as e:
@@ -451,7 +456,11 @@ def cmd_init(client: APIClient, args: Any) -> int:
         elif "pending enrollment" in error_text.lower():
             print(f"FIDO2 registration failed: {error_text}", file=sys.stderr)
             print(
-                "A pending enrollment already exists. Use --installation-reset to clear it:",
+                "A pending enrollment already exists. --installation-reset clears it, and with it "
+                "every credential, enrollment token, role membership and session, every user "
+                "except system, and the admin and user roles — on a core with an enrolled admin "
+                "that reset runs only for a signed-in admin, and there is no undo short of "
+                "restoring a backup:",
                 file=sys.stderr,
             )
             print(f"  venya init {args.user_id} --installation-reset", file=sys.stderr)

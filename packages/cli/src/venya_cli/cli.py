@@ -87,7 +87,13 @@ def create_parser() -> argparse.ArgumentParser:
     init_parser.add_argument(
         "--installation-reset",
         action="store_true",
-        help="Reset core to pre-initialization state before starting (only allowed when no users are enrolled)",
+        help=(
+            "Reset core to pre-initialization state before starting: deletes every credential, "
+            "enrollment token, role membership and session, every user except system, and the "
+            "admin and user roles. Runs unattended while nothing is enrolled; on a core that "
+            "already has an admin it takes a signed-in admin, and the wipe has no undo short of "
+            "restoring a backup — every key has to be enrolled again."
+        ),
     )
 
     # store
@@ -366,7 +372,17 @@ def create_parser() -> argparse.ArgumentParser:
 
     # admin executor-enroll
     enroll_executor_parser = admin_sub.add_parser(
-        "executor-enroll", help="Generate an enrollment token for an executor"
+        "executor-enroll",
+        help=(
+            "Generate an enrollment token for an executor — the admin certificate this road answers "
+            "to lives on the core host, so run it there"
+        ),
+        description=(
+            "Generate an enrollment token for an executor. The credential this road answers to is the "
+            "core's own admin client certificate, which lives on the core host and is never copied off "
+            "it, so the command is run there. From a workstation it runs with a person's admin "
+            "certificate from `venya admin cert renew` loaded in this shell."
+        ),
     )
     enroll_executor_parser.add_argument("executor_id", metavar="EXECUTOR_ID", help="Executor ID to enroll")
     enroll_executor_parser.add_argument(

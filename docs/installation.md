@@ -463,6 +463,14 @@ sudo -u venya curl -sS -X POST \
 # → {"enrollment_token": "enrl_exec_...", "expires_in_seconds": 1800, ...}
 ```
 
+Which key those two lines read, stated beside them: the installer-minted
+machine-plane pair under `/etc/venya/admin/`, which is written unencrypted at
+rest (ticket 565's R7-Q1 ruling keeps it that way, with mode `0600` root-owned
+as the control).
+A leaf from `venya admin cert renew` or `venya admin generate-admin-cert` is
+encrypted, so this drive as printed does not open it — §3 states the pairing rule
+for that class and names the one variable the CLI reads for it.
+
 The token expires in ~30 minutes and is consumed on first **successful**
 registration — a rejected attempt (expired, invalid, revoked, bound to a
 different id, unresolvable executor-id) consumes nothing; what a failing
@@ -1148,19 +1156,36 @@ only, not a security boundary.
   answers this today is the core's own machine-plane pair, presented through
   `VENYA_ADMIN_CERT`/`VENYA_ADMIN_KEY` on that core (§3); it is not a copy kept on
   a workstation, and §2 names the ceremony a person's credential comes from.
-  Distinguish that from the load failure, which is the other thing that can go
-  wrong here: if the pair was refreshed by `venya admin cert renew` or
-  `venya admin generate-admin-cert`, its key is encrypted at rest and this CLI
-  has no passphrase path for it yet (#565 Part B), and the command exits 1
-  before any request is sent with
-  `Failed to load the admin mTLS client cert/key pair (…)`, carried behind the
-  command's own prefix (`Create user failed: …`). No server answered that one —
-  §3 names the key shape that does load.
-  **[Correction, #565 AC5: this bullet used to stop at the sentence above it, and
+  Distinguish that from the three load failures, which is the other thing that can
+  go wrong here. If the pair was refreshed by `venya admin cert renew` or
+  `venya admin generate-admin-cert`, its key is encrypted at rest, and this CLI
+  opens it with the passphrase read from `VENYA_ADMIN_CA_KEY_PASSPHRASE` — the
+  pairing rule is written once in §3. Each of these three exits 1 before any
+  request is sent, and each says something different:
+
+  - passphrase not configured —
+    `REFUSED: the admin client key at '<path>' is encrypted and no passphrase is
+    configured`; set the variable in the environment of the command, so the value
+    has to match the key already on disk, and re-run.
+  - passphrase does not open this key —
+    `failed to decrypt the admin client key at '<path>' with the provided
+    passphrase`; the key named is the one to look at.
+  - certificate and key are not a pair —
+    `Failed to load the admin mTLS client cert/key pair ('<cert>' / '<key>')`,
+    carried behind the command's own prefix (`Create user failed: …`).
+
+  The passphrase belongs in the environment or in a file only you can read —
+  never in the command line, where any other user on the machine can see it
+  (issue 756). None of these three reached a server, so none of them is a 403;
+  §3 names the key shapes that do.
+  **[Correction, #565 AC5: this bullet used to stop at a sentence claiming the CLI
+  had no path to an encrypted admin key at all, and
   the reading it invited — that an unreadable renewed pair shows up as a 403 — is
   not what the shipped code does. The pair never reaches the server, so the server
   never gets to say 403. Recorded with the ruling cite R7-Q1 on row #565 and the Part B
-  reference rather than deleted, so the earlier wording stays visible.]**
+  reference rather than deleted, so the earlier wording stays visible. Issue 853
+  retired that claim: ticket 565 Part B landed, and the three refusals above are that
+  path doing its work.]**
 - Executor relay rejects the core (403 at handshake): the core's relay
   client-cert CN must be `<core-hostname>-relay` and listed in the
   executor's `relay_client_ids` — both are derived from the same hostname;

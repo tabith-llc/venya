@@ -115,7 +115,7 @@ venya init <USER_ID> [OPTIONS]
 | Argument | Required | Type / choices | Default | Description |
 |----------|----------|----------------|---------|-------------|
 | `USER_ID` (positional) | **yes** | string | — | User ID for first admin |
-| `--installation-reset` | no | flag | false (flag) | Reset core to pre-initialization state before starting (only allowed when no users are enrolled) |
+| `--installation-reset` | no | flag | false (flag) | Reset core to pre-initialization state before starting: deletes every credential, enrollment token, role membership and session, every user except system, and the admin and user roles. Runs unattended while nothing is enrolled; on a core that already has an admin it takes a signed-in admin, and the wipe has no undo short of restoring a backup — every key has to be enrolled again. |
 
 *Hidden / deprecated (accepted but not shown in `--help`):*
 
@@ -125,7 +125,7 @@ venya init <USER_ID> [OPTIONS]
 
 ```bash
 venya init jsmith  # bootstrap the core; jsmith becomes the first admin
-venya init jsmith --installation-reset  # re-init after wiping users but not roles (avoids uq_roles_name violation)
+venya init jsmith --installation-reset  # start over on a core that already has an admin: needs a signed-in admin, and the wipe deletes every credential, enrollment token, role membership and session, every user except system, and the admin and user roles, with no undo short of restoring a backup
 ```
 
 ## `venya store`
@@ -290,7 +290,7 @@ Subcommands:
 - [`venya admin core-relay-cert`](#venya-admin-core-relay-cert) — Manage the core relay client credentials (the certificate the core presents at executor :8443)
 - [`venya admin revoke-executor`](#venya-admin-revoke-executor) — Revoke an executor certificate
 - [`venya admin remove-executor`](#venya-admin-remove-executor) — Remove an executor row (revokes its current certificate; refused while execution sessions are retained)
-- [`venya admin executor-enroll`](#venya-admin-executor-enroll) — Generate an enrollment token for an executor
+- [`venya admin executor-enroll`](#venya-admin-executor-enroll) — Generate an enrollment token for an executor — the admin certificate this road answers to lives on the core host, so run it there
 - [`venya admin list-tokens`](#venya-admin-list-tokens) — List all enrollment tokens for a user
 - [`venya admin issue-token`](#venya-admin-issue-token) — Revoke old tokens and issue a new enrollment token
 - [`venya admin revoke-token`](#venya-admin-revoke-token) — Revoke a single enrollment token
@@ -688,7 +688,7 @@ venya admin remove-executor venya-exec-1  # remove an executor row (revokes its 
 
 ### `venya admin executor-enroll`
 
-Generate an enrollment token for an executor
+Generate an enrollment token for an executor — the admin certificate this road answers to lives on the core host, so run it there
 
 ```
 venya admin executor-enroll <EXECUTOR_ID> [OPTIONS]

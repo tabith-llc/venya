@@ -352,6 +352,24 @@ Serials are matched case- and padding-insensitively, so the spelling in your not
 - A re-run of a revoke verb re-seeds a missing entry, which is the supported repair path: if you
   know a serial was revoked and you cannot find it in the record, call the verb again. It stays
   idempotent (`revoked=true, already_revoked=true`) and the record gets its line back.
+  **The caller is named, because it is not the credential you just revoked.** Admission reads this
+  record before the route is reached, so a certificate this core has revoked is answered `403
+  "Admin certificate revoked"` on its way in and never gets to the handler — that refusal is the
+  revocation doing its job, and this page asks nobody to route around it. Two callers can drive the
+  re-run: a still-valid credential in the slot the serial belongs to (on a core, the machine-plane
+  pair under `/etc/venya/admin/`), or a person's admin session. A session reaching a credential in
+  ANOTHER slot answers the elevation ceremony first
+  (`routes/admin.py::_require_revoke_elevation`), and that ceremony has a price worth reading before you
+  start it: one security-key touch, a token that is single-use, and a revoke that is final for that
+  credential — `cert-rotation-runbook.md` §4 carries the same price split by caller. A machine certificate
+  reaching another slot is refused outright, since there is no person behind it to hold a token.
+
+**Two counts, and only one of them answers "how many revocations".** The `admin_cert_revoked` audit
+row is written per accepted call, so a re-run that puts a missing line back writes a second row over
+the same revocation. That is deliberate — the same rule as ticket 301's "duplicate attempt still
+recorded" — and it means `count(*)` over `admin_cert_revoked` counts calls, not revocations. One
+revocation is one row per serial in `admin_cert_revocations` and one line per serial in this file, so
+a witness counts **distinct serials**.
 
 **Turning it off.** `VENYA_REVOCATION_RECORD__ENABLED=false` retires both halves — the verbs stop
 writing and the doors stop reading — which reproduces the face from before ticket 751 exactly, where revocation
