@@ -87,6 +87,51 @@ class TestQuotedRefusalsComeFromTheCode:
         page = " ".join("".join(TROUBLE).split())
         assert head in page, f"{builder.__name__}: the page does not quote what it prints: {head!r}"
 
+    def test_an_encrypted_key_with_no_passphrase_actually_answers_that_way(self, tmp_path, monkeypatch):
+        """Behavioral half of the same claim: the builder is called with a real encrypted leaf and a real
+        context, so the sentence the page quotes is one a dial produces rather than one a source file holds.
+        """
+        from datetime import UTC, datetime, timedelta
+
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from venya_cli.api_client import APIClientError, _build_ssl_context
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        subject = x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, "admin@example.com")])
+        now = datetime.now(UTC)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(subject)
+            .public_key(key.public_key())
+            .serial_number(5)
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=30))
+            .sign(key, hashes.SHA256())
+        )
+        key_path, cert_path, ca_path = tmp_path / "admin.key", tmp_path / "admin.crt", tmp_path / "ca.crt"
+        key_path.write_bytes(
+            key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.BestAvailableEncryption(b"a-passphrase-not-used-here"),
+            )
+        )
+        key_path.chmod(0o600)
+        cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        ca_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        monkeypatch.setenv("VENYA_ADMIN_CA_KEY_PASSPHRASE", "")
+
+        with pytest.raises(APIClientError) as excinfo:
+            _build_ssl_context(str(ca_path), str(cert_path), str(key_path))
+        spoken = " ".join(str(excinfo.value).split()).replace(str(key_path), "<path>")
+        page = " ".join("".join(TROUBLE).split())
+        head = re.split(r"[.,]", spoken, maxsplit=1)[0]
+        assert "REFUSED: the admin client key at" in spoken, spoken
+        assert head in page, f"the page does not quote the live refusal: {head!r}"
+
     def test_the_pair_load_sentence_is_still_the_third_case(self):
         """`Failed to load the admin mTLS client cert/key pair` survives, scoped to the pair mismatch it
         actually reports — deleting it would be the other way to make the page self-consistent."""
