@@ -13,7 +13,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from core.utils.cert_serial import canonical_serial, serial_match_clause
+from core.utils.cert_serial import SERIAL_HEX_MIN_WIDTH, canonical_serial, serial_match_clause
 from core.utils.entropy import get_secure_token
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -2174,6 +2174,25 @@ _ADMIN_UNREGISTERED_DETAIL = (
 )
 
 
+def _echo_serial(provided: str) -> str:
+    """The serial an operator can re-present (#862).
+
+    ``canonical_serial`` pads to a 16-digit FLOOR, so a value whose top nibble is zero prints one
+    digit short. That is not exotic on the CA road: the CA self-mints draw a 20-byte serial and
+    about one in seven renders 39 or 38 hex, while ``openssl x509 -serial`` prints the DER width —
+    even-padded, 40. The refusal body is the string a person copies, so a short echo tells him to
+    register a value the certificate does not name.
+
+    Same lowercase hex, widened to the nibble count the value occupies: never below the storage
+    minimum, never odd. Matching is untouched — every reader compares the case- and
+    padding-insensitive key (``serial_match_key`` strips leading zeros), so the widened text finds
+    every row the short one found.
+    """
+    digits = provided[2:] if provided[:2].lower() == "0x" else provided
+    width = max(len(digits), SERIAL_HEX_MIN_WIDTH)
+    return format(int(digits, 16), f"0{width + (width % 2)}x")
+
+
 class AdminRevokeCertResponse(BaseModel):
     serial: str
     revoked: bool
@@ -2377,7 +2396,8 @@ async def admin_revoke_admin_cert(
     # nginx $ssl_client_serial is uppercase, and the middleware has since moved to
     # the crypto-forwarded certificate, so it never compares a header value again).
     # Legacy uppercase/unpadded rows keep matching: every reader compares the
-    # case/padding-insensitive match key.
+    # case/padding-insensitive match key. The echo an operator reads is the storage form WIDENED to
+    # the value's own nibble count (#862), which that same insensitive key still resolves.
     provided = req.serial.strip()
     try:
         int(provided, 16)
@@ -2388,7 +2408,7 @@ async def admin_revoke_admin_cert(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid serial format — must be hex string (up to 64 chars)",
         )
-    serial = canonical_serial(provided)
+    serial = _echo_serial(provided)
 
     # Check if already revoked (idempotent) — same insensitive match as the
     # enforcement lookup, so the answer cannot disagree with what refuses.
