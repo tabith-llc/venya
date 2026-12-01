@@ -308,7 +308,11 @@ weakness into the mechanism that closes this row. Custody is the anchor's: direc
 `venya admin revoke-executor` in both forms, `venya admin remove-executor` (which implies a
 revocation), and `venya admin core-relay-cert revoke`. Token, key-version and session-secret
 revocations are not credential revocations and are not recorded here. A verb whose write fails
-fails the request; it does not commit a row the record does not know about.
+fails the request; it does not commit a row the record does not know about. On the admin verb, the
+caller decides what it costs: a person's session spends one security-key ceremony up front and sends
+the elevation token in a header, while the core's own machine-plane certificate is asked for nothing
+and carries no token — it revokes a serial in its own slot, and reaching another slot is refused with
+no ceremony that answers it (`cert-rotation-runbook.md` §4).
 
 **Who reads it.** Admission, on every presentation: the admin mTLS door, the executor mTLS door, and
 the core-relay plane (the boot registry ingest, and the relay population the executors poll). The

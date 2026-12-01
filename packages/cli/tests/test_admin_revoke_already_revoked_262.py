@@ -45,8 +45,15 @@ def _args(reason="key compromised"):
 
 @pytest.fixture(autouse=True)
 def _env_isolated(monkeypatch):
-    """The handler reads VENYA_SERVER_URL when no --server-url is given; pin it off."""
+    """The handler reads VENYA_SERVER_URL when no --server-url is given; pin it off.
+
+    And the ceremony is stood in for: since ticket #762 the verb spends one elevation token BEFORE it
+    dials, so an un-stubbed `_elevate` would drive the elevation challenge through this file's own mock and
+    answer it with a revoke-shaped body. Nothing here is about the token — each cell judges the report line
+    and the request the route receives — so the stand-in keeps those assertions exactly as written.
+    """
     monkeypatch.delenv("VENYA_SERVER_URL", raising=False)
+    monkeypatch.setattr("venya_cli.commands._elevate", lambda client: "elev-token-already-revoked-262")
 
 
 def test_already_revoked_arm_reports_no_change_and_not_a_new_revocation(capsys):

@@ -545,7 +545,20 @@ def create_parser() -> argparse.ArgumentParser:
 
     # admin revoke-admin-cert
     revoke_admin_cert_parser = admin_sub.add_parser(
-        "revoke-admin-cert", help="Revoke an admin certificate by serial number"
+        "revoke-admin-cert",
+        help=(
+            "Revoke an admin certificate by serial number (final for that credential; a person's "
+            "session spends one ceremony)"
+        ),
+        description=(
+            "Revoke an admin certificate by serial number. What it asks of the caller depends on the "
+            "caller: a person's login session spends one security-key ceremony before it dials, because a "
+            "credential in another admin slot takes an elevation token besides the session, and the "
+            "workstation cannot tell from here which slot a serial sits in. The core's own machine-plane "
+            "certificate is asked for nothing and carries no token — it revokes a serial in its own slot, "
+            "and reaching another slot is refused with no ceremony that answers it. The revoke is final "
+            "for that credential: bringing the identity back means minting a new certificate."
+        ),
     )
     revoke_admin_cert_parser.add_argument(
         "--serial",

@@ -36,6 +36,16 @@ SERIAL_64 = "f" * 64
 TOO_LONG = "a" * 65
 
 
+@pytest.fixture(autouse=True)
+def _ceremony_stood_in(monkeypatch):
+    """Ticket #762 put one elevation ceremony ahead of the dial (see `cmd_admin_revoke_admin_cert`).
+
+    This file judges the SERIAL FORMAT gate: which strings reach the POST and which are refused locally.
+    The stand-in keeps that question the only one being asked, and it never weakens an assertion here.
+    """
+    monkeypatch.setattr("venya_cli.commands._elevate", lambda client: "elev-token-serial-cap-676")
+
+
 def _client() -> MagicMock:
     client = MagicMock()
     client.config.server_url = "https://core.test:443"

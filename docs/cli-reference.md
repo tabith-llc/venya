@@ -301,7 +301,7 @@ Subcommands:
 - [`venya admin restore-ca-key`](#venya-admin-restore-ca-key) — Restore CA key from shares or encrypted backup
 - [`venya admin init-admin-ca`](#venya-admin-init-admin-ca) — Initialize the admin CA (create key/cert pair; requires VENYA_ADMIN_CA_KEY_PASSPHRASE)
 - [`venya admin generate-admin-cert`](#venya-admin-generate-admin-cert) — Sign an admin client certificate
-- [`venya admin revoke-admin-cert`](#venya-admin-revoke-admin-cert) — Revoke an admin certificate by serial number
+- [`venya admin revoke-admin-cert`](#venya-admin-revoke-admin-cert) — Revoke an admin certificate by serial number (final for that credential; a person's session spends one ceremony)
 - [`venya admin reissue-recovery-code`](#venya-admin-reissue-recovery-code) — Reissue your own break-glass recovery code (session + elevation + admin mTLS)
 - [`venya admin cert`](#venya-admin-cert) — Admin certificate management (status, renew)
 
@@ -904,7 +904,7 @@ venya admin generate-admin-cert admin1 --output-dir /etc/venya/admin --machine-p
 
 ### `venya admin revoke-admin-cert`
 
-Revoke an admin certificate by serial number
+Revoke an admin certificate by serial number (final for that credential; a person's session spends one ceremony)
 
 ```
 venya admin revoke-admin-cert --serial SERIAL [OPTIONS]

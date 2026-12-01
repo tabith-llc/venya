@@ -2196,8 +2196,29 @@ _ADMIN_CROSS_SLOT_DETAIL = (
     "two credentials POST /api/v1/admin/recovery-code/reissue asks for."
 )
 
+#: The refusal name on the arm where the caller IS a person and the ceremony is what is missing. It is a
+#: NAME and not prose for the same reason `REFUSE_CROSS_SLOT_ADMIN_CERT` is one: the two arms are two
+#: different answers — one is "present the second credential", the other is "no second credential exists
+#: behind this caller" — and a caller who is told which of them answered can act on it. The ledger already
+#: separates them by `reason`; this is the wire half of the same separation.
+REFUSE_MISSING_ELEVATION_ADMIN_CERT = "REFUSE_MISSING_ELEVATION_ADMIN_CERT"
+
 #: The second refusal sentence, on the arm where the caller IS a person and the ceremony is what is
-#: missing. The sibling 401 text (``routes/admin_certs.py``, ``routes/secrets.py``) is kept in shape —
+#: missing. Nothing in it is interpolated: no serial, no slot, no identity. `iid 839`'s disclosure bound is
+#: stated against the constant, so a cell can read this text and prove it carries no `@`, no digit and no
+#: list contents without first constructing a caller — and a rendered body that echoed the target's slot
+#: would name a credential the caller has not been allowed to reach.
+_ADMIN_ELEVATION_REQUIRED_DETAIL = (
+    f"{REFUSE_MISSING_ELEVATION_ADMIN_CERT}: revoking across an admin slot takes a second credential "
+    "besides the one this request carried — a fresh elevation token from the security-key ceremony, in "
+    "the X-Elevation-Token header. One touch revokes one certificate. Repair: "
+    "`venya admin revoke-admin-cert` runs that ceremony and sends the token; a revoke is final for "
+    "that credential, and re-minting takes a further ceremony."
+)
+
+#: The third refusal sentence, on the arm where a token WAS presented and did not answer. Kept apart from
+#: the two above because "no token" and "this token is spent, expired, or someone else's" are different
+#: repairs. The sibling 401 text (``routes/admin_certs.py``, ``routes/secrets.py``) is kept in shape —
 #: cause, the one-touch rule, the repair — because an invalid token is a different answer from no token.
 _ADMIN_ELEVATION_INVALID_DETAIL = (
     "Invalid or expired elevation token — one touch revokes one certificate, and a token bound to "
@@ -2263,7 +2284,7 @@ def _require_revoke_elevation(request: Request, db: Session, admin: dict, serial
         _record_revoke_refusal(db, admin, serial, slot, reason="elevation_required")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=_ADMIN_CROSS_SLOT_DETAIL.format(serial=serial, slot=slot),
+            detail=_ADMIN_ELEVATION_REQUIRED_DETAIL,
         )
 
     token_hash = hashlib.sha256(elevation_token.encode()).hexdigest()
@@ -2333,8 +2354,9 @@ async def admin_revoke_admin_cert(
     | machine-plane certificate | its own slot | 200, unchanged |
     | machine-plane certificate | another slot | **403 ``REFUSE_CROSS_SLOT_ADMIN_CERT``**, no revocation row, one ``admin_cert_revoke_refused`` row |
     | human (session, or human-plane certificate) | its own credential | 200, unchanged |
-    | human | another admin's credential, no token | **403 refused**, ``reason=elevation_required``, no revocation row |
-    | human | another admin's credential, token spent | 200, ``reason=elevation_*`` row NOT written |
+    | human | another admin's credential, no token | **403 ``REFUSE_MISSING_ELEVATION_ADMIN_CERT``**, ``reason=elevation_required``, no revocation row |
+    | human | another admin's credential, token spent or someone else's | **401 ``Invalid or expired elevation token``**, ``reason=elevation_invalid``, no revocation row |
+    | human | another admin's credential, fresh token spent here | 200, no ``reason=elevation_*`` refusal row |
 
     A machine-plane certificate is refused OUTRIGHT across a slot rather than offered the ceremony: the
     elevation token is bound to a person's ``user_id`` (``core.iam.models.ElevationToken``), and there is

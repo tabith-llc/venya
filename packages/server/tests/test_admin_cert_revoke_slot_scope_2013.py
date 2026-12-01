@@ -441,7 +441,11 @@ def test_bearer_session_reaching_another_slot_without_a_token_is_refused(store, 
     resp = _revoke(client, _as_session(), other_serial, reason="no-ceremony")
 
     assert resp.status_code == 403, resp.text
-    assert admin_routes.REFUSE_CROSS_SLOT_ADMIN_CERT in resp.json()["detail"], resp.json()
+    # #762: this arm refused because the CEREMONY was absent, so the body says ceremony. The cell used to
+    # read `REFUSE_CROSS_SLOT_ADMIN_CERT` here, which is the machine arm's sentence — the shipped text told
+    # a caller who IS a person that his certificate covers the wrong slot, and pointed him at a repair the
+    # verb he was using could not perform.
+    assert admin_routes.REFUSE_MISSING_ELEVATION_ADMIN_CERT in resp.json()["detail"], resp.json()
     assert _revocation_rows(store, other_serial) == [], "a refusal writes no revocation row"
     rows = _refusal_rows(store)
     assert len(rows) == 1 and _fields(rows[0])["reason"] == "elevation_required", [_fields(r) for r in rows]
