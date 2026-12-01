@@ -571,6 +571,7 @@ class SiemStream:
                 self.emitter.offer(row)
             self._place_pending_gap()
             result = self.drain.cycle()
+            self._announce_accept_refusals(result)
             self._settle_twins(result)
             gap = self.emitter.take_gap_event()
             summary = self.emitter.suppression_summary_row()
@@ -579,6 +580,39 @@ class SiemStream:
             *([gap] if gap else []),
             *([summary] if summary else []),
         ]
+
+    def _announce_accept_refusals(self, result: Any) -> None:
+        """Name the refused-at-accept hop where an operator is actually looking (`iid 875`).
+
+        Report 504 §3 measured the condition: a collector that takes the TLS session, lets the write
+        complete, and then hangs up without a TLS alert is the collector's close shape (`R-2942` cl.5,
+        leg 1867), so the batch is CLAIMED and `delivered` reads healthy — the refused hop and an
+        admitted hop printed the same thing. This line adds no decision: it reads the one the arm
+        already made (`SiemDeliveryOutcome.accept_refused`, set at `core/siem_stream.py`), says what
+        happened, what it costs, and what to check, and stays silent on a confirmed hop so the healthy
+        face keeps printing exactly what it prints today.
+
+        It is a WARNING and not an announced audit row on purpose: `R-3040` cl.9 rules exactly two
+        announced delivery failure event types, and a third name here would be the second mechanism the
+        row forbids. The count an operator alerts on is the scrape face
+        (`venya_siem_accept_refused_sessions_total`); this line is the one a person reads at the moment.
+        """
+        for outcome in result.outcomes:
+            refused = getattr(outcome, "accept_refused", 0)
+            if not refused:
+                continue
+            logger.warning(
+                "SIEM stream: %s wrote %d line(s) and the collector closed the session without giving a "
+                "TLS verdict (%d such session(s) this cycle); the count is claimed at-least-once, so up to "
+                "%d of those rows may be missing from the collector even though this core logs them "
+                "delivered. Check that the collector trusts THIS core's sender credential (its allowed-CA / "
+                "PermittedPeer list), then read the collector's own index for the span; the rows are retried "
+                "only while they stay buffered (refs #875).",
+                outcome.destination,
+                outcome.delivered,
+                refused,
+                outcome.delivered,
+            )
 
     def _settle_twins(self, result: Any) -> None:
         """Say what happened to the core rows this stream handed over, and let the copies follow.

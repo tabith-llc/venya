@@ -256,16 +256,28 @@ straight off the process environment by `start_metrics_server` in
 
 **The SIEM stream's own counters live here too** — the loss face the audit-stream reports asked for:
 `venya_siem_buffer_dropped_total` (lines the emitter buffer shed at its bound),
-`venya_siem_stream_overflow_total` (lines the staged handoff shed while a send was in flight), and
-`venya_siem_destination_lapsed{destination="…"}` (1 while an arm is in its give-up state). All three
-are read from the running stream at scrape time — the surface holds no copy of the numbers — and while
-a stream is bound all three are present: zero with no loss, a per-destination `0` while an arm is armed.
-With the section not configured the two counters still read `0` (that is what they mean since process
-start), and `venya_siem_destination_lapsed` is **absent** — no line for it at all, no `# TYPE` header.
+`venya_siem_stream_overflow_total` (lines the staged handoff shed while a send was in flight),
+`venya_siem_destination_lapsed{destination="…"}` (1 while an arm is in its give-up state), and
+`venya_siem_accept_refused_sessions_total{destination="…"}` (sessions this core wrote to and then saw the
+collector hang up with no TLS verdict, so the count was claimed at-least-once rather than confirmed). All
+four are read from the running stream at scrape time — the surface holds no copy of the numbers — and while a stream is bound all four are present: zero with no loss, a per-destination `0` while
+an arm is armed and has never seen that shape. With the section not configured the two counters still read
+`0` (that is what they mean since process start), while `venya_siem_destination_lapsed` and
+`venya_siem_accept_refused_sessions_total` are **absent** — no line for either at all, no `# TYPE` header.
 Absence there is *no data because nothing is configured*, not *no loss*: an alert keyed on the name
 finds the deployment unconfigured rather than healthy, and the healthy idle face is what a `0` sample
 means. Before this row the drop counts existed only in process memory and the WARNING lines; an
 operator watching a stream that was silently shedding rows had nothing to watch.
+
+The refused-at-accept name counts a shape the other three cannot see: a collector that takes the TLS
+session, lets the write finish, and then closes without sending an alert is a healthy-looking batch to
+`delivered`, to `lapsed`, and to the log line the sender prints — which is why an operator reading only
+those could watch a stream lose rows for minutes and see nothing move. A non-zero value is
+not a delivery failure claim in either direction: the rows may be held by the collector, or they may not.
+What it says is that this core cannot prove it, that the same batch is retried only while it stays
+buffered, and that the collector's client-certificate trust list is the thing to check. The matching
+sentence is on the console as one WARNING per cycle that sees the shape, and
+`docs/siem-audit-stream-schema.md` §9 carries the vocabulary.
 
 **Do not put this name in `$VENYA_ENV_DIR/.env`.** A `pydantic-settings` env file is loaded into
 the model, never into `os.environ`, so `VENYA_METRICS_PORT` sitting in `/opt/venya/.env` is read

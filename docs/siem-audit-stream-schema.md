@@ -625,6 +625,17 @@ Implementation: `packages/core/src/core/siem_stream.py` (`SiemSender.send_lines`
 `SiemDeliveryRefused`); cells in `packages/core/tests/test_siem_tls13_send_confirm_1387.py`, which drive
 real TLS peers with real certificates and assert over ten repetitions rather than one.
 
+**What the operator can watch now.** The close-shape arm above claims its count, so before this
+row a hop refused at the accept and a hop admitted printed the same thing at the sender and moved nothing
+on the scrape face. The arm now carries a number with it: the cycle that sees the shape says so once on the
+console (`SIEM stream: … closed the session without giving a TLS verdict …`, `siem_stream_runtime.py`), and
+`venya_siem_accept_refused_sessions_total{destination="…"}` counts those sessions since process start —
+absent while no stream is configured, `0` per destination while an arm has never seen the shape, the same
+absent-is-not-zero rule as `venya_siem_destination_lapsed` (section 9's own posture). Neither the
+line nor the counter is a delivery failure claim in either direction and neither is announced as an audit
+row: `R-3040` cl.9 keeps exactly two announced delivery failure types, and a refused-at-accept session is
+not a third. `docs/deployment-config.md` states the scrape face.
+
 **The pack, later (`R-2951`)**: the Governance Export Pack becomes a *rendering of the ledger
 derived from this schema* — not a parallel pipeline. One schema of record governs both artifacts;
 that derivation scope lives here, in this document, because `R-2951` operative 4 put it here.
