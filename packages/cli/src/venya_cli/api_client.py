@@ -811,9 +811,14 @@ class APIClient:
                 if not os.path.isfile(p) and not allow_missing_admin_pair:
                     raise APIClientError(
                         f"{var} points at {p!r}, which does not exist. "
+                        "Nothing was sent: this is the workstation checking its own credential before it "
+                        "dialed, not a core refusing you. Admin client certificates live on the core host "
+                        "— the machine-plane pair the installer mints is never copied off it — so the "
+                        "command it serves is run there. "
                         "Do not copy the core's admin pair here — it names the core, not a "
                         "person. Run `venya setup <core>` and `venya login <user-id>`, then "
-                        "`venya admin cert renew` (see the installer banner) and retry."
+                        "`venya admin cert renew` (see the installer banner) and retry: that mint is the "
+                        "certificate a workstation holds, and it names a person."
                     )
             # Existence AND, on POSIX, group/other-unreadable — one legible block.
             # The KEY authorizes admin operations without a security-key touch, so

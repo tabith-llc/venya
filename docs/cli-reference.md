@@ -290,7 +290,7 @@ Subcommands:
 - [`venya admin core-relay-cert`](#venya-admin-core-relay-cert) — Manage the core relay client credentials (the certificate the core presents at executor :8443)
 - [`venya admin revoke-executor`](#venya-admin-revoke-executor) — Revoke an executor certificate
 - [`venya admin remove-executor`](#venya-admin-remove-executor) — Remove an executor row (revokes its current certificate; refused while execution sessions are retained)
-- [`venya admin executor-enroll`](#venya-admin-executor-enroll) — Generate an enrollment token for an executor
+- [`venya admin executor-enroll`](#venya-admin-executor-enroll) — Generate an enrollment token for an executor — the admin certificate this road answers to lives on the core host, so run it there
 - [`venya admin list-tokens`](#venya-admin-list-tokens) — List all enrollment tokens for a user
 - [`venya admin issue-token`](#venya-admin-issue-token) — Revoke old tokens and issue a new enrollment token
 - [`venya admin revoke-token`](#venya-admin-revoke-token) — Revoke a single enrollment token
@@ -688,7 +688,7 @@ venya admin remove-executor venya-exec-1  # remove an executor row (revokes its 
 
 ### `venya admin executor-enroll`
 
-Generate an enrollment token for an executor
+Generate an enrollment token for an executor — the admin certificate this road answers to lives on the core host, so run it there
 
 ```
 venya admin executor-enroll <EXECUTOR_ID> [OPTIONS]
