@@ -2183,14 +2183,16 @@ def _echo_serial(provided: str) -> str:
     even-padded, 40. The refusal body is the string a person copies, so a short echo tells him to
     register a value the certificate does not name.
 
-    Same lowercase hex, widened to the nibble count the value occupies: never below the storage
-    minimum, never odd. Matching is untouched — every reader compares the case- and
+    Same lowercase hex, even-padded to the width the VALUE occupies — the DER print's rule, so a
+    caller who types extra leading zeros is not echoed them back, and never below the storage
+    minimum. Matching is untouched — every reader compares the case- and
     padding-insensitive key (``serial_match_key`` strips leading zeros), so the widened text finds
     every row the short one found.
     """
     digits = provided[2:] if provided[:2].lower() == "0x" else provided
-    width = max(len(digits), SERIAL_HEX_MIN_WIDTH)
-    return format(int(digits, 16), f"0{width + (width % 2)}x")
+    value = int(digits, 16)
+    width = max(len(format(value, "x")), SERIAL_HEX_MIN_WIDTH)
+    return format(value, f"0{width + (width % 2)}x")
 
 
 class AdminRevokeCertResponse(BaseModel):

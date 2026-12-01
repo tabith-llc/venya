@@ -132,15 +132,20 @@ def test_a_full_width_serial_without_a_leading_zero_is_untouched(env):
     assert resp.json()["serial"] == PLAIN_40, resp.json()
 
 
-def test_an_odd_length_input_pads_up_to_even(env):
-    """39 typed digits of a value 38 wide answer at 40, the width a DER print would use."""
+def test_a_redundant_leading_zero_in_the_spellings_follows_the_value_not_the_paste(env):
+    """The print answers for the certificate, not for however many zeros the caller typed.
+
+    #682 pins that 17-to-64 hex characters are ordinary input, and `test_admin_mtls.py` pins that such a
+    spelling comes back as `canonical_serial` — a 17-digit paste of a 16-digit value must not grow.
+    """
     client, _SessionLocal = env
-    odd = "0" + "a" * 38
-    resp = _revoke(client, odd)
-    assert resp.status_code == 403, resp.text  # unregistered: the echo arm, no row needed
-    echoed = _ECHO_RE.search(resp.json()["detail"]).group(1)
-    assert len(echoed) % 2 == 0 and len(echoed) == 40, echoed
-    assert int(echoed, 16) == int(odd, 16)
+    for odd in ("0" + "a" * 38, "0123456789abcdef0"):  # pragma: allowlist secret
+        resp = _revoke(client, odd)
+        assert resp.status_code == 403, resp.text  # unregistered: the echo arm, no row needed
+        echoed = _ECHO_RE.search(resp.json()["detail"]).group(1)
+        assert len(echoed) % 2 == 0, echoed
+        assert echoed == canonical_serial(odd), f"{odd!r} ({len(odd)}) echoed as {echoed!r}"
+        assert int(echoed, 16) == int(odd, 16)
 
 
 def test_case_and_the_length_guard_keep_their_old_contract(env):
