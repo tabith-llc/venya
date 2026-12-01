@@ -275,8 +275,8 @@ deployment turns the stream on with its eyes open.
 | `VENYA_SIEM__CA_CERT_PATH` | yes | none — required, and the file must exist | The CA that signed the collector's leaf. A path that does not exist refuses to load rather than starting a stream that verifies nothing (`R-2941`). |
 
 **The certificate this core presents is not a setting.** Mutual TLS is the shipped posture on both arms, and
-the credential that makes it true is minted by this core, under its own deployment CA, when the stream needs
-it: minted in memory, presented from memory, dropped there. `VENYA_SIEM__CLIENT_CERT_PATH` and
+the credential that makes it true is minted by this core, under its own sender-issuing CA, when the stream
+needs it: minted in memory, presented from memory, dropped there. `VENYA_SIEM__CLIENT_CERT_PATH` and
 `VENYA_SIEM__CLIENT_KEY_PATH` are therefore **removed**, not deprecated — an armed stream always self-mints,
 so there is no pair left to point at, no half-set combination, and no key for an operator to place on a
 filesystem. Two consequences in the operator's own terms:
@@ -286,9 +286,13 @@ filesystem. Two consequences in the operator's own terms:
   it is valid for 30 days; and it carries the client-authentication purpose alone, never server
   authentication. The core re-mints it before that window closes — a day of margin, checked ahead of an
   attempt rather than after a failure — so a long-running core never presents an expired credential, and a
-  restart mints a fresh one. Nothing is stored for it to come back from: no sender key exists on disk
-  anywhere, on this host or on the sink's.
-- **A stream that cannot mint says so.** If the deployment CA is unusable, the destination is announced as a
+  restart mints a fresh one. Nothing is stored for the LEAF to come back from: no sender key exists on disk
+  anywhere, on this host or on the sink's. What is on disk is CA material: the sender-issuing pair
+  (`siem-sender-ca.key` encrypted, `siem-sender-ca.crt` public) that the product bootstraps in this core's
+  own `0700` CA directory at the armed stream's first mint — the certificate a collector anchors on is a
+  copy of that public half, and its CN is `Venya SIEM Sender CA`.
+- **A stream that cannot mint says so.** If the core's CA directory is unusable — the sender CA unreadable,
+  or the passphrase behind it missing — the destination is announced as a
   handshake failure — a registration problem named as one, never as an outage — and it lapses on the shipped
   attempt bound like any other unreachable sink. It does not dial with no certificate, which is what the
   removed pair made possible: one name set and the other unset sent the audit trail unauthenticated while

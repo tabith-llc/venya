@@ -36,6 +36,7 @@ from pathlib import Path
 import pytest
 from core.siem_stream import SiemSenderIdentity, SiemSenderUnmintable, SiemStreamConfig
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
@@ -197,6 +198,11 @@ class TestTheMintWritesNoKey:
         return {str(p) for p in Path(ca.ca_dir).rglob("*") if p.is_file()}
 
     def test_the_mint_returns_bytes_and_adds_no_file(self, ca, tmp_path):
+        # The sender-CA pair is CA material bootstrapped ONCE by `ensure_sender_ca` (`iid 848` road B),
+        # guarded by the same encrypted-at-rest and mode rules as `ca.key`, and graded file-by-file in
+        # `test_siem_sender_ca_842.py`. This cell owns the narrower claim: the SENDER's own halves never
+        # reach disk. Bootstrap the CA first, then measure the mint itself.
+        ca.ensure_sender_ca()
         before = self._tree(ca)
         cert_pem, key_pem, not_after = ca.mint_siem_sender_leaf(1)
         # Shape asserted without a PEM header literal: the scanner owns the header string and the baseline
@@ -228,7 +234,7 @@ class TestTheMintWritesNoKey:
         side and a DP here would advertise an endpoint that does not exist.
         """
         leaf, _ = _leaf(ca)
-        ca_cert = x509.load_pem_x509_certificate(ca.get_ca_cert_pem())
+        ca_cert = x509.load_pem_x509_certificate(ca.get_sender_ca_cert_pem())
         names = {e.oid._name for e in leaf.extensions}
         assert names == {
             "subjectKeyIdentifier",
@@ -244,6 +250,13 @@ class TestTheMintWritesNoKey:
         from cryptography.hazmat.primitives.asymmetric import ec
 
         ca_cert.public_key().verify(leaf.signature, leaf.tbs_certificate_bytes, ec.ECDSA(leaf.signature_hash_algorithm))
+        # ...and the class-scoping negative (`iid 848` road B): the leaf does NOT chain under the
+        # deployment CA, so a collector anchored on the sender class admits the sender family only.
+        deployment_cert = x509.load_pem_x509_certificate(ca.get_ca_cert_pem())
+        with pytest.raises(InvalidSignature):
+            deployment_cert.public_key().verify(
+                leaf.signature, leaf.tbs_certificate_bytes, ec.ECDSA(leaf.signature_hash_algorithm)
+            )
 
     def test_a_key_on_a_curve_the_ca_will_not_sign_is_refused(self, ca):
         """`sign_admin_csr`'s error contract, mirrored: bad input is a ValueError, never a TypeError."""
@@ -348,11 +361,14 @@ class TestRemovedNamesAreRefusedAndDocumented:
 
 
 class TestResidualParagraphIsLanded:
-    """Road (iv) CREATES the cross-class admission, and the docs say so instead of inheriting silence.
+    """The admission a deployment-CA anchor creates is stated in the docs, and the anchor the release
+    ships now is class-scoped (`iid 848` road B).
 
-    The paragraph is mandatory (`R-3171` cl.7) and its acceptability rests on four named things and NOT on a
-    claim that nothing changes. A cell grades the presence of each named ground, because the ruling's own
-    correction is that the counsel's "already true today" reading was false at the artifact.
+    Road (iv) created a cross-class admission and `R-3171` cl.7 made stating it mandatory; road B ships
+    the dedicated sender CA, so the shipped example no longer takes that trade and the paragraph carries
+    it as the named residual of the deployment-CA choice. The cells grade that the paragraph is still
+    honest: the grounds, the admission's name, and the phrase marking the dedicated sender CA — retired
+    as a future step, landed as the shipped one.
     """
 
     def test_the_collector_docs_state_the_admission_and_its_grounds(self):
@@ -372,7 +388,7 @@ class TestResidualParagraphIsLanded:
             "30 days",
         ):
             assert ground in text, f"the residual paragraph lost a ground: {ground}"
-        assert "dedicated sender ca" in text, "road (v) is no longer named as the post-beta upgrade"
+        assert "dedicated sender ca" in text, "the shipped anchor's own CA is no longer named in its section"
 
     def test_the_paragraph_does_not_claim_nothing_changed(self):
         """The negative the ruling names by name: acceptability never rests on 'nothing changes'.

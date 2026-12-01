@@ -73,6 +73,31 @@ SIEM_SENDER_VALIDITY_DAYS = 30
 #: parses pack leaves and sender leaves alike and a reader can still tell which family a leaf belongs to.
 SIEM_SENDER_CN_PREFIX = "siem-sender"
 
+# --- iid 848 road B / leg 2100: the sender's own issuing CA ---------------------------------------
+#
+# The collector's trust anchor is class-scoped: it admits the sender family and nothing else. While the
+# deployment CA signed the sender leaf, an anchor that trusted the sender trusted every class that CA
+# signs — executor, admin, pack (iid 842 road (iv)'s stated residual, `R-3171` cl.7). This CA signs ONE
+# class — sender leaves, clientAuth-only — so the shipped collector example anchors on its public half
+# (`siem-sender-ca.crt`) and an executor or pack leaf chains nowhere there. The private half never
+# leaves the core's CA directory.
+
+#: Names of the sender-issuing CA's files, inside the same 0700 CA directory as `ca.key`/`ca.crt`.
+#: The directory is the backup unit (`docs/BACKUPS.md` item 4), so a deployment that backs up its CA
+#: backs this pair up with it, under the same encrypted-at-rest rule and the same passphrase.
+SIEM_SENDER_CA_KEY_NAME = "siem-sender-ca.key"
+SIEM_SENDER_CA_CERT_NAME = "siem-sender-ca.crt"
+
+#: CN of the sender-issuing CA, on the "Venya Root CA" / "Venya Admin CA" grammar, so an operator
+#: reading an anchor file names which CA it is without opening the product's docs.
+SIEM_SENDER_CA_CN = "Venya SIEM Sender CA"
+
+#: Validity of the sender-issuing CA: the CA class's own number (10 years, like `ADMIN_CA_VALIDITY_DAYS`
+#: and `CA_VALIDITY_DAYS` — a choice, not a shared constant). The 30-day window belongs to the LEAF
+#: (`SIEM_SENDER_VALIDITY_DAYS`); the anchor outlives every leaf under it, so a collector's anchor file
+#: is a copy-once thing, not a re-copy every month.
+SIEM_SENDER_CA_VALIDITY_DAYS = 3650
+
 # Accepted CSR public-key curves. SINGLE SOURCE OF TRUTH (refs #503 option A):
 # both CAManager.sign_csr (the vault) and
 # routes/executors.validate_csr_key_strength (the promise the registration
@@ -442,6 +467,10 @@ class CAManager:
         self.ca_dir = Path(ca_dir)
         self.ca_key_path = self.ca_dir / "ca.key"
         self.ca_cert_path = self.ca_dir / "ca.crt"
+        # The sender-issuing CA (`iid 848` road B) lives in the SAME directory as the deployment CA, so
+        # the directory-level backup, ownership and 0700 custody rules cover it without a new unit.
+        self.sender_ca_key_path = self.ca_dir / SIEM_SENDER_CA_KEY_NAME
+        self.sender_ca_cert_path = self.ca_dir / SIEM_SENDER_CA_CERT_NAME
 
         # CA security config
         if ca_security is not None:
@@ -611,6 +640,170 @@ class CAManager:
         cert = x509.load_pem_x509_certificate(cert_pem)
         return cert, private_key
 
+    def ensure_sender_ca(self) -> None:
+        """Create the sender-issuing CA once, and never regenerate it (`iid 848` road B, leg 2100).
+
+        The armed stream's first mint passes through here, so a fresh install self-bootstraps the pair
+        inside its existing 0700 CA directory with no install step, no new passphrase, and no operator
+        act: the pair rides `docs/BACKUPS.md` item 4 the day it is born. Three faces, each on a shipped
+        precedent:
+
+        * both halves present → return; repeated calls change nothing, which is what keeps a collector's
+          anchor file stable across every leaf re-mint and every core restart;
+        * key present, certificate lost → re-issue the certificate FROM THE INCUMBENT KEY, the `#505`
+          rule beside the deployment CA — regenerating the key would move the anchor under every
+          collector that already copied it;
+        * certificate present, key lost → REFUSE, and never re-forge: a fresh key under a published
+          anchor would rotate the trust of every collector holding the old public half in silence;
+        * key absent, no certificate → write the pair create-time-`0600` (`#499` idiom) under the same
+          #537 refusal (no passphrase set, nothing is created) and the same #573 floor, with an
+          `O_CREAT | O_EXCL` claim so two first-mints in one directory settle on ONE key — the loser
+          reads the winner's incumbent rather than overwriting it.
+
+        Raises:
+            RuntimeError: no passphrase set, a passphrase under the floor, or unreadable key material
+            (``_deserialize_key`` / ``_sender_ca_from_disk``). No half-written pair is left behind by
+            the first two; the refusal is before the first byte.
+        """
+        if self.sender_ca_key_path.exists() and self.sender_ca_cert_path.exists():
+            return
+        passphrase = _load_passphrase(self._key_passphrase_env)
+        if not passphrase:
+            raise RuntimeError(_unencrypted_key_refusal(self._key_passphrase_env))
+        _refuse_if_below_floor(self._key_passphrase_env)
+        self.ca_dir.mkdir(parents=True, exist_ok=True)
+
+        if self.sender_ca_key_path.exists():
+            private_key = self._sender_key_from_disk(passphrase)
+        elif self.sender_ca_cert_path.exists():
+            # The certificate stands where collectors have copied it; minting a NEW key under it would
+            # rotate the anchor behind every one of those copies in silence. The repair is restoring the
+            # key from the deployment's backup (`docs/BACKUPS.md`), never re-forging it here.
+            raise RuntimeError(
+                f"SIEM sender CA certificate exists at {self.sender_ca_cert_path} but its key is gone "
+                f"({self.sender_ca_key_path}). Refusing to rotate a live anchor: restore the key from "
+                "the CA-directory backup (docs/BACKUPS.md item 4), or remove the certificate file "
+                "deliberately and re-anchor every collector that copied it."
+            )
+        else:
+            private_key = ec.generate_private_key(ec.SECP256R1())
+            key_pem = _serialize_key_encrypted(private_key, passphrase, self._key_passphrase_env)
+            try:
+                key_fd = os.open(str(self.sender_ca_key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                # The other bootstrap won the claim; its key IS this deployment's sender anchor.
+                private_key = self._sender_key_from_disk(passphrase)
+            else:
+                with os.fdopen(key_fd, "wb") as key_handle:
+                    key_handle.write(key_pem)
+                os.chmod(str(self.sender_ca_key_path), 0o600)
+
+        if self.sender_ca_cert_path.exists():
+            return
+        cert_pem = self._build_sender_ca_cert(private_key)
+        try:
+            cert_fd = os.open(str(self.sender_ca_cert_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            return  # an incumbent anchor wins; this process adopts it
+        with os.fdopen(cert_fd, "wb") as cert_handle:
+            cert_handle.write(cert_pem)
+        os.chmod(str(self.sender_ca_cert_path), 0o644)
+        logger.info("SIEM sender CA initialized at %s", self.sender_ca_cert_path)
+
+    def _sender_key_from_disk(self, passphrase: bytes | None) -> Any:
+        """Read and decrypt ONLY the sender CA key — the half the certificate-lost branch re-issues from.
+
+        Same three refusals as `_sender_ca_from_disk`, because the same #537/#541 rule applies to any CA
+        private half in this product: an encrypted key with no passphrase set refuses, a PLAINTEXT key
+        with a passphrase configured refuses loudly and is never re-wrapped, and a passphrase under the
+        floor refuses on the read wording (#573). The material under this door is CA material, so it
+        carries the CA key rules, not the sender leaf's in-memory rules.
+        """
+        key_data = self.sender_ca_key_path.read_bytes()
+        is_encrypted = b"ENCRYPTED" in key_data
+        if is_encrypted and not passphrase:
+            raise RuntimeError(
+                f"SIEM sender CA key is encrypted but {self._key_passphrase_env} is not set. "
+                "Set the environment variable before starting the server."
+            )
+        if not is_encrypted and passphrase:
+            raise RuntimeError(_unencrypted_key_refusal(self._key_passphrase_env))
+        return _deserialize_key(key_data, passphrase, self.sender_ca_key_path)
+
+    def _sender_ca_from_disk(self, passphrase: bytes | None) -> tuple[x509.Certificate, Any]:
+        """The sender CA pair as it sits on disk; key doors in ``_sender_key_from_disk``."""
+        private_key = self._sender_key_from_disk(passphrase)
+        cert = x509.load_pem_x509_certificate(self.sender_ca_cert_path.read_bytes())
+        return cert, private_key
+
+    def _build_sender_ca_cert(self, private_key: Any) -> bytes:
+        """The self-signed sender-issuing certificate: the house CA block (#522 SKI + self-AKI).
+
+        CA:TRUE with keyCertSign/crlSign and nothing else — this key signs sender leaves and answers
+        no CRL arm (the sender's refusal lives on the sending side, `R-3171` cl.6), so its usable
+        surface is one class by construction, not by convention.
+        """
+        now = datetime.now(UTC)
+        subject = issuer = x509.Name(
+            [
+                x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Venya"),
+                x509.NameAttribute(NameOID.ORGANIZATIONAL_UNIT_NAME, "SIEM Sender Certificate Authority"),
+                x509.NameAttribute(NameOID.COMMON_NAME, SIEM_SENDER_CA_CN),
+            ]
+        )
+        ski = x509.SubjectKeyIdentifier.from_public_key(private_key.public_key())
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer)
+            .public_key(private_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now)
+            .not_valid_after(now + timedelta(days=SIEM_SENDER_CA_VALIDITY_DAYS))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+            .add_extension(
+                x509.KeyUsage(
+                    digital_signature=False,
+                    key_encipherment=False,
+                    content_commitment=False,
+                    data_encipherment=False,
+                    key_agreement=False,
+                    key_cert_sign=True,
+                    crl_sign=True,
+                    encipher_only=False,
+                    decipher_only=False,
+                ),
+                critical=True,
+            )
+            .add_extension(ski, critical=False)
+            .add_extension(
+                x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ski),
+                critical=False,
+            )
+        )
+        return builder.sign(private_key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+
+    def load_sender_ca(self) -> tuple[x509.Certificate, Any]:
+        """Ensure the sender-issuing CA exists, then read its certificate and private key.
+
+        The one door every sender-CA read goes through, so the bootstrap is not an install step an
+        upgrade can miss. Consistency refusals are `load_ca`'s (see ``_sender_ca_from_disk``).
+        """
+        self.ensure_sender_ca()
+        passphrase = _load_passphrase(self._key_passphrase_env)
+        _refuse_if_below_floor(self._key_passphrase_env, read_path=True)
+        return self._sender_ca_from_disk(passphrase)
+
+    def get_sender_ca_cert_pem(self) -> bytes:
+        """The PUBLIC half of the sender-issuing CA — the file a collector anchor is copied from.
+
+        `sender-ca.pem` in the shipped collector example is a copy of these bytes (the public half of
+        `siem-sender-ca.crt` in this core's CA directory). No private material is on this road: the
+        method reads only the certificate file, and a cell proves the export carries no key header.
+        """
+        self.ensure_sender_ca()
+        return self.sender_ca_cert_path.read_bytes()
+
     def sign_csr(
         self,
         csr: x509.CertificateSigningRequest,
@@ -725,12 +918,15 @@ class CAManager:
         return cert
 
     def sign_siem_sender_csr(self, csr: x509.CertificateSigningRequest, anchor_generation: int) -> x509.Certificate:
-        """Sign a SIEM sender CSR under the deployment CA (`iid 842`, `R-3171` road (iv)).
+        """Sign a SIEM sender CSR under the sender-issuing CA (`iid 842` road (v), shipped at `iid 848` road B).
 
-        The sender's own issuance path, not a new argument on ``sign_csr``. That method takes no EKU and no
-        validity parameter today, so giving it either would let any executor enrolment caller move the
-        profile of every executor leaf; the two constants this method reads — ``SIEM_SENDER_EKU`` and
-        ``SIEM_SENDER_VALIDITY_DAYS`` — are where the sender's narrower profile lives.
+        The sender's own issuance path on the sender's own anchor, not a new argument on ``sign_csr``.
+        That method takes no EKU and no validity parameter today, so giving it either would let any
+        executor enrolment caller move the profile of every executor leaf; the two constants this method
+        reads — ``SIEM_SENDER_EKU`` and ``SIEM_SENDER_VALIDITY_DAYS`` — are where the sender's narrower
+        profile lives. The CA it signs with is ``load_sender_ca`` — a CA that signs this one class — so
+        the collector anchor that admits a sender is not an anchor that admits an executor or pack leaf
+        (the cross-class residual `R-3171` cl.7 stated for road (iv) closes here, not in prose).
 
         The subject is CA-written from the roster generation the caller read off the existing append-only
         roster: ``siem-sender-gN`` beside the pack leaf's ``siem-export-pack-gN``. A request does not name
@@ -744,7 +940,8 @@ class CAManager:
 
         Args:
             csr: The sender CSR to sign, generated in-process by ``mint_siem_sender_leaf``.
-            anchor_generation: The deployment CA generation this leaf speaks for, read from the roster.
+            anchor_generation: The deployment generation this leaf names in its CN — read from the same
+                append-only roster the pack leaves use, so the family grammar survives the issuer change.
 
         Returns:
             Signed X.509 certificate — certificate only, never a key.
@@ -752,15 +949,16 @@ class CAManager:
         Raises:
             ValueError: If the CSR self-signature does not verify, its public key is not an accepted ECDSA
                 curve, or the generation is not a usable integer. Same error-class contract as ``sign_csr``
-                and ``sign_admin_csr``: this is bad input; a RuntimeError from ``load_ca`` means the CA
-                material itself is unusable and stays a service fault.
+                and ``sign_admin_csr``: this is bad input; a RuntimeError from ``load_sender_ca`` means the
+                sender CA material is unusable (or no passphrase is set to open it) and stays a service
+                fault.
         """
         # `bool` is an `int` subclass, so a boolean would mint as generation 1 while every reader of the CN
         # took it for a real roster row. Same rule the pack mint states.
         if isinstance(anchor_generation, bool) or not isinstance(anchor_generation, int) or anchor_generation < 1:
             raise ValueError(f"anchor_generation must be an integer >= 1, got {anchor_generation!r}")
 
-        ca_cert, ca_key = self.load_ca()
+        ca_cert, ca_key = self.load_sender_ca()
         now = datetime.now(UTC)
         serial = int.from_bytes(secrets.token_bytes(8), "big")
 
@@ -829,7 +1027,10 @@ class CAManager:
         ``tempfile.mkstemp`` shape (`routes/core_relay_certs.py`, `siem_export_pack_surface.py`) is not used
         here and a key does not reach a filesystem. The caller loads the pair through a memfd
         (`core.siem_stream.SiemSenderIdentity`), which exists because `ssl.SSLContext.load_cert_chain`
-        refuses a Python file object and accepts a `/proc/self/fd/N` path.
+        refuses a Python file object and accepts a `/proc/self/fd/N` path. The leaf's ISSUER is the
+        sender-issuing CA (`iid 848` road B), bootstrapped on first use beside the deployment CA — the
+        sender's own key half stays memory-only; the CA pair on disk is CA material, owned by the same
+        backup and mode rules as `ca.key`.
 
         The keypair is generated here rather than submitted: the process that presents the credential is the
         only process that ever holds its private half, so there is no hand-off whose name needs checking.
@@ -838,8 +1039,8 @@ class CAManager:
 
         Raises:
             ValueError: a generation this CA will not name a leaf for (`sign_siem_sender_csr`).
-            RuntimeError: unusable CA material (`load_ca`) — a caller announces that as a sender it cannot
-                mint, never as an outage at the sink.
+            RuntimeError: unusable sender CA material (`load_sender_ca`) — a caller announces that as a
+                sender it cannot mint, never as an outage at the sink.
         """
         key = ec.generate_private_key(_sender_leaf_curve())
         csr = (

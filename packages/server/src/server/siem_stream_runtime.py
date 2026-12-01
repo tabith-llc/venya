@@ -809,17 +809,20 @@ def _no_sender_mint(reason: str) -> Callable[[], tuple[bytes, bytes, datetime]]:
 
 
 def deployment_sender_mint(ca_dir: str) -> Callable[[], tuple[bytes, bytes, datetime]]:
-    """The mint of an armed deployment: one sender leaf under this core's own CA, returned as memory.
+    """The mint of an armed deployment: one sender leaf under the sender-issuing CA, returned as memory.
 
     A closure rather than a credential, for two ruled reasons: the stream is built earlier in `app.py`'s
     lifespan than the CA manager, and `R-3171` cl.5 rules the re-mint PROACTIVE — so the holder calls this
     about once every 29 days and the CA is read at that moment, not snapshotted at boot.
 
-    The generation in the CN comes from the append-only roster the pack road already keeps
-    (`siem_export_pack_surface.anchor_generation_for`), so `siem-sender-gN` names the SAME deployment
-    generation as `siem-export-pack-gN` and one inspection grammar parses both families. No second anchor is
-    created here: `R-3171` cl.1 keeps road (v) — a dedicated sender CA — as the post-beta upgrade, and
-    nothing in this closure bricks it.
+    The generation in the CN still comes from the append-only roster the pack road already keeps
+    (`siem_export_pack_surface.anchor_generation_for`, keyed by the DEPLOYMENT CA's fingerprint), so
+    `siem-sender-gN` names the SAME deployment generation as `siem-export-pack-gN` and one inspection
+    grammar parses both families. What changed at `iid 848` road B is the ISSUER: the leaf chains to the
+    sender-issuing CA the core bootstraps on first use (`CAManager.ensure_sender_ca`), not to the
+    deployment CA — so the collector's shipped anchor (`siem-sender-ca.crt`, a public half) admits the
+    sender class and nothing else. `R-3171` cl.1 named this the post-beta upgrade; this leg is that
+    upgrade, ruled in by the B2 spec.
 
     An unusable CA is not caught here. It propagates to `SiemSenderIdentity`, which names it
     `SiemSenderUnmintable`, and the transport announces that as the registration problem it is.
