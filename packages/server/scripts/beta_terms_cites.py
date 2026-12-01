@@ -178,9 +178,9 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/core/src/core/iam/models.py:382": (M, "Revoked executor certificate serial numbers", 1, "pin"),
     f"{M}:379": (M, "class ExecutorCertRevocation", 1, "pin"),
     f"{M}:613": (M, "class AdminCertRevocation", 1, "pin"),
-    "packages/server/src/server/middleware/auth.py:964": (A, "async def _validate_executor_mtls", 1, "pin"),
-    "packages/server/src/server/middleware/auth.py:1079": (A, "rev = executor_revocation_state(", 1, "pin"),
-    "packages/server/src/server/middleware/auth.py:576": (
+    "packages/server/src/server/middleware/auth.py:973": (A, "async def _validate_executor_mtls", 1, "pin"),
+    "packages/server/src/server/middleware/auth.py:1088": (A, "rev = executor_revocation_state(", 1, "pin"),
+    "packages/server/src/server/middleware/auth.py:585": (
         A,
         "ssl_crl, so this lookup is the enforcement point",
         1,
