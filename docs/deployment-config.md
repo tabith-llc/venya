@@ -200,6 +200,43 @@ incumbent credential — clean revocation state plus serial == current record).
 
 Installer-level input variables (e.g. `VENYA_DB_PASSWORD`, `VENYA_DB_PASSPHRASE`, `VENYA_RECOVERY_PEPPER`, `CORE_HOSTNAME`) are consumed by `install-venya-core.sh`, which writes the correctly-named server variables into `/opt/venya/.env`. Setting an installer var in the server's environment does nothing. `VENYA_DB_PASSPHRASE` is checked on the way in: the installer refuses a value under the **15-character floor** named in [`db.passphrase`](#dbpassphrase-production-only) before it mutates anything, so a short passphrase never reaches `.env`.
 
+### The admin mTLS trio — the three names, and the file that holds them
+
+An operator who meets `VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS` on a refusal — the 403 sentence
+`ADMIN_ALLOWLIST_403_DETAIL` in `packages/server/src/server/middleware/auth.py` prints it — is
+looking for these three names. All three are fields of the `admin_mtls` section of `ServerConfig`
+(the `AdminMTLSConfig` model in `packages/server/src/server/config.py`), so all three are read the
+same way as every row in the mapping table above.
+
+| Config field | Environment Variable | What it holds |
+|---|---|---|
+| `admin_mtls.enabled` | `VENYA_ADMIN_MTLS__ENABLED` | Whether admin endpoints require mTLS at all. Default `false`. |
+| `admin_mtls.ca_cert` | `VENYA_ADMIN_MTLS__CA_CERT` | The path of the admin CA certificate used to verify a presented client certificate. |
+| `admin_mtls.known_admin_ids` | `VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS` | The allowed admin identities (SAN DNS or CN values), written as a JSON list. Empty refuses every admin certificate. |
+
+**The file is `$VENYA_ENV_DIR/.env` — default `/opt/venya/.env`** (source 2 of the loading list
+above). The core installer writes all three there when admin mTLS is on: the block in
+`install-venya-core.sh` that appends `VENYA_ADMIN_MTLS__ENABLED`, `VENYA_ADMIN_MTLS__CA_CERT` and
+`VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS` to `$INSTALL_DIR/.env`, the last of them seeded from
+`VENYA_ADMIN_IDENTITY`. The same three names are installer-managed keys, so a re-run rewrites them —
+`UPGRADE.md` carries which keys a template owns (`MANAGED_ENV_KEYS` in `install-venya-core.sh` lists all
+three).
+
+**Two routes reach that file, and this entry names both.** The route the refusal expects is the
+installer re-run: the block that writes `VENYA_ADMIN_MTLS__ENABLED`, `VENYA_ADMIN_MTLS__CA_CERT` and
+`VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS` into `$INSTALL_DIR/.env` is followed by `chmod 600` and
+`chown venya:venya` on that file, so the file belongs to the service user. The other route is a hand
+edit, and it runs as `venya` or as root — not as the operator who met the 403 from a workstation,
+which is why the wire sentence points at the installer rather than at an editor.
+
+**What this entry does not say:** which value answers if one of these names also sits in the unit's
+`EnvironmentFile`, `/etc/venya/venya-core.env`. Nothing in the shipped record settles that question
+and this page does not guess at it. What `architecture.md` states is the mechanism split — the unit's
+`EnvironmentFile` arrives in the service's own environment, the `.env` file is loaded by the settings
+model — and `UPGRADE.md` states which keys a re-run owns. Which carrier answers a name carried by both
+files is a runtime question, it is not answered anywhere in this repo today, and it is not answered
+here. What this entry settles is only where the three names are written and where they are read.
+
 ### Metrics scrape port — `VENYA_METRICS_PORT` (not a `ServerConfig` field)
 
 One core-side name is deliberately **outside** the table above: `VENYA_METRICS_PORT`. It is read
