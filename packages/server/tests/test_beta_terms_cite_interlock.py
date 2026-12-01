@@ -113,7 +113,10 @@ _spec.loader.exec_module(gen)
 #: written on. At the face named above the live count reads 107, which is `--check`'s own number
 #: here; the count went from 104 to 107 at `25fd5350` (#835 added three cites to the page) and the
 #: first strike to report 107 was `d16c75b8` (run at `147a40f5`: 107 cites, 20 manifest keys). A
-#: count difference between strikes is a prose change to the page, never a dropped cite.
+#: count difference between strikes is a prose change to the page, never a dropped cite. The strike
+#: at `cd453c08` (this branch taking dev `46e7d03d`) reported `re-pinned 107 cites and re-keyed 5
+#: manifest keys` — five `install-venya-core.sh` coordinates moved to the lines this branch's
+#: installer edit put them on, and no other cite moved.
 #: A commit cannot contain its own sha, so this
 #: value names the settled release face the pin was struck against (the parent of the commit that
 #: sets it) rather than the one the generator first ran at: the strict cell diffs `PINNED_AT..HEAD`
@@ -121,7 +124,7 @@ _spec.loader.exec_module(gen)
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
 PINNED_AT: str | None = (
-    "b1ba6c63bcd8c14cff66eb1ba3fd5332de4ac618"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "46e7d03d0161dd2147d012110234c5c7eeeac2ee"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.
