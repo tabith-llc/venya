@@ -2097,6 +2097,13 @@ def cmd_admin_cert_status(args: Any) -> int:
 ADMIN_CSR_CURVE_NAMES: tuple[str, ...] = ("secp256r1", "secp384r1", "secp521r1")
 
 
+#: The admin mint gate's first words, raised core-side by ``server.ca.ADMIN_MINT_REFUSAL_MARKER`` and
+#: relayed verbatim in this error text. The CLI cannot import the server, so the literal is carried
+#: twice and pinned by cells on both faces: `tests/test_admin_cert_renew_mint_gate_846.py` here,
+#: `tests/test_mint_gate_revocation_record_846.py` there.
+_ADMIN_MINT_REFUSAL_MARKER = "Admin mint refused:"
+
+
 def cmd_admin_cert_renew(client: APIClient, args: Any) -> int:
     """`venya admin cert renew` — mint a fresh short-lived admin certificate (RF-8b).
 
@@ -2254,6 +2261,18 @@ def cmd_admin_cert_renew(client: APIClient, args: Any) -> int:
         # server's own wording is the useful half ("requires a login session", "one
         # touch mints one certificate"), so it is relayed verbatim, then the repair.
         print(f"Renewal failed: {e}", file=sys.stderr)
+        if _ADMIN_MINT_REFUSAL_MARKER in str(e):
+            # iid 846 (R-3199): the core refused to mint under a name its durable revocation record
+            # still holds. The login repair below answers a different fault, and sending an operator to
+            # it would make a refused renewal a quiet lockout (iid 762) — so the core's own sentence
+            # stands, with the pair's position added: nothing moved, and asking again changes nothing.
+            print(
+                "Nothing was written and the existing certificate is untouched: it is the identity, not "
+                "the session or the security key, that the core refused. Re-running this command under "
+                "the same identity before the expiry named above answers the same way.",
+                file=sys.stderr,
+            )
+            return 1
         print(
             "Repair: run `venya login`, then re-run `venya admin cert renew`. Nothing "
             "was written and the existing certificate is untouched.",

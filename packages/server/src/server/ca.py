@@ -31,6 +31,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from . import revocation_record
 from .config import CASecurityConfig
 from .revocation_read import bounded_read
 from .utils.ca_key_probe import encrypted_key_is_parseable
@@ -1363,6 +1364,87 @@ def _build_san_for_identity(identity: str) -> x509.SubjectAlternativeName:
         return x509.SubjectAlternativeName([x509.DNSName(identity)])
 
 
+#: The first words of the admin mint gate's refusal, and the handle the CLI matches on.
+#: ``packages/cli/src/venya_cli/commands.py`` carries the same literal in its renew road; the two are
+#: pinned to each other by a cell in each package (the CLI cannot import the server).
+ADMIN_MINT_REFUSAL_MARKER = "Admin mint refused:"
+
+
+class AdminMintRefusedByRevocationRecord(ValueError):
+    """The admin mint door refused a name that holds unexpired revocations (iid 846, ``R-3199``).
+
+    A ``ValueError`` deliberately, and for one reason: ``routes/admin_certs.py`` already answers
+    ``ValueError`` with a 400 whose detail is this text verbatim, and a raise from inside the signer is
+    what rolls the elevation-token burn back with the transaction — so the operator who asked hears the
+    actual reason and spends no security-key touch on it. That route is outside this leg (``R-3217``
+    clause 2), so the shipped mapping is the road the sentence travels.
+    """
+
+
+def _refuse_mint_under_unexpired_revocation(identity: str, *, site: str) -> None:
+    """Refuse to mint an admin credential under a name the durable record still holds (iid 846).
+
+    Admission is untouched: the name is on the allow-list AND the serial is not revoked, as shipped.
+    What changes is the MINT door, so that "revoke this admin" survives a re-mint instead of being
+    undone by one, and it does it with the durability ``iid 751``/``R-3169`` already established for the
+    record — binding until that credential's own ``notAfter``.
+
+    ONE table, per ``iid 838`` AC4: this reads the durable revocation record and nothing else. It never
+    consults the admin allow-list and the refusal never speaks of listing, so a refusal cannot be read
+    as an answer about who is enumerated. The name is advisory data on an entry whose verdicts are still
+    serial-keyed; :func:`revocation_record.unexpired_revocations_for_identity` is its only reader.
+
+    Two bounded pass-conditions, both stated rather than assumed, and both tested:
+
+    * a record that is off or unconfigured answers nothing, so the gate is inert on exactly the
+      pre-#751 face where the doors read the database alone (``warn_on_disabled_record`` journalled it
+      at boot);
+    * a revocation recorded before entries carried a name has no name to match, so a name whose only
+      revocation is legacy mints. That credential is still refused at admission on its serial.
+
+    A record that is present and cannot be read raises ``RevocationReadUnavailable`` out of here
+    unchanged — the mint does not go ahead on an unknown answer, and the door in front of this signer
+    answers that fault as a service fault (503), which is what the shipped class means.
+
+    Args:
+        identity: The admin identity the mint is about to write into the CN and the SAN.
+        site: Which mint is asking, for the journal line only.
+    """
+    record_dir, timeout_ms = revocation_record.settings(None)
+    if record_dir is None:
+        return
+
+    entries = revocation_record.unexpired_revocations_for_identity(record_dir, identity, timeout_ms=timeout_ms)
+    if not entries:
+        return
+
+    # Every entry the record still refuses under this name; the gate lifts on the LAST of them, because
+    # one live revocation is enough to hold the name. ``not_after`` is written by ``_aware_utc``, so it
+    # parses back aware — no naive read anywhere near a comparison (root AGENTS.md §13).
+    release = max(datetime.fromisoformat(entry["not_after"]) for entry in entries)
+    count = len(entries)
+    # shortcut: no early re-admission act ships in this leg, so a name is held to its revoked
+    # credential's expiry; upgrade when the follow-up re-admit row lands on the owner's nod (R-3217 cl.2).
+    logger.warning(
+        "Admin mint refused at %s: the durable revocation record holds %d unexpired revocation%s under "
+        "identity %r (serials %s), the last of them standing until %s (#846).",
+        site,
+        count,
+        "s" if count != 1 else "",
+        identity,
+        ", ".join(sorted(entry["serial"] for entry in entries)),
+        release.isoformat(),
+    )
+    raise AdminMintRefusedByRevocationRecord(
+        f"{ADMIN_MINT_REFUSAL_MARKER} the durable revocation record on this core holds {count} "
+        f"unexpired revocation{'s' if count != 1 else ''} under the identity {identity!r}, so no "
+        "admin certificate is issued under that name. Nothing was minted and no certificate in place "
+        f"was changed. The record is the reason and it carries its own clock: the last entry stands "
+        f"until {release.isoformat()}, the revoked credential's expiry, and the name mints again after "
+        "that moment."
+    )
+
+
 class AdminCAManager:
     """Manages the admin CA keypair, certificates, and signing operations.
 
@@ -1560,6 +1642,9 @@ class AdminCAManager:
         Returns:
             Tuple of (certificate, key_pem, cert_pem).
         """
+        # iid 846: the mint gate runs before anything is drawn, so a refused name costs no serial, no
+        # keypair and no CA load. Raising here leaves the caller's transaction unchanged.
+        _refuse_mint_under_unexpired_revocation(admin_identity, site="sign_admin_cert")
         ca_cert, ca_key = self._load_ca_cert_and_key()
         now = datetime.now(UTC)
         serial = int.from_bytes(secrets.token_bytes(8), "big")
@@ -1688,6 +1773,10 @@ class AdminCAManager:
                 the CA material itself is unusable and stays a service fault
                 (503).
         """
+        # iid 846: same gate on the human/elevation road, ahead of the CA load and the serial draw. A
+        # refusal is a ValueError, so the caller answers 400 with this text and the token burn rolls
+        # back with the transaction — no ceremony spent on a name the record still holds.
+        _refuse_mint_under_unexpired_revocation(identity, site="sign_admin_csr")
         ca_cert, ca_key = self._load_ca_cert_and_key()
         now = datetime.now(UTC)
         serial = int.from_bytes(secrets.token_bytes(8), "big")

@@ -2405,8 +2405,9 @@ async def admin_revoke_admin_cert(
         # incidental. An operator who finds a revocation missing from the record — a directory moved
         # by hand, a restore that took the database and not the anchor — has ONE supported way to put
         # it back, and it is the verb they already know. The registry row is read here for the leaf
-        # lifetime only; a serial this core holds no registration for falls back to the bounded
-        # anchor in ``revocation_record.UNKNOWN_NOT_AFTER_DAYS``, which is the same 90 days
+        # lifetime and for the name it was minted under (iid 846); a serial this core holds no
+        # registration for falls back to the bounded anchor in
+        # ``revocation_record.UNKNOWN_NOT_AFTER_DAYS``, which is the same 90 days
         # ``CRLConfig`` makes the database tables hold to.
         record_dir, record_timeout_ms = revocation_record.settings(None)
         if record_dir is not None:
@@ -2419,6 +2420,7 @@ async def admin_revoke_admin_cert(
                 not_after=getattr(known_now, "not_after", None) if known_now is not None else None,
                 revoked_at=getattr(existing, "revoked_at", None) or datetime.now(UTC),
                 plane="admin",
+                identity=getattr(known_now, "common_name", None) if known_now is not None else None,
                 timeout_ms=record_timeout_ms,
             )
         audit_lifecycle(
@@ -2485,6 +2487,10 @@ async def admin_revoke_admin_cert(
         not_after=getattr(known, "not_after", None),
         revoked_at=now,
         plane="admin",
+        # iid 846 (R-3199): the name the credential was minted under rides along as an advisory field,
+        # so the admin mint gate can refuse a re-mint under a name that still holds an unexpired
+        # revocation. Admission is unchanged and stays serial-keyed.
+        identity=getattr(known, "common_name", None),
         timeout_ms=record_timeout_ms,
     )
     audit_lifecycle(

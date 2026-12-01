@@ -23,8 +23,12 @@ THREE BONDS THIS MODULE HOLDS, each a clause of the behaviour spec
 (``features/revocation-durability-spec-20261130.md``):
 
 * **SERIAL-KEYED, never CN-keyed** (REQ-1). The key is ``core.utils.cert_serial.canonical_serial``,
-  the form every read side already matches on, so a name can never decide a verdict here — a
-  CN-shaped key would import the CN-allowlist weakness of the class filed as iid 846 into this mechanism.
+  the form every read side already matches on, so a name can never decide whether a CREDENTIAL is
+  admitted — a CN-shaped key would import the CN-allowlist weakness of the class filed as iid 846
+  into this mechanism. One name-shaped read exists on this table and it is not an admission verdict:
+  an admin entry may also carry the identity it was revoked under (advisory ``identity``, the same
+  standing as ``plane``), which the admin MINT gate consults under ``R-3199``/``R-3217`` so a
+  revocation survives a re-mint. No door's admit/refuse answer on a presented certificate keys on it.
 * **Retention by expiry, never by count** (REQ-5, C7/N7). An entry leaves the record when the
   certificate it names reaches its ``notAfter``, and not one moment earlier. There is no size cap,
   no newest-K window and no "prune above N" anywhere in this module by design; the served CRL's
@@ -197,6 +201,7 @@ def record_revocation(
     not_after: Any = None,
     revoked_at: Any = None,
     plane: str | None = None,
+    identity: str | None = None,
     timeout_ms: int | None = None,
 ) -> bool:
     """Make one revocation durable, once. Returns True when a line was written.
@@ -211,6 +216,9 @@ def record_revocation(
 
     Raises whatever :func:`append` and the read raise. A record this core cannot read is not a
     record it may skip: the read failure propagates and the verb fails, which is REQ-3.
+
+    ``identity`` rides through to :func:`append` unchanged and decides nothing here: it exists for the
+    admin mint gate (:func:`unexpired_revocations_for_identity`), which is a different door from admission.
     """
     if record_path(dir_path) is None:
         return False
@@ -222,7 +230,7 @@ def record_revocation(
         )  # an unknown new expiry never shortens a known stored one
         if not_after is None or _aware_utc(stored, field="not_after") >= _aware_utc(proposed, field="not_after"):
             return False
-    append(dir_path, serial, not_after=not_after, revoked_at=revoked_at, plane=plane)
+    append(dir_path, serial, not_after=not_after, revoked_at=revoked_at, plane=plane, identity=identity)
     return True
 
 
@@ -337,6 +345,7 @@ def append(
     not_after: Any = None,
     revoked_at: Any = None,
     plane: str | None = None,
+    identity: str | None = None,
 ) -> dict[str, str] | None:
     """Append one revocation entry. Returns the entry, or ``None`` when no record is configured.
 
@@ -355,6 +364,12 @@ def append(
         plane: ``admin`` / ``executor`` / ``relay``, for the journal and for an operator reading
             the file. Advisory only: no read here branches on it, so a wrong value can mislead a
             log line but can never admit or refuse a credential.
+        identity: the admin identity (CN) the revoked credential was minted under, written by the
+            admin revoke verb only. Advisory in the same standing as ``plane`` for every verdict THIS
+            module answers — the entry is still keyed, matched and pruned on the serial — and read by
+            exactly one consumer, the admin mint gate (iid 846, ``R-3199``/``R-3217``), which asks
+            whether a NAME holds unexpired revocations. An entry written before this field existed
+            carries nothing, which is why that gate's answer for a legacy revocation is a pass.
     """
     path = record_path(dir_path)
     if path is None:
@@ -383,6 +398,8 @@ def append(
     entry = {"serial": serial, "not_after": expiry.isoformat(), "revoked_at": stamp.isoformat()}
     if plane:
         entry["plane"] = plane
+    if identity and isinstance(identity, str) and identity.strip():
+        entry["identity"] = identity.strip()
     line = (json.dumps(entry, separators=(",", ":"), sort_keys=True) + "\n").encode()
 
     parent = path.parent
@@ -465,6 +482,8 @@ def _parse_entry(line: str, *, now: datetime) -> dict[str, Any]:
     }
     if raw.get("plane"):
         entry["plane"] = str(raw["plane"])
+    if raw.get("identity"):
+        entry["identity"] = str(raw["identity"])
     return entry
 
 
@@ -552,9 +571,10 @@ def _live_entries(
 ) -> list[dict[str, Any]]:
     """Every entry the record refuses right now, expired ones gone from the file as well.
 
-    This is the one read; :func:`revoked_match_keys`, :func:`revoked_serials` and
-    :func:`revocation_for` are three views of it, so no path through this module reads the file
-    twice. Prune happens here and only here, and the test is EXPIRY alone (REQ-5, C7/N7).
+    This is the one read; :func:`revoked_match_keys`, :func:`revoked_serials`,
+    :func:`revocation_for` and :func:`unexpired_revocations_for_identity` are four views of it, so no
+    path through this module reads the file twice. Prune happens here and only here, and the test is
+    EXPIRY alone (REQ-5, C7/N7).
     Raises ``RevocationReadUnavailable`` when the record is present but unreadable or the read
     cannot answer inside ``timeout_ms`` — C8/N8's availability fault, never an all-clear.
     """
@@ -646,6 +666,43 @@ def revocation_for(
         if serial_match_key(entry["serial"]) == key:
             return {k: v for k, v in entry.items() if not k.startswith("_")}
     return None
+
+
+def unexpired_revocations_for_identity(
+    dir_path: str | os.PathLike[str] | None,
+    identity: Any,
+    *,
+    timeout_ms: int | None = None,
+    now: datetime | None = None,
+) -> list[dict[str, str]]:
+    """The live entries naming ``identity`` — the admin mint gate's one question (iid 846).
+
+    ``R-3199`` leaves admission exactly as shipped (the name is on the allow-list AND the serial is not
+    revoked) and moves the durability to the MINT door: a credential revoked under a name is refused a
+    fresh mint until that entry's own ``notAfter`` passes. This is the only name-shaped read on the
+    record, it consults this ONE table — no allow-list read, no registry join, no second store — and it
+    answers nothing about whether a credential is admitted.
+
+    An empty answer means the record holds no live entry under this name, which covers two cases the
+    caller must not conflate: nothing was ever revoked under it, or the revocation was recorded before
+    this field existed (a legacy line carries no name). The second is a bounded fail-open, stated in
+    ``docs/revocation-table-operations-runbook.md`` and pinned by a cell in
+    ``tests/test_mint_gate_revocation_record_846.py``; admission still refuses that serial on the key it
+    does carry.
+
+    No cap, no newest-K, no limit: the same retention rule as the rest of the module (REQ-5) — an entry
+    is here until its certificate's ``notAfter`` says otherwise. Raises ``RevocationReadUnavailable``
+    when the record is present but unreadable (C8/N8) — a mint door that cannot read the record does not
+    mint.
+    """
+    if not isinstance(identity, str) or not identity.strip():
+        return []
+    name = identity.strip()
+    return [
+        {k: v for k, v in entry.items() if not k.startswith("_")}
+        for entry in _cached_live_entries(dir_path, timeout_ms=timeout_ms, now=now)
+        if entry.get("identity") == name
+    ]
 
 
 def _parse_all(lines: list[str], *, now: datetime) -> list[dict[str, Any]]:
