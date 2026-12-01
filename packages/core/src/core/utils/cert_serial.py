@@ -16,11 +16,16 @@ effect.
 
 The ruled shape (ticket acceptance criteria 1-2):
 
-* WRITE in one form: lowercase hex, zero-padded to a minimum of
-  ``SERIAL_HEX_MIN_WIDTH`` digits (16 — the 8-byte serials ``secrets.token_bytes``
-  mints). The width is a MINIMUM, not a mask: a serial that needs more digits
-  keeps every digit. ``server.ca.CAManager.compute_serial_hex`` keeps its name
-  and delegates here, so the padded precedent is this same definition.
+* WRITE in one form: lowercase hex at the width the VALUE occupies —
+  zero-padded up to an even digit count and never below ``SERIAL_HEX_MIN_WIDTH``
+  digits (16 — the 8-byte serials ``secrets.token_bytes`` mints). The minimum is a
+  FLOOR, not a mask, and the even rule is the one ``openssl x509 -serial``
+  follows for a DER integer whose top bit is clear, so a stored row and the
+  certificate it names read the same number of digits. A 20-byte CA serial whose
+  top nibble is zero therefore stores 40 hex, not 39 (#862). ``cryptography``
+  caps a serial at 159 bits, so the top bit is never set on a certificate this
+  product mints. ``server.ca.CAManager.compute_serial_hex`` keeps its name and
+  delegates here, so the padded precedent is this same definition.
 * READ tolerantly: legacy rows exist in mixed spellings and no migration rewrites
   them, so enforcement compares ``serial_match_key`` values — the canonical form
   with leading zeros stripped and upper-cased. Stripping leading zeros of a hex
@@ -79,14 +84,16 @@ def canonical_serial(value: Any) -> str:
             or as a hex string in any stored/provided spelling.
 
     Returns:
-        Lowercase hex, zero-padded to at least ``SERIAL_HEX_MIN_WIDTH`` digits.
-        A value that is not a hex serial comes back as its own casefolded text,
-        which matches no canonicalized certificate serial.
+        Lowercase hex, zero-padded to the value's own even width and never below
+        ``SERIAL_HEX_MIN_WIDTH`` digits. A value that is not a hex serial comes
+        back as its own casefolded text, which matches no canonicalized
+        certificate serial.
     """
     parsed = parse_serial(value)
     if parsed is None:
         return str(value).strip().casefold() or _ZERO
-    return format(parsed, f"0{SERIAL_HEX_MIN_WIDTH}x")
+    width = max(len(format(parsed, "x")), SERIAL_HEX_MIN_WIDTH)
+    return format(parsed, f"0{width + (width % 2)}x")
 
 
 def serial_match_key(value: Any) -> str:
