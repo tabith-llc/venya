@@ -61,23 +61,23 @@ ADMIN_MTLS_REVOCATION_SITE = "admin-mtls"
 #: that on this path PASSED: the chain verified, the plane marker parsed, and the identity read
 #: cleanly enough that the journal can name it. An operator following the old wire text checks the
 #: certificate, the key and the CA — the three things that were fine — while the fix is a config
-#: slot. It names the failed check and the slot that holds it, and it echoes no identity and no list
-#: contents, so it cannot be read as an allow-list oracle. Same 403 as before: this is wording, not
-#: semantics. Pinned by tests/test_admin_403_names_failed_check_839.py.
+#: slot. It names the failed check, the slot that holds it and the file the slot is written in (#851),
+#: and it echoes no identity and no list contents, so it cannot be read as an allow-list oracle. Same
+#: 403 as before: this is wording, not semantics. Pinned by test_admin_403_names_failed_check_839.py.
 #: #850 — the same sentence now names BOTH repair roads. The old Repair clause was the only one
 #: written, and it is the road that widens the slot; the other road, proven on the bed (report 488
 #: §2), was a credential minted under an identity the slot already enumerated, admitted with no
 #: configuration change — and no shipped face said so. The added sentence names that road and
 #: answers nothing of the name-versus-serial design question, which stays #846's. #839's bound
 #: holds on the added words: still no identity, no list contents, no count.
-#: Pinned by tests/test_admin_403_names_both_roads_850.py.
+#: Pinned by tests/test_admin_403_names_both_roads_850.py and tests/test_admin_403_names_its_file_851.py.
 ADMIN_ALLOWLIST_403_DETAIL = (
     "Admin access requires a listed admin identity — this certificate verified against the admin "
-    "CA, but its identity is not on this core's admin allow-list "
-    "(VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS). Repair (widens who may call admin APIs): add that "
-    "identity to the slot on the core; the installer writes it from VENYA_ADMIN_IDENTITY. "
-    "Non-widening road: a credential minted under an identity the slot already enumerates is "
-    "admitted with no configuration change."
+    "CA, but its identity is not on this core's admin allow-list (VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS, "
+    "the slot the installer writes in /opt/venya/.env). Repair (widens who may call admin APIs): add "
+    "that identity to that slot on the core; the installer fills it from VENYA_ADMIN_IDENTITY. "
+    "Non-widening road: a credential minted under an identity the slot already enumerates is admitted "
+    "with no configuration change. docs/deployment-config.md names that file and the admin mTLS keys."
 )
 
 
