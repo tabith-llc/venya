@@ -827,13 +827,18 @@ class SiemStream:
 
 
 def _no_sender_mint(reason: str) -> Callable[[], tuple[bytes, bytes, datetime]]:
-    """The mint that only refuses, and says why. Used when the section is armed and no CA came with it.
+    """The mint that only refuses, and says why. Used when the section is armed and no mint came with it.
 
     An armed stream is never allowed to dial without a client certificate — that half-open posture is the
     shipped defect `iid 842` was filed against, and the guard that made it reachable is the pair of config
     fields this leg removed. So the arm is still built (the core starts, the ledger still journals, the rows
     stay buffered), and every attempt raises here, which the transport announces as a handshake failure and
     the destination lapses on the shipped bound. Silence was the bug; a named refusal is the fix.
+
+    `reason` is the caller's sentence, and it names the CA the road actually reads: this core's
+    **sender-issuing** CA (`CAManager.ensure_sender_ca`). A refusal that names the other CA in this
+    core's directory sends an operator to one every running core already has, while the CA this stream
+    needs stays unchecked (`iid 857`).
     """
 
     def _refuse() -> tuple[bytes, bytes, datetime]:
@@ -850,13 +855,14 @@ def deployment_sender_mint(ca_dir: str) -> Callable[[], tuple[bytes, bytes, date
     about once every 29 days and the CA is read at that moment, not snapshotted at boot.
 
     The generation in the CN still comes from the append-only roster the pack road already keeps
-    (`siem_export_pack_surface.anchor_generation_for`, keyed by the DEPLOYMENT CA's fingerprint), so
-    `siem-sender-gN` names the SAME deployment generation as `siem-export-pack-gN` and one inspection
-    grammar parses both families. What changed at `iid 848` road B is the ISSUER: the leaf chains to the
-    sender-issuing CA the core bootstraps on first use (`CAManager.ensure_sender_ca`), not to the
-    deployment CA — so the collector's shipped anchor (`siem-sender-ca.crt`, a public half) admits the
-    sender class and nothing else. `R-3171` cl.1 named this the post-beta upgrade; this leg is that
-    upgrade, ruled in by the B2 spec.
+    (`siem_export_pack_surface.anchor_generation_for`, keyed by the DEPLOYMENT CA's fingerprint) even
+    though the leaf's issuer is the sender-issuing CA, so `siem-sender-gN` names the SAME deployment
+    generation as `siem-export-pack-gN` and one inspection grammar parses both families. What changed at
+    `iid 848` road B is that ISSUER: the leaf chains to the sender-issuing CA the core bootstraps on
+    first use (`CAManager.ensure_sender_ca`), and the anchor a collector holds for this road is that
+    CA's public half, `siem-sender-ca.crt` — the file the collector guide tells an operator to copy to
+    the sink. `R-3171` cl.1 named this the post-beta upgrade; this leg is that upgrade, ruled in by the
+    B2 spec.
 
     An unusable CA is not caught here. It propagates to `SiemSenderIdentity`, which names it
     `SiemSenderUnmintable`, and the transport announces that as the registration problem it is.
@@ -906,7 +912,10 @@ def build_siem_stream(
     # operator reads which knob is missing instead of watching a stream that looks armed and sends nothing.
     identity = SiemSenderIdentity(
         sender_mint
-        or _no_sender_mint(f"no deployment CA was configured for the siem stream at {config.collector_host}")
+        or _no_sender_mint(
+            f"no sender mint was wired for the siem stream at {config.collector_host}, so this core has "
+            "no sender-issuing CA to mint its client certificate from"
+        )
     )
     config.attach_sender_identity(identity)
 

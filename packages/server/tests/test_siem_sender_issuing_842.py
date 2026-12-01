@@ -440,7 +440,8 @@ class TestSeamAttachesTheIdentity:
         config = SiemStreamConfig(collector_host="collector.test", ca_cert_path=str(Path(ca.ca_dir) / "ca.crt"))
         stream = RT.build_siem_stream(config)
         assert stream is not None, "the seam stopped building the arm; the default-off face is the only None"
-        with pytest.raises(SiemSenderUnmintable, match="no deployment CA was configured"):
+        # `iid 857`: the refusal names the CA the road reads, so this match travels with the string.
+        with pytest.raises(SiemSenderUnmintable, match="no sender mint was wired"):
             config.build_tls_context()
         RT.remove_siem_stream_feed(stream)
 
