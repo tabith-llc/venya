@@ -26,6 +26,7 @@ destructive path "say what it costs" is to change its behavior, and that is a di
 """
 
 import argparse
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -138,7 +139,53 @@ class TestTheResetItselfSaysItBeforeItRuns:
 
 
 class TestNothingElseMoved:
-    """The fence: this is a sentence change, not a gate change — the flag still runs, unprompted, once."""
+    """F-2's instrument: everywhere a surface names the sets, it also names that they do not come back.
+
+    The review counted six surfaces stating the delete set and only two stating the finality, which is the
+    same uneven-text defect this row exists to remove, one clause late instead of one sentence early.
+    """
+
+    FINALITY = ("no undo short of restoring a backup", "nothing brings them back short of restoring")
+
+    def _init_source(self) -> str:
+        return (_ROOT / "packages/server/src/server/routes/init.py").read_text(encoding="utf-8")
+
+    def _commands_source(self) -> str:
+        return (_ROOT / "packages/cli/src/venya_cli/commands.py").read_text(encoding="utf-8")
+
+    def test_all_three_http_arms_use_the_shared_finality_constant(self):
+        src = self._init_source()
+        assert src.count("{RESET_WIPE_FINALITY}") == 3, "a reset refusal names the sets without naming the cost"
+        assert 'RESET_WIPE_FINALITY = "with no undo short of restoring a backup"' in src
+
+    def test_the_cli_prints_state_it_too(self):
+        src = self._commands_source()
+
+        def _literal(anchor):
+            """The print's text, with argparse-style source line-continuations collapsed so the assertion
+            reads the sentence an operator sees rather than the quoting a formatter chose."""
+            chunk = src[src.index(anchor) :][:700]
+            return " ".join(re.sub(r'"\s*\n\s*"', " ", chunk).split())
+
+        for anchor in ("Resetting core to pre-initialization state", "A pending enrollment already exists"):
+            body = _literal(anchor)
+            assert "no undo short of restoring a backup" in body, body[:300]
+
+    def test_the_help_and_the_generated_page_state_it_too(self):
+        help_text = _init_action().help or ""
+        example = next(
+            line
+            for line in _DOC.read_text(encoding="utf-8").splitlines()
+            if "venya init" in line and "--installation-reset" in line
+        )
+        assert any(words in help_text for words in self.FINALITY), help_text
+        assert any(words in example for words in self.FINALITY), example
+
+    def test_the_wipes_and_deletes_split_is_still_there(self):
+        """The bound, not an oversight: 511's banned-token rule is why the wire sentences say `wipes` and the
+        CLI text says `deletes`. Anyone tempted to harmonize the verb must clear that list first."""
+        assert "and wipes {RESET_WIPE_SCOPE}" in self._init_source()
+        assert "this deletes every credential" in self._commands_source()
 
     def test_the_flag_still_posts_the_reset_once_and_with_no_prompt(self, capsys):
         class _Fido:

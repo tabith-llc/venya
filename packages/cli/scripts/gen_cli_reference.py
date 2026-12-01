@@ -44,7 +44,8 @@ EXAMPLES: dict[tuple[str, ...], list[tuple[list[str], str]]] = {
             (
                 "start over on a core that already has an admin: needs a signed-in admin, and the wipe "
                 "deletes every credential, enrollment token, role membership and session, every user "
-                "except system, and the admin and user roles"
+                "except system, and the admin and user roles, with no undo short of restoring "
+                "a backup"
             ),
         ),
     ],

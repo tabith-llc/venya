@@ -182,7 +182,7 @@ class TestTheOtherCausesStillBehave:
                 client.get("/api/v1/admin/executors/exec-1/enroll")
         finally:
             client.close()
-        assert "live on the core host" not in str(excinfo.value), "the new refusal leaked into the session shape"
+        assert "live on the core host" not in str(excinfo.value), "the new refusal reached the session shape"
         assert f"HTTP 403: {CERT_DOOR_DETAIL}" in str(excinfo.value)
 
     def test_a_different_403_gets_no_read_local_hint(self, tmp_path, monkeypatch):

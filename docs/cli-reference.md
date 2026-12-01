@@ -125,7 +125,7 @@ venya init <USER_ID> [OPTIONS]
 
 ```bash
 venya init jsmith  # bootstrap the core; jsmith becomes the first admin
-venya init jsmith --installation-reset  # start over on a core that already has an admin: needs a signed-in admin, and the wipe deletes every credential, enrollment token, role membership and session, every user except system, and the admin and user roles
+venya init jsmith --installation-reset  # start over on a core that already has an admin: needs a signed-in admin, and the wipe deletes every credential, enrollment token, role membership and session, every user except system, and the admin and user roles, with no undo short of restoring a backup
 ```
 
 ## `venya store`

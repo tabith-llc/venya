@@ -78,6 +78,15 @@ class TestTheRepairNamesItsCaller:
         source = (_REPO / "packages/server/src/server/routes/admin.py").read_text(encoding="utf-8")
         assert "def _require_revoke_elevation" in source
 
+    def test_the_ceremony_it_names_is_a_ceremony_it_prices(self):
+        """R-3195's pass condition on this page: a sentence that tells the reader to answer a ceremony must
+        say what the ceremony costs, on the same page, not only on the one that documents the verb."""
+        body = _window("call the verb again", after=18)
+        assert "one security-key touch" in body, body[-500:]
+        assert "single-use" in body, body[-500:]
+        assert "final for that credential" in body, body[-500:]
+        assert "cert-rotation-runbook.md" in body, "the price is stated with nowhere to read the whole of it"
+
     def test_the_page_does_not_offer_the_revoked_credential_as_a_caller(self):
         """Paired negative: the repair is not made friendlier by promising it to the credential that is gone."""
         body = _window("call the verb again")

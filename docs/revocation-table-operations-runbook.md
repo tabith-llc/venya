@@ -359,8 +359,10 @@ Serials are matched case- and padding-insensitively, so the spelling in your not
   re-run: a still-valid credential in the slot the serial belongs to (on a core, the machine-plane
   pair under `/etc/venya/admin/`), or a person's admin session. A session reaching a credential in
   ANOTHER slot answers the elevation ceremony first
-  (`routes/admin.py::_require_revoke_elevation`); a machine certificate reaching another slot is
-  refused outright, since there is no person behind it to hold a token.
+  (`routes/admin.py::_require_revoke_elevation`), and that ceremony has a price worth reading before you
+  start it: one security-key touch, a token that is single-use, and a revoke that is final for that
+  credential — `cert-rotation-runbook.md` §4 carries the same price split by caller. A machine certificate
+  reaching another slot is refused outright, since there is no person behind it to hold a token.
 
 **Two counts, and only one of them answers "how many revocations".** The `admin_cert_revoked` audit
 row is written per accepted call, so a re-run that puts a missing line back writes a second row over

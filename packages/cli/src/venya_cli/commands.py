@@ -395,7 +395,8 @@ def cmd_init(client: APIClient, args: Any) -> int:
             print(
                 "Resetting core to pre-initialization state: this deletes every credential, "
                 "enrollment token, role membership and session, every user except system, and "
-                "the admin and user roles. On an initialized core it needs a signed-in admin."
+                "the admin and user roles. On an initialized core it needs a signed-in admin, "
+                "and there is no undo short of restoring a backup."
             )
             reset_result = client.post("/api/v1/init/reset")
             print(f"Reset complete: {reset_result.get('message', 'ok')}")
@@ -458,7 +459,8 @@ def cmd_init(client: APIClient, args: Any) -> int:
                 "A pending enrollment already exists. --installation-reset clears it, and with it "
                 "every credential, enrollment token, role membership and session, every user "
                 "except system, and the admin and user roles — on a core with an enrolled admin "
-                "that reset runs only for a signed-in admin:",
+                "that reset runs only for a signed-in admin, and there is no undo short of "
+                "restoring a backup:",
                 file=sys.stderr,
             )
             print(f"  venya init {args.user_id} --installation-reset", file=sys.stderr)
