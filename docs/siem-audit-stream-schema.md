@@ -718,8 +718,9 @@ names at `R-3098`, so `docs/deployment-config.md` now carries the section names
 `VENYA_SIEM__COLLECTOR_HOST` and `VENYA_SIEM__CA_CERT_PATH`. The two client-credential names that
 `R-3098` also accepted — `VENYA_SIEM__CLIENT_CERT_PATH` and `VENYA_SIEM__CLIENT_KEY_PATH` — are **removed**
 rather than deprecated: `iid 842` at `R-3171` puts the sender's credential in the core's own memory, minted
-under the deployment CA and presented from there, so an armed stream has no pair to configure and no key for
-an operator to place on a filesystem. A cell in
+under the core's own sender-issuing CA (`iid 848` road B — a CA the product bootstraps beside the deployment
+CA, whose public half is the collector's anchor) and presented from there, so an armed stream has no pair to
+configure and no key for an operator to place on a filesystem. A cell in
 `packages/server/tests/test_siem_stream_runtime_1852.py` fails if that page grows a section name the
 acceptance does not cover, or drops one it does; `REMOVED_SENDER_ENV_NAMES` in
 `packages/server/src/server/siem_stream_runtime.py` is the record of the two that went, and a cell beside it

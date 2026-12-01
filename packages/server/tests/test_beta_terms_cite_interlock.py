@@ -77,14 +77,30 @@ _spec.loader.exec_module(gen)
 #: been. Set by running the generator at the cut commit (`--write`) and filling this in from ITS
 #: OWN stdout, in the same changeset. It is no longer ``None``: the generator ran at `25ece37`
 #: (`d3897ec`, 105 cites re-pinned, manifest 96 -> 93 keys). At the face named below `--write`
-#: reported `re-pinned 104 cites and re-keyed 3 manifest keys at 938e248c…`: three
+#: reported `re-pinned 107 cites and re-keyed 12 manifest keys at 108bdc49…`: the twelve keys are
+#: all `packages/server/src/server/ca.py`, shifted +25, +29, +193 and nine times +201 by this
+#: branch's own insertions in that file — the sender-CA constants block, the four-line custody
+#: note, the sender-CA mint, and the small edits after them — and no key outside `ca.py` moved,
+#: which is the sign dev moved no symbol this page cites. `--check`
+#: read `would change: True` before that run and `would change: False` after it. The strike before
+#: it, at the face this value named (`8c687105`), `--write` reported
+#: `re-pinned 107 cites and re-keyed 9 manifest keys at 8c687105…`: eleven cites on ten
+#: lines moved, in two classes — `install-venya-core.sh` +34 below the #845 passphrase carrier and
+#: the #751 uninstall block (`1316 -> 1350`, `1356 -> 1390`, `1364 -> 1398`, `1371 -> 1405`,
+#: `1373 -> 1407`) and +31 for the administrator sign call (`774 -> 805`), and
+#: `middleware/auth.py` +21 past the durable-record arm (`943 -> 964`, `1058 -> 1079`) with the
+#: admin-door comment +1 (`575 -> 576`) — and every other cite re-resolved to the line it already
+#: printed, exact by verification rather than inheritance. `--check` read `would change: True`
+#: before that run and `would change: False` after it. The previous strike, `938e248c…`,
+#: reported `re-pinned 104 cites and re-keyed 3 manifest keys`: three
 #: `commands.py` cites moved +15, the height of the session-verb refusal inserted ahead of them
 #: (`2264 -> 2279`, `3549 -> 3564`, `3986 -> 4001`), and every other cite re-resolved to the line it
-#: already printed — exact by verification rather than inheritance. The previous strike, `ff555b20…`,
-#: reported `re-pinned 104 cites and re-keyed 9 manifest keys`. The live count reads
-#: 104 where the previous strike reported 105, and `--check` on the face BEFORE `--write` already
-#: printed 104 — this changeset re-pins, it does not drop a cite; nobody should read the count
-#: difference as inherited from this strike without checking the page's dated block. What moved is
+#: already printed — exact by verification rather than inheritance. Before it, `ff555b20…`
+#: reported `re-pinned 104 cites and re-keyed 9 manifest keys`, and that count is what the two
+#: sentences below describe: it read 104 where the strike before it (`35bc369d`) reported 105, and
+#: `--check` on the face BEFORE `--write` already printed 104 there — that changeset re-pinned, it
+#: did not drop a cite; nobody should read a count difference as inherited from a strike without
+#: checking the page's dated block. What moved at `ff555b20` was
 #: the `daemon.py` half, in two classes: +16 past the boot guard inserted in `start()`
 #: (`2209 -> 2225`, `2221 -> 2237`, `2245 -> 2261`, `2260 -> 2276`) and +2 before it
 #: (`250 -> 252`, `256 -> 258`, `1405 -> 1407`, `1948 -> 1950`) from the egress/resolver leg; every
@@ -94,11 +110,10 @@ _spec.loader.exec_module(gen)
 #: `commands.py` by 4); the
 #: `v0.1.0beta2` cut against `f1eb83d4` (`--check` rc 0, `would change: False`, 105 cites, manifest
 #: 93/93 keys at that face); the beta1 strike was `e8f19821`, the face the beta1 cut commit was
-#: written on. The anchor below now names `46e7d03d`, the merge-536 dev face, and on this branch
-#: `--write` reports `107 cites already correct` — the installer edit's own changeset re-pinned this
-#: page against this tree, so this changeset moves the anchor the strict cell diffs against and no
-#: coordinate, and the `ca.py` shift merge 536 carries is re-pinned by the merge pen's generator at
-#: the merged tree.
+#: written on. At the face named above the live count reads 107, which is `--check`'s own number
+#: here; the count went from 104 to 107 at `25fd5350` (#835 added three cites to the page) and the
+#: first strike to report 107 was `d16c75b8` (run at `147a40f5`: 107 cites, 20 manifest keys). A
+#: count difference between strikes is a prose change to the page, never a dropped cite.
 #: A commit cannot contain its own sha, so this
 #: value names the settled release face the pin was struck against (the parent of the commit that
 #: sets it) rather than the one the generator first ran at: the strict cell diffs `PINNED_AT..HEAD`
@@ -106,7 +121,7 @@ _spec.loader.exec_module(gen)
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
 PINNED_AT: str | None = (
-    "46e7d03d0161dd2147d012110234c5c7eeeac2ee"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "b1ba6c63bcd8c14cff66eb1ba3fd5332de4ac618"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.
