@@ -5808,7 +5808,14 @@ def cmd_admin_generate_admin_cert(args: Any) -> int:
 def cmd_admin_revoke_admin_cert(client: APIClient, args: Any) -> int:
     """Revoke an admin certificate by serial number via the API.
 
-    Requires bearer token authentication and admin role.
+    Requires bearer token authentication and admin role, and it spends ONE security-key ceremony before
+    it dials: reaching a credential that lives in another admin slot takes the elevation token as the second
+    credential (`routes/admin.py::_require_revoke_elevation`), and the workstation cannot tell from here
+    whether a given serial sits inside the caller's own slot. `venya get --unmask` and
+    `venya admin cert renew` compose the credential the same way.
+
+    The cost is the operator's, so it is stated before it is incurred: one touch, and the revoke is final
+    for that certificate — putting the identity back means minting a new one, which is another ceremony.
     """
     import os
     import sys
@@ -5839,9 +5846,28 @@ def cmd_admin_revoke_admin_cert(client: APIClient, args: Any) -> int:
 
     url = server_url.rstrip("/")
     try:
+        # One elevation ceremony BEFORE the dial, then exactly ONE revoke request — the sibling shape at
+        # `cmd_admin_cert_renew` just above, taken over refuse-then-retry. A refused dial is a
+        # security-class ledger row (`admin_cert_revoke_refused`), so a verb that dials bare and retries
+        # would write a refusal on every ordinary cross-slot revoke and turn the signal that row exists to
+        # carry into noise. Header-only transport: the server deleted the
+        # query-param form (sec-auth-elevation-authz-hardening #13), because a token in a URL lands in the
+        # access logs (cli-elevation-token-query-param-transport).
+        #
+        # The serial is validated above, so a typo still refuses for free — no ceremony asked, none spent.
+        # The price goes on the screen first: an operator about to be asked to touch a key, for an act that
+        # cannot be taken back, reads the cost before the prompt.
+        print("This revokes one admin certificate, and the revoke is final for that credential.")
+        print("Authenticating with security key for elevation...")
+        hint = _win_ceremony_hint("assertion")
+        if hint:
+            print(hint)
+        elevation_token = _elevate(client)
+
         result = client.post(
             f"{url}/api/v1/admin/certs/revoke",
             json={"serial": serial, "reason": reason},
+            extra_headers={"X-Elevation-Token": elevation_token},
         )
         # The route answers the repeat arm with `already_revoked=true` and the reason that is ON
         # RECORD, which is not the one typed into this call. The headline follows the answer instead

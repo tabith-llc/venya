@@ -517,6 +517,31 @@ violates NOT NULL — supply `revoked_at` explicitly (e.g. `now()`) in any
 manual insert (ticket delta-b-run-low-bundle O6; ruled runbook-note, not
 migration — raw SQL is not a supported revocation path).
 
+**What the verb costs you, before you run it.** A revoke is FINAL for that credential:
+the serial stays listed, nothing ages it out, and bringing the identity back means minting a new
+certificate — another ceremony. And the verb asks you to **touch your key once** before it dials at all:
+reaching a credential that lives in another admin slot takes a second credential besides your session — an
+elevation token from the security-key ceremony — and the workstation cannot know from here which slot the
+serial sits in, so it spends the touch first and sends the token in the `X-Elevation-Token` header. That is
+the same shape as `venya admin cert renew` and `venya get --unmask`; there is no flag to skip it, no query
+parameter that carries it (the server stopped reading one), and no hand-run ceremony to do beforehand.
+
+What the core does with those two credentials:
+
+- **A credential in your own slot**, reached as a person: 200. Your session identity is the slot the
+registry names, so the token is never consumed and stays spendable until it expires.
+- **A credential in another slot**, reached as a person: 200, and the ceremony is spent by the accept.
+Without the token the same call answers `403 REFUSE_MISSING_ELEVATION_ADMIN_CERT`.
+- **A machine certificate reaching another slot**: `403 REFUSE_CROSS_SLOT_ADMIN_CERT`, and **no ceremony
+answers it** — there is no person behind that credential. Work from a login session. The slot's own
+rotation stays drivable: a machine credential revoking a serial in its OWN slot needs no token.
+- **A serial the registry does not name**: `403 REFUSE_UNREGISTERED_ADMIN_CERT`, ahead of any ceremony
+work, so **no token is spent** on a typo — and nothing is revoked, and nothing is recorded as revoked.
+
+One touch revokes one certificate: a token that is already spent, expired, or bound to someone else gets
+`401 Invalid or expired elevation token` and revokes nothing. A refusal never burns your next ceremony, and
+a second attempt needs a fresh touch rather than a replay of the old one.
+
 ## 5. Root CA backup and restore (break-glass)
 
 The CLI's `--ca-dir` defaults to `/var/lib/venya/ca` (matches the server; fixed 2026-09-19
