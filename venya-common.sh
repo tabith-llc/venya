@@ -1198,7 +1198,80 @@ venya_verify_install() {
            error "Do not trust probe results above. Next: systemctl status ${VENYA_FRESHNESS_SERVICE:-venya}.service, then re-run this installer (it is idempotent)."
            exit 1 ;;
     esac
+    # iid 843: a claim about installed files is not a claim about a running service, and the two
+    # came apart on an estate bed — the core died on every start from a key the run had just
+    # preserved, and the transcript said it had verified. The success line is now gated on life.
+    if ! venya_verify_alive; then
+        exit 1
+    fi
     info "Installation verified successfully"
+}
+
+# --- 16a. Alive proof (iid 843) ---
+
+venya_verify_alive() {
+    # Consumes VENYA_VERIFY_SERVICE (a unit name) and VENYA_VERIFY_URL (a door it serves, may be
+    # empty). A caller that names no unit gets no proof: the executor face at this tip asks for the
+    # claim without a door of its own and keeps the file-only check it has always had.
+    #
+    # Why a settle and not one sample: `Restart=always` brings a unit that cannot load its own
+    # config back up briefly, so `is-active` taken inside that window answers yes while the process
+    # is already gone. Measured on the estate bed behind iid 843 — NRestarts=5, then "Start request
+    # repeated too quickly", with `Installation verified successfully` printed in between. Two
+    # consecutive agreements, door included, is the smallest claim that survived a flap.
+    local service="${VENYA_VERIFY_SERVICE:-}"
+    local url="${VENYA_VERIFY_URL:-}"
+    local agreed=0
+    local attempt=0
+    local code=""
+    local curl_rc=0
+    local door_unprobed=0
+    if [ -z "$service" ]; then
+        return 0
+    fi
+    while [ "$attempt" -lt 10 ]; do
+        attempt=$((attempt + 1))
+        sleep 2
+        if ! systemctl is-active --quiet "${service}.service" 2>/dev/null; then
+            agreed=0
+            continue
+        fi
+        code=""
+        curl_rc=0
+        door_unprobed=0
+        if [ -n "$url" ]; then
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url" 2>/dev/null)" || curl_rc=$?
+        fi
+        if [ "$curl_rc" -eq 6 ]; then
+            # The name did not resolve on this host. That is a naming fact about the box, not a
+            # dead core, so the door drops out and the unit state still has to hold twice.
+            door_unprobed=1
+            code=""
+        elif [ -n "$url" ] && [ "$code" != "200" ]; then
+            agreed=0
+            continue
+        fi
+        agreed=$((agreed + 1))
+        if [ "$agreed" -ge 2 ]; then
+            info "ALIVE: ${service}.service active and stayed active across a settle"
+            if [ "$door_unprobed" -eq 1 ]; then
+                warn "  The door $url was not probed: this host does not resolve that name (curl exit 6). Check it yourself: curl -sS $url"
+            elif [ -n "$url" ]; then
+                info "  and $url answered 200 on both samples"
+            fi
+            return 0
+        fi
+    done
+    error "VERIFICATION NOT CLAIMED: ${service}.service did not hold an active state"
+    if [ -n "$url" ]; then
+        error "  last answer from $url was '${code:-no response}' (wanted 200)"
+    fi
+    error "  systemctl status ${service}.service:"
+    systemctl status "${service}.service" --no-pager 2>&1 | sed 's/^/    /' || true
+    error "  journalctl -u ${service} (last 40 lines):"
+    journalctl -u "${service}" --no-pager -n 40 2>&1 | sed 's/^/    /' || true
+    error "  The files were installed; the service running them is the part that is not proven. Read the lines above before the next step in this run's summary."
+    return 1
 }
 
 # --- 17. Verify deployed code ---

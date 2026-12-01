@@ -221,7 +221,13 @@ could not be read, a start time that did not parse) prints
 `VERIFICATION NOT CLAIMED` naming the reason, and the install still completes
 — a host whose clock we cannot read is not reported broken; STALE prints the
 same line as an error and the run exits 1 instead of attesting a verification
-it cannot stand behind. Read the ordering with this: the sync above restarts a
+it cannot stand behind. The success line has a second condition since
+iid 843: the unit also has to be RUNNING. A core prints
+`ALIVE: venya-core.service active and stayed active across a settle` beside it,
+after `systemctl is-active` and `https://<host>/api/v1/health` have both
+answered twice; a unit that will not hold an active state gets
+`VERIFICATION NOT CLAIMED`, its `systemctl status`, the last 40 journal lines,
+and exit 1. Read [UPGRADE.md](UPGRADE.md) for the whole shape. Read the ordering with this: the sync above restarts a
 stale unit *before* the proof runs, so on the ordinary re-run you meet the
 attestation, not the refusal — the STALE and UNDECIDABLE arms govern what the
 sync did not leave healthy. Check for the PROOF line in the transcript before
