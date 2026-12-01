@@ -64,11 +64,20 @@ ADMIN_MTLS_REVOCATION_SITE = "admin-mtls"
 #: slot. It names the failed check and the slot that holds it, and it echoes no identity and no list
 #: contents, so it cannot be read as an allow-list oracle. Same 403 as before: this is wording, not
 #: semantics. Pinned by tests/test_admin_403_names_failed_check_839.py.
+#: #850 — the same sentence now names BOTH repair roads. The old Repair clause was the only one
+#: written, and it is the road that widens the slot; the other road, proven on the bed (report 488
+#: §2), was a credential minted under an identity the slot already enumerated, admitted with no
+#: configuration change — and no shipped face said so. The added sentence names that road and
+#: answers nothing of the name-versus-serial design question, which stays #846's. #839's bound
+#: holds on the added words: still no identity, no list contents, no count.
+#: Pinned by tests/test_admin_403_names_both_roads_850.py.
 ADMIN_ALLOWLIST_403_DETAIL = (
     "Admin access requires a listed admin identity — this certificate verified against the admin "
     "CA, but its identity is not on this core's admin allow-list "
-    "(VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS). Repair: add that identity to the slot on the core; the "
-    "installer writes it from VENYA_ADMIN_IDENTITY."
+    "(VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS). Repair (widens who may call admin APIs): add that "
+    "identity to the slot on the core; the installer writes it from VENYA_ADMIN_IDENTITY. "
+    "Non-widening road: a credential minted under an identity the slot already enumerates is "
+    "admitted with no configuration change."
 )
 
 
