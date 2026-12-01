@@ -8,7 +8,10 @@
 
 The core answers a person's cross-slot revoke with a sentence pointing at the elevation token. Before this
 leg the verb never sent one: `cmd_admin_revoke_admin_cert` called `client.post` with no `extra_headers` while
-four siblings in the same file (`:577`, `:2228`, `:2794`, `:2835`) send `X-Elevation-Token`. So the refusal
+six siblings in the same file send `X-Elevation-Token` — `:577`, `:2228`, `:2794`, `:2835`, `:2873` and
+`:6035`, counted at the face this branch was cut from (`544d5ef7`); the leg's own commit message said four and
+was wrong, and this line is the correction, because a seat told "four" mis-scopes any sweep of the header's
+callers. So the refusal
 described a repair that could not be made with the verb that described it, and an operator following the
 shipped runbook line logged in, touched a key, and still got the 403.
 

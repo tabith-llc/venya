@@ -156,6 +156,14 @@ class TestThePersonPathIsUnmoved:
 class TestNoKnobWasAdded:
     """The cure is a condition, not a door: no flag may skip or force the ceremony."""
 
+    def test_the_header_census_is_stated_where_it_was_understated(self):
+        """Review finding R-3: 2143 said "four siblings" send this header and the file holds six at its base
+        face. Counted here so the next sender is a deliberate edit rather than a second understated census.
+        """
+        src = Path(cmd_admin_revoke_admin_cert.__code__.co_filename).read_text(encoding="utf-8")
+        senders = [line for line in src.splitlines() if '"X-Elevation-Token":' in line]
+        assert len(senders) == 7, f"{len(senders)} sender sites: {senders}"
+
     def test_the_parser_carries_no_elevation_option(self):
         import argparse
 
