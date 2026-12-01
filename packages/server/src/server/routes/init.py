@@ -191,6 +191,16 @@ def deployment_is_initialized(db: Session) -> bool:
     return db.query(WebAuthnCredential.id).first() is not None
 
 
+#: What the wipe removes, in one sentence, so the two `409`s and the reset docstring below cannot drift
+#: from each other. The authority for the list is the delete commit in ``init_reset`` — every row this
+#: string names is a ``db.query(...).delete()`` there, in FK-safe order, and the tests in
+#: ``test_wipe_text_names_its_cost_764.py`` read the two against each other.
+RESET_WIPE_SCOPE = (
+    "every credential, enrollment token, role membership and session, every user except system, "
+    "and the admin and user roles"
+)
+
+
 def require_admin_when_initialized(
     request: Request,
     backend: Backend = Depends(get_backend),
@@ -240,8 +250,8 @@ async def init_reset(
 ) -> ResetResponse:
     """Reset the core to pre-initialization state.
 
-    Destructive: every credential, enrollment token, role membership, user
-    (except ``system``) and the admin/user roles are deleted in one commit.
+    Destructive: every credential, enrollment token, role membership, session,
+    user (except ``system``) and the admin/user roles are deleted in one commit.
 
     Authority (#450): on a core that is already initialized this is an
     ADMIN-ONLY operation — the gate is ``require_admin_when_initialized``.
@@ -302,7 +312,8 @@ async def init_reset(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
                     "This core is now already initialized; an unauthenticated reset was refused. "
-                    "Sign in as an admin to reset an initialized core."
+                    "Sign in as an admin to reset an initialized core — that reset deletes "
+                    f"{RESET_WIPE_SCOPE}, with no undo short of restoring a backup."
                 ),
             )
 
@@ -432,7 +443,8 @@ async def init_core(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=(
                         f"Core already initialized with admin '{user_id_str}'. "
-                        "Use --installation-reset to start over."
+                        "Use --installation-reset to start over; on a core this far along that "
+                        f"reset needs a signed-in admin and deletes {RESET_WIPE_SCOPE}."
                     ),
                 )
 
@@ -676,7 +688,8 @@ async def init_complete(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
                     "Core already initialized with an enrolled admin; enrollment for "
-                    f"'{req.user_id}' was refused. Use --installation-reset to start over."
+                    f"'{req.user_id}' was refused. Use --installation-reset to start over; that "
+                    f"reset needs a signed-in admin and deletes {RESET_WIPE_SCOPE}."
                 ),
             )
 

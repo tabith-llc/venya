@@ -115,7 +115,7 @@ venya init <USER_ID> [OPTIONS]
 | Argument | Required | Type / choices | Default | Description |
 |----------|----------|----------------|---------|-------------|
 | `USER_ID` (positional) | **yes** | string | — | User ID for first admin |
-| `--installation-reset` | no | flag | false (flag) | Reset core to pre-initialization state before starting (only allowed when no users are enrolled) |
+| `--installation-reset` | no | flag | false (flag) | Reset core to pre-initialization state before starting: deletes every credential, enrollment token, role membership and session, every user except system, and the admin and user roles. Runs unattended while nothing is enrolled; on a core that already has an admin it takes a signed-in admin, and the wipe has no undo short of restoring a backup — every key has to be enrolled again. |
 
 *Hidden / deprecated (accepted but not shown in `--help`):*
 
@@ -125,7 +125,7 @@ venya init <USER_ID> [OPTIONS]
 
 ```bash
 venya init jsmith  # bootstrap the core; jsmith becomes the first admin
-venya init jsmith --installation-reset  # re-init after wiping users but not roles (avoids uq_roles_name violation)
+venya init jsmith --installation-reset  # start over on a core that already has an admin: needs a signed-in admin, and the wipe deletes every credential, enrollment token, role membership and session, every user except system, and the admin and user roles
 ```
 
 ## `venya store`

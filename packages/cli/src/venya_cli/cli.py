@@ -87,7 +87,13 @@ def create_parser() -> argparse.ArgumentParser:
     init_parser.add_argument(
         "--installation-reset",
         action="store_true",
-        help="Reset core to pre-initialization state before starting (only allowed when no users are enrolled)",
+        help=(
+            "Reset core to pre-initialization state before starting: deletes every credential, "
+            "enrollment token, role membership and session, every user except system, and the "
+            "admin and user roles. Runs unattended while nothing is enrolled; on a core that "
+            "already has an admin it takes a signed-in admin, and the wipe has no undo short of "
+            "restoring a backup — every key has to be enrolled again."
+        ),
     )
 
     # store
