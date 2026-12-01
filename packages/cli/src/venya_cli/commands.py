@@ -5808,14 +5808,23 @@ def cmd_admin_generate_admin_cert(args: Any) -> int:
 def cmd_admin_revoke_admin_cert(client: APIClient, args: Any) -> int:
     """Revoke an admin certificate by serial number via the API.
 
-    Requires bearer token authentication and admin role, and it spends ONE security-key ceremony before
-    it dials: reaching a credential that lives in another admin slot takes the elevation token as the second
-    credential (`routes/admin.py::_require_revoke_elevation`), and the workstation cannot tell from here
-    whether a given serial sits inside the caller's own slot. `venya get --unmask` and
-    `venya admin cert renew` compose the credential the same way.
+    Two callers, and only one of them can answer a ceremony. A **person's session** (a login bearer in this
+    environment) spends ONE security-key ceremony before it dials: reaching a credential that lives in another
+    admin slot takes the elevation token as the second credential (`routes/admin.py::_require_revoke_elevation`),
+    and the workstation cannot tell from here whether a given serial sits inside the caller's own slot.
+    `venya get --unmask` and `venya admin cert renew` compose the credential the same way.
 
-    The cost is the operator's, so it is stated before it is incurred: one touch, and the revoke is final
-    for that certificate — putting the identity back means minting a new one, which is another ceremony.
+    A **machine-plane certificate with no session behind it** is asked for nothing and dials with no token.
+    That is not a shortcut around the gate: `/auth/elevate/challenge` is bearer-required
+    (`dependencies.py::get_current_user` answers 401 "Missing authentication token"), and the admin middleware
+    attaches an identity from a verified certificate only on `/api/v1/admin/` paths
+    (`middleware/auth.py::_is_admin_route`), so asking that caller to elevate would burn a dial on a route it
+    can never satisfy and close the verb's shipped own-slot path — `admin.py`'s own truth table carries
+    "machine-plane certificate | its own slot | 200, unchanged". Cross-slot from that shape is refused by the
+    route, and no ceremony answers it there either.
+
+    The cost is the operator's, so it is stated before it is incurred: the revoke is final for that
+    certificate, and putting the identity back means minting a new one, which is another ceremony.
     """
     import os
     import sys
@@ -5845,6 +5854,9 @@ def cmd_admin_revoke_admin_cert(client: APIClient, args: Any) -> int:
         return 1
 
     url = server_url.rstrip("/")
+    # The ceremony exists only where a session exists. Read it ONCE, before the try, so no arm of this
+    # verb can ask for a touch that the caller has no way to answer (R-3202, option a).
+    bearer_present = bool(getattr(client.config, "access_token", None))
     try:
         # One elevation ceremony BEFORE the dial, then exactly ONE revoke request — the sibling shape at
         # `cmd_admin_cert_renew` just above, taken over refuse-then-retry. A refused dial is a
@@ -5858,16 +5870,25 @@ def cmd_admin_revoke_admin_cert(client: APIClient, args: Any) -> int:
         # The price goes on the screen first: an operator about to be asked to touch a key, for an act that
         # cannot be taken back, reads the cost before the prompt.
         print("This revokes one admin certificate, and the revoke is final for that credential.")
-        print("Authenticating with security key for elevation...")
-        hint = _win_ceremony_hint("assertion")
-        if hint:
-            print(hint)
-        elevation_token = _elevate(client)
+        extra_headers: dict[str, str] | None = None
+        if bearer_present:
+            print("Authenticating with security key for elevation...")
+            hint = _win_ceremony_hint("assertion")
+            if hint:
+                print(hint)
+            extra_headers = {"X-Elevation-Token": _elevate(client)}
+        else:
+            # No session behind the certificate: say what is being skipped and why, so an operator reading
+            # the screen knows the second credential was never offered rather than silently dropped.
+            print(
+                "No login session in this environment, so no elevation ceremony is asked for and this "
+                "request carries no token — a credential in another admin slot needs a person's session."
+            )
 
         result = client.post(
             f"{url}/api/v1/admin/certs/revoke",
             json={"serial": serial, "reason": reason},
-            extra_headers={"X-Elevation-Token": elevation_token},
+            extra_headers=extra_headers,
         )
         # The route answers the repeat arm with `already_revoked=true` and the reason that is ON
         # RECORD, which is not the one typed into this call. The headline follows the answer instead

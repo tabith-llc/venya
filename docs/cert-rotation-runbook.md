@@ -519,12 +519,19 @@ migration — raw SQL is not a supported revocation path).
 
 **What the verb costs you, before you run it.** A revoke is FINAL for that credential:
 the serial stays listed, nothing ages it out, and bringing the identity back means minting a new
-certificate — another ceremony. And the verb asks you to **touch your key once** before it dials at all:
-reaching a credential that lives in another admin slot takes a second credential besides your session — an
-elevation token from the security-key ceremony — and the workstation cannot know from here which slot the
-serial sits in, so it spends the touch first and sends the token in the `X-Elevation-Token` header. That is
-the same shape as `venya admin cert renew` and `venya get --unmask`; there is no flag to skip it, no query
-parameter that carries it (the server stopped reading one), and no hand-run ceremony to do beforehand.
+certificate — another ceremony. What it asks of you besides the call depends on who is calling:
+
+- **A person's session** — a login bearer in this shell — is asked to **touch your key once**
+  before it dials at all: reaching a credential in another admin slot takes a second credential besides
+  your session, an elevation token from that touch, and the workstation cannot know from here which slot the
+  serial sits in, so it spends the touch first and sends the token in the `X-Elevation-Token` header. That is
+  the same shape as `venya admin cert renew` and `venya get --unmask`; there is no flag to skip it, no query
+  parameter that carries it (the server stopped reading one), and no hand-run ceremony to do beforehand.
+- **A machine-plane certificate with no session behind it** — the shape the core installer documents on the
+  core itself — is asked for nothing and carries no token. It is not a shortcut: the elevation route answers a
+  certificate alone with `401 Missing authentication token`, so there is no ceremony that caller could spend.
+  Its own slot revokes as the route's table says; reaching another slot is refused, and no ceremony answers
+  that either.
 
 What the core does with those two credentials:
 
@@ -534,7 +541,8 @@ registry names, so the token is never consumed and stays spendable until it expi
 Without the token the same call answers `403 REFUSE_MISSING_ELEVATION_ADMIN_CERT`.
 - **A machine certificate reaching another slot**: `403 REFUSE_CROSS_SLOT_ADMIN_CERT`, and **no ceremony
 answers it** — there is no person behind that credential. Work from a login session. The slot's own
-rotation stays drivable: a machine credential revoking a serial in its OWN slot needs no token.
+rotation stays drivable: a machine credential revoking a serial in its OWN slot needs no token, and the
+verb asks it for no touch.
 - **A serial the registry does not name**: `403 REFUSE_UNREGISTERED_ADMIN_CERT`, ahead of any ceremony
 work, so **no token is spent** on a typo — and nothing is revoked, and nothing is recorded as revoked.
 
