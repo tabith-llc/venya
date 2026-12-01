@@ -1496,11 +1496,21 @@ def classify_delivery_error(exc: BaseException) -> str:
     The walk is the shipped one (`packages/executor/src/executor/daemon.py::_is_tls_handshake_failure`):
     an HTTPS client wraps ``ssl.SSLError`` in its own connect error, so the CAUSE chain is consulted
     rather than the outermost class.
+
+    **`SSLEOFError` is tested first, and the order is the whole clause** (`iid 858`): it is an
+    ``ssl.SSLError`` subclass, so a subclass-blind walk files it as a handshake failure — "register our
+    credential" — when its own text says the opposite. ``[SSL: UNEXPECTED_EOF_WHILE_READING]`` is a peer
+    that dropped the TCP session without ever sending a TLS alert, so no verdict about our certificate
+    was given: the endpoint went away, which is the wait sentence, not the register sentence. A real
+    refusal (``TLSV1_ALERT_UNKNOWN_CA``, ``CERTIFICATE_VERIFY_FAILED``, a declined handshake) is a plain
+    ``ssl.SSLError`` and still lands on handshake.
     """
     node: BaseException | None = exc
     seen: set[int] = set()
     while node is not None and id(node) not in seen:
         seen.add(id(node))
+        if isinstance(node, ssl.SSLEOFError):
+            return ERROR_CLASS_CONNECTION
         if isinstance(node, ssl.SSLError):
             return ERROR_CLASS_HANDSHAKE
         if isinstance(node, TimeoutError):
@@ -1703,6 +1713,14 @@ class SiemSyslogTransport:
             # `RuntimeError`, so without this arm it would escape the cycle uncounted and unannounced, which
             # is silence on the one road C6 refuses.
             raise SiemHandshakeFailure(f"SIEM collector has no sender credential to present: {exc}") from exc
+        except ssl.SSLEOFError as exc:
+            # `iid 858`, and it must sit ABOVE the SSLError arm because this class is a subclass: the peer
+            # closed the socket with no TLS alert at all, so it refused nothing — there was no verdict to
+            # read. Announcing that as a handshake failure sends an operator to the registration page for
+            # a collector that is simply not answering, which is the sentence `R-3040` Q2 keeps apart.
+            raise SiemConnectionFailure(
+                f"SIEM collector closed the connection before the TLS handshake: {exc}"
+            ) from exc
         except ssl.SSLError as exc:
             # The shipped fault table's own three states — expired leaf, wrong CA, hostname mismatch —
             # arrive here as the `ssl.SSLError` they are (`R-2958` cl.1 says so explicitly), and that is
