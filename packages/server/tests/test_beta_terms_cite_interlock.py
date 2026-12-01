@@ -94,7 +94,11 @@ _spec.loader.exec_module(gen)
 #: `commands.py` by 4); the
 #: `v0.1.0beta2` cut against `f1eb83d4` (`--check` rc 0, `would change: False`, 105 cites, manifest
 #: 93/93 keys at that face); the beta1 strike was `e8f19821`, the face the beta1 cut commit was
-#: written on.
+#: written on. The anchor below now names `46e7d03d`, the merge-536 dev face, and on this branch
+#: `--write` reports `107 cites already correct` — the installer edit's own changeset re-pinned this
+#: page against this tree, so this changeset moves the anchor the strict cell diffs against and no
+#: coordinate, and the `ca.py` shift merge 536 carries is re-pinned by the merge pen's generator at
+#: the merged tree.
 #: A commit cannot contain its own sha, so this
 #: value names the settled release face the pin was struck against (the parent of the commit that
 #: sets it) rather than the one the generator first ran at: the strict cell diffs `PINNED_AT..HEAD`
@@ -102,7 +106,7 @@ _spec.loader.exec_module(gen)
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
 PINNED_AT: str | None = (
-    "938e248ce4d87cee658850b4952ca339da2551cc"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "46e7d03d0161dd2147d012110234c5c7eeeac2ee"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.
