@@ -29,7 +29,7 @@ import datetime
 from unittest.mock import patch
 
 import pytest
-from tests.test_cli_admin_leaf_key_passphrase_547a import (  # the shipped renew harness
+from test_cli_admin_leaf_key_passphrase_547a import (  # the shipped renew harness
     LEAF_PASSPHRASE,
     _renew_args,
     _renew_client,
