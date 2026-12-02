@@ -24,13 +24,13 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.serialization import BestAvailableEncryption
 
 from .api_client import (
-    DEFAULT_CONFIG_FILE,
     DEFAULT_SERVER_URL,
     APIClient,
     APIClientAuthenticationError,
     APIClientError,
     _build_ssl_context,
     cli_version,
+    default_config_file,
     execution_timeout,
     version_tuple,
 )
@@ -3480,7 +3480,7 @@ def executor_register(client: APIClient, args: Any) -> int:
     else:
         print(
             f"Error: server URL required. Pass --server-url (alias: --core-url), set it in config "
-            f"({DEFAULT_CONFIG_FILE}), or set VENYA_SERVER_URL",
+            f"({default_config_file()}), or set VENYA_SERVER_URL",
             file=sys.stderr,
         )
         return 1
