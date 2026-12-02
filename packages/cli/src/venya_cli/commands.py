@@ -138,6 +138,7 @@ def _run_argv_strict_utf8_error(command_args: Any) -> int | None:
 _ADMIN_LOCAL_NO_REQUEST = frozenset(
     {
         "export-ca-cert",
+        "export-sender-ca-cert",
         "export-ca-key",
         "split-ca-key",
         "restore-ca-key",
@@ -797,6 +798,8 @@ def cmd_admin(client: APIClient, args: Any) -> int:
         return cmd_admin_re_enroll(client, args)
     elif admin_command == "export-ca-cert":
         return cmd_admin_export_ca_cert(args)
+    elif admin_command == "export-sender-ca-cert":
+        return cmd_admin_export_sender_ca_cert(args)
     elif admin_command == "export-ca-key":
         return cmd_admin_export_ca_key(args)
     elif admin_command == "split-ca-key":
@@ -4506,6 +4509,70 @@ def cmd_admin_export_ca_cert(args: Any) -> int:
         sys.stdout.buffer.write(cert_data)
         sys.stdout.buffer.write(b"\n")
         print("(CA certificate written to stdout — transfer securely)", file=sys.stderr)
+
+    return 0
+
+
+#: The sender-issuing CA's certificate file, in the same CA directory as `ca.crt`. Deliberately
+# RE-TYPED, not imported: `test_capability_isolation.py::test_no_core_imports_in_source` keeps
+# `venya_cli` standalone, so it names no server symbol; the parity cell in
+# `packages/cli/tests/test_cli_export_sender_ca_cert_856.py` compares this string against
+# `server.ca.SIEM_SENDER_CA_CERT_NAME` so the copy cannot drift silently.
+SENDER_CA_CERT_NAME = "siem-sender-ca.crt"
+
+
+def cmd_admin_export_sender_ca_cert(args: Any) -> int:
+    """Export the sender-issuing CA's PUBLIC half — the bytes a collector anchor is copied from (#856).
+
+    The local road, in the shape `export-ca-cert` already ships: this reads one certificate file out of
+    the CA directory on the machine it runs on (the core) and issues no request, so it needs no ceremony
+    and opens no new door. Only the certificate is opened — a collector never receives a private half,
+    and a cell proves that a key block reaching this path is refused rather than printed. The pair is
+    `siem-sender-ca.key` / `siem-sender-ca.crt`, and the core creates them itself the first time the
+    armed SIEM stream mints a sender leaf (`CAManager.ensure_sender_ca`), so a core that has never armed
+    a stream has nothing to export yet.
+    """
+    import sys
+    from pathlib import Path
+
+    ca_dir = _resolve_ca_dir(args)
+    sender_cert_path = Path(ca_dir) / SENDER_CA_CERT_NAME
+
+    if not sender_cert_path.exists():
+        print(f"Error: sender-issuing CA certificate not found at {sender_cert_path}", file=sys.stderr)
+        print(
+            "The core writes this file the first time it mints a SIEM sender leaf: arm the audit stream "
+            "on the core, or run 'venya init' there, then repeat this command.",
+            file=sys.stderr,
+        )
+        return 1
+
+    cert_data = sender_cert_path.read_bytes()
+    if b"PRIVATE KEY" in cert_data:  # trust-boundary guard: a public half, or nothing
+        print(
+            f"Error: {sender_cert_path} holds a private key block, so it is not the certificate this "
+            "command exports. Nothing was written; restore the certificate file and repeat.",
+            file=sys.stderr,
+        )
+        return 1
+
+    output = getattr(args, "output", None)
+    if output:
+        Path(output).write_bytes(cert_data)
+        print(f"Sender-issuing CA certificate exported to {output}")
+        print(
+            "Anchor it on the collector and check the fingerprint before trusting it: "
+            "openssl x509 -noout -fingerprint -sha256 -in <this file> on both ends must agree.",
+            file=sys.stderr,
+        )
+    else:
+        sys.stdout.buffer.write(cert_data)
+        sys.stdout.buffer.write(b"\n")
+        print(
+            "(sender-issuing CA certificate — the public half a collector anchor is copied from; "
+            "transfer it and compare its SHA-256 fingerprint on both ends)",
+            file=sys.stderr,
+        )
 
     return 0
 

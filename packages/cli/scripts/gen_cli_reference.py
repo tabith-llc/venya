@@ -225,6 +225,10 @@ EXAMPLES: dict[tuple[str, ...], list[tuple[list[str], str]]] = {
         (["admin", "export-ca-cert"], "CA certificate to stdout (distribute to executors)"),
         (["admin", "export-ca-cert", "-o", "/secure/venya-ca.crt"], "write to a file"),
     ],
+    ("admin", "export-sender-ca-cert"): [
+        (["admin", "export-sender-ca-cert"], "sender-issuing CA certificate to stdout (the collector anchor)"),
+        (["admin", "export-sender-ca-cert", "-o", "/secure/sender-ca.pem"], "write to a file"),
+    ],
     ("admin", "export-ca-key"): [
         (
             ["admin", "export-ca-key", "-o", "/secure/admin-ca.key.enc"],

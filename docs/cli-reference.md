@@ -59,6 +59,7 @@ the path named, and no built-in server URL is printed in its place.
   - [`venya admin revoke-token`](#venya-admin-revoke-token)
   - [`venya admin re-enroll`](#venya-admin-re-enroll)
   - [`venya admin export-ca-cert`](#venya-admin-export-ca-cert)
+  - [`venya admin export-sender-ca-cert`](#venya-admin-export-sender-ca-cert)
   - [`venya admin export-ca-key`](#venya-admin-export-ca-key)
   - [`venya admin split-ca-key`](#venya-admin-split-ca-key)
   - [`venya admin restore-ca-key`](#venya-admin-restore-ca-key)
@@ -296,6 +297,7 @@ Subcommands:
 - [`venya admin revoke-token`](#venya-admin-revoke-token) — Revoke a single enrollment token
 - [`venya admin re-enroll`](#venya-admin-re-enroll) — Deactivate credentials and issue a new enrollment token
 - [`venya admin export-ca-cert`](#venya-admin-export-ca-cert) — Export the CA certificate (for distribution to executors)
+- [`venya admin export-sender-ca-cert`](#venya-admin-export-sender-ca-cert) — Export the sender-issuing CA certificate (the public half a collector anchor is copied from)
 - [`venya admin export-ca-key`](#venya-admin-export-ca-key) — Export the CA private key (encrypted with passphrase)
 - [`venya admin split-ca-key`](#venya-admin-split-ca-key) — Split CA key using Shamir's Secret Sharing
 - [`venya admin restore-ca-key`](#venya-admin-restore-ca-key) — Restore CA key from shares or encrypted backup
@@ -799,6 +801,26 @@ venya admin export-ca-cert [OPTIONS]
 ```bash
 venya admin export-ca-cert  # CA certificate to stdout (distribute to executors)
 venya admin export-ca-cert -o /secure/venya-ca.crt  # write to a file
+```
+
+### `venya admin export-sender-ca-cert`
+
+Export the sender-issuing CA certificate (the public half a collector anchor is copied from)
+
+```
+venya admin export-sender-ca-cert [OPTIONS]
+```
+
+| Argument | Required | Type / choices | Default | Description |
+|----------|----------|----------------|---------|-------------|
+| `--output`, `-o` | no | string | — | Output file path (default: stdout) |
+| `--ca-dir` | no | string | — | CA directory path (default: /var/lib/venya/ca) |
+
+**Examples**
+
+```bash
+venya admin export-sender-ca-cert  # sender-issuing CA certificate to stdout (the collector anchor)
+venya admin export-sender-ca-cert -o /secure/sender-ca.pem  # write to a file
 ```
 
 ### `venya admin export-ca-key`

@@ -43,6 +43,7 @@ from venya_cli.commands import _ADMIN_LOCAL_NO_REQUEST, run_command
 
 _LOCAL_COMMANDS = [
     ("export-ca-cert", "cmd_admin_export_ca_cert"),
+    ("export-sender-ca-cert", "cmd_admin_export_sender_ca_cert"),
     ("export-ca-key", "cmd_admin_export_ca_key"),
     ("split-ca-key", "cmd_admin_split_ca_key"),
     ("restore-ca-key", "cmd_admin_restore_ca_key"),
@@ -99,7 +100,7 @@ def _stub_client(*, has_mtls: bool = False, token: str | None = None):
 class TestPositiveHalfLocalReachBody:
     @pytest.mark.parametrize("admin_command,handler", _LOCAL_COMMANDS)
     def test_local_command_reaches_handler_without_ceremony(self, admin_command, handler):
-        """No pair, no token: the six local commands dispatch to their bodies;
+        """No pair, no token: the local commands dispatch to their bodies;
         authenticate is NEVER called."""
         patcher, inst = _stub_client()
         try:
@@ -239,7 +240,7 @@ class TestConstructionRaisesPreserved:
 
 
 class TestLocalSetIsClosed:
-    def test_local_set_is_exactly_the_body_verified_six(self):
+    def test_local_set_is_exactly_the_body_verified_family(self):
         """Guard against silent widening: membership was established by reading
         each handler body (module docstring of the fix in commands.py); any new
         entry must earn its place the same way. `renew` and `revoke-executor`
