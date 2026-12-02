@@ -44,6 +44,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import hashlib
+import inspect
 import json
 import re
 import stat
@@ -408,6 +409,38 @@ class TestRevocationCapture:
         capture = S.capture_export_revocations(ca, _FakeSession([_Rev(1)]), max_entries=1)
         assert capture.population_count == 1
 
+    def test_at_the_shipped_ceiling_the_read_asks_for_one_past_it_and_the_pack_ships(self, tmp_path, ca):
+        """iid 876, the negative half: a whole population at the served ceiling says nothing and ships.
+
+        The two cells above pass `max_entries` by hand, which tests the arithmetic of the discriminant and
+        not the relation this row is about. This one passes nothing: `cap` is read from `MAX_CRL_ENTRIES`,
+        the same name the CRL route limits its fetch with, and the fake session records the limit the CA
+        actually asked for. So `cap + 1` is proven at the shipped number rather than at a patched one.
+        """
+        from server.routes.executors import MAX_CRL_ENTRIES
+
+        session = _FakeSession([_Rev(i) for i in range(1, MAX_CRL_ENTRIES + 1)])
+        capture = S.capture_export_revocations(ca, session)
+        assert session._n == MAX_CRL_ENTRIES + 1, (
+            f"the pack road asked for {session._n} rows, not one past the served ceiling: the truncation "
+            "signal would then be measuring a number the route does not use"
+        )
+        assert capture.population_count == MAX_CRL_ENTRIES, "a whole population was counted short of itself"
+
+    def test_one_row_past_the_shipped_ceiling_is_announced_and_ships_nothing(self, tmp_path, ca):
+        """iid 876, the positive half: 1 001 rows against the same ceiling refuse the pack, in its own words.
+
+        The refusal names the ceiling it read, which is the sentence a SIEM operator receives — so it has
+        to be the number the deployment's CRL endpoint is capping by. A store past the ceiling ships no
+        pack at all: absence from a truncation is not absence of revocation (leg 1822 §1.1).
+        """
+        from server.routes.executors import MAX_CRL_ENTRIES
+
+        session = _FakeSession([_Rev(i) for i in range(1, MAX_CRL_ENTRIES + 2)])
+        with pytest.raises(ValueError, match=f"{MAX_CRL_ENTRIES}-entry \n?ceiling"):
+            S.capture_export_revocations(ca, session)
+        assert session._n == MAX_CRL_ENTRIES + 1, "the read stopped going one past the ceiling it refuses on"
+
     def test_a_capture_older_than_the_window_refuses_rather_than_defaults(self, tmp_path, ca):
         with pytest.raises(ValueError, match="past the"):
             S.capture_export_revocations(ca, _FakeSession([]), now=datetime.now(UTC) + timedelta(hours=2))
@@ -437,12 +470,21 @@ class TestRevocationCapture:
         assert "REVOCATION_SNAPSHOT_MAX_AGE_SECONDS" in source and "= 45" not in source
 
     def test_the_ceiling_comes_from_the_shipped_home_not_a_second_number(self):
+        from server.ca import AdminCAManager, CAManager
         from server.routes.executors import MAX_CRL_ENTRIES
 
         source = SIGN_SRC.read_text(encoding="utf-8")
         assert "MAX_CRL_ENTRIES" in source, "the capture stopped using the ruled ceiling"
         assert not re.search(r"max_entries[^\n]*=\s*1000", source), "a second 1000 appeared"
         assert MAX_CRL_ENTRIES == 1000
+        # iid 876: that number is worth asserting only while the two `generate_crl` faces take it instead of
+        # carrying a copy. Read off the live signatures, so a ceiling bump moves the served route, the CA
+        # defaults and this pack road together — and the day one face goes back to a literal, they do not.
+        for manager in (CAManager, AdminCAManager):
+            default = inspect.signature(manager.generate_crl).parameters["max_entries"].default
+            assert (
+                default == MAX_CRL_ENTRIES
+            ), f"{manager.__name__}.generate_crl defaults to its own {default}, not the shipped ceiling"
 
 
 # -------------------------------------------------------------------------------------------

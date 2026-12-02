@@ -134,7 +134,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # #835 (R-3159): the installer's own sign call and the marker line the CLI mint now
     # mirrors — both cited by the corrected beta-terms workaround, both live coordinates.
     "install-venya-core.sh:805": (HC, "cert, key_pem, cert_pem = cm.sign_admin_cert(sys.argv[1])", 1, "pin"),
-    "packages/server/src/server/ca.py:1629": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
+    "packages/server/src/server/ca.py:1645": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
     "install-venya-core.sh:1466": (HC, '-CAcreateserial -out "$RELAY_DIR/relay-client.crt" -days 365', 1, "pin"),
     "install-venya-core.sh:1457": (HC, '-subj "/O=Venya/CN=${CORE_HOSTNAME}-relay"', 1, "pin"),
     "install-venya-core.sh:1449": (HC, '-out "$RELAY_DIR/relay-client.key"', 1, "pin"),
@@ -144,35 +144,35 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     ":1063": (HC, '-out "$INNER_DIR/inner.key"', 1, "pin"),
     ":1065": (HC, 'chmod 600 "$INNER_DIR/inner.key"', 1, "pin"),
     "install-venya-executor.sh:732": (HE, "printf 'relay_client_ids = ", 1, "pin"),
-    "packages/server/src/server/ca.py:469": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
-    "packages/server/src/server/ca.py:864": (
+    "packages/server/src/server/ca.py:483": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
+    "packages/server/src/server/ca.py:878": (
         C,
         "not_valid_after(now + timedelta(days=EXECUTOR_VALIDITY_DAYS))",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1098": (
+    "packages/server/src/server/ca.py:1112": (
         C,
-        "def generate_crl(self, db_session, max_entries: int = 1000, revocations=None)",
+        "def generate_crl(self, db_session, max_entries: int = MAX_CRL_ENTRIES, revocations=None)",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1142": (C, "db_session.query(ExecutorCertRevocation)", 1, "pin"),
-    "packages/server/src/server/ca.py:1151": (C, "builder = builder.next_update(now + timedelta(hours=1))", 1, "pin"),
-    "packages/server/src/server/ca.py:1857": (C, "builder = builder.next_update(now + timedelta(hours=1))", 2, "pin"),
+    "packages/server/src/server/ca.py:1158": (C, "db_session.query(ExecutorCertRevocation)", 1, "pin"),
+    "packages/server/src/server/ca.py:1167": (C, "builder = builder.next_update(now + timedelta(hours=1))", 1, "pin"),
+    "packages/server/src/server/ca.py:1874": (C, "builder = builder.next_update(now + timedelta(hours=1))", 2, "pin"),
     "packages/server/src/server/ca.py:47": (C, "EXECUTOR_VALIDITY_DAYS = 30", 1, "pin"),
     "packages/server/src/server/ca.py:52": (C, "EXECUTOR_LEAF_EKU", 1, "pin"),
-    "packages/server/src/server/ca.py:1185": (C, "ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600", 1, "pin"),
+    "packages/server/src/server/ca.py:1201": (C, "ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600", 1, "pin"),
     "packages/server/src/server/ca.py:46": (C, "CA_VALIDITY_DAYS = 3650", 1, "pin"),
-    "packages/server/src/server/ca.py:557": (C, "not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))", 1, "pin"),
-    "packages/server/src/server/ca.py:1178": (C, "ADMIN_CA_VALIDITY_DAYS = 3650", 1, "pin"),
-    "packages/server/src/server/ca.py:1452": (
+    "packages/server/src/server/ca.py:571": (C, "not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))", 1, "pin"),
+    "packages/server/src/server/ca.py:1194": (C, "ADMIN_CA_VALIDITY_DAYS = 3650", 1, "pin"),
+    "packages/server/src/server/ca.py:1468": (
         C,
         "not_valid_after(now + timedelta(days=ADMIN_CA_VALIDITY_DAYS))",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1522": (C, "def sign_admin_cert", 1, "pin"),
+    "packages/server/src/server/ca.py:1538": (C, "def sign_admin_cert", 1, "pin"),
     ":1244-1247": (C, "encryption_algorithm=serialization.NoEncryption()", 1, "pin"),
     # ---- models, middleware, cli
     "packages/core/src/core/iam/models.py:382": (M, "Revoked executor certificate serial numbers", 1, "pin"),

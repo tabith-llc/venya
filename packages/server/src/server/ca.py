@@ -175,6 +175,20 @@ def csr_curve_hint() -> str:
 MIN_PASSPHRASE_CODE_POINTS = 15  # inclusive: 15 passes, 14 refuses
 MAX_PASSPHRASE_CODE_POINTS = 64  # stated in the refusal text; never a refusal door
 
+# --- iid 876: the CRL served-population ceiling, kept at one home ------------------------------------
+#
+# The number was born on the CRL route (#337) and two more copies of it settled in as `generate_crl`
+# defaults, one per CA class. Three literals for one rule is how a bump reaches the served face and
+# stays behind on the pack face: `siem_export_sign.capture_export_revocations` reads ONE row past this
+# ceiling on purpose, so a pack can tell a whole population from a truncation, and if the two faces were
+# capped by different numbers the pack's completeness claim would describe a ceiling the route no longer
+# obeys. It lives on the CA side because both `generate_crl` faces and the route need the same value and
+# `ca.py` does not import from `routes/`; the route re-exports the name so its #337 callers are unchanged.
+#
+# This caps the CRL artifact only. The revocation RECORD is never capped by count — the sentence in
+# `revocation_record.py` and R-3189 cl.3 (iid 688) hold that boundary, and this line does not move it.
+MAX_CRL_ENTRIES = 1000
+
 
 def _configured_passphrase(env_var: str) -> str | None:
     """The configured CA passphrase as a DECODED string, or None when there is no real one.
@@ -1095,7 +1109,7 @@ class CAManager:
         """
         return canonical_serial(serial)
 
-    def generate_crl(self, db_session, max_entries: int = 1000, revocations=None) -> bytes:
+    def generate_crl(self, db_session, max_entries: int = MAX_CRL_ENTRIES, revocations=None) -> bytes:
         """Generate a DER-encoded Certificate Revocation List.
 
         Queries the database for revoked certificate serial numbers,
@@ -1103,7 +1117,9 @@ class CAManager:
 
         Args:
             db_session: SQLAlchemy session for querying revocations.
-            max_entries: Maximum number of revocations to include.
+            max_entries: Maximum number of revocations to include; the shipped ceiling
+                `MAX_CRL_ENTRIES` is the default, so a caller that passes nothing is capped by the same
+                number the CRL route limits with (iid 876).
             revocations: Pre-fetched revocation rows to embed (ticket
                 crl-cap-etag-divergence #337, ruled A). The CRL endpoint fetches
                 the capped rows ONCE and passes them here so the served body and
@@ -1825,12 +1841,13 @@ class AdminCAManager:
         """
         return self.ca_cert_path.read_bytes()
 
-    def generate_crl(self, db_session, max_entries: int = 1000) -> bytes:
+    def generate_crl(self, db_session, max_entries: int = MAX_CRL_ENTRIES) -> bytes:
         """Generate a DER-encoded Certificate Revocation List for admin certs.
 
         Args:
             db_session: SQLAlchemy session for querying revocations.
-            max_entries: Maximum number of revocations to include.
+            max_entries: Maximum number of revocations to include; the default is the one shipped
+                ceiling `MAX_CRL_ENTRIES`, shared with the executor face above (iid 876).
 
         Returns:
             DER-encoded CRL bytes.
