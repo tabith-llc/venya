@@ -300,7 +300,30 @@ git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collect
    `siem-sender-ca.crt` in the CA directory (`/var/lib/venya/ca` at the shipped path), bootstrapped by
    the product itself at the armed stream's first mint — the core mints the sender leaf it presents
    instead of being handed a pair, and the anchor admits the sender family and nothing else. Copy that
-   public half to the collector; no private half moves, and there is no sender key on the core to copy. The leaf's CN is `siem-sender-g<N>`, its extended key
+   public half to the collector; no private half moves, and there is no sender key on the core to copy.
+
+   **The road is a command, run on the core:**
+
+   ```bash
+   # on the core — prints the PEM, or writes it with -o
+   sudo venya admin export-sender-ca-cert -o /secure/sender-ca.pem
+   # then copy that file to the collector, and compare the fingerprint on both ends
+   openssl x509 -noout -fingerprint -sha256 -in /secure/sender-ca.pem
+   openssl x509 -noout -fingerprint -sha256 -in /etc/fluent/certs/sender-ca.pem   # on the collector
+   ```
+
+   Two things worth knowing about that step. It is a read on the core host, not a download: the
+   certificate file sits in the CA directory at `0644`, inside a directory that is `0700`, so the command
+   needs root there (or the account that owns `/var/lib/venya/ca`) — a plain copy by a login user answers
+   `Permission denied`, which is the directory behaving, not a broken install. And the fingerprint check
+   is the point of the copy, not a courtesy: the two numbers agreeing is what makes the file you anchored
+   on the bytes your core signed, rather than whatever arrived. Nothing here reaches the collector by
+   itself, and no collector should fetch an anchor over the network — a pinned file is the design.
+
+   A core that has never armed a SIEM stream has no sender CA to export yet, and the command says so: the
+   product writes the pair the first time that stream mints a sender leaf.
+
+   The leaf's CN is `siem-sender-g<N>`, its extended key
    usage is client authentication only, and it is valid 30 days, so the name you permit here is a family
    name with a generation number on it — read it off the running core with
    `openssl x509 -noout -subject -dates` at the descriptor the stream loads, not from this page.
