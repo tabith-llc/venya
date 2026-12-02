@@ -49,6 +49,9 @@ import threading
 import time
 
 import pytest
+
+import core.siem_stream as siem_stream
+import tests.test_siem_tls13_send_confirm_1387 as tls1387
 from core.siem_stream import (
     CONNECTION_FAILURE_EVENT_TYPE,
     ERROR_CLASS_CONNECTION,
@@ -61,9 +64,7 @@ from core.siem_stream import (
 )
 
 from tests.test_siem_tls13_send_confirm_1387 import (  # the shipped TLS harness, reused
-    SIEM_TLS_PORT,
     _cert,
-    _Collector,
     _line,
     _sender,
     _write,
@@ -99,6 +100,21 @@ def cas(tmp_path_factory):
     }
 
 
+def _point_sender_at(monkeypatch, port: int) -> None:
+    """Move the fixed SIEM_TLS_PORT to this cell's live listener; the TLS path and assertions stay unchanged."""
+    monkeypatch.setattr(siem_stream, "SIEM_TLS_PORT", port)
+
+
+def _collector_on_ephemeral_port(monkeypatch, cas, **kwargs):
+    """Bind the shipped collector at port 0, then point its close-wake and the sender at the assigned port."""
+    monkeypatch.setattr(tls1387, "SIEM_TLS_PORT", 0)
+    collector = tls1387._Collector(cas, **kwargs)
+    port = collector._listener.getsockname()[1]
+    monkeypatch.setattr(tls1387, "SIEM_TLS_PORT", port)
+    _point_sender_at(monkeypatch, port)
+    return collector
+
+
 class _VanishingCollector:
     """A TCP listener that accepts and closes the socket without ever sending a TLS record.
 
@@ -113,8 +129,9 @@ class _VanishingCollector:
         self.hits = 0
         self._listener = socket.socket()
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._listener.bind(("127.0.0.1", SIEM_TLS_PORT))
+        self._listener.bind(("127.0.0.1", 0))
         self._listener.listen(4)
+        self.port = self._listener.getsockname()[1]
         self._stop = threading.Event()
         self._live = [self._listener]
         self._t = threading.Thread(target=self._serve, daemon=True)
@@ -141,7 +158,7 @@ class _VanishingCollector:
             except OSError:
                 pass
         try:
-            wake = socket.create_connection(("127.0.0.1", SIEM_TLS_PORT), timeout=1)
+            wake = socket.create_connection(("127.0.0.1", self.port), timeout=1)
             wake.close()
         except OSError:
             pass
@@ -198,8 +215,11 @@ class TestTheClassifierOrder:
 class TestTheSyslogTransportAgainstRealPeers:
     """The same claims through the shipped transport, against a real socket and real certificates."""
 
-    def test_a_collector_that_never_answers_the_handshake_announces_connection_failure(self, cas) -> None:
+    def test_a_collector_that_never_answers_the_handshake_announces_connection_failure(
+        self, cas, monkeypatch
+    ) -> None:
         peer = _VanishingCollector("eof")
+        _point_sender_at(monkeypatch, peer.port)
         try:
             transport = SiemSyslogTransport(_sender(cas, client=cas["client_accepted"]))
             with pytest.raises(SiemConnectionFailure) as caught:
@@ -209,9 +229,10 @@ class TestTheSyslogTransportAgainstRealPeers:
         finally:
             peer.close()
 
-    def test_a_collector_that_resets_announces_connection_failure_too(self, cas) -> None:
+    def test_a_collector_that_resets_announces_connection_failure_too(self, cas, monkeypatch) -> None:
         """The neighbour: the RST face already read correctly and must keep reading correctly."""
         peer = _VanishingCollector("rst")
+        _point_sender_at(monkeypatch, peer.port)
         try:
             transport = SiemSyslogTransport(_sender(cas, client=cas["client_accepted"]))
             with pytest.raises(SiemConnectionFailure):
@@ -219,14 +240,16 @@ class TestTheSyslogTransportAgainstRealPeers:
         finally:
             peer.close()
 
-    def test_a_collector_that_refuses_our_ca_still_announces_handshake_failure(self, cas) -> None:
+    def test_a_collector_that_refuses_our_ca_still_announces_handshake_failure(self, cas, monkeypatch) -> None:
         """★ The paired negative. The cure must not become a reclassification of real refusals.
 
         TLS 1.2 is pinned deliberately: under 1.3 the judgement lands after our write (the face this
         leg does NOT claim to fix), so only under 1.2 does the alert arrive inside the handshake and
         reach the classifier as itself.
         """
-        collector = _Collector(cas, arm="refuse", tls_max=ssl.TLSVersion.TLSv1_2)
+        collector = _collector_on_ephemeral_port(
+            monkeypatch, cas, arm="refuse", tls_max=ssl.TLSVersion.TLSv1_2
+        )
         try:
             transport = SiemSyslogTransport(_sender(cas, client=cas["client_refused"]))
             with pytest.raises(SiemHandshakeFailure) as caught:
@@ -235,9 +258,9 @@ class TestTheSyslogTransportAgainstRealPeers:
         finally:
             collector.close()
 
-    def test_a_healthly_delivery_still_returns_a_count_and_announces_nothing(self, cas) -> None:
+    def test_a_healthly_delivery_still_returns_a_count_and_announces_nothing(self, cas, monkeypatch) -> None:
         """The other paired negative: the fix may not turn a working hop into a failure."""
-        collector = _Collector(cas, arm="accept")
+        collector = _collector_on_ephemeral_port(monkeypatch, cas, arm="accept")
         try:
             transport = SiemSyslogTransport(_sender(cas, client=cas["client_accepted"]))
             assert transport.send_rows([type("R", (), {"syslog_line": _line(4)})()], timeout_seconds=5) == 1
@@ -261,13 +284,14 @@ class TestTheAnnouncedNamesAreUnchanged:
         assert cs.ERROR_CLASS_HANDSHAKE == "handshake_failure"
         assert cs.ERROR_CLASS_CONNECTION == "connection_failure"
 
-    def test_the_eof_arm_names_the_wait_sentence_and_not_the_register_one(self, cas) -> None:
+    def test_the_eof_arm_names_the_wait_sentence_and_not_the_register_one(self, cas, monkeypatch) -> None:
         """The sentence an operator reads, asserted as text, because that is the row's whole harm.
 
         Before the cure this shape raised `SiemHandshakeFailure("SIEM collector refused the TLS
         handshake")` — a statement about a credential nobody judged.
         """
         peer = _VanishingCollector("eof")
+        _point_sender_at(monkeypatch, peer.port)
         try:
             transport = SiemSyslogTransport(_sender(cas, client=cas["client_accepted"]))
             with pytest.raises(SiemConnectionFailure) as caught:
@@ -281,7 +305,7 @@ class TestTheAnnouncedNamesAreUnchanged:
 class TestTheBoundaryThisLegDoesNotCross:
     """The half of `iid 858` that is a report, stated with its evidence."""
 
-    def test_the_post_write_refusal_is_not_observable_at_the_sender(self, cas) -> None:
+    def test_the_post_write_refusal_is_not_observable_at_the_sender(self, cas, monkeypatch) -> None:
         """TLS 1.3 refused-at-accept and a healthy close return the SAME thing: a count, no row.
 
         Measured here rather than quoted: both shapes give `send_lines` back a count with no exception,
@@ -299,13 +323,13 @@ class TestTheBoundaryThisLegDoesNotCross:
         The paired control is the two arms staying identical: a cure that made only one of them change
         would be a behaviour change hiding in a test that claims to measure a limit.
         """
-        refused = _Collector(cas, arm="refuse")
+        refused = _collector_on_ephemeral_port(monkeypatch, cas, arm="refuse")
         try:
             refused_result = _sender(cas, client=cas["client_refused"]).send_lines([_line(6)])
         finally:
             refused.close()
 
-        accepted = _Collector(cas, arm="accept")
+        accepted = _collector_on_ephemeral_port(monkeypatch, cas, arm="accept")
         try:
             accepted_result = _sender(cas, client=cas["client_accepted"]).send_lines([_line(6)])
         finally:
