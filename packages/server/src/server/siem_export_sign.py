@@ -298,10 +298,10 @@ def capture_export_revocations(
 ) -> RevocationCapture:
     """Mint the pack's CRL once, and refuse rather than capture a partial answer.
 
-    The cap is `MAX_CRL_ENTRIES`, the shipped served-population ceiling (#337), imported from its one
-    home. It is deliberately NOT an operator key: raising it here would let a pack assert completeness
-    over a population the deployment's own CRL endpoint refuses to serve, which is a second ceiling
-    beside the ruled one rather than a setting under it.
+    The cap is `MAX_CRL_ENTRIES`, the shipped served-population ceiling (#337), defined once in `ca.py`
+    (iid 876) and read here through the route's re-export. It is deliberately NOT an operator key: raising
+    it here would let a pack assert completeness over a population the deployment's own CRL endpoint
+    refuses to serve, which is a second ceiling beside the ruled one rather than a setting under it.
 
     The read is `generate_crl`'s own, at `cap + 1`, and this function does not pre-fetch. That is
     deliberate twice over. (1) `CAManager.generate_crl` runs its self-queried fetch inside

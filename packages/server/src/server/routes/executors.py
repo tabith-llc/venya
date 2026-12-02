@@ -40,7 +40,7 @@ from venya_contract import ASKPASS_HELPER_PATH, RelayEnvVar, RelayRequest, Relay
 from venya_contract.relay import bound_secret_paths, render_command
 
 from .. import metrics, revocation_snapshot
-from ..ca import CAManager, accepted_csr_curve_names, csr_curve_hint
+from ..ca import MAX_CRL_ENTRIES, CAManager, accepted_csr_curve_names, csr_curve_hint
 from ..dependencies import get_db, require_role, require_user_identity
 from ..middleware.auth import (
     _executor_ca_certs,
@@ -69,11 +69,11 @@ from .secrets import wrap_with_sentinel
 # actionable upgrade error (fail-loudly rule).
 _ENV_SHAPE_MIN_VERSION = (0, 1, 0, "a", 13)
 
-# CRL served-population ceiling (ticket crl-cap-etag-divergence #337). The
-# endpoint fetches the newest N revocations for the body AND computes the
-# conditional-GET ETag over exactly those N serials, so cache and bytes always
-# describe the same population; anything beyond trips the fail-loud signal.
-MAX_CRL_ENTRIES = 1000
+# The CRL served-population ceiling (ticket crl-cap-etag-divergence #337) lives in one place now:
+# `ca.MAX_CRL_ENTRIES` (iid 876). This module re-exports it rather than restating a number, so the
+# endpoint and the CA's own `generate_crl` default cannot drift apart. The endpoint fetches the newest
+# N revocations for the body AND computes the conditional-GET ETag over exactly those N serials, so
+# cache and bytes describe the same population; anything beyond trips the fail-loud signal.
 
 
 _PRE_CANONICAL = {"alpha": "a", "beta": "b", "c": "rc", "pre": "rc"}
