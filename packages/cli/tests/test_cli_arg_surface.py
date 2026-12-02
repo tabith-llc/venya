@@ -270,7 +270,11 @@ EXPECTED_SUBCOMMAND_COUNTS: dict[tuple[str, ...], int] = {
     # credential registry — the credential the core presents at executor :8443 was
     # minted by the installer and named by no table, so it had no revocation path).
     # Its three leaves ride the level below, so this count moves by one, not four.
-    ("admin",): 27,
+    # admin 27->28: `admin export-sender-ca-cert` added by #856 (iid 856's copy-out road — the
+    # sender-issuing CA's public half, exported by a local admin verb beside `export-ca-cert`, so the
+    # collectors guide no longer asks for a root read; deliberate interlock update, cli-reference
+    # regenerated in the same commit).
+    ("admin",): 28,
     ("admin", "key-version"): 5,
     # #597: new nesting level — list / revoke / register.
     ("admin", "core-relay-cert"): 3,
