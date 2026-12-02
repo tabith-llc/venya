@@ -292,6 +292,16 @@ EXAMPLES: dict[tuple[str, ...], list[tuple[list[str], str]]] = {
         ),
         (["admin", "cert", "status", "--cert-path", "/opt/venya/admin/admin.crt"], "explicit certificate path"),
     ],
+    # `iid 846` / R-3221: the mint gate's one early exit. Its own verb, its own ceremony.
+    ("admin", "cert", "restore-name"): [
+        (
+            ["admin", "cert", "restore-name", "--identity", "admin@example.com"],
+            (
+                "re-admit a revoked admin NAME to the mint door (one security-key ceremony); the revoked "
+                "certificates stay revoked and only a new mint is affected"
+            ),
+        ),
+    ],
     ("admin", "cert", "renew"): [
         (
             ["admin", "cert", "renew"],

@@ -160,6 +160,7 @@ _CLASS_MEMBERSHIP: tuple[tuple[str, tuple[str, ...]], ...] = (
             "admin_cert_revoke_refused",
             "admin_cert_revoked",
             "admin_lockout_denied",
+            "admin_name_restored",
             "audit_delivery_connection_failure",
             "audit_delivery_gave_up",
             "audit_delivery_handshake_failure",

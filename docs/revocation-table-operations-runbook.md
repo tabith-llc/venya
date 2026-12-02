@@ -299,10 +299,13 @@ against an anchor that still verified it.
 
 **What it is.** One append-only file, `/var/lib/venya/revocation/revocations.jsonl`
 (`VENYA_REVOCATION_RECORD__DIR`), one JSON object per line: the revoked serial in the one canonical
-form (ticket 481), that certificate's `notAfter`, the moment it was revoked, and which plane wrote it. It
-is keyed on the **serial** and holds no common name — a name-shaped key would import the allowlist
-weakness into the mechanism that closes this row. Custody is the anchor's: directory 0700, file
-0600, owned by the service account, never read or written through a symlink.
+form (ticket 481), that certificate's `notAfter`, the moment it was revoked, which plane wrote it, and —
+on an admin entry — the identity that credential was minted under. Every verdict this file answers is
+keyed on the **serial**, never on a name: the identity field describes an entry, it decides no
+admission. A name-shaped key would import the allowlist weakness into the mechanism that closes this
+row, so exactly one door reads the name — the admin mint gate (ticket 846), which refuses to mint a
+fresh admin credential under a name that still holds unexpired revocations. Custody is the anchor's:
+directory 0700, file 0600, owned by the service account, never read or written through a symlink.
 
 **Who writes it.** Every credential-revoke verb, before its commit: `venya admin revoke-admin-cert`,
 `venya admin revoke-executor` in both forms, `venya admin remove-executor` (which implies a
@@ -314,12 +317,42 @@ the elevation token in a header, while the core's own machine-plane certificate 
 and carries no token — it revokes a serial in its own slot, and reaching another slot is refused with
 no ceremony that answers it (`cert-rotation-runbook.md` §4).
 
-**Who reads it.** Admission, on every presentation: the admin mTLS door, the executor mTLS door, and
-the core-relay plane (the boot registry ingest, and the relay population the executors poll). The
+**Who reads it.** Two kinds of ask, and they key differently. Admission, on every presentation: the
+admin mTLS door, the executor mTLS door, and the core-relay plane (the boot registry ingest, and the
+relay population the executors poll) — all three ask about a **serial**. The admin mint gate asks about
+a **name**: `venya admin cert renew` and the bootstrap mint refuse to issue a fresh admin certificate
+under an identity whose entries are still live in this file, and the refusal names the record and the
+expiry that releases it (ticket 846). The
 rule is a union of refusals — refused by the database **or** by the record means refused. There is no
 reconciliation step to run, no primacy to configure, and nothing to repair when the two differ: the
 only way they can differ is by one of them holding a revocation the other has lost, which is a
 refusal either way.
+
+One bound on the mint gate, stated plainly: a line written before the identity field existed carries
+no name, so a revocation recorded that way does not hold a re-mint — while the credential itself stays
+refused at admission on its serial, which is the part the record is for. Revoking that certificate again
+with the current verb writes a named line and puts the name under the gate.
+
+**Getting a name back before its clock runs out — the restore act (ticket 846).** Waiting for the last
+entry's `notAfter` is not the only way an admin identity comes back. `venya admin cert restore-name
+--identity <name>` is the one permitted early exit, and it is deliberately narrow about what it does:
+
+- it is its own verb, reached by its own route. Retrying the refused mint, logging in again, and refreshing
+  a session each meet the same refusal — nothing releases a name except this act;
+- it spends its own security-key ceremony, and the ceremony is spent BEFORE the core answers anything about
+  the name, so the held-or-not state cannot be probed by a caller that has not spent a touch;
+- what it writes is one line per held entry, appended beside the revocation it answers, carrying that entry's
+  serial, its own expiry, the moment of the release and the operator who acted. Nothing is deleted and no
+  line is rewritten, so a reader can still see what was revoked, when, and who lifted the hold;
+- **it releases a NAME, never a credential.** Every certificate already revoked stays revoked and is refused
+  at admission on its serial; the only thing that changes is whether the mint door will sign a fresh one
+  under that name. A revoke written after the restore holds the name again, immediately.
+- if the record is absent or unreadable the act restores nothing and says so — a core that cannot read what
+  it would be releasing does not release it.
+
+The act is journalled as its own audit event (`admin_name_restored`: name, serials, count, who, when) and it
+releases the same population the mint gate reads, so there is no second list of restored names to keep in
+step. On a single-admin core this is the road that keeps a revoke from becoming a lockout.
 
 **Retention: by expiry, never by count.** An entry leaves the record when the certificate it names
 reaches its `notAfter`, and not before. There is no size cap, no newest-K window and no "prune above

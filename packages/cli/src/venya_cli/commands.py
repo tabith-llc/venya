@@ -2105,6 +2105,13 @@ def cmd_admin_cert_status(args: Any) -> int:
 ADMIN_CSR_CURVE_NAMES: tuple[str, ...] = ("secp256r1", "secp384r1", "secp521r1")
 
 
+#: The admin mint gate's first words, raised core-side by ``server.ca.ADMIN_MINT_REFUSAL_MARKER`` and
+#: relayed verbatim in this error text. The CLI cannot import the server, so the literal is carried
+#: twice and pinned by cells on both faces: `tests/test_admin_cert_renew_mint_gate_846.py` here,
+#: `tests/test_mint_gate_revocation_record_846.py` there.
+_ADMIN_MINT_REFUSAL_MARKER = "Admin mint refused:"
+
+
 def cmd_admin_cert_renew(client: APIClient, args: Any) -> int:
     """`venya admin cert renew` — mint a fresh short-lived admin certificate (RF-8b).
 
@@ -2262,6 +2269,21 @@ def cmd_admin_cert_renew(client: APIClient, args: Any) -> int:
         # server's own wording is the useful half ("requires a login session", "one
         # touch mints one certificate"), so it is relayed verbatim, then the repair.
         print(f"Renewal failed: {e}", file=sys.stderr)
+        if _ADMIN_MINT_REFUSAL_MARKER in str(e):
+            # iid 846 (R-3199): the core refused to mint under a name its durable revocation record
+            # still holds. The login repair below answers a different fault, and sending an operator to
+            # it would make a refused renewal a quiet lockout (iid 762) — so the core's own sentence
+            # stands, with the pair's position added: nothing moved, and asking again changes nothing.
+            print(
+                "Nothing was written and the existing certificate is untouched: it is the identity, not "
+                "the session or the security key, that the core refused. Re-running this command under "
+                "the same identity before the expiry named above answers the same way; waiting is not "
+                "the only exit — an operator can restore the name early with "
+                "`venya admin cert restore-name --identity <identity>`, "
+                "which spends its own ceremony and leaves the revoked certificate revoked.",
+                file=sys.stderr,
+            )
+            return 1
         print(
             "Repair: run `venya login`, then re-run `venya admin cert renew`. Nothing "
             "was written and the existing certificate is untouched.",
@@ -2361,6 +2383,62 @@ def cmd_admin_cert_renew(client: APIClient, args: Any) -> int:
     return 0
 
 
+def cmd_admin_cert_restore_name(client: APIClient, args: Any) -> int:
+    """`venya admin cert restore-name` — re-admit a revoked name to the mint door (`iid 846`).
+
+    What it costs, said before it dials (the ticket-764 idiom): one security-key ceremony, and one
+    durable-record release line for every unexpired revocation the name holds on this core. What it does
+    not do, said because guessing wrong costs an operator an incident: it never un-revokes a certificate,
+    never reads or writes the allow-list, and never mints. After a restore the NAME can mint again; the
+    credential that was revoked stays refused at admission on its serial, until it is re-minted.
+    """
+    identity = (getattr(args, "identity", None) or "").strip()
+    if not identity:
+        print(
+            "Restore-name needs an identity to restore — an empty name releases nothing.\n"
+            "Usage: venya admin cert restore-name --identity <admin identity>",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        print(
+            f"Restoring {identity!r} spends one security-key ceremony and releases that name on this "
+            "core's mint door. The revoked certificates stay revoked; only a new mint is affected."
+        )
+        hint = _win_ceremony_hint("assertion")
+        if hint:
+            print(hint)
+        elevation_token = _elevate(client)
+        result = client.post(
+            "/api/v1/admin/certs/restore-name",
+            json={"identity": identity},
+            extra_headers={"X-Elevation-Token": elevation_token},
+        )
+    except APIClientError as e:
+        print(f"Restore failed: {e}", file=sys.stderr)
+        print(
+            "Nothing was released: the name is still held by the record, and the certificate that was "
+            "revoked is still refused. Repair the fault the sentence above names, then re-run this "
+            "command — no other path releases a name.",
+            file=sys.stderr,
+        )
+        return 1
+    count = result.get("released_count") or 0
+    if not count:
+        print(
+            f"Nothing to restore: {identity!r} holds no unexpired revocation in this core's durable "
+            "record, so the mint door already admits it."
+        )
+        return 0
+    serials = ", ".join(result.get("serials") or [])
+    print(
+        f"Restored {identity!r}: {count} revocation record {'entry' if count == 1 else 'entries'} released "
+        f"(serials {serials}), valid until {result.get('restored_at')}. The name can mint again now; the "
+        "certificates named above remain revoked and are still refused at admission."
+    )
+    return 0
+
+
 def cmd_admin_cert(client: APIClient, args: Any) -> int:
     """`venya admin cert ...` dispatch — `status` (RF-8a) and `renew` (RF-8b).
 
@@ -2375,11 +2453,13 @@ def cmd_admin_cert(client: APIClient, args: Any) -> int:
         return cmd_admin_cert_status(args)
     if cert_command == "renew":
         return cmd_admin_cert_renew(client, args)
+    if cert_command == "restore-name":
+        return cmd_admin_cert_restore_name(client, args)
     if cert_command is None:
-        print("Error: admin cert subcommand required (status, renew)", file=sys.stderr)
+        print("Error: admin cert subcommand required (status, renew, restore-name)", file=sys.stderr)
         return 1
     print(
-        f"Unknown admin cert command: {cert_command} (implemented: status, renew)",
+        f"Unknown admin cert command: {cert_command} (implemented: status, renew, restore-name)",
         file=sys.stderr,
     )
     return 1

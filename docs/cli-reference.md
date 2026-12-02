@@ -70,6 +70,7 @@ the path named, and no built-in server URL is printed in its place.
   - [`venya admin cert`](#venya-admin-cert) *(group)*
     - [`venya admin cert status`](#venya-admin-cert-status)
     - [`venya admin cert renew`](#venya-admin-cert-renew)
+    - [`venya admin cert restore-name`](#venya-admin-cert-restore-name)
 - [`venya role`](#venya-role) *(group)*
   - [`venya role create`](#venya-role-create)
   - [`venya role list`](#venya-role-list)
@@ -973,6 +974,7 @@ Subcommands:
 
 - [`venya admin cert status`](#venya-admin-cert-status) — Show the admin certificate's remaining lifetime (read-local, no network)
 - [`venya admin cert renew`](#venya-admin-cert-renew) — Mint a fresh short-lived admin certificate (session + security-key ceremony)
+- [`venya admin cert restore-name`](#venya-admin-cert-restore-name) — Re-admit a revoked admin name to the mint door (one ceremony; the certificate stays revoked)
 
 #### `venya admin cert status`
 
@@ -1016,6 +1018,26 @@ venya admin cert renew [OPTIONS]
 venya admin cert renew  # mint a fresh short-lived admin certificate at the configured pair (login session + security-key ceremony)
 venya admin cert renew --cert-path /opt/venya/admin/admin.crt --key-path /opt/venya/admin/admin.key  # name both output paths explicitly
 venya admin cert renew --server-url https://core.example.com --user-id jsmith  # dial a named core and authenticate as a named user for the session
+```
+
+#### `venya admin cert restore-name`
+
+Re-admit a revoked admin name to the mint door (one ceremony; the certificate stays revoked)
+
+```
+venya admin cert restore-name --identity IDENTITY [OPTIONS]
+```
+
+| Argument | Required | Type / choices | Default | Description |
+|----------|----------|----------------|---------|-------------|
+| `--identity` | **yes** | string | — | Admin identity (common name) to re-admit to the mint door |
+| `--server-url` | no | string | — | Core server URL (default: from config or VENYA_SERVER_URL) |
+| `--user-id` | no | string | — | User ID to authenticate as for the login session (default: from config) |
+
+**Examples**
+
+```bash
+venya admin cert restore-name --identity admin@example.com  # re-admit a revoked admin NAME to the mint door (one security-key ceremony); the revoked certificates stay revoked and only a new mint is affected
 ```
 
 ## `venya role`

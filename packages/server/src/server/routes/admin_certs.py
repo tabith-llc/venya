@@ -50,7 +50,12 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from .. import metrics
-from ..audit_lifecycle import ADMIN_CERT_ISSUED, ADMIN_CERT_REGISTERED, audit_lifecycle
+from ..audit_lifecycle import (
+    ADMIN_CERT_ISSUED,
+    ADMIN_CERT_REGISTERED,
+    ADMIN_NAME_RESTORED,
+    audit_lifecycle,
+)
 from ..ca import (
     ADMIN_SHORT_CERT_LIFETIME_SECONDS,
     AdminCAManager,
@@ -458,4 +463,153 @@ async def admin_register_admin_cert(
         enrolled=outcome == "enrolled",
         serial_number=facts.serial_number,
         common_name=facts.common_name,
+    )
+
+
+#: A name is a CN this product minted, not free text: the bound stops a request body streaming an
+#: arbitrary string into the durable record, where an operator has to read it back.
+_RESTORE_IDENTITY_MAX_CHARS = 256
+
+
+class AdminRestoreNameRequest(BaseModel):
+    """The restore request: one name, and nothing else.
+
+    ``extra="forbid"`` for the same reason the mint carries it: a caller that puts a serial, a
+    certificate or a token in the body is refused at validation. The act is on a NAME — that is the
+    thing `R-3221` permits an operator to re-admit — and which revocation entries it releases is read
+    out of the durable record, never supplied from here.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    identity: str = Field(
+        ...,
+        min_length=1,
+        max_length=_RESTORE_IDENTITY_MAX_CHARS,
+        description="The admin identity (common name) to re-admit to the mint door",
+    )
+
+
+class AdminRestoreNameResponse(BaseModel):
+    """What the act did, in the only terms it is allowed to speak: a name, a count, and serials.
+
+    No allow-list fact rides this response, and no credential is named as admitted (`iid 838` AC4): the
+    serials are the ones THIS name held in the durable record, which the caller's own mint refusal
+    already stated.
+    """
+
+    identity: str
+    released_count: int
+    serials: list[str]
+    restored_at: str
+
+
+@router.post(
+    "/admin/certs/restore-name",
+    response_model=AdminRestoreNameResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def admin_restore_name(
+    req: AdminRestoreNameRequest,
+    request: Request,
+    admin: dict = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminRestoreNameResponse:
+    """Re-admit a revoked admin NAME to the mint door, deliberately and on the record (`iid 846`).
+
+    `R-3199` refuses a re-mint under a name the durable record still holds; `R-3221` permits exactly one
+    early exit — *an operator's deliberate re-admission of the name before `notAfter`, with its own audit
+    trail*. This is that act, and it is built so nothing else can do its work:
+
+    * **deliberate** — a route of its own, reached by a verb of its own. Retrying the refused mint never
+        reaches it, a login never reaches it, and no configuration value turns it on or off;
+    * **one ceremony, spent first** — the elevation token is burned before this handler answers ANYTHING
+        about the named identity, so the held-or-not state cannot be probed without a security-key touch
+        (the `iid 838` membership-oracle shape, met at the door rather than in the sentence);
+    * **one table** — the release is written into the durable revocation record beside the entries it
+        answers. Nothing is deleted, the allow-list is never read, and no second store is consulted;
+    * **admission untouched** — the revoked serials stay revoked. A restore lifts the mint door's hold on
+        a name; it does not resurrect a credential (`R-3199` cl.1).
+
+    Raises 503 when the record is absent or unreadable: a core that cannot read its record restores
+    nothing, and says so. An empty answer is not an error — a name holding nothing needed no restore, and
+    the count says so.
+    """
+    from .. import revocation_record
+    from ..revocation_read import RevocationReadUnavailable
+
+    caller = _require_human_session(admin)
+    name = req.identity.strip()
+    if not name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Restore-name needs an identity to restore — an empty name releases nothing.",
+        )
+
+    # The ceremony, spent before any answer about the name is given. Order is the point: a caller who
+    # cannot produce a fresh assertion learns nothing about whether this core holds that name.
+    _consume_elevation_token(request, db, caller)
+
+    record_dir, record_timeout_ms = revocation_record.settings(None)
+    if record_dir is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "No durable revocation record is configured on this core, so no name can be restored — "
+                "the mint gate reads that record and nothing else. Repair: enable the anchor "
+                "(VENYA_REVOCATION_RECORD__ENABLED and its directory), then re-run the restore."
+            ),
+        )
+
+    try:
+        held = revocation_record.unexpired_revocations_for_identity(record_dir, name, timeout_ms=record_timeout_ms)
+    except RevocationReadUnavailable as exc:
+        logger.warning("Admin name restore refused for %s: the durable record cannot be read (%s)", name, exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "The durable revocation record on this core could not be read, so nothing was restored. "
+                "A restore that cannot see what it is releasing is a service fault, never an all-clear."
+            ),
+        ) from None
+
+    try:
+        released = revocation_record.record_name_restoration(record_dir, name, held, restored_by=caller)
+    except (OSError, ValueError) as exc:
+        logger.exception("Admin name restore write failed for %s", name)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                f"The durable record could not be written ({exc.__class__.__name__}), so no name was "
+                "restored and the mint gate still holds it."
+            ),
+        ) from None
+
+    stamp = released[0]["restored_at"] if released else datetime.now(UTC).isoformat()
+    serials = sorted(entry["serial"] for entry in released)
+    audit_lifecycle(
+        db,
+        ADMIN_NAME_RESTORED,
+        caller,
+        {
+            "identity": name,
+            "released_count": len(released),
+            "serials": serials,
+            "restored_at": stamp,
+            "reason": "operator_restore",
+        },
+    )
+    db.commit()
+    logger.info(
+        "Admin name restored: %s released %d durable-record entr%s on this core by %s",
+        name,
+        len(released),
+        "y" if len(released) == 1 else "ies",
+        caller,
+    )
+    return AdminRestoreNameResponse(
+        identity=name,
+        released_count=len(released),
+        serials=serials,
+        restored_at=stamp,
     )

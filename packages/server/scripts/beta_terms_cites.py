@@ -134,7 +134,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # #835 (R-3159): the installer's own sign call and the marker line the CLI mint now
     # mirrors — both cited by the corrected beta-terms workaround, both live coordinates.
     "install-venya-core.sh:805": (HC, "cert, key_pem, cert_pem = cm.sign_admin_cert(sys.argv[1])", 1, "pin"),
-    "packages/server/src/server/ca.py:1629": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
+    "packages/server/src/server/ca.py:1718": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
     "install-venya-core.sh:1466": (HC, '-CAcreateserial -out "$RELAY_DIR/relay-client.crt" -days 365', 1, "pin"),
     "install-venya-core.sh:1457": (HC, '-subj "/O=Venya/CN=${CORE_HOSTNAME}-relay"', 1, "pin"),
     "install-venya-core.sh:1449": (HC, '-out "$RELAY_DIR/relay-client.key"', 1, "pin"),
@@ -144,35 +144,35 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     ":1063": (HC, '-out "$INNER_DIR/inner.key"', 1, "pin"),
     ":1065": (HC, 'chmod 600 "$INNER_DIR/inner.key"', 1, "pin"),
     "install-venya-executor.sh:732": (HE, "printf 'relay_client_ids = ", 1, "pin"),
-    "packages/server/src/server/ca.py:469": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
-    "packages/server/src/server/ca.py:864": (
+    "packages/server/src/server/ca.py:470": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
+    "packages/server/src/server/ca.py:865": (
         C,
         "not_valid_after(now + timedelta(days=EXECUTOR_VALIDITY_DAYS))",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1098": (
+    "packages/server/src/server/ca.py:1099": (
         C,
         "def generate_crl(self, db_session, max_entries: int = 1000, revocations=None)",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1142": (C, "db_session.query(ExecutorCertRevocation)", 1, "pin"),
-    "packages/server/src/server/ca.py:1151": (C, "builder = builder.next_update(now + timedelta(hours=1))", 1, "pin"),
-    "packages/server/src/server/ca.py:1857": (C, "builder = builder.next_update(now + timedelta(hours=1))", 2, "pin"),
-    "packages/server/src/server/ca.py:47": (C, "EXECUTOR_VALIDITY_DAYS = 30", 1, "pin"),
-    "packages/server/src/server/ca.py:52": (C, "EXECUTOR_LEAF_EKU", 1, "pin"),
-    "packages/server/src/server/ca.py:1185": (C, "ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600", 1, "pin"),
-    "packages/server/src/server/ca.py:46": (C, "CA_VALIDITY_DAYS = 3650", 1, "pin"),
-    "packages/server/src/server/ca.py:557": (C, "not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))", 1, "pin"),
-    "packages/server/src/server/ca.py:1178": (C, "ADMIN_CA_VALIDITY_DAYS = 3650", 1, "pin"),
-    "packages/server/src/server/ca.py:1452": (
+    "packages/server/src/server/ca.py:1143": (C, "db_session.query(ExecutorCertRevocation)", 1, "pin"),
+    "packages/server/src/server/ca.py:1152": (C, "builder = builder.next_update(now + timedelta(hours=1))", 1, "pin"),
+    "packages/server/src/server/ca.py:1950": (C, "builder = builder.next_update(now + timedelta(hours=1))", 2, "pin"),
+    "packages/server/src/server/ca.py:48": (C, "EXECUTOR_VALIDITY_DAYS = 30", 1, "pin"),
+    "packages/server/src/server/ca.py:53": (C, "EXECUTOR_LEAF_EKU", 1, "pin"),
+    "packages/server/src/server/ca.py:1186": (C, "ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600", 1, "pin"),
+    "packages/server/src/server/ca.py:47": (C, "CA_VALIDITY_DAYS = 3650", 1, "pin"),
+    "packages/server/src/server/ca.py:558": (C, "not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))", 1, "pin"),
+    "packages/server/src/server/ca.py:1179": (C, "ADMIN_CA_VALIDITY_DAYS = 3650", 1, "pin"),
+    "packages/server/src/server/ca.py:1538": (
         C,
         "not_valid_after(now + timedelta(days=ADMIN_CA_VALIDITY_DAYS))",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1522": (C, "def sign_admin_cert", 1, "pin"),
+    "packages/server/src/server/ca.py:1608": (C, "def sign_admin_cert", 1, "pin"),
     ":1244-1247": (C, "encryption_algorithm=serialization.NoEncryption()", 1, "pin"),
     # ---- models, middleware, cli
     "packages/core/src/core/iam/models.py:382": (M, "Revoked executor certificate serial numbers", 1, "pin"),
@@ -187,22 +187,22 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         "pin",
     ),
     f"{A}:203-206": (A, "dropped expired certs at the outer TLS layer", 1, "exempt"),
-    "packages/cli/src/venya_cli/cli.py:477": (L, '"split-ca-key"', 1, "pin"),
+    "packages/cli/src/venya_cli/cli.py:456": (L, '"split-ca-key"', 1, "pin"),
     "packages/executor/src/executor/config.py:422": (CFG, "relay_client_ids: list[str] = Field(", 1, "pin"),
     # ---- the two live NoEncryption() writers and the four comments
-    "packages/cli/src/venya_cli/commands.py:2296": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
+    "packages/cli/src/venya_cli/commands.py:2311": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
     f"{CM}:3241": (CM, "NoEncryption(), an executor private key in the clear beside the cert", 1, "pin"),
     "packages/core/src/core/iam/models.py:744": (M, "class CoreRelayCredential", 1, "pin"),
     f"{CM}:3678": (CM, "the renew path wrote NoEncryption(): an executor private key", 1, "pin"),
     # the page prints these two as BARE `commands.py:N` on the continuation line — same file, so
     # keyed here; the guard still demands the page say a full path (see the ambiguity cell)
-    "packages/cli/src/venya_cli/commands.py:3595": (
+    "packages/cli/src/venya_cli/commands.py:3668": (
         CM,
         "NoEncryption(), an executor private key in the clear beside the cert",
         1,
         "pin",
     ),
-    "packages/cli/src/venya_cli/commands.py:4032": (
+    "packages/cli/src/venya_cli/commands.py:4105": (
         CM,
         "the renew path wrote NoEncryption(): an executor private key",
         1,
@@ -221,7 +221,12 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # The quoted value is a keyword-argument literal in product source, cited verbatim because the
     # page's claim is about that exact text. Not a credential — the pragma must sit on the flagged
     # line itself, which an earlier attempt here got wrong by commenting the line ABOVE instead.
-    f"{AC}:317": (AC, "lifetime_seconds=ADMIN_SHORT_CERT_LIFETIME_SECONDS", 1, "pin"),  # pragma: allowlist secret
+    "packages/server/src/server/routes/admin_certs.py:322": (
+        AC,
+        "lifetime_seconds=ADMIN_SHORT_CERT_LIFETIME_SECONDS",  # pragma: allowlist secret — a kwarg literal
+        1,
+        "pin",
+    ),
     f"{TCF}:55": (TCF, "assert ADMIN_SHORT_CERT_LIFETIME_SECONDS == 3600", 1, "pin"),
     "packages/server/src/server/routes/admin.py:1079": (AD, "executor's next heartbeat (~30 s)", 1, "pin"),
     f"{HL}:78": (HL, "def _check_ca", 1, "pin"),

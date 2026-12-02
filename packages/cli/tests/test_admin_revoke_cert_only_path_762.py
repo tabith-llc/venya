@@ -162,7 +162,9 @@ class TestNoKnobWasAdded:
         """
         src = Path(cmd_admin_revoke_admin_cert.__code__.co_filename).read_text(encoding="utf-8")
         senders = [line for line in src.splitlines() if '"X-Elevation-Token":' in line]
-        assert len(senders) == 7, f"{len(senders)} sender sites: {senders}"
+        # 7→8 at leg 2174: the restore act sends it too (`iid 846`, R-3221) — a name is re-admitted only
+        # by an operator who spent a ceremony, and the ceremony is spent before the core answers anything.
+        assert len(senders) == 8, f"{len(senders)} sender sites: {senders}"
 
     def test_the_parser_carries_no_elevation_option(self):
         import argparse

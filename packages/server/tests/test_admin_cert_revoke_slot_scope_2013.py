@@ -60,8 +60,14 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ec import SECP256R1
 from fastapi import FastAPI
 from server import dependencies as server_deps
+from server import revocation_record
 from server.admin_registry import SOURCE_BOOT_DISK, facts_from_certificate, register_admin_credential
-from server.ca import ADMIN_SHORT_CERT_LIFETIME_SECONDS, PLANE_MACHINE, AdminCAManager
+from server.ca import (
+    ADMIN_SHORT_CERT_LIFETIME_SECONDS,
+    PLANE_MACHINE,
+    AdminCAManager,
+    AdminMintRefusedByRevocationRecord,
+)
 from server.config import AdminMTLSConfig, InnerTLSConfig, ServerConfig
 from server.middleware.auth import SessionMiddleware
 from server.routes import admin as admin_routes
@@ -479,6 +485,13 @@ def test_a_spent_elevation_token_revokes_nothing_and_burns_nothing_new(store, ad
 
     The second call carries the SAME token the first call spent. 401, no second revocation row, and the
     refusal row names `elevation_invalid` — the shape #296 Q10 keeps intact elsewhere at this seam.
+
+    **The `iid 846` shape of this cell.** Minting the second credential used to be free. Under `R-3199`
+    as the owner confirmed it in `R-3221`, a name the durable record still holds is refused a mint, so
+    this fixture MEETS that gate — the cell below asserts the refusal, never steps around it — and then
+    uses the one exit the ruling permits: the operator's deliberate restore of the name, which releases
+    the NAME and leaves the revoked serial refused at admission. That is the same sequence an operator
+    runs on a single-admin core, and it proves the restore road works at this seam.
     """
     client = _app(store, admin_ca, mtls=False)
     other = _machine_cert(admin_ca, SLOT_B)
@@ -488,6 +501,17 @@ def test_a_spent_elevation_token_revokes_nothing_and_burns_nothing_new(store, ad
 
     assert _revoke(client, _as_session(), other_serial, elevation=token).status_code == 200
     store.expire_all()
+
+    # The gate first, proved rather than assumed: the name is held, so the second mint refuses.
+    with pytest.raises(AdminMintRefusedByRevocationRecord):
+        _machine_cert(admin_ca, SLOT_B)
+
+    record_dir, record_timeout = revocation_record.settings(None)
+    assert record_dir is not None, "this cell's fixture must run against a configured record"
+    held = revocation_record.unexpired_revocations_for_identity(record_dir, SLOT_B, timeout_ms=record_timeout)
+    assert [entry["serial"] for entry in held] == [other_serial], held
+    revocation_record.record_name_restoration(record_dir, SLOT_B, held, restored_by=HUMAN)
+
     # A second credential in the same slot, so the replay has something to reach for.
     second = _machine_cert(admin_ca, SLOT_B)
     second_serial = canonical_serial(second.serial_number)
@@ -500,6 +524,10 @@ def test_a_spent_elevation_token_revokes_nothing_and_burns_nothing_new(store, ad
     assert _revocation_rows(store, second_serial) == [], "the replay revoked nothing"
     rows = _refusal_rows(store)
     assert len(rows) == 1 and _fields(rows[0])["reason"] == "elevation_invalid", [_fields(r) for r in rows]
+    # Durability intact on both sides of the restore: the revoked credential is still refused, and the
+    # released name holds no live entry any more.
+    assert revocation_record.is_revoked(record_dir, other_serial) is True
+    assert revocation_record.unexpired_revocations_for_identity(record_dir, SLOT_B, timeout_ms=record_timeout) == []
 
 
 def test_elevation_bound_to_another_user_revokes_nothing(store, admin_ca):

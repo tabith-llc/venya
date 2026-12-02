@@ -172,7 +172,7 @@ address (`R-2963`'s pinned pair).
 | `user_reenrolled` | `administrative` | target user_id plus credentials_deactivated and tokens_revoked counts |
 | `user_updated` | `administrative` | an account edited: target user_id and which fields changed |
 
-**security** — 47 names, shipped on
+**security** — 48 names, shipped on
 
 | Event type | Class | What it discloses (the one-line reason, `R-2963` cl.1) |
 |---|---|---|
@@ -181,6 +181,7 @@ address (`R-2963`'s pinned pair).
 | `admin_cert_revoke_refused` | `security` | a revoke attempt this core refused on scope, not a revocation: the serial, the slot `admin_credentials` names for it, the caller's own identity and which arm refused it — cross-slot for a machine certificate, or a person reaching across a slot without spending the ceremony (the O1582 consult) |
 | `admin_cert_revoked` | `security` | an administrator certificate revoked: serial and the admin's free-text reason |
 | `admin_lockout_denied` | `security` | a lockout action refused: admin identity and target |
+| `admin_name_restored` | `security` | an operator re-admitted a revoked admin NAME to the mint door before its expiry (`iid 846`): the name, how many durable-record entries the release covers, their serials, who acted and when. The certificate that was revoked stays revoked — this row names no credential returning, only a name allowed to mint again |
 | `audit_delivery_connection_failure` | `security` | a destination could not be reached: which arm, which attempt, and the failure class — no endpoint address and no batch content |
 | `audit_delivery_gave_up` | `security` | a destination lapsed at the attempt bound and later resumed: arm, attempt count, last error class, and the ledger id span it missed |
 | `audit_delivery_handshake_failure` | `security` | a destination refused our client certificate or the TLS negotiation: which arm and which attempt — a registration problem named as one, never as an outage |
@@ -479,11 +480,11 @@ The floor is a measurement, not a remembered number. Read it at any tip with:
 .venv/bin/python -c "import sys; sys.path.insert(0, 'packages/core/tests'); import test_siem_class_map_1402 as t; from core.siem_stream import classify_event_type; v = t._ledger_vocabulary(); print(len(v), len(t._lifecycle_names()), sorted(n for n in v if classify_event_type(n) is None))"
 ```
 
-which at this tip prints `65 46 []`. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
+which at this tip prints `66 47 []`. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
 pass now records its own counted row (`enrollment_token_origins_nullified`), so the accepted set reads 40. The
 59-to-61 step is leg 1880: a Governance Export Pack is a disclosure that leaves the deployment, and it now
 writes `export_pack_built` on the success road and `export_pack_refused` on the refusal arms, so the accepted set
-reads 42. The 61-to-63 step is leg 1915: two roads that rated themselves the most serious event in the log and
+reads 42. The 65-to-66 step is leg 2174: the mint gate's one early exit is an operator act an admin reads afterwards, so `admin_name_restored` journals on `security` beside the revoke rows — and it is deliberately not one of them, because a restore releases a name and revokes no credential. The accepted set reads 47. The 61-to-63 step is leg 1915: two roads that rated themselves the most serious event in the log and
 wrote nothing — an invalid break-glass code (`recovery_code_attempt`, ticket 824) and a refused human-unmask
 (`unmask_disclosure_refused`, ticket 602) — so the accepted set reads 44. Both are refusals of a disclosure, which is
 why both land on `security` beside the rows they pair with (`break_glass_recovery_used`,
