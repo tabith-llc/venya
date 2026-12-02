@@ -23,9 +23,11 @@ This file pins the class, not just the two instances:
    (``result["key"]``) are out of scope here; those wire pairs are pinned
    server-side (e.g. ``test_credentials.py`` asserting ``credential_label``).
 
-2. ``test_serial_format_parity`` is the #481 carry-in cell: the naive
-   ``format(cert.serial_number, "016x")`` and the shared
-   ``core.utils.cert_serial.canonical_serial`` must agree on int serials.
+2. ``TestSerialFormatParity481`` is the #481 carry-in cell, re-aimed by #862: the CLI's
+   shipped writer ``_canonical_serial_text`` and the shared
+   ``core.utils.cert_serial.canonical_serial`` must agree on int serials, and NO naive
+   ``format(serial, "016x")`` literal may survive in ``commands.py`` — that literal was
+   repeated at three print sites on purpose, and a repeated rule is exactly what drifts.
    Importing ``core`` from a cli TEST is sanctioned (the capability-isolation
    scan covers ``venya_cli`` product source only — ruled in #481's close,
    note 3965893509).
@@ -97,14 +99,26 @@ class TestResponseKeyDriftGuard:
 
 
 class TestSerialFormatParity481:
-    """#481 carry-in cell: 016x format == canonical_serial on int serials."""
+    """#481 carry-in, re-aimed by #862: the shipped CLI writer == core's canonical form,
+    on the int serials every print site is handed."""
 
     # A small set spanning: zero, tiny, the classic 8-byte serial, a serial
     # wider than the 16-hex-digit minimum (padding is a MINIMUM, not a mask),
-    # and the 2**64 boundary.
+    # the 2**64 boundary — the case #862 moves, because 2**64 needs 17 digits and
+    # the store now keeps the even width — and 2**128.
     SERIALS: ClassVar[list[int]] = [0, 1, 0xABCD1234, 0xDEADBEEFCAFE, 2**64 - 1, 2**64, 2**128 - 1]
 
     @pytest.mark.parametrize("serial", SERIALS)
-    def test_format_016x_matches_canonical_serial(self, serial):
+    def test_canonical_writer_matches_core(self, serial):
         cert = SimpleNamespace(serial_number=serial)
-        assert format(cert.serial_number, "016x") == canonical_serial(cert.serial_number)
+        assert commands._canonical_serial_text(cert.serial_number) == canonical_serial(cert.serial_number)
+
+    def test_no_naive_width_literal_survives_the_print_sites(self):
+        """The negative half of the same guard: the rule lives in `_canonical_serial_text`
+        alone. Three sites used to re-type `format(serial, "016x")` "byte-identical on
+        purpose", and a floor-width literal is the one spelling that cannot be kept in
+        step by hand — so the source itself is scanned, in this file's existing idiom
+        (``inspect.getsource``)."""
+        source = inspect.getsource(commands)
+        offenders = [ln.strip() for ln in source.splitlines() if re.search(r"format\([^)]*,\s*[\"']016x[\"']\)", ln)]
+        assert offenders == [], f"a second serial-width site reappeared: {offenders}"
