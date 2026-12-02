@@ -55,7 +55,7 @@ except ImportError:  # pytest rootdir/tests-path import mode
     )
 
 from core.iam.models import AdminCertRevocation
-from core.utils.cert_serial import canonical_serial, serial_match_key
+from core.utils.cert_serial import SERIAL_HEX_MIN_WIDTH, canonical_serial, serial_match_key
 
 #: raw-15's live value, as the certificate and `openssl x509 -serial` name it.
 ZERO_TOP = "0e206ba5020182f5a5781931698f8054918b0ef1"  # pragma: allowlist secret
@@ -95,8 +95,15 @@ def test_the_refusal_body_names_the_serial_the_certificate_carries(env):
     assert "REFUSE_UNREGISTERED_ADMIN_CERT" in resp.json()["detail"]
     echoed = _ECHO_RE.search(resp.json()["detail"]).group(1)
     assert echoed == ZERO_TOP, f"the refusal names {echoed!r} ({len(echoed)} hex), not the certificate's 40"
+    # The premise of this cell was that the STORE printed one nibble short of the echo. #862's storage
+    # half (leg 2155) moved `canonical_serial` to the value's own even width, so the two roads now emit
+    # one string; the short print remains only as the FLOOR spelling, stated here with the shipped
+    # minimum so it says something about this product and not about `str.format`.
     assert (
-        len(canonical_serial(ZERO_TOP)) == 39
+        canonical_serial(ZERO_TOP) == echoed == ZERO_TOP
+    ), "the store form and the echo disagree — the display fix and the store fix must ship one width"
+    assert (
+        len(format(int(ZERO_TOP, 16), f"0{SERIAL_HEX_MIN_WIDTH}x")) == 39
     ), "the floor form is what the old echo printed — the premise of this cell"
 
 
