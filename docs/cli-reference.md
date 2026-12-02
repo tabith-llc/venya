@@ -255,6 +255,7 @@ venya audit [OPTIONS]
 | `--end-date` | no | string | — | End date (ISO format) |
 | `--days` | no | int | — | Query last N days |
 | `--hours` | no | int | — | Query last N hours |
+| `--event-type` | no | string | — | Filter by event type, exact match (e.g. secret_value_disclosed) |
 | `--limit` | no | int | `100` | Max results (default 100) |
 | `--offset` | no | int | `0` | Result offset |
 | `--json` | no | flag | false (flag) | Output in JSON format |
