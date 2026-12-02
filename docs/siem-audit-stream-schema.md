@@ -631,10 +631,11 @@ on the scrape face. The arm now carries a number with it: the cycle that sees th
 console (`SIEM stream: … closed the session without giving a TLS verdict …`, `siem_stream_runtime.py`), and
 `venya_siem_accept_refused_sessions_total{destination="…"}` counts those sessions since process start —
 absent while no stream is configured, `0` per destination while an arm has never seen the shape, the same
-absent-is-not-zero rule as `venya_siem_destination_lapsed` (section 9's own posture). Neither the
+absent-is-not-zero rule as `venya_siem_destination_lapsed` (`iid 832` AC 9 — the coordinate
+`metrics.py` words, and the rule `docs/deployment-config.md` states for all four families). Neither the
 line nor the counter is a delivery failure claim in either direction and neither is announced as an audit
 row: `R-3040` cl.9 keeps exactly two announced delivery failure types, and a refused-at-accept session is
-not a third. `docs/deployment-config.md` states the scrape face.
+not a third.
 
 **The pack, later (`R-2951`)**: the Governance Export Pack becomes a *rendering of the ledger
 derived from this schema* — not a parallel pipeline. One schema of record governs both artifacts;

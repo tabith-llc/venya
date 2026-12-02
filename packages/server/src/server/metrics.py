@@ -313,8 +313,13 @@ class SiemStreamCollector:
             for name in names[:SIEM_METRIC_DESTINATION_CAP]:
                 accept_refused.add_metric([name], stream.drain.state(name).accept_refused_sessions)
             if len(names) > SIEM_METRIC_DESTINATION_CAP:
-                for name in names[SIEM_METRIC_DESTINATION_CAP:]:
-                    accept_refused.add_metric(["other"], stream.drain.state(name).accept_refused_sessions)
+                # One sample for the fold, the sibling above's shape: a `CounterMetricFamily` emitted
+                # twice under one label set is a duplicate timeseries, which fails the scrape rather
+                # than widening the family. The fold sums, because this family counts sessions.
+                folded_sessions = [
+                    stream.drain.state(name).accept_refused_sessions for name in names[SIEM_METRIC_DESTINATION_CAP:]
+                ]
+                accept_refused.add_metric(["other"], sum(folded_sessions))
         yield dropped
         yield overflow
         if stream is not None:

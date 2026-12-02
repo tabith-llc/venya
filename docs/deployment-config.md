@@ -277,7 +277,7 @@ not a delivery failure claim in either direction: the rows may be held by the co
 What it says is that this core cannot prove it, that the same batch is retried only while it stays
 buffered, and that the collector's client-certificate trust list is the thing to check. The matching
 sentence is on the console as one WARNING per cycle that sees the shape, and
-`docs/siem-audit-stream-schema.md` §9 carries the vocabulary.
+`docs/siem-audit-stream-schema.md` §7 carries the vocabulary.
 
 **Do not put this name in `$VENYA_ENV_DIR/.env`.** A `pydantic-settings` env file is loaded into
 the model, never into `os.environ`, so `VENYA_METRICS_PORT` sitting in `/opt/venya/.env` is read

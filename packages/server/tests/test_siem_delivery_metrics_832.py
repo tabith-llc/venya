@@ -51,6 +51,7 @@ from server import siem_stream_runtime as RT
 BUFFER = "venya_siem_buffer_dropped_total"
 OVERFLOW = "venya_siem_stream_overflow_total"
 LAPSED = "venya_siem_destination_lapsed"
+ACCEPT = "venya_siem_accept_refused_sessions_total"  # `iid 875`, the fourth family, same cap
 
 
 # -------------------------------------------------------------------------------------------
@@ -255,17 +256,30 @@ class TestGiveUpPostureReadsOnTheFace:
 class TestLabelsAreBoundedAndSayNothingSecret:
     def test_ten_destinations_stay_inside_the_cap(self):
         """The bound is `M.SIEM_METRIC_DESTINATION_CAP` (in `packages/server/src/server/metrics.py`,
-        beside the fold): four named lines plus one `other`. A stream built wider than the shipped
-        two cannot grow the family past CAP+1 lines."""
+        beside the fold): four named lines plus one `other`, **for every labelled family** — the
+        lapse gauge and the `iid 875` accept-stage counter alike. A stream built wider than the
+        shipped two cannot grow either family past CAP+1 lines.
+
+        The bound is a timeseries rule, not a style rule: one `CounterMetricFamily` emitted twice
+        under one label set is a duplicate timeseries, which breaks the whole scrape. So the cell
+        names the exact label sets it expects and the value the fold carries, and it grades both
+        families in one loop — reading only the lapse gauge is what let a per-destination emit in the
+        new family pass this check when it first landed.
+        """
         emitter = SiemEmitter(selected_classes=("security",), max_buffer_size=8, source_host="host-under-test")
         transports = {f"d{i}": _OkPeer(f"d{i}") for i in range(10)}
         stream = RT.SiemStream(emitter=emitter, drain=SiemDrain(emitter=emitter, transports=transports))
         M.SIEM_STREAM_COLLECTOR.bind(stream)
         stream.drain.state("d9").lapsed = True  # beyond the cap: only the fold can say it
+        stream.drain.state("d7").accept_refused_sessions = 3  # also beyond the cap, also only the fold
+        stream.drain.state("d9").accept_refused_sessions = 4
         body = _scrape()
-        lines = _lines(body, LAPSED)
-        assert len(lines) == M.SIEM_METRIC_DESTINATION_CAP + 1, lines
-        assert f'{LAPSED}{{destination="other"}} 1.0' in body
+        expected = [f'{{destination="d{i}"}}' for i in range(M.SIEM_METRIC_DESTINATION_CAP)] + ['{destination="other"}']
+        for name, folded in ((LAPSED, "1.0"), (ACCEPT, "7.0")):  # 7.0 = 3 + 4, a sum and never a last-wins
+            lines = _lines(body, name)
+            assert len(lines) == M.SIEM_METRIC_DESTINATION_CAP + 1, f"{name}: {lines}"
+            assert [l.split(" ", 1)[0][len(name) :] for l in lines] == expected, f"{name}: {lines}"
+            assert f'{name}{{destination="other"}} {folded}' in body, f"{name}: {lines}"
         for i in range(M.SIEM_METRIC_DESTINATION_CAP, 10):
             assert f'destination="d{i}"' not in body
 
