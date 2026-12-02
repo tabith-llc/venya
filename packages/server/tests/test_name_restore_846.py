@@ -44,12 +44,21 @@ from server.config import CASecurityConfig, ServerConfig
 from server.dependencies import require_admin
 from server.revocation_read import RevocationReadUnavailable
 from server.routes import admin_certs as admin_certs_routes
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.testclient import TestClient
 
-from tests.test_durable_revocation_record_751 import FUTURE, OTHER_SERIAL, SERIAL
+# Constants and the plain helpers come from the #751 file, reused rather than re-implemented. The last
+# name is an autouse FIXTURE: importing it into this module is what makes it run here, and it is never
+# requested by parameter — an imported fixture shadowed by a test parameter is what ruff reads as F811
+# (the same reason `test_mint_gate_revocation_record_846.py` keeps its fixtures local).
+from tests.test_durable_revocation_record_751 import (  # noqa: F401 — an autouse fixture registers by import
+    FUTURE,
+    OTHER_SERIAL,
+    SERIAL,
+    _clear_ca_passphrases,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_DOC = REPO_ROOT / "docs" / "siem-audit-stream-schema.md"
@@ -58,11 +67,6 @@ OTHER_NAME = "admin@venya-core-9"
 CALLER = "alice@example.com"
 PASSPHRASE_ENV = "VENYA_ADMIN_CA_KEY_PASSPHRASE"
 elev_counter = iter(range(1000, 9999))
-
-
-@pytest.fixture(autouse=True)
-def _no_passphrase_in_env(_clear_ca_passphrases):
-    """Same hygiene the mint-gate file runs with: the CA passphrase is each cell's to set."""
 
 
 @pytest.fixture()
@@ -216,6 +220,14 @@ def _app(admin_ca, caller, session):
 @pytest.fixture()
 def session():
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _rec):
+        """#634: a test SQLite store runs with FKs ON, so a blind harness double cannot pass as a store."""
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
     Base.metadata.create_all(engine)
     s = sessionmaker(bind=engine)()
     s.add(User(user_id=CALLER, status="active"))

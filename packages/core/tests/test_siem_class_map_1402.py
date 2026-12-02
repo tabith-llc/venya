@@ -231,7 +231,10 @@ class TestMapIsComplete:
         """
         vocab = _ledger_vocabulary()
         lifecycle = _lifecycle_names()
-        assert len(lifecycle) == 46, f"the lifecycle accepted set resolved to {len(lifecycle)} names"
+        # It moved to 47 at leg 2174: the restore act (`iid 846`, R-3221) is an operator action an admin
+        # reads afterwards, so it journals its own `admin_name_restored` row on `security` rather than riding
+        # `admin_cert_revoked` — nothing is revoked by it, and a name re-admitted is not a credential returned.
+        assert len(lifecycle) == 47, f"the lifecycle accepted set resolved to {len(lifecycle)} names"
         for name in (
             "credential_injected",
             "command_executed",
@@ -243,7 +246,9 @@ class TestMapIsComplete:
         ):
             assert name in vocab, f"the ledger writer's own type {name} is missing from the reader"
         assert lifecycle <= vocab, sorted(lifecycle - vocab)
-        assert len(vocab) == 65, f"vocabulary is {len(vocab)} names, expected 65 — the reader changed, not the ledger"
+        # 65→66 at leg 2174: the restore act writes `admin_name_restored` (`iid 846`, R-3221) — one lifecycle
+        # name on `security`, so the ledger gained a writer rather than the reader losing a name.
+        assert len(vocab) == 66, f"vocabulary is {len(vocab)} names, expected 66 — the reader changed, not the ledger"
 
     def test_T1402_the_code_map_and_the_schema_document_agree(self):
         """`R-2963` cl.1: a class assignment and its reason land together, doc first (`R-2956` cl.5)."""

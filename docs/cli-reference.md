@@ -1011,6 +1011,12 @@ venya admin cert restore-name --identity IDENTITY [OPTIONS]
 | `--server-url` | no | string | — | Core server URL (default: from config or VENYA_SERVER_URL) |
 | `--user-id` | no | string | — | User ID to authenticate as for the login session (default: from config) |
 
+**Examples**
+
+```bash
+venya admin cert restore-name --identity admin@example.com  # re-admit a revoked admin NAME to the mint door (one security-key ceremony); the revoked certificates stay revoked and only a new mint is affected
+```
+
 ## `venya role`
 
 Role management

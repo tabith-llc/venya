@@ -277,7 +277,9 @@ EXPECTED_SUBCOMMAND_COUNTS: dict[tuple[str, ...], int] = {
     # New nesting level: RF-8a shipped `status`; RF-8b added `renew` (the mint a
     # session + elevation ceremony drives), so this level is 1 -> 2 — deliberate
     # interlock update, cli-reference regenerated in the same commit.
-    ("admin", "cert"): 2,
+    # 2→3 at leg 2174: `admin cert restore-name` added (`iid 846`, R-3221) — deliberate interlock
+    # update, cli-reference regenerated and its EXAMPLES entry added in the same commit.
+    ("admin", "cert"): 3,
     ("role",): 7,
     # exec 5→6: `exec list` added by feature/version-surfaces (ruling
     # condition 6 — deliberate interlock update, cli-reference regenerated

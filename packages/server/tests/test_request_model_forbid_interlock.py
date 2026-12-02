@@ -80,7 +80,9 @@ ORPHANS = {
 #: the field this route must NOT accept is `anchor_generation`, and a silent-drop model would let a
 #: caller believe it had steered the pack's generation. 42 -> 43 defined, 41 -> 42 forbidden; the 2
 #: ruled exemptions are unchanged and the count cell below is what makes a new exemption impossible.
-EXPECTED_DEFINED_REQUEST_MODELS = 43
+# 43→44 at leg 2174: `AdminRestoreNameRequest` is the mint road's own request model (`iid 846`,
+# R-3221) — it carries a name and nothing else, and `extra="forbid"` is why it must be counted here.
+EXPECTED_DEFINED_REQUEST_MODELS = 44
 
 
 def _route_modules():
@@ -181,7 +183,10 @@ def test_inventory_count_pin():
     # ruled exemptions stay exactly SecretMetadata + FilterRequest (2).
     assert len(EXEMPT) == 2, "exemption list grew/shrank — new candidates are STOP-and-report, not list edits"
     forbidden = [n for n, m in defined.items() if m.model_config.get("extra") == "forbid"]
-    assert len(forbidden) == 42, f"forbidden defined models: {len(forbidden)} != 42 (post-leg 1829)"
+    # 42→43 at leg 2174: `AdminRestoreNameRequest` joins the forbid-shipped set (`iid 846`, R-3221) — the
+    # restore act carries a NAME and nothing else, so a caller that tries to send a serial or a token in the
+    # body is refused at validation instead of being quietly ignored.
+    assert len(forbidden) == 43, f"forbidden defined models: {len(forbidden)} != 43 (post-leg 2174)"
 
 
 def test_orphan_flag_still_listed():
