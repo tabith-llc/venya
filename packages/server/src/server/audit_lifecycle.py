@@ -223,6 +223,12 @@ ADMIN_CERT_REVOKE_REFUSED = "admin_cert_revoke_refused"
 # requesting user_id, mint reason. NEVER the CSR bytes, the public key, or the
 # cert PEM: the audit row is readable by non-admin auditors.
 ADMIN_CERT_ISSUED = "admin_cert_issued"
+# `iid 846` / `R-3221`: the operator's deliberate early re-admission of a revoked NAME. It is neither an
+# issuance nor a revocation, so it rides no row above — a restore leaves the revoked certificate revoked and
+# lifts only the mint door's hold on the name. The row is what makes the act auditable after the fact: who
+# restored, which name, how many record entries the release covers, and the expiry those entries already
+# carried. Value-free by the same pin as its neighbours: no token, no digest, no allow-list read.
+ADMIN_NAME_RESTORED = "admin_name_restored"
 # #597: the core's own relay client credential, minted outside the product by the
 # installer, is now a registry row with a revoke path. Two names, issued-side first,
 # matching the ADMIN_CERT_ISSUED/ADMIN_CERT_REVOKED pair shape.
@@ -360,6 +366,7 @@ def audit_lifecycle(
         ADMIN_CERT_REVOKED,
         ADMIN_CERT_REVOKE_REFUSED,
         ADMIN_CERT_ISSUED,
+        ADMIN_NAME_RESTORED,
         CORE_RELAY_CERT_REGISTERED,
         CORE_RELAY_CERT_REVOKED,
         ADMIN_CERT_REGISTERED,

@@ -1425,8 +1425,6 @@ def _refuse_mint_under_unexpired_revocation(identity: str, *, signer: str) -> No
     # parses back aware — no naive read anywhere near a comparison (root AGENTS.md §13).
     release = max(datetime.fromisoformat(entry["not_after"]) for entry in entries)
     count = len(entries)
-    # shortcut: no early re-admission act ships in this leg, so a name is held to its revoked
-    # credential's expiry; upgrade when the follow-up re-admit row lands on the owner's nod (R-3217 cl.2).
     logger.warning(
         "Admin mint refused at %s: the durable revocation record holds %d unexpired revocation%s under "
         "identity %r (serials %s), the last of them standing until %s (#846).",
@@ -1443,7 +1441,11 @@ def _refuse_mint_under_unexpired_revocation(identity: str, *, signer: str) -> No
         "admin certificate is issued under that name. Nothing was minted and no certificate in place "
         f"was changed. The record is the reason and it carries its own clock: the last entry stands "
         f"until {release.isoformat()}, the revoked credential's expiry, and the name mints again after "
-        "that moment."
+        "that moment. Waiting is not the only way out — an operator can restore this name early with "
+        f"`venya admin cert restore-name {identity!r}`, which spends its own security-key ceremony, "
+        "journals who acted and when, and releases the name on this core. A restore re-admits the NAME "
+        "to the mint door; the certificate that was revoked stays revoked and is still refused at "
+        "admission on its serial."
     )
 
 

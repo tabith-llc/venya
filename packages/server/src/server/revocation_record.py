@@ -82,6 +82,14 @@ RECORD_FILE_NAME = "revocations.jsonl"
 #: revocation.
 UNKNOWN_NOT_AFTER_DAYS = 90
 
+#: The field a line carries when it RELEASES a name's hold on the mint door instead of revoking a
+#: credential (`iid 846`, ``R-3221``). A release line is appended beside the revocation it answers and
+#: never replaces it, so the record keeps its history and the revoked serial stays revoked for
+#: admission: the three serial-keyed reads skip these lines, and only the admin mint gate's name-shaped
+#: read honours them. Same standing as ``plane`` — a value an operator reads, never a key.
+RESTORED_AT_FIELD = "restored_at"
+RESTORED_BY_FIELD = "restored_by"
+
 #: How long a consult may reuse the last read of the record. One admission burst, not a policy:
 #: short enough that a revoke made by any route (including one that never came through this
 #: module) is visible on the next request after it, long enough that a page of admin calls does
@@ -234,6 +242,61 @@ def record_revocation(
     return True
 
 
+def record_name_restoration(
+    dir_path: str | os.PathLike[str] | None,
+    identity: Any,
+    entries: Any,
+    *,
+    restored_by: str | None = None,
+    restored_at: Any = None,
+) -> list[dict[str, str]]:
+    """Release a NAME's hold on the admin mint door, durably and visibly (`iid 846`, ``R-3221``).
+
+    The ruling keeps the refusal and permits exactly one early exit: an operator's deliberate
+    re-admission of a revoked name before ``notAfter``, with its own audit trail. This is where that
+    trail becomes durable. One line is appended per held entry, carrying that entry's own serial and
+    expiry beside ``restored_at`` and ``restored_by``, so:
+
+    * **nothing is deleted** — the revocation line stays in the file, and a reader can still see what
+      was revoked, when it was revoked, and who lifted the hold;
+    * **admission is untouched** — the revoked serial is still refused on its serial, because the three
+      serial-keyed reads skip a release line by name (``RESTORED_AT_FIELD``). A restore re-admits a
+      NAME to the mint door; it never resurrects a credential;
+    * **one table, never two** (`iid 838` AC4) — the release rides the record the gate already reads, so
+      no side file, no registry row and no config value can carry this decision;
+    * **it is bounded and re-armable** — any revocation written under the same name AFTER this act is a
+      fresh line with no release beside it, so the name is held again by the next revoke.
+
+    Returns the entries written: empty when no record is configured or nothing was held. Raises what
+    :func:`append` raises — a record this core cannot read restores nothing, which is REQ-3's shape read
+    from the other side.
+    """
+    if not isinstance(identity, str) or not identity.strip():
+        return []
+    name = identity.strip()
+    stamp = now_utc() if restored_at is None else _aware_utc(restored_at, field="restored_at")
+    written: list[dict[str, str]] = []
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        serial = entry.get("serial")
+        if not serial:
+            continue
+        line = append(
+            dir_path,
+            serial,
+            not_after=entry.get("not_after"),
+            revoked_at=entry.get("revoked_at"),
+            plane=entry.get("plane") or "admin",
+            identity=name,
+            restored_at=stamp,
+            restored_by=restored_by,
+        )
+        if line is not None:
+            written.append(line)
+    return written
+
+
 def warn_on_disabled_record(config: Any = None) -> bool:
     """Say it out loud when a record is on disk but nothing is consulting it.
 
@@ -346,6 +409,8 @@ def append(
     revoked_at: Any = None,
     plane: str | None = None,
     identity: str | None = None,
+    restored_at: Any = None,
+    restored_by: str | None = None,
 ) -> dict[str, str] | None:
     """Append one revocation entry. Returns the entry, or ``None`` when no record is configured.
 
@@ -400,6 +465,12 @@ def append(
         entry["plane"] = plane
     if identity and isinstance(identity, str) and identity.strip():
         entry["identity"] = identity.strip()
+    # A release line rides the same envelope as the revocation it answers — same serial, same expiry —
+    # so one table holds both facts and the history is appended to, never rewritten.
+    if restored_at is not None:
+        entry[RESTORED_AT_FIELD] = _aware_utc(restored_at, field=RESTORED_AT_FIELD).isoformat()
+    if restored_by and isinstance(restored_by, str) and restored_by.strip():
+        entry[RESTORED_BY_FIELD] = restored_by.strip()
     line = (json.dumps(entry, separators=(",", ":"), sort_keys=True) + "\n").encode()
 
     parent = path.parent
@@ -484,6 +555,10 @@ def _parse_entry(line: str, *, now: datetime) -> dict[str, Any]:
         entry["plane"] = str(raw["plane"])
     if raw.get("identity"):
         entry["identity"] = str(raw["identity"])
+    if raw.get(RESTORED_AT_FIELD):
+        entry[RESTORED_AT_FIELD] = str(raw[RESTORED_AT_FIELD])
+    if raw.get(RESTORED_BY_FIELD):
+        entry[RESTORED_BY_FIELD] = str(raw[RESTORED_BY_FIELD])
     return entry
 
 
@@ -623,7 +698,9 @@ def revoked_match_keys(
 ) -> frozenset[str]:
     """The serials the record refuses right now, as ``serial_match_key`` values — what a door wants."""
     return frozenset(
-        serial_match_key(e["serial"]) for e in _cached_live_entries(dir_path, timeout_ms=timeout_ms, now=now)
+        serial_match_key(e["serial"])
+        for e in _cached_live_entries(dir_path, timeout_ms=timeout_ms, now=now)
+        if RESTORED_AT_FIELD not in e
     )
 
 
@@ -640,7 +717,11 @@ def revoked_serials(
     rather than answering an empty population: the publisher keeps its last good snapshot and the
     freshness ceiling does the refusing, which is the shipped shape for a failed revocation read.
     """
-    return sorted(e["serial"] for e in _cached_live_entries(dir_path, timeout_ms=timeout_ms, now=now))
+    return sorted(
+        e["serial"]
+        for e in _cached_live_entries(dir_path, timeout_ms=timeout_ms, now=now)
+        if RESTORED_AT_FIELD not in e
+    )
 
 
 def revocation_for(
@@ -663,6 +744,8 @@ def revocation_for(
     if key not in keys:
         return None
     for entry in _cached_live_entries(dir_path, timeout_ms=timeout_ms, now=now):
+        if RESTORED_AT_FIELD in entry:
+            continue
         if serial_match_key(entry["serial"]) == key:
             return {k: v for k, v in entry.items() if not k.startswith("_")}
     return None
@@ -698,10 +781,14 @@ def unexpired_revocations_for_identity(
     if not isinstance(identity, str) or not identity.strip():
         return []
     name = identity.strip()
+    live = _cached_live_entries(dir_path, timeout_ms=timeout_ms, now=now)
+    # A release line names the serial it frees. One released serial lifts the whole hold for that
+    # serial, so the answer stays a property of this table alone — no registry join, no second store.
+    released = {entry["serial"] for entry in live if RESTORED_AT_FIELD in entry}
     return [
         {k: v for k, v in entry.items() if not k.startswith("_")}
-        for entry in _cached_live_entries(dir_path, timeout_ms=timeout_ms, now=now)
-        if entry.get("identity") == name
+        for entry in live
+        if entry.get("identity") == name and RESTORED_AT_FIELD not in entry and entry["serial"] not in released
     ]
 
 

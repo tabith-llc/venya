@@ -162,6 +162,7 @@ address (`R-2963`'s pinned pair).
 | `admin_cert_revoke_refused` | `security` | a revoke attempt this core refused on scope, not a revocation: the serial, the slot `admin_credentials` names for it, the caller's own identity and which arm refused it — cross-slot for a machine certificate, or a person reaching across a slot without spending the ceremony (the O1582 consult) |
 | `admin_cert_revoked` | `security` | an administrator certificate revoked: serial and the admin's free-text reason |
 | `admin_lockout_denied` | `security` | a lockout action refused: admin identity and target |
+| `admin_name_restored` | `security` | an operator re-admitted a revoked admin NAME to the mint door before its expiry (`iid 846`): the name, how many durable-record entries the release covers, their serials, who acted and when. The certificate that was revoked stays revoked — this row names no credential returning, only a name allowed to mint again |
 | `audit_delivery_connection_failure` | `security` | a destination could not be reached: which arm, which attempt, and the failure class — no endpoint address and no batch content |
 | `audit_delivery_gave_up` | `security` | a destination lapsed at the attempt bound and later resumed: arm, attempt count, last error class, and the ledger id span it missed |
 | `audit_delivery_handshake_failure` | `security` | a destination refused our client certificate or the TLS negotiation: which arm and which attempt — a registration problem named as one, never as an outage |

@@ -810,6 +810,38 @@ def create_parser() -> argparse.ArgumentParser:
         help="Path to executor certificate (default: /etc/venya/executor/executor.crt)",
     )
 
+    # admin cert restore-name (iid 846, R-3221): the operator's early exit from the mint gate.
+    admin_cert_restore_parser = admin_cert_sub.add_parser(
+        "restore-name",
+        help="Re-admit a revoked admin name to the mint door (one ceremony; the certificate stays revoked)",
+        description=(
+            "Release an admin identity that this core's durable revocation record is holding against the "
+            "mint door, before its revocations reach their own expiry. It spends one security-key "
+            "ceremony, and the ceremony is spent before the core answers anything about the name. What it "
+            "releases is the NAME, never the credential: every certificate already revoked stays revoked "
+            "and is still refused at admission on its serial, and a revoke written after this act holds "
+            "the name again. Nothing else in the product releases a name — retrying the refused mint, "
+            "logging in again, and refreshing a session each meet the same refusal."
+        ),
+    )
+    admin_cert_restore_parser.add_argument(
+        "--identity",
+        required=True,
+        help="Admin identity (common name) to re-admit to the mint door",
+    )
+    admin_cert_restore_parser.add_argument(
+        "--server-url",
+        dest="server_url",
+        default=None,
+        help="Core server URL (default: from config or VENYA_SERVER_URL)",
+    )
+    admin_cert_restore_parser.add_argument(
+        "--user-id",
+        dest="user_id",
+        default=None,
+        help="User ID to authenticate as for the login session (default: from config)",
+    )
+
     # exec cert renew
     cert_renew_parser = cert_subparsers.add_parser("renew", help="Renew executor certificate")
     cert_renew_parser.add_argument(

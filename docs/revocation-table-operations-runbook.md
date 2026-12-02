@@ -333,6 +333,27 @@ no name, so a revocation recorded that way does not hold a re-mint — while the
 refused at admission on its serial, which is the part the record is for. Revoking that certificate again
 with the current verb writes a named line and puts the name under the gate.
 
+**Getting a name back before its clock runs out — the restore act (ticket 846).** Waiting for the last
+entry's `notAfter` is not the only way an admin identity comes back. `venya admin cert restore-name
+--identity <name>` is the one permitted early exit, and it is deliberately narrow about what it does:
+
+- it is its own verb, reached by its own route. Retrying the refused mint, logging in again, and refreshing
+  a session each meet the same refusal — nothing releases a name except this act;
+- it spends its own security-key ceremony, and the ceremony is spent BEFORE the core answers anything about
+  the name, so the held-or-not state cannot be probed by a caller that has not spent a touch;
+- what it writes is one line per held entry, appended beside the revocation it answers, carrying that entry's
+  serial, its own expiry, the moment of the release and the operator who acted. Nothing is deleted and no
+  line is rewritten, so a reader can still see what was revoked, when, and who lifted the hold;
+- **it releases a NAME, never a credential.** Every certificate already revoked stays revoked and is refused
+  at admission on its serial; the only thing that changes is whether the mint door will sign a fresh one
+  under that name. A revoke written after the restore holds the name again, immediately.
+- if the record is absent or unreadable the act restores nothing and says so — a core that cannot read what
+  it would be releasing does not release it.
+
+The act is journalled as its own audit event (`admin_name_restored`: name, serials, count, who, when) and it
+releases the same population the mint gate reads, so there is no second list of restored names to keep in
+step. On a single-admin core this is the road that keeps a revoke from becoming a lockout.
+
 **Retention: by expiry, never by count.** An entry leaves the record when the certificate it names
 reaches its `notAfter`, and not before. There is no size cap, no newest-K window and no "prune above
 N": the served CRL's 1000-entry limit (`MAX_CRL_ENTRIES`) is a presentation cap on a different
