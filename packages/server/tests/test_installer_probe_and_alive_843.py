@@ -26,7 +26,7 @@ good install on that reading is the second defect.
 
 **Arm 3, the alive gate.** `venya_verify_install` claims success only after the unit it just
 restarted has held an active state across a settle — and, where the caller names a door, after that
-door answered 200 twice. One sample is not enough: `Restart=always` (`systemd/venya-core.service:44`)
+door answered 200 twice. One sample is not enough: `Restart=always` (`systemd/venya-core.service`)
 lifts a unit that cannot load its own config briefly, and the estate measurement behind this ticket
 was `NRestarts=5` then "Start request repeated too quickly" with the success line printed in
 between. A caller that names no unit (`install-venya-executor.sh` at this tip) keeps the file-only
