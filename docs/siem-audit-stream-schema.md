@@ -68,7 +68,7 @@ row; nothing in this table is invented. The wire MSG is produced by
 
 | JSON name | Type | Optionality | Absent versus empty | Source (read at tip) |
 |---|---|---|---|---|
-| `id` | integer | always present | never absent, never empty — primary key minted at insert | `models.py:172` (`id = Column(Integer, primary_key=True)`) |
+| `id` | integer | always present | never absent, never empty — primary key minted at insert; unique within one database incarnation, and a restore restarts that sequence (section 4) | `models.py:172` (`id = Column(Integer, primary_key=True)`) |
 | `event_type` | string (≤64) | always present | never absent, never empty | `models.py:173` (`nullable=False`) |
 | `user_id` | string (≤64) | **optional** | `null` when the ledger value is NULL; `""` is a stored value, not an absence. No FK is intentional: the column stores the auth principal verbatim, including mTLS CNs, and is preserved on user deletion (`models.py:174–181`, comment at `:180`) | `models.py:174` (`nullable=True`) |
 | `fields` | object | **optional** | `null` when the ledger value is NULL (`models.py:183`); when present it is a JSON object — the column serializes dicts with `json.dumps` (`serialize_fields`, same class) | `models.py:183` (`fields = Column(Text, nullable=True)`) |
@@ -81,13 +81,32 @@ are named in full in section 7.
 ## 4. Id carriage and duplicates
 
 - The correlation key is **the core ledger primary key** (`R-2942`), the `id` column above, minted at
-  insert. A receiver deduplicates on `id`.
+  insert. A receiver deduplicates on `id` **together with `timestamp`** — the pair, not the id alone.
+- **The id is unique within one database incarnation.** That is what the primary-key constraint
+  guarantees, and it is a constraint on one table: it says nothing about a table restored from an older
+  backup. A restore or a re-anchor restarts the sequence — nothing in the product repairs it (no `setval`,
+  no `pg_get_serial_sequence`, no `ALTER SEQUENCE ... RESTART` anywhere in `packages/*/src`; the command is
+  in Sources) — so the next row after a rewind can be handed an id this stream already carried,
+  describing a different event.
+- **Why the pair answers that without a new field.** `timestamp` is the row's own write instant, always
+  present and never rewritten (`models.py:184`, `AuditEvent.timestamp`), so a post-restore event carries
+  an id the stream has seen at a moment it has not. A genuine repeat of one event carries both halves
+  byte-identical — `utc_iso` is a pure function of the stored value — so the pair still collapses the
+  duplicates this section is about. The core already reads its own ledger this way: the audit API pages on
+  `(timestamp DESC, id ASC)` (`packages/server/src/server/routes/audit.py:301`, with the same pair as its
+  keyset cursor at `:295-300`), and the note at `:272-274` records that `timestamp` alone is not unique. The
+  two names are complements: the instant separates a reused id, the id separates two rows at one instant.
+- **What the pair does not promise.** No continuity of the id across an incarnation, and it should not:
+  one shape stays indistinguishable to these two names, a reused id at the **identical microsecond** —
+  the mark of a restored clock, not of any write this product makes. Add `event_type` beside them if a
+  rule wants a third name to lean on.
 - Duplicates are **expected**: the permitted delivery claim is "at-least-once, id-keyed, duplicates
   documented, gaps named" (`R-2942`); an end-to-end *exactly-once* sentence is refused
-  (`R-2942` cl.5, wording rule `R-2674` cl.5).
+  (`R-2942` cl.5, wording rule `R-2674` cl.5). "id-keyed" names the column the stream is ordered by; the
+  key a receiver builds its counts on is the pair above.
 - Measured duplicate face: at leg 1372, killing a forwarding sender immediately after TCP accept gave
   **80 arrivals / 40 distinct, zero loss** — the duplicate class is real, counted, and bounded by the
-  `id` key (row 6A of the vendor's internal test record for this release).
+  pair above (row 6A of the vendor's internal test record for this release).
 - Gaps are named, not hidden: the spool drop face is section 7, and the drop counter's visibility
   limits are stated there with their source.
 
@@ -669,6 +688,9 @@ ships — a product posture, not a lane's editorial.
 - **No hash chain and no cryptographic proof** a forwarded event matches the store — forwarded events
   are copies, not proofs (`O1120` answer, section 1).
 - **No exactly-once**, end to end (`R-2942` cl.5; section 4).
+- **No id continuity across a database incarnation.** A restore or a re-anchor restarts the ledger
+  sequence, so `id` names an event within one incarnation only; the pair with `timestamp` is what a
+  receiver deduplicates on (section 4).
 - **No proof of delivery from a send count.** A session the collector refused **with a TLS alert** raises and
   returns no count; a session it closes down with a bare reset after taking the write claims the count
   (leg 1867, section 7). A clean close is confirmation as far as this transport can see — but RFC 5425 defines no
@@ -796,4 +818,13 @@ symbol.
   `:174–181`, `:183`, `:184`; `packages/executor/src/executor/config.py:205` (`ca_cert_path`),
   `:209–211` (`max_buffer_size`), `AuditForwarderConfig::_require_verified_https_remote`;
   `packages/executor/src/executor/audit.py:126–145` (`_SpoolObservability`), `:201` (drop-oldest).
+  Section 4's incarnation bound and its pair were read at the current `dev` tip
+  `747731dd13636ad18d2237e1f4fee9603d515c7e`: `packages/server/src/server/routes/audit.py:272-274` and
+  `:295-301`, and the grep for any shipped sequence repair —
+  `git grep -nE 'setval|pg_get_serial_sequence|restart identity' <tip> -- packages/*/src/*`, which returns
+  nothing. The pathspec is load-bearing: `-- 'packages/*/src'` matches no file at all at a rev, so it reads
+  empty whatever the tree holds. One use of those words does exist elsewhere in the tree,
+  `packages/server/tests/test_siem_export_pack_manifest_bounds_824.py:172`, where a fixture pushes the
+  `audit_events` sequence up to a chosen watermark — a test moving the counter forward, not shipped code
+  repairing a rewind.
 - Fleet rule: offset-aware UTC datetimes everywhere (root engineering rule, root `AGENTS.md` §13).

@@ -62,12 +62,14 @@ One line as the shipped emitter writes it, and one frame as it goes out — meas
   a reset, and an rsyslog relay whose `PermittedPeer` names a certificate it does not recognise — see
   the comment beside that line in `relay-rsyslog.conf`. Our sender splits that close from a real refusal
   (leg 1867): when the write completed and the collector then answered with a bare reset, it claims the
-  line count, because the bytes went and the receiver deduplicates on `venya_event.id`; when the collector
+  line count, because the bytes went and the receiver is expected to deduplicate on the
+  `venya_event.id` + `venya_event.timestamp` pair (no example in this directory does it for them — see the
+  last bullet; schema §4: the id is unique within one database incarnation only); when the collector
   answers with a TLS alert, it reports `SiemDeliveryRefused` and claims nothing. Either way that is the
   at-least-once vocabulary `R-2958` cl.1 names, working as designed, not a proven loss: the records may
-  well be sitting in your collector. Check the collector — count the `venya_event.id` values that
-  arrived — rather than reading the exception as the outcome, and expect a retry to duplicate what the
-  first attempt already stored, because that duplication is the same promised face.
+  well be sitting in your collector. Check the collector — count the `venya_event.id` +
+  `venya_event.timestamp` pairs that arrived — rather than reading the exception as the outcome, and
+  expect a retry to duplicate what the first attempt already stored, because that duplication is the same promised face.
 * **Frame sizes are not bounded by the product.** The `fields` column is free-form and command text,
   role permission lists and command-policy lists ship verbatim (schema §5, disclosure). Measured
   serialisations at this pen: typical `command_executed` 262 B; `role_created` with 200 permissions
@@ -182,7 +184,10 @@ for the face it describes.
 2. **A duplicate is kept, not collapsed — on both.** Neither collector deduplicates (Logstash retained
    4 arrivals for 1 distinct id; fluentd 2 for 1). That is the at-least-once, id-keyed face of
    `R-2942` seen from the receiving end: deduplication is the SIEM's duty, and a rule that counts
-   events double-counts until it keys on `id`.
+   events double-counts until it keys on `id` together with `timestamp`. Keying on `id` alone is the one
+   shape that can quietly merge two different events: the id is unique within one database incarnation,
+   and a restore or a re-anchor restarts the sequence, so a later event can be handed an id this stream
+   already carried. The pair separates them, because the write instant cannot be the same twice.
 3. **Event-time resolution differs from the wire's.** Logstash `@timestamp` is millisecond-resolution,
    so microseconds survive only inside `[venya_event][timestamp]`; fluentd is configured above to take
    event time from the JSON field with `%N`. Order by the JSON field.
@@ -245,8 +250,8 @@ for the face it describes.
    line appears in the relay log at all, the next record's syslog header is appended inside the previous
    record (so one event survives only as a headerless JSON fragment), the stream resynchronises after
    it, and the sender sees an orderly close and returns rc 0 — the loss is undetectable from the sending
-   side. So put the count-aware hop in front, and keep counting arrivals by `venya_event.id` against
-   what the sender returned: that census is not belt-and-suspenders, it is the only check that catches
+   side. So put the count-aware hop in front, and keep counting arrivals by the `venya_event.id` +
+   `venya_event.timestamp` pair against what the sender returned: that census is not belt-and-suspenders, it is the only check that catches
    the over-declared direction, where a run returns a count and an event is gone. A receiver that *did*
    resynchronise would be resuming mid-record, which is the ambiguity `R-2955`
    exists to end; fluentd 1.19.4 drops rather than resynchronises, and leg 1748 measured the drop.
@@ -403,7 +408,7 @@ git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collect
   and nothing older. So "validated but not forwarded" is no longer a fair
   disclaimer, and what replaces it is narrower: that same run measured what the hop does with a count
   that lies, and an over-declared count is absorbed there without a log line (item 7 above), so the
-  check an operator owes is the `venya_event.id` census, not a start.
+  check an operator owes is the `venya_event.id` + `venya_event.timestamp` census, not a start.
 * **What is still not proven about the two alert queries: that they dispatch.** They are queries in
   comments, not alert objects — `props.conf` cannot hold an alert on this build (see the table row
   above), and no `savedsearches.conf` ships here. Leg 1835 put both searches from `splunk/props.conf`
@@ -426,5 +431,9 @@ git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collect
   built nothing) — so `docs/controls.md` still says nothing ships, and this directory changes no
   shipping claim.
 * **No exactly-once, and no delivery proof from a send count** (`R-2942` cl.5, `R-2958` cl.1).
-* **No deduplication, retention, or alert design.** Those are yours; these files only keep the
-  vocabulary honest and the failures visible.
+* **No deduplication, retention, or alert design.** This directory does not deduplicate: each example
+  forwards what arrives, so every repeat reaches your index as its own record, and that is deliberate — a
+  collector that quietly dropped records would be indistinguishable from a broken pipeline. What you add is
+  a rule on the receiving side, keyed on the (`id`, `timestamp`) pair named in
+  [`../../siem-audit-stream-schema.md`](../../siem-audit-stream-schema.md) §4 — the pair, because the id is
+  unique within one database incarnation and a restore or a re-anchor restarts that sequence.
