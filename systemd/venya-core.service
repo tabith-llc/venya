@@ -1,6 +1,13 @@
 [Unit]
 Description=Venya Core Server
 After=network.target
+# #878: keep the retrying, calmly. systemd's shipped defaults (5 starts in 10 s) park this unit in
+# failed after "Start request repeated too quickly", so a database that is briefly unreachable left
+# the core down until someone with root ran `systemctl reset-failed`. The executor takes the
+# opposite pins (#24: 300/5) because a permanent register rejection SHOULD park there; here the
+# start-rate cap is switched off, which is what turns a stuck service into a self-healing one. The
+# process posture is unchanged — a core without its database still refuses to serve, loudly.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -42,6 +49,9 @@ Environment=VENYA_METRICS_PORT=10011
 # inline in this 0644 unit (that leaks the secret to every local user).
 EnvironmentFile=-/etc/venya/venya-core.env
 Restart=always
+# #878: 5 s between attempts, so an unreachable database costs twelve attempts an hour and one
+# ERROR line each, not the 100 ms default's ten-a-second. Paced, not capped.
+RestartSec=5s
 
 # Capability isolation: mlock requires CAP_IPC_LOCK
 AmbientCapabilities=CAP_IPC_LOCK
