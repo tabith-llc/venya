@@ -92,7 +92,7 @@ def test_the_ceiling_is_defined_exactly_once_in_the_shipped_tree() -> None:
     The negative half runs the same predicate over a copy carrying an extra definition: a scan that cannot
     report a second home would make the positive assertion a formality.
     """
-    sources = {p: p.read_text(encoding="utf-8") for p in REPO.rglob("packages/*/src/**/*.py")}
+    sources = {p: p.read_text(encoding="utf-8") for p in REPO.glob("packages/*/src/**/*.py")}
     homes = {p: vals for p, vals in ((p, _module_level_definitions(t)) for p, t in sources.items()) if vals}
     assert list(homes) == [CA_SRC], (
         f"the ceiling is defined in {len(homes)} file(s): {'; '.join(str(p) for p in homes)}. One home is what "
