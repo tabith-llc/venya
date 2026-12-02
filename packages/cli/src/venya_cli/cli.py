@@ -210,6 +210,12 @@ def create_parser() -> argparse.ArgumentParser:
     audit_parser.add_argument("--end-date", help="End date (ISO format)")
     audit_parser.add_argument("--days", type=int, help="Query last N days")
     audit_parser.add_argument("--hours", type=int, help="Query last N hours")
+    # #874: the route has filtered on this all along (server/routes/audit.py, the `event_type`
+    # branch); the flag names it so one event family is readable without paging the whole log.
+    audit_parser.add_argument(
+        "--event-type",
+        help="Filter by event type, exact match (e.g. secret_value_disclosed)",
+    )
     audit_parser.add_argument("--limit", type=int, default=100, help="Max results (default 100)")
     audit_parser.add_argument("--offset", type=int, default=0, help="Result offset")
     audit_parser.add_argument(

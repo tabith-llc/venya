@@ -724,6 +724,10 @@ def cmd_audit(client: APIClient, args: Any) -> int:
             params["days"] = args.days
         if args.hours:
             params["hours"] = args.hours
+        # #874: sent only when set, like the filters above — the route filters on `is not None`, so an
+        # empty value on the wire would select events of the empty type and print nothing.
+        if getattr(args, "event_type", None):
+            params["event_type"] = args.event_type
         params["limit"] = args.limit
         params["offset"] = args.offset
 
