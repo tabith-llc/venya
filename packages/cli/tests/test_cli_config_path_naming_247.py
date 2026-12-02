@@ -38,7 +38,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from venya_cli import api_client
 from venya_cli.api_client import APIClient, Config, config_source_problem
 from venya_cli.cli import _install_stderr_tee, _operator_error_line, create_parser, main
 from venya_cli.commands import _https_refusal, cmd_config_show, run_command
@@ -159,9 +158,9 @@ class TestConfigShowNamesItsInput:
         """AC4, the row the finding ran as its control: the variable absent and the file
         present at the default path — resolution and every printed line are unchanged.
 
-        `DEFAULT_CONFIG_FILE` is a module constant frozen at import from the real HOME, so
-        the cell patches the face the test is about rather than trusting HOME alone: this
-        is also why no cell here may read this box's own `~/.config/venya`.
+        Resolution is call-time now (`default_config_file()`, #884), so the scratch HOME alone
+        isolates this cell — that is also why no cell here may read this box's own
+        `~/.config/venya`.
         """
         home = _isolate_home(tmp_path, monkeypatch)
         monkeypatch.delenv("VENYA_CONFIG", raising=False)
@@ -169,7 +168,6 @@ class TestConfigShowNamesItsInput:
         cfg_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         cfg = cfg_dir / "config.json"
         cfg.write_text('{"server_url": "' + CONFIGURED_URL + '"}')
-        monkeypatch.setattr(api_client, "DEFAULT_CONFIG_FILE", cfg)
         client = APIClient()
         assert cmd_config_show(client) == 0
         cap = capsys.readouterr()

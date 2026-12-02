@@ -50,7 +50,18 @@ def default_config_dir() -> Path:
     return Path.home() / ".config" / "venya"
 
 
-# Default config file location
+def default_config_file() -> Path:
+    """The config file inside the platform config directory, resolved when it is used.
+
+    Resolution happens here rather than at import, so a caller that sets ``HOME`` (or
+    ``APPDATA``) after this module is loaded gets the path that is true now (#884).
+    """
+    return default_config_dir() / "config.json"
+
+
+# Frozen at import, and kept only because `test_cli_config_path_naming_247.py` and the parallel
+# mcp `config.py` copy are pinned to these names. No src site may read them for a live path:
+# call default_config_dir() / default_config_file() instead (#884).
 DEFAULT_CONFIG_DIR = default_config_dir()
 DEFAULT_CONFIG_FILE = DEFAULT_CONFIG_DIR / "config.json"
 
@@ -108,7 +119,7 @@ def config_source_problem(config_file: Path) -> str | None:
             return None
     line = (
         f"VENYA_CONFIG is set to '{config_file}', which {cause} — it must name the config "
-        f"FILE (default: {default_config_dir() / 'config.json'})"
+        f"FILE (default: {default_config_file()})"
     )
     # The mistake this row was measured on is pointing the variable at the DIRECTORY,
     # because every other sentence about this state says "in ~/.config/venya". When a
@@ -554,7 +565,7 @@ class Config:
             if env:
                 config_file = Path(env)
                 self.named_by_operator = True
-        self.config_file = config_file or DEFAULT_CONFIG_FILE
+        self.config_file = config_file or default_config_file()
         # None while the named path read; otherwise the one sentence that says why it
         # did not (#247). `read` records that bytes were actually parsed into _data.
         self.source_error: str | None = None
