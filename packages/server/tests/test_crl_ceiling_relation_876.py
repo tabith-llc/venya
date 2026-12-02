@@ -36,6 +36,7 @@ from __future__ import annotations
 import ast
 import importlib
 import inspect
+import re
 from pathlib import Path
 
 import pytest
@@ -78,6 +79,11 @@ def _generate_crl_defaults(source: str) -> list[ast.expr | None]:
 
 def _named_ceiling(node: ast.expr | None) -> bool:
     return isinstance(node, ast.Name) and node.id == CEILING
+
+
+def _import_levels(source: str) -> dict[str, int]:
+    """`{imported name: relative-import level}` for every `from . import …` in `source`."""
+    return {a.name: n.level for n in ast.walk(ast.parse(source)) if isinstance(n, ast.ImportFrom) for a in n.names}
 
 
 def test_the_ceiling_is_defined_exactly_once_in_the_shipped_tree() -> None:
@@ -127,7 +133,7 @@ def test_the_route_reexports_the_ceiling_it_limits_by_instead_of_defining_it() -
     tree = ast.parse(text)
     assert not _module_level_definitions(text), "the route defines the ceiling again, making a bump two edits"
 
-    levels = {a.name: n.level for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
+    levels = _import_levels(text)
     assert levels.get(CEILING) == 2, f"the route must import the ceiling from ..ca, saw level {levels.get(CEILING)}"
 
     limits = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "limit"]
@@ -135,10 +141,13 @@ def test_the_route_reexports_the_ceiling_it_limits_by_instead_of_defining_it() -
         any(isinstance(a, ast.Name) and a.id == CEILING for a in n.args) for n in limits
     ), "no fetch limits itself by the ceiling name any more, so the cap and the disclosure can drift apart"
 
-    # Paired negative: the same predicate over a copy where the route restates a number instead of importing.
-    restated = text.replace(f"from ..ca import CAManager, {CEILING},", "from ..ca import CAManager,", 1)
-    assert restated != text, "the negative half planted nothing: the route's import moved"
-    assert _module_level_definitions(restated + f"\n{CEILING} = 2000\n") == [
+    # Paired negative: the same reading of a copy where the route stops importing the name. The drop is
+    # written against the name, not the line, because the order inside the import is the formatter's.
+    dropped = re.sub(rf",\s*{CEILING}\b|{CEILING}\b,\s", "", text, count=1)
+    assert dropped != text, "the negative half planted nothing: the route's import moved"
+    ast.parse(dropped)  # the plant has to stay valid Python, or it proves nothing about the real file
+    assert _import_levels(dropped).get(CEILING) is None, "a route that stopped importing it passes anyway"
+    assert _module_level_definitions(dropped + f"\n{CEILING} = 2000\n") == [
         2000
     ], "a route-local ceiling would pass this cell unreported"
 
