@@ -20,7 +20,14 @@ four forms map to one key). The enforcement halves are in
 serial-form revocation).
 """
 
-from core.utils.cert_serial import canonical_serial, parse_serial, serial_match_clause, serial_match_key, serials_equal
+from core.utils.cert_serial import (
+    SERIAL_HEX_MIN_WIDTH,
+    canonical_serial,
+    parse_serial,
+    serial_match_clause,
+    serial_match_key,
+    serials_equal,
+)
 
 # A serial whose canonical hex has a zero leading nibble — the #481 slice.
 PADDED = "0a1b2c3d4e5f6071"
@@ -29,6 +36,15 @@ INT_VALUE = int(PADDED, 16)
 
 # The four spellings legacy revocation rows hold (acceptance criterion 2).
 LEGACY_FORMS = (PADDED, PADDED.upper(), UNPADDED, UNPADDED.upper())
+
+# The #862 slice: a 20-byte CA serial whose top nibble is zero. CA_39 is the value
+# `openssl x509 -serial` printed for raw-15's certificate minus its leading zero,
+# CA_40 is what the DER print shows. Both spellings are one serial.
+CA_39 = "e206ba5020182f5a5781931698f8054918b0ef1"  # pragma: allowlist secret
+CA_40 = "0" + CA_39  # pragma: allowlist secret
+OTHER_CA_40 = "0e207ba5020182f5a5781931698f8054918b0ef1"  # pragma: allowlist secret
+# A 40-hex serial with a non-zero top nibble: already even, must not move.
+PLAIN_40 = "5803696f1234567890abcdef1234567890f69d0b"  # pragma: allowlist secret
 
 
 class TestCanonicalSerial:
@@ -162,3 +178,113 @@ class TestSerialMatchClause:
                 )
             ).all()
             assert sorted(r[0] for r in rows) == sorted(LEGACY_FORMS)
+
+    def test_a_row_stored_before_the_width_fix_is_still_found(self):
+        """The upgrade seam (#862, leg 2155): the store already holds 39-hex rows
+        for CA credentials whose top nibble is zero, and a reader after this fix
+        presents the 40-hex form of the same serial. No migration rewrites the old
+        text, so the clause has to reach BOTH — one predicate, both spellings."""
+        from core.iam.models import AdminCertRevocation, Base
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine, tables=[AdminCertRevocation.__table__])
+        Session = sessionmaker(bind=engine)
+        with Session() as s:
+            s.add(AdminCertRevocation(serial_number=CA_39, reason="stored-before-fix"))
+            s.add(AdminCertRevocation(serial_number=CA_40, reason="stored-after-fix"))
+            s.add(AdminCertRevocation(serial_number=OTHER_CA_40, reason="neighbour"))
+            s.commit()
+
+            # The certificate integer (what a reader holds) finds both vintages...
+            hits = (
+                s.query(AdminCertRevocation)
+                .filter(serial_match_clause(AdminCertRevocation.serial_number, int(CA_40, 16)))
+                .all()
+            )
+            assert {h.reason for h in hits} == {"stored-before-fix", "stored-after-fix"}
+            # ...and so does the 40-hex text the widened writer now emits.
+            by_text = (
+                s.query(AdminCertRevocation).filter(serial_match_clause(AdminCertRevocation.serial_number, CA_40)).all()
+            )
+            assert {h.reason for h in by_text} == {"stored-before-fix", "stored-after-fix"}
+            # Negative half: the neighbour serial still finds only its own row, so
+            # the tolerance has not become a prefix match at the SQL side either.
+            neighbour = (
+                s.query(AdminCertRevocation)
+                .filter(serial_match_clause(AdminCertRevocation.serial_number, OTHER_CA_40))
+                .all()
+            )
+            assert [n.reason for n in neighbour] == ["neighbour"]
+
+
+class TestSerialWidthIsPreserved:
+    """#862's root: 16 is a FLOOR, so a serial whose top nibble is zero used to be
+    written one digit short of the width the certificate carries. These cells pin
+    the writer against ``openssl x509 -serial`` (the DER width) and pin the two
+    classes that must NOT move: the 16-hex boot/leaf serial, and a serial that is
+    already even."""
+
+    def test_a_thirtynine_digit_serial_pads_to_the_der_width(self):
+        """The defect itself: raw-15's live value, the arm that refused to be found."""
+        assert len(CA_39) == 39
+        assert canonical_serial(CA_39) == CA_40
+        assert canonical_serial(int(CA_40, 16)) == CA_40
+        assert len(canonical_serial(int(CA_40, 16))) == 40
+
+    def test_a_forty_digit_serial_does_not_grow(self):
+        """Paired negative: an already-even serial is not re-padded to 42."""
+        assert canonical_serial(PLAIN_40) == PLAIN_40
+        assert canonical_serial(int(PLAIN_40, 16)) == PLAIN_40
+
+    def test_a_sixteen_digit_serial_keeps_its_width(self):
+        """Paired negative: the 8-byte leaf/boot class (#481's own shape) is untouched."""
+        assert canonical_serial(INT_VALUE) == PADDED
+        assert canonical_serial(PADDED) == PADDED
+        assert len(canonical_serial(0)) == 16
+
+    def test_the_floor_and_the_even_rule_together_below_sixteen(self):
+        """Short values keep the 16 floor; the floor is already even, so no creep."""
+        for value, want in ((0xABCDEF, 16), (int(UNPADDED, 16), 16), (int("f" * 15, 16), 16)):
+            out = canonical_serial(value)
+            assert len(out) == want, f"{value:x} -> {out!r}"
+            assert int(out, 16) == value
+
+    def test_an_odd_width_above_the_floor_pads_by_one(self):
+        """37 digits -> 38, 17 -> 18: the rule is the value's own width, rounded up to even."""
+        for digits in (17, 19, 21, 37, 63):
+            value = int("a" + "b" * (digits - 1), 16)
+            out = canonical_serial(value)
+            assert len(out) == digits + 1, f"{digits} -> {len(out)}"
+            assert int(out, 16) == value
+
+    def test_canonical_serial_stays_idempotent_over_the_widened_form(self):
+        """Re-rendering must not creep a second digit (the 39 -> 40 -> 42 trap)."""
+        for form in (CA_39, CA_40, int(CA_40, 16), PADDED, UNPADDED, PLAIN_40, "0x" + CA_39):
+            once = canonical_serial(form)
+            assert canonical_serial(once) == once, form
+
+    def test_every_spelling_of_one_serial_still_keys_the_same(self):
+        """The no-migration proof: the compare key is the stripped integer, so the
+        width fix moves the stored TEXT and cannot move a single lookup."""
+        key = serial_match_key(int(CA_40, 16))
+        assert key == CA_39.upper()
+        for form in (CA_39, CA_39.upper(), CA_40, CA_40.upper(), "0" * 5 + CA_39, int(CA_40, 16)):
+            assert serial_match_key(form) == key, form
+            assert serials_equal(form, int(CA_40, 16)), form
+        assert not serials_equal(CA_40, OTHER_CA_40)
+
+    def test_random_draws_come_back_even_and_lossless(self):
+        """The measured population, not one hand-picked value: ``x509.random_serial_number``
+        draws the CA road's 20-byte serial, ~1 draw in 7 renders short of even."""
+        from cryptography import x509
+
+        for _ in range(200):
+            serial = x509.random_serial_number()
+            out = canonical_serial(serial)
+            bare = format(serial, "x")
+            assert len(out) % 2 == 0, f"{bare} -> {out!r}"
+            assert len(out) >= SERIAL_HEX_MIN_WIDTH
+            assert int(out, 16) == serial
+            assert serial_match_key(out) == serial_match_key(serial)
