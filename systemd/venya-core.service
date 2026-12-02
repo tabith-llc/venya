@@ -49,7 +49,7 @@ Environment=VENYA_METRICS_PORT=10011
 # inline in this 0644 unit (that leaks the secret to every local user).
 EnvironmentFile=-/etc/venya/venya-core.env
 Restart=always
-# #878: 5 s between attempts, so an unreachable database costs twelve attempts an hour and one
+# #878: 5 s between attempts, so an unreachable database costs twelve attempts a minute and one
 # ERROR line each, not the 100 ms default's ten-a-second. Paced, not capped.
 RestartSec=5s
 
