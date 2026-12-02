@@ -285,7 +285,7 @@ class TestRefusedSessionIsNotDelivery:
         This is the SAME wire shape as rsyslog's PermittedPeer reset after a completed store (leg 1867,
         estate report 419 §4). The transport cannot distinguish them. `write_done=True` → the count is
         claimed at-least-once; the server did receive the bytes (kernel-buffered) regardless of whether
-        it read them. The receiver deduplicates on `id` (schema §4).
+        it read them. The receiver deduplicates on `id` with `timestamp` (schema §4).
         """
         tls_max = ssl.TLSVersion.TLSv1_3 if version == "1.3" else ssl.TLSVersion.TLSv1_2
         collector = _Collector(mtls, tls_max=tls_max, arm="refuse")
