@@ -1365,8 +1365,8 @@ def _build_san_for_identity(identity: str) -> x509.SubjectAlternativeName:
 
 
 #: The first words of the admin mint gate's refusal, and the handle the CLI matches on.
-#: ``packages/cli/src/venya_cli/commands.py`` carries the same literal in its renew road; the two are
-#: pinned to each other by a cell in each package (the CLI cannot import the server).
+#: The renew road in the CLI package carries the same literal; the two are pinned to each other by a
+#: cell in each package (the CLI cannot import the server).
 ADMIN_MINT_REFUSAL_MARKER = "Admin mint refused:"
 
 
@@ -1381,7 +1381,7 @@ class AdminMintRefusedByRevocationRecord(ValueError):
     """
 
 
-def _refuse_mint_under_unexpired_revocation(identity: str, *, site: str) -> None:
+def _refuse_mint_under_unexpired_revocation(identity: str, *, signer: str) -> None:
     """Refuse to mint an admin credential under a name the durable record still holds (iid 846).
 
     Admission is untouched: the name is on the allow-list AND the serial is not revoked, as shipped.
@@ -1408,7 +1408,9 @@ def _refuse_mint_under_unexpired_revocation(identity: str, *, site: str) -> None
 
     Args:
         identity: The admin identity the mint is about to write into the CN and the SAN.
-        site: Which mint is asking, for the journal line only.
+        signer: Which mint is asking, for the journal line only. Deliberately NOT named `site`: the seam's
+            site-label collector walks every ``site=`` keyword as a Prometheus label value
+            (`test_revocation_scan_bound_654.py`), and a journal word must not enter that vocabulary.
     """
     record_dir, timeout_ms = revocation_record.settings(None)
     if record_dir is None:
@@ -1428,7 +1430,7 @@ def _refuse_mint_under_unexpired_revocation(identity: str, *, site: str) -> None
     logger.warning(
         "Admin mint refused at %s: the durable revocation record holds %d unexpired revocation%s under "
         "identity %r (serials %s), the last of them standing until %s (#846).",
-        site,
+        signer,
         count,
         "s" if count != 1 else "",
         identity,
@@ -1644,7 +1646,7 @@ class AdminCAManager:
         """
         # iid 846: the mint gate runs before anything is drawn, so a refused name costs no serial, no
         # keypair and no CA load. Raising here leaves the caller's transaction unchanged.
-        _refuse_mint_under_unexpired_revocation(admin_identity, site="sign_admin_cert")
+        _refuse_mint_under_unexpired_revocation(admin_identity, signer="sign_admin_cert")
         ca_cert, ca_key = self._load_ca_cert_and_key()
         now = datetime.now(UTC)
         serial = int.from_bytes(secrets.token_bytes(8), "big")
@@ -1776,7 +1778,7 @@ class AdminCAManager:
         # iid 846: same gate on the human/elevation road, ahead of the CA load and the serial draw. A
         # refusal is a ValueError, so the caller answers 400 with this text and the token burn rolls
         # back with the transaction — no ceremony spent on a name the record still holds.
-        _refuse_mint_under_unexpired_revocation(identity, site="sign_admin_csr")
+        _refuse_mint_under_unexpired_revocation(identity, signer="sign_admin_csr")
         ca_cert, ca_key = self._load_ca_cert_and_key()
         now = datetime.now(UTC)
         serial = int.from_bytes(secrets.token_bytes(8), "big")
