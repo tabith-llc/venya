@@ -211,14 +211,15 @@ def test_the_shipped_page_names_the_same_pair_and_no_longer_the_id_alone():
     assert "A receiver deduplicates on `id`.\n" not in text, "the id-alone instruction is still in the page"
 
 
-def test_every_collector_surface_that_taught_the_key_teaches_the_pair():
-    """The four surfaces the ticket's census names, plus the two it did not (fluentd, splunk).
+def test_every_collector_surface_says_it_does_not_deduplicate_and_names_the_pair():
+    """The five collector surfaces cannot disagree about who does the collapsing.
 
-    Each file is asked for its own dialect of the same sentence, and each is asked for the word
-    `restore`, which is the bound an operator needs before building a rule on the key.
+    Each file is asked for the same three things in its own dialect: the plain statement that it does not
+    deduplicate, both halves of the key, and the word `restore` — the bound an operator needs before
+    building a rule on the pair. Behaviour and advice are one sentence or neither: a file that started
+    dropping repeats without saying so, or kept saying it keys on the id, reads red here.
     """
     surfaces = [
-        SCHEMA_DOC,
         REPO / "docs" / "siem" / "collectors" / "README.md",
         REPO / "docs" / "siem" / "collectors" / "logstash" / "venya-audit.conf",
         REPO / "docs" / "siem" / "collectors" / "fluentd" / "venya-audit.conf",
@@ -227,5 +228,16 @@ def test_every_collector_surface_that_taught_the_key_teaches_the_pair():
     ]
     for path in surfaces:
         text = path.read_text()
-        assert "timestamp" in text, f"{path.name} still keys on the id alone"
-        assert "restore" in text, f"{path.name} gives the key without its bound"
+        assert "does not deduplicate" in text.lower(), f"{path.relative_to(REPO)} implies a collapse it never performs"
+        assert "timestamp" in text, f"{path.relative_to(REPO)} still keys on the id alone"
+        assert "restore" in text, f"{path.relative_to(REPO)} gives the key without its bound"
+
+
+def test_the_one_vendor_native_rule_is_named_where_the_vendor_has_one():
+    """Splunk ships `dedup` as a search command, so its surface points at it by name.
+
+    The other three have no in-tree collapse to point at, and their text says so instead of inventing a
+    setting; this cell exists so the splunk sentence cannot be dropped while the others keep their claim.
+    """
+    text = (REPO / "docs" / "siem" / "collectors" / "splunk" / "props.conf").read_text()
+    assert "| dedup venya_event.id, venya_event.timestamp" in text

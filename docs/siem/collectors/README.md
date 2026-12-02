@@ -62,9 +62,9 @@ One line as the shipped emitter writes it, and one frame as it goes out — meas
   a reset, and an rsyslog relay whose `PermittedPeer` names a certificate it does not recognise — see
   the comment beside that line in `relay-rsyslog.conf`. Our sender splits that close from a real refusal
   (leg 1867): when the write completed and the collector then answered with a bare reset, it claims the
-  line count, because the bytes went and the receiver deduplicates on the `venya_event.id` +
-  `venya_event.timestamp` pair (schema §4: the id is unique within one database incarnation only);
-  when the collector
+  line count, because the bytes went and the receiver is expected to deduplicate on the
+  `venya_event.id` + `venya_event.timestamp` pair (no example in this directory does it for them — see the
+  last bullet; schema §4: the id is unique within one database incarnation only); when the collector
   answers with a TLS alert, it reports `SiemDeliveryRefused` and claims nothing. Either way that is the
   at-least-once vocabulary `R-2958` cl.1 names, working as designed, not a proven loss: the records may
   well be sitting in your collector. Check the collector — count the `venya_event.id` +
@@ -408,7 +408,9 @@ git diff 7bd5ddf93ddd25708b6c4b47675b5e41ddc7e669..ae50a1e4 -- docs/siem/collect
   built nothing) — so `docs/controls.md` still says nothing ships, and this directory changes no
   shipping claim.
 * **No exactly-once, and no delivery proof from a send count** (`R-2942` cl.5, `R-2958` cl.1).
-* **No deduplication, retention, or alert design.** Those are yours; what these files hand you is the
-  key worth building on — the (`id`, `timestamp`) pair named in
-  [`../../siem-audit-stream-schema.md`](../../siem-audit-stream-schema.md) §4 — plus honest vocabulary and
-  visible failures.
+* **No deduplication, retention, or alert design.** This directory does not deduplicate: each example
+  forwards what arrives, so every repeat reaches your index as its own record, and that is deliberate — a
+  collector that quietly dropped records would be indistinguishable from a broken pipeline. What you add is
+  a rule on the receiving side, keyed on the (`id`, `timestamp`) pair named in
+  [`../../siem-audit-stream-schema.md`](../../siem-audit-stream-schema.md) §4 — the pair, because the id is
+  unique within one database incarnation and a restore or a re-anchor restarts that sequence.

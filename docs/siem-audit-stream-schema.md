@@ -85,8 +85,8 @@ are named in full in section 7.
 - **The id is unique within one database incarnation.** That is what the primary-key constraint
   guarantees, and it is a constraint on one table: it says nothing about a table restored from an older
   backup. A restore or a re-anchor restarts the sequence — nothing in the product repairs it (no `setval`,
-  no `pg_get_serial_sequence`, no `ALTER SEQUENCE ... RESTART` anywhere in `packages/*/src`, re-read at
-  the tip in Sources) — so the next row after a rewind can be handed an id this stream already carried,
+  no `pg_get_serial_sequence`, no `ALTER SEQUENCE ... RESTART` anywhere in `packages/*/src`; the command is
+  in Sources) — so the next row after a rewind can be handed an id this stream already carried,
   describing a different event.
 - **Why the pair answers that without a new field.** `timestamp` is the row's own write instant, always
   present and never rewritten (`models.py:184`, `AuditEvent.timestamp`), so a post-restore event carries
@@ -798,8 +798,12 @@ symbol.
   `:209–211` (`max_buffer_size`), `AuditForwarderConfig::_require_verified_https_remote`;
   `packages/executor/src/executor/audit.py:126–145` (`_SpoolObservability`), `:201` (drop-oldest).
   Section 4's incarnation bound and its pair were read at the current `dev` tip
-  `747731dd13636ad18d2237e1f4fee9603d515c7e`: `packages/server/src/server/routes/audit.py:272-274`,
+  `747731dd13636ad18d2237e1f4fee9603d515c7e`: `packages/server/src/server/routes/audit.py:272-274` and
   `:295-301`, and the grep for any shipped sequence repair —
-  `git grep -cE 'setval|pg_get_serial_sequence|restart identity'` over
-  `packages/*/src`, which returned no file at all.
+  `git grep -nE 'setval|pg_get_serial_sequence|restart identity' <tip> -- packages/*/src/*`, which returns
+  nothing. The pathspec is load-bearing: `-- 'packages/*/src'` matches no file at all at a rev, so it reads
+  empty whatever the tree holds. One use of those words does exist elsewhere in the tree,
+  `packages/server/tests/test_siem_export_pack_manifest_bounds_824.py:172`, where a fixture pushes the
+  `audit_events` sequence up to a chosen watermark — a test moving the counter forward, not shipped code
+  repairing a rewind.
 - Fleet rule: offset-aware UTC datetimes everywhere (root engineering rule, root `AGENTS.md` §13).
