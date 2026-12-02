@@ -637,6 +637,27 @@ line nor the counter is a delivery failure claim in either direction and neither
 row: `R-3040` cl.9 keeps exactly two announced delivery failure types, and a refused-at-accept session is
 not a third.
 
+### What a stopped delivery says in the log (`iid 873`)
+
+An operator working a stream that has gone quiet greps the core's journal, so the three sentences the
+shipped code prints when delivery stops are written here exactly as the code spells them — placeholders
+included, because that is the text the operator matches against. They are the log face of the state this
+section already defines and they promise nothing new: `venya_siem_destination_lapsed` remains the metric
+for the same posture, and its absence from a scrape on a deployment with no configured stream is still
+the finding stated in `docs/deployment-config.md`. These lines make a lapse readable in the journal; they
+do not make it observable on a face where it is not. The console line named just above this subsection is not a
+fourth stop sentence: it prints on a session the collector wrote to and then closed, so delivery did not stop and
+the count was claimed. This table is the stop census, not the whole of what the stream prints.
+
+| The line, as the code prints it | Where it comes from | What it means, and what to do |
+|---|---|---|
+| `SIEM drain: destination %r gave up after %d attempt(s) and is lapsed — it no longer holds the buffer, and the span it misses is announced when it resumes.` | `core.siem_stream.SiemDrain.cycle`, at the `delivery_attempt_bound` | This destination stopped holding the shared buffer back. The rows are still in the ledger; the collector is the missing half. Repair the route or the sink, then watch for that destination's `resumed` statement, which names the id span it missed. |
+| `SIEM stream: %d event(s) left the stream unsent because its buffer was full with a send in flight (%d this process). The ledger holds every one of them; the wire does not. Raise siem.max_buffer_size, or read this as the collector slower than the core.` | `server.siem_stream_runtime.SiemStream.stage` | The core is producing faster than this destination drains. Nothing left the ledger; what is missing is the copy on the sink. Raise `siem.max_buffer_size`, or treat the collector as the slow side. |
+| `SIEM stream armed: %s to %s is armed and currently unreachable (%s). Classes: %s. The core starts and serves as normal, the audit ledger holds every row, and this destination is dialed again as soon as the stream has rows to send. Read the collector as incomplete until it answers.` | `server.siem_stream_runtime.announce_arm`, once per destination at boot | One connect per destination at boot, not a health check: the address answered the door or it did not. The core is healthy either way, and the arm dials again on the next batch. Read the collector as incomplete until it answers. |
+
+Cells binding these three strings to the code that prints them:
+`packages/server/tests/test_siem_stop_lines_documented_873.py`.
+
 **The pack, later (`R-2951`)**: the Governance Export Pack becomes a *rendering of the ledger
 derived from this schema* — not a parallel pipeline. One schema of record governs both artifacts;
 that derivation scope lives here, in this document, because `R-2951` operative 4 put it here.
