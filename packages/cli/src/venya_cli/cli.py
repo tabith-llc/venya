@@ -437,6 +437,21 @@ def create_parser() -> argparse.ArgumentParser:
         help="CA directory path (default: /var/lib/venya/ca)",
     )
 
+    # admin export-sender-ca-cert
+    export_sender_cert_parser = admin_sub.add_parser(
+        "export-sender-ca-cert",
+        help="Export the sender-issuing CA certificate (the public half a collector anchor is copied from)",
+    )
+    export_sender_cert_parser.add_argument(
+        "--output",
+        "-o",
+        help="Output file path (default: stdout)",
+    )
+    export_sender_cert_parser.add_argument(
+        "--ca-dir",
+        help="CA directory path (default: /var/lib/venya/ca)",
+    )
+
     # admin export-ca-key
     export_key_parser = admin_sub.add_parser(
         "export-ca-key", help="Export the CA private key (encrypted with passphrase)"
