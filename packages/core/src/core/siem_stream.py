@@ -1241,6 +1241,12 @@ class SiemSender:
         self._config = config
         self.host = config.collector_host
         self.port = SIEM_TLS_PORT  # constant, not config (R-2941)
+        # Sessions this arm wrote to and then saw hang up with no TLS alert (`iid 875`). The count is
+        # ONE per session, taken at the arm that already decides the shape below, so a batch of lines
+        # or a reconnect storm inside one session cannot inflate it. It exists because the claim this
+        # arm makes is at-least-once and a reader of `delivered` alone cannot tell that hop from a
+        # confirmed one; the number is what the cycle line and the scrape read.
+        self.accept_refused_sessions = 0
 
     @property
     def dial_target(self) -> tuple[str, int]:
@@ -1284,6 +1290,11 @@ class SiemSender:
                             "count claimed at-least-once (close shape, not a refusal; leg 1867).",
                             len(lines),
                         )
+                        # That sentence is the claim's own words and stays byte-identical for its readers;
+                        # this is the count that lets the same fact reach an operator who never reads a core
+                        # INFO line (`iid 875`: report 504 §3 found the refused-at-accept hop invisible at the
+                        # sender). One increment per session, never per line.
+                        self.accept_refused_sessions += 1
                         return len(lines)
                     raise SiemDeliveryRefused(
                         f"SIEM collector refused the session after {len(lines)} line(s) were written; "
@@ -1665,6 +1676,15 @@ class SiemSyslogTransport:
         return self._sender
 
     @property
+    def accept_refused_sessions(self) -> int:
+        """The sender's own tally, read through the wrapper so one drain can watch one object.
+
+        Delegation only: this class mints no counter of its own, which is what keeps the number
+        identical to the arm that decides it (`iid 875`).
+        """
+        return self._sender.accept_refused_sessions
+
+    @property
     def dial_target(self) -> tuple[str, int]:
         """The sender's own address, so the wrapper cannot name a different one from the one it dials."""
         return self._sender.dial_target
@@ -1713,6 +1733,10 @@ class SiemDestinationState:
     last_error_class: str | None = None
     span_first_id: int | None = None
     span_last_id: int | None = None
+    #: Sessions this destination wrote and then saw hang up without a TLS alert (`iid 875`). Kept
+    #: beside `lapsed` rather than instead of it: a refused-at-accept hop is NOT a lapse — the batch
+    #: completed and the count was claimed — so the two answers must be able to disagree.
+    accept_refused_sessions: int = 0
 
 
 @dataclass(frozen=True)
@@ -1731,6 +1755,9 @@ class SiemDeliveryOutcome:
     last_error_class: str | None
     next_wait_seconds: float
     announcements: tuple[dict[str, Any], ...] = ()
+    #: Sessions in THIS cycle that took the close-shape arm (`iid 875`). Non-zero means the batch was
+    #: written and the peer then hung up without giving a verdict: at-least-once, never a delivery proof.
+    accept_refused: int = 0
 
 
 @dataclass(frozen=True)
@@ -1846,6 +1873,9 @@ class SiemDrain:
         for name, transport in self._transports.items():
             state = self._state[name]
             announced: list[dict[str, Any]] = []
+            # Read the arm's own tally before the send so what this cycle adds is what this cycle did
+            # (`iid 875`); a transport without the attribute (the webhook arm) reads 0 and stays 0.
+            refused_before = getattr(transport, "accept_refused_sessions", 0)
 
             try:
                 delivered = transport.send_rows(rows, timeout_seconds=settings.request_timeout_seconds)
@@ -1887,6 +1917,10 @@ class SiemDrain:
                 state.attempts = 0
                 state.last_error_class = None
                 confirmed.add(name)
+                # The refused-at-accept count is carried HERE, at the arm that already distinguished the
+                # shape, so nothing downstream has to re-read a log line or re-decide anything (#603).
+                refused_this_cycle = max(getattr(transport, "accept_refused_sessions", 0) - refused_before, 0)
+                state.accept_refused_sessions += refused_this_cycle
                 outcomes.append(
                     SiemDeliveryOutcome(
                         destination=name,
@@ -1896,6 +1930,7 @@ class SiemDrain:
                         last_error_class=state.last_error_class,
                         next_wait_seconds=self.next_wait_seconds(name, settings),
                         announcements=tuple(announced),
+                        accept_refused=refused_this_cycle,
                     )
                 )
                 continue

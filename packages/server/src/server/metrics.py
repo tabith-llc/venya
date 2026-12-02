@@ -283,6 +283,17 @@ class SiemStreamCollector:
             "1 while a SIEM destination is lapsed at its give-up bound, 0 while it is armed (refs #832)",
             labels=["destination"],
         )
+        # `iid 875`: sessions a destination took, wrote, and then saw hang up with no TLS alert. This is
+        # the accept-stage road that report 504 §3 measured as invisible at the sender — the batch is
+        # claimed at-least-once, so `delivered` and `lapsed` both read healthy. It rides this family
+        # rather than a new mechanism, and it reads a number the drain already moves
+        # (`SiemDestinationState.accept_refused_sessions`), so this class still holds none.
+        accept_refused = CounterMetricFamily(
+            "venya_siem_accept_refused_sessions_total",
+            "Sessions a SIEM destination wrote to and then saw close without a TLS alert; the count is "
+            "claimed at-least-once and is never a delivery proof since process start (refs #875)",
+            labels=["destination"],
+        )
         if stream is None:
             dropped.add_metric([], 0)
             overflow.add_metric([], 0)
@@ -295,12 +306,29 @@ class SiemStreamCollector:
             if len(names) > SIEM_METRIC_DESTINATION_CAP:
                 folded = [stream.drain.state(name).lapsed for name in names[SIEM_METRIC_DESTINATION_CAP:]]
                 lapsed.add_metric(["other"], 1 if any(folded) else 0)
+            # One sample per named destination, the same label set `lapsed` uses, so an operator can
+            # alert on one name and read the other arm beside it. A destination that has never seen the
+            # refused-at-accept shape reads 0 here, which is a real answer about this process since
+            # start; the answer it must NOT get is silence, and silence is what `stream is None` gives.
+            for name in names[:SIEM_METRIC_DESTINATION_CAP]:
+                accept_refused.add_metric([name], stream.drain.state(name).accept_refused_sessions)
+            if len(names) > SIEM_METRIC_DESTINATION_CAP:
+                # One sample for the fold, the sibling above's shape: a `CounterMetricFamily` emitted
+                # twice under one label set is a duplicate timeseries, which fails the scrape rather
+                # than widening the family. The fold sums, because this family counts sessions.
+                folded_sessions = [
+                    stream.drain.state(name).accept_refused_sessions for name in names[SIEM_METRIC_DESTINATION_CAP:]
+                ]
+                accept_refused.add_metric(["other"], sum(folded_sessions))
         yield dropped
         yield overflow
         if stream is not None:
             # AC 9: a family with a TYPE line and no samples would read like a configured stream whose
             # destinations are all absent. With no stream bound the whole family stays unexposed.
             yield lapsed
+            # `iid 875` travels under the same rule: absent when nothing is configured, present at 0
+            # when an arm is configured and has never seen the shape. Absence is not zero (832 AC 9).
+            yield accept_refused
 
 
 SIEM_STREAM_COLLECTOR = SiemStreamCollector()
