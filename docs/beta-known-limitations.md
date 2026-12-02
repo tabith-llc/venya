@@ -114,10 +114,10 @@ And the stronger thing, which the page has to say rather than imply: **at this s
 can name a revoked peer today, from two populations and from no CRL at all.** The service CA that signs the core's
 relay-client credential
 (`-CA /var/lib/venya/ca/ca.crt`, `install-venya-core.sh:1464`) is the same CA that signs executor
-leaves (`CAManager.ca_cert_path`, `packages/server/src/server/ca.py:483`, leaf mint at
-`packages/server/src/server/ca.py:878`), and the CRL that CA mints is populated from
+leaves (`CAManager.ca_cert_path`, `packages/server/src/server/ca.py:484`, leaf mint at
+`packages/server/src/server/ca.py:879`), and the CRL that CA mints is populated from
 `ExecutorCertRevocation` alone (`CAManager.generate_crl`,
-`packages/server/src/server/ca.py:1112`, query at `packages/server/src/server/ca.py:1158`; the model
+`packages/server/src/server/ca.py:1113`, query at `packages/server/src/server/ca.py:1159`; the model
 is titled "Revoked executor certificate serial numbers",
 `packages/core/src/core/iam/models.py:382`). The consequence for a **core relay** credential is that
 this list can never name it — and that is no longer a hole in the door, because #597 gave that class
@@ -161,7 +161,7 @@ since #597 a revoked serial of that credential is refused at the accept point �
 itself still succeeds, and a credential that was never ingested (a core not booted since the
 migration) stays unrevocable and completes it exactly as before.** Executor leaves are dual-purpose,
 `SERVER_AUTH` and `CLIENT_AUTH`
-(`packages/server/src/server/ca.py:52`), so an executor credential is also a credential that
+(`packages/server/src/server/ca.py:53`), so an executor credential is also a credential that
 can present as a client.
 
 **One boundary is settled and is not on the plan: work already in flight is NOT terminated by a
@@ -206,12 +206,12 @@ One alternative exists and is **not this page's plan, and not a scheduled
 item**: build the transport consult anyway. It would buy the wording "a CRL is consulted at every
 relay handshake" while delivering, as its only real effect, a **stop clock** — a list lapse makes
 the listener refuse new connections. The clock is an hour, not an abstraction: the minted list
-carries `next_update = now + 1 hour` (`packages/server/src/server/ca.py:1167`, and the same stamp
-on the admin sibling at `packages/server/src/server/ca.py:1874`), while the listener's published
+carries `next_update = now + 1 hour` (`packages/server/src/server/ca.py:1168`, and the same stamp
+on the admin sibling at `packages/server/src/server/ca.py:1967`), while the listener's published
 context is rebuilt only by `RelayListener.reload_ssl_context`
 (`packages/executor/src/executor/relay_listener.py:783`) whose one production caller is the
 daemon's rotation arm (`packages/executor/src/executor/daemon.py:2206`) — a 30-day cadence
-(`EXECUTOR_VALIDITY_DAYS = 30`, `packages/server/src/server/ca.py:47`). A list baked in at boot is
+(`EXECUTOR_VALIDITY_DAYS = 30`, `packages/server/src/server/ca.py:48`). A list baked in at boot is
 therefore certain to lapse inside an hour, and under the ruled fail-closed posture a lapsed list
 means the executor refusing every new relay connection. That is a fleet-wide availability trade,
 and it is named here as a trade rather than as a task.
@@ -261,12 +261,12 @@ assumption is not:
   executor restricted to your core host(s).
 - **Retire everything derived from the CA** by rotating the certificate authority —
   [cert-rotation-runbook.md](cert-rotation-runbook.md), whose custody path
-  (`venya admin split-ca-key`, `packages/cli/src/venya_cli/cli.py:456`) is the break-glass
+  (`venya admin split-ca-key`, `packages/cli/src/venya_cli/cli.py:477`) is the break-glass
   half. This is the heavy, fleet-wide answer, not the routine one.
 
 **A revoked core relay-client credential is refused at this door, and do not read short-lived
 certificates as the mechanism.** The 30-day short lifetime that exists is the
-EXECUTOR leaf (`EXECUTOR_VALIDITY_DAYS = 30`, `packages/server/src/server/ca.py:47`); the
+EXECUTOR leaf (`EXECUTOR_VALIDITY_DAYS = 30`, `packages/server/src/server/ca.py:48`); the
 core relay-client credential is minted at 365 days (`install-venya-core.sh:1466`). **This bullet used to
 say the opposite — that no revoked serial of this class existed and that the cell proving a refusal
 could not be written against today's product. Both halves became false at `0c81975`:** the serial is
@@ -379,9 +379,9 @@ else lands, not about a capability that is missing.
 
 **The committed hour is a theft window, and it is enforced by expiry.** Every short-lived
 administrator credential this product issues is minted with a lifetime of one hour — the single
-value `ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600` (`packages/server/src/server/ca.py:1201`),
+value `ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600` (`packages/server/src/server/ca.py:1202`),
 consumed at signing time as `lifetime_seconds` by the admin-cert route
-(`packages/server/src/server/routes/admin_certs.py:317`) and pinned by an interlock test so the
+(`packages/server/src/server/routes/admin_certs.py:322`) and pinned by an interlock test so the
 number cannot drift unremembered (`packages/server/tests/test_clock_skew_fraction_rf7.py:55`,
 `assert ADMIN_SHORT_CERT_LIFETIME_SECONDS == 3600`). Read the number for what it is:
 because a revoked role is refused at the next request,
@@ -408,7 +408,7 @@ and on the administrator plane, revocation is a per-request serial lookup at the
 **Mentioned once, so it is not mistaken for the mechanism: the `next_update` stamp.** The
 revocation lists this product signs carry a stated validity of one hour
 (`builder = builder.next_update(now + timedelta(hours=1))`, `CAManager.generate_crl`,
-`packages/server/src/server/ca.py:1167`, and `AdminCAManager.generate_crl`, `packages/server/src/server/ca.py:1874`). That
+`packages/server/src/server/ca.py:1168`, and `AdminCAManager.generate_crl`, `packages/server/src/server/ca.py:1967`). That
 field is a signature-horizon on the published artifact for whatever consumes it off-box. **No
 shipped verifier reads it as a trust tolerance** — the code above re-mints per dial and refuses
 at staleness — so its one-hour number is a coincidence with the theft window's one hour, not the
@@ -469,7 +469,7 @@ invalid — the fix is in how the marker is carried, and old bytes keep the old 
 installer: a re-run preserves the certificate authority and issues that pair again
 unconditionally, so the new leaf carries the marker the accepted way. The installer's call is
 `AdminCAManager.sign_admin_cert` in a child process (`install-venya-core.sh:805` →
-`packages/server/src/server/ca.py:1538`), which writes the marker at `packages/server/src/server/ca.py:1645`. To mint one
+`packages/server/src/server/ca.py:1624`), which writes the marker at `packages/server/src/server/ca.py:1734`. To mint one
 directly, the CLI verb produces the same credential **when the operator names the plane** —
 under ticket 835 (`venya admin generate-admin-cert` marks the machine plane only on an explicit
 `--machine-plane` and refuses without it, rather than writing a certificate the admin gate
@@ -524,11 +524,11 @@ is first minted. It is not an edge case and it is not rare — it is only far aw
 one limit on this page whose date an operator can and should write in a calendar today.
 
 **What you get today:** the root CA is minted with a **3,650-day** validity
-(`CA_VALIDITY_DAYS = 3650  # 10 years`, `packages/server/src/server/ca.py:46`, applied at the
+(`CA_VALIDITY_DAYS = 3650  # 10 years`, `packages/server/src/server/ca.py:47`, applied at the
 signing call `.not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))`,
-`packages/server/src/server/ca.py:571`), and the Admin CA carries the same span
-(`ADMIN_CA_VALIDITY_DAYS = 3650`, `packages/server/src/server/ca.py:1194`, applied at
-`packages/server/src/server/ca.py:1468`). So the expiry day is your install day plus 3,650: a root
+`packages/server/src/server/ca.py:572`), and the Admin CA carries the same span
+(`ADMIN_CA_VALIDITY_DAYS = 3650`, `packages/server/src/server/ca.py:1195`, applied at
+`packages/server/src/server/ca.py:1554`). So the expiry day is your install day plus 3,650: a root
 minted on 2026-10-03 00:48:37 GMT reads `notAfter=Sep 30 00:48:37 2036 GMT`, which is the shipped
 constant rather than a rounded decade. Read your own with
 `openssl x509 -in /var/lib/venya/ca/ca.crt -noout -startdate -enddate`.
@@ -581,8 +581,8 @@ key-custody paths, not day-to-day use. The stored files are `0600` and root- or
 different reasons. The count is live call sites, not grep hits —
 `git grep -n 'NoEncryption()' <ref> -- 'packages/*/src/*'` returns **six lines** at this anchor,
 and four of them are comments, not calls: three sit inside writers that now encrypt
-(`cmd_admin_cert_renew`, `packages/cli/src/venya_cli/commands.py:2289`; `executor_register`,
-`packages/cli/src/venya_cli/commands.py:3588`; `executor_cert_renew`, `packages/cli/src/venya_cli/commands.py:4025`, each describing the shape the
+(`cmd_admin_cert_renew`, `packages/cli/src/venya_cli/commands.py:2318`; `executor_register`,
+`packages/cli/src/venya_cli/commands.py:3675`; `executor_cert_renew`, `packages/cli/src/venya_cli/commands.py:4112`, each describing the shape the
 writer replaced) and one is the `key_passphrase` module docstring
 (`packages/executor/src/executor/key_passphrase.py:10`), which says outright that the executor leaf
 key *used to* be serialized that way. The two that remain are the pair below. Re-derive it that
@@ -592,7 +592,7 @@ and rc 1 on a tree that plainly has hits, which is how a count of "no sites" get
 tree full of them.
 
 - the core's own machine-plane admin key, returned unencrypted by
-  `AdminCAManager.sign_admin_cert` (`packages/server/src/server/ca.py:1538`, the call at
+  `AdminCAManager.sign_admin_cert` (`packages/server/src/server/ca.py:1624`, the call at
   `:1244-1247`) — this one is
   **a ruled exemption, not an oversight**: the file mode is the control, the key stays on
   the core, and the exemption is retired only by the certificate-signing-request or
