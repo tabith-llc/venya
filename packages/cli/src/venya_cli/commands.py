@@ -1895,12 +1895,13 @@ def _admin_cert_info(cert: x509.Certificate) -> dict[str, Any]:
             cn = attr.value
             break
 
-    # Canonical serial form (lowercase hex, zero-padded to 16) — the value an
-    # operator pastes into `venya admin revoke-admin-cert --serial`. core.utils
-    # .cert_serial.canonical_serial defines it; the CLI is barred from importing
-    # core (tests/test_capability_isolation.py), so the literal is repeated HERE on
-    # purpose. Keep it byte-identical to the admin mint print further down.
-    serial_hex = format(cert.serial_number, "016x")
+    # Canonical serial form — the value an operator pastes into
+    # `venya admin revoke-admin-cert --serial`. core.utils.cert_serial.canonical_serial defines it;
+    # the CLI is barred from importing core (tests/test_capability_isolation.py), so this package
+    # keeps its own writer `_canonical_serial_text`, and the width rule lives in one place here
+    # rather than in a repeated literal. Byte-identical to the admin mint print further down, which
+    # calls the same function.
+    serial_hex = _canonical_serial_text(cert.serial_number)
 
     return {
         "identity": cn,
@@ -3017,25 +3018,39 @@ def cmd_exec_group(client: APIClient, args: Any) -> int:
         return 1
 
 
+def _padded_serial_hex(value: int) -> str:
+    """Hex of a serial at the value's own even width, never below the 16-digit floor.
+
+    This is the ONE place `venya_cli` states the width rule (#862); core's
+    `canonical_serial` carries the same two lines and
+    `packages/cli/tests/test_executor_list_serial_width_682.py` compares them on
+    every spelling, because capability isolation bars this package from importing
+    core, so a mirror is the only form available and a test is the only guard.
+    """
+    width = max(len(format(value, "x")), 16)
+    return format(value, f"0{width + (width % 2)}x")
+
+
 def _canonical_serial_text(value: Any) -> str:
-    """Render a serial in the ONE canonical form the revoke verbs match on (refs #682, #481).
+    """Render a serial in the ONE canonical form the revoke verbs match on (refs #682, #481, #862).
 
     Deliberately RE-TYPED, not imported: ``test_capability_isolation.test_no_core_imports_in_source``
     bars ``venya_cli`` sources from ``core.*``, and ``core.utils.cert_serial``'s own docstring records
     that standing exception for the CLI's serial writer. The body mirrors ``parse_serial`` +
     ``canonical_serial`` on every input the guard crosses, and a cell in
     ``packages/cli/tests/test_executor_list_serial_width_682.py`` asserts that parity against the
-    SHIPPED function, so this copy cannot drift silently: lowercase hex, zero-padded to a MINIMUM of
-    16 digits — a floor, never a mask, and never re-padded to an openssl byte width — while a value
-    that is not a hex serial comes back as its own casefolded text, which is what no real serial ever
-    renders as. Absent/empty keeps the empty cell it printed before; that is the ONE deliberate
-    difference from ``canonical_serial(None)`` (which casefolds to ``"none"``), because a display
-    column must not invent a word where the store held nothing.
+    SHIPPED function, so this copy cannot drift silently: lowercase hex at the width the VALUE
+    occupies, rounded up to even and never below a MINIMUM of 16 digits — a floor, never a mask —
+    which is the width ``openssl x509 -serial`` prints for a serial this product can carry (#862),
+    while a value that is not a hex serial comes back as its own casefolded text, which is what no
+    real serial ever renders as. Absent/empty keeps the empty cell it printed before; that is the
+    ONE deliberate difference from ``canonical_serial(None)`` (which casefolds to ``"none"``), because
+    a display column must not invent a word where the store held nothing.
     """
     if value is None:
         return ""
     if isinstance(value, int):
-        return format(value, "016x") if value >= 0 else str(value).strip().casefold()
+        return _padded_serial_hex(value) if value >= 0 else str(value).strip().casefold()
     text = str(value).strip()
     if not text:
         return ""
@@ -3046,7 +3061,7 @@ def _canonical_serial_text(value: Any) -> str:
         parsed = int(body, 16)
     except ValueError:
         return text.casefold()
-    return format(parsed, "016x")
+    return _padded_serial_hex(parsed)
 
 
 def executor_list(client: APIClient, args: Any) -> int:
@@ -3082,9 +3097,9 @@ def executor_list(client: APIClient, args: Any) -> int:
                     # truncation is an operator-visible short form of a serial that is 40 hex on
                     # the wire, and a truncated value pasted into `revoke` silently names the wrong
                     # certificate. `venya-cli` is barred from importing core.utils.cert_serial
-                    # (test_capability_isolation), so the canonical writer is re-typed here in the
-                    # SAME form the revoke-side mint print already emits: `format(serial, "016x")` —
-                    # a MINIMUM width, so a 40-hex serial keeps all 40 characters.
+                    # (test_capability_isolation), so this package keeps its own canonical writer,
+                    # `_canonical_serial_text` — the width is the value's own, rounded up to even and
+                    # never below a 16-digit MINIMUM (#862), so a 40-hex serial keeps all 40 characters.
                     _canonical_serial_text(e.get("serial_number")),
                     e.get("not_after") or "-",
                     e.get("version") or "unknown (pre-B daemon)",
@@ -5794,13 +5809,13 @@ def cmd_admin_generate_admin_cert(args: Any) -> int:
         cert_path.write_bytes(cert_pem)
         cert_path.chmod(0o644)
 
-        # Print details. The serial renders in the ONE canonical form (lowercase
-        # hex, zero-padded to 16) that server/core utils `canonical_serial` defines
-        # — the value an operator pastes into `revoke-admin-cert`. This package is
-        # barred from importing core (tests/test_capability_isolation.py keeps
-        # venya-cli standalone), so the format literal is repeated HERE on purpose;
-        # keep it byte-identical to core.utils.cert_serial.canonical_serial.
-        serial_hex = format(cert.serial_number, "016x")
+        # Print details. The serial renders in the ONE canonical form that server/core
+        # utils `canonical_serial` defines (#481) at the width the certificate itself
+        # carries (#862) — the value an operator pastes into `revoke-admin-cert`. This
+        # package is barred from importing core (tests/test_capability_isolation.py keeps
+        # venya-cli standalone), so the writer is this module's own `_canonical_serial_text`;
+        # every print site calls it, so no two of them can disagree.
+        serial_hex = _canonical_serial_text(cert.serial_number)
         not_after = cert.not_valid_after_utc
 
         print(f"Admin certificate signed for '{identity}'")
@@ -5947,10 +5962,10 @@ def cmd_admin_core_relay_cert(client: APIClient, args: Any) -> int:
     is the operator's verb against that registry: `list`, `revoke`, `register`.
 
     `revoke --cert-file` reads the serial OFF the certificate rather than trusting a
-    typed one, using the same canonical form (`format(serial, "016x")`) the admin mint
-    print already emits — the CLI is barred from importing core.utils.cert_serial
-    (test_capability_isolation), so the spelling is repeated deliberately and stays
-    byte-identical to the sibling site above.
+    typed one, through the same canonical writer (`_canonical_serial_text`) the admin mint
+    print emits — the CLI is barred from importing core.utils.cert_serial
+    (test_capability_isolation), so this package keeps one writer of the ruled form and
+    every site shares it, which is what keeps the two prints byte-identical.
     """
     import os
     import sys
@@ -6050,9 +6065,10 @@ def _read_cert_pem(cert_file: str | None) -> str | None:
 def _serial_from_pem(pem_text: str) -> str | None:
     """The canonical serial of a certificate, read off the certificate itself.
 
-    Same `format(serial, "016x")` the admin-mint print emits, deliberately re-typed:
-    packages/cli/tests/test_capability_isolation.py bars this package from importing
-    core.utils.cert_serial, so the CLI keeps its own writer of the canonical form.
+    Same writer the admin-mint print uses: `venya_cli` keeps one canonicaliser,
+    `_canonical_serial_text`, because packages/cli/tests/test_capability_isolation.py
+    bars this package from importing core.utils.cert_serial. Its parity against the
+    shipped core function is pinned in test_executor_list_serial_width_682.py.
     """
     import sys
 
@@ -6063,7 +6079,7 @@ def _serial_from_pem(pem_text: str) -> str | None:
     except Exception as e:
         print(f"Error: {type(e).__name__}: could not read a certificate from the file ({e})", file=sys.stderr)
         return None
-    return format(cert.serial_number, "016x")
+    return _canonical_serial_text(cert.serial_number)
 
 
 def _print_core_relay_rows(rows: Any, as_json: bool) -> int:

@@ -6,14 +6,15 @@
 
 """#682 / #481 display guard — `executor list` prints the WHOLE canonical serial.
 
-Why this column is not cosmetics (measured, not inferred — see the leg report): a 16-char slice of a
+This column is not cosmetics (measured, not inferred — see the leg report): a 16-char slice of a
 40-hex serial is a **DIFFERENT INTEGER**, because `canonical_serial` normalises case and padding only;
 digits that were never printed cannot be restored. And the #682 cap raise means a 16-hex string is now
 ACCEPTED where it used to be refused, so an operator pasting the displayed prefix into a serial-taking
 revoke verb gets an answer about the WRONG certificate, not an error about theirs.
 
-The printed form is therefore the ONE canonical serial form the revoke verbs match on — lowercase hex,
-zero-padded to a MINIMUM of 16 (a floor, never a mask). NOT a third spelling: this file asserts parity
+The printed form is therefore the ONE canonical serial form the revoke verbs match on — lowercase hex at
+the width the value occupies, rounded up to even and never below a MINIMUM of 16 (#862: a floor, never a
+mask, and the width `openssl x509 -serial` shows). NOT a third spelling: this file asserts parity
 against the shipped `core.utils.cert_serial.canonical_serial`, because the CLI is barred from importing
 it in production (`test_capability_isolation`), so the only guard against drift is a test that DOES
 compare them.
@@ -29,11 +30,13 @@ from core.utils.cert_serial import canonical_serial
 from venya_cli import commands
 from venya_cli.commands import _canonical_serial_text, executor_list
 
-# The measured width-leg specimen. `openssl` prints it zero-padded to its 20-byte width (40 chars);
-# the registry stores the SAME integer in canonical form, which is 39 chars because the minimum pad
-# is 16 and this value simply needs 39.
+# The measured width-leg specimen. `openssl` prints it zero-padded to its 20-byte width (40 chars).
+# Before #862 the registry stored the SAME integer at 39 chars, because the minimum pad was 16 and
+# this value simply needed 39; the canonical writer now keeps the certificate's own even width, so
+# SPECIMEN_STORED is what a print of this serial shows and SPECIMEN_CANONICAL is the legacy row text.
 SPECIMEN_OPENSSL_40 = "0D3A4D4EF914DC3F81546B106C46B3224E280102"  # pragma: allowlist secret
 SPECIMEN_CANONICAL = "d3a4d4ef914dc3f81546b106c46b3224e280102"  # pragma: allowlist secret
+SPECIMEN_STORED = "0" + SPECIMEN_CANONICAL  # pragma: allowlist secret
 SPECIMEN_TRUNCATED_16 = SPECIMEN_CANONICAL[:16]
 SPECIMEN_INT = int(SPECIMEN_OPENSSL_40, 16)
 
@@ -107,13 +110,16 @@ def test_canonical_text_pads_a_small_serial_to_the_minimum_floor() -> None:
 
 
 def test_canonical_text_never_shortens_the_40_hex_specimen() -> None:
-    """THE defect: the old slice kept 16 of 39. The fix keeps all 39 canonical chars of a value that
-    `openssl` prints at 40, and no digit is invented in the process."""
+    """THE defect: the old slice kept 16 of 39, and the 39 was itself one nibble short of the
+    certificate. #862 keeps the value's own even width, so the print is `openssl`'s 40 and no digit
+    is invented — the integer is the check on that."""
     rendered = _canonical_serial_text(SPECIMEN_CANONICAL)
-    assert len(rendered) == 39
-    assert rendered == SPECIMEN_CANONICAL
+    assert len(rendered) == 40
+    assert rendered == SPECIMEN_STORED
     assert int(rendered, 16) == SPECIMEN_INT  # same integer, so revoke names the right certificate
     assert int(SPECIMEN_TRUNCATED_16, 16) != SPECIMEN_INT  # and the removed slice named a DIFFERENT one
+    # A row written before #862 still renders at the width the certificate carries.
+    assert _canonical_serial_text(SPECIMEN_STORED) == SPECIMEN_STORED
 
 
 def test_canonical_text_is_total_on_garbage_and_absent() -> None:
@@ -129,9 +135,9 @@ def test_canonical_text_is_total_on_garbage_and_absent() -> None:
 
 
 def test_executor_list_prints_the_whole_canonical_serial(capsys, quiet_version) -> None:
-    """THE guard: all 39 canonical characters appear, and the 16-hex prefix does not appear as a
+    """THE guard: all 40 canonical characters appear, and the 16-hex prefix does not appear as a
     separate cell. Self-sanity first so the assertion below cannot pass by tautology."""
-    assert SPECIMEN_TRUNCATED_16 != SPECIMEN_CANONICAL
+    assert SPECIMEN_TRUNCATED_16 != SPECIMEN_STORED
     rc = _render(
         [
             {
@@ -144,9 +150,9 @@ def test_executor_list_prints_the_whole_canonical_serial(capsys, quiet_version) 
     )
     out = capsys.readouterr().out
     assert rc == 0
-    assert SPECIMEN_CANONICAL in out, f"the full canonical serial must be printed, got: {out!r}"
+    assert SPECIMEN_STORED in out, f"the full canonical serial must be printed, got: {out!r}"
     assert SPECIMEN_TRUNCATED_16 not in out.replace(
-        SPECIMEN_CANONICAL, ""
+        SPECIMEN_STORED, ""
     ), "the serial column must not ALSO render a truncated copy of the same value"
 
 
@@ -166,6 +172,7 @@ def test_executor_list_printed_value_is_a_value_revoke_accepts(quiet_version, ca
     line = next(ln for ln in capsys.readouterr().out.splitlines() if "venya-exec-4" in ln)
     shown = line.split()[1]
     assert int(shown, 16) == SPECIMEN_INT
+    assert len(shown) == 40  # the width the certificate carries, not the legacy row's 39
     assert len(shown) <= 64  # the cap the revoke gate enforces: 64 chars, so this string passes
 
 
@@ -184,7 +191,7 @@ def test_executor_list_old_slice_render_is_caught(capsys, quiet_version, monkeyp
         ]
     )
     out = capsys.readouterr().out
-    assert SPECIMEN_CANONICAL not in out  # this is exactly the condition the real cell asserts on
+    assert SPECIMEN_STORED not in out  # this is exactly the condition the real cell asserts on
     assert SPECIMEN_TRUNCATED_16 in out  # the old behaviour is a real, reachable render
 
 

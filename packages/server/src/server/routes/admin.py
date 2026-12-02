@@ -13,7 +13,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from core.utils.cert_serial import canonical_serial, serial_match_clause
+from core.utils.cert_serial import SERIAL_HEX_MIN_WIDTH, canonical_serial, serial_match_clause
 from core.utils.entropy import get_secure_token
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -2174,6 +2174,27 @@ _ADMIN_UNREGISTERED_DETAIL = (
 )
 
 
+def _echo_serial(provided: str) -> str:
+    """The serial an operator can re-present (#862).
+
+    ``canonical_serial`` pads to a 16-digit FLOOR, so a value whose top nibble is zero prints one
+    digit short. That is not exotic on the CA road: the CA self-mints draw a 20-byte serial and
+    about one in seven renders 39 or 38 hex, while ``openssl x509 -serial`` prints the DER width —
+    even-padded, 40. The refusal body is the string a person copies, so a short echo tells him to
+    register a value the certificate does not name.
+
+    Same lowercase hex, even-padded to the width the VALUE occupies — the DER print's rule, so a
+    caller who types extra leading zeros is not echoed them back, and never below the storage
+    minimum. Matching is untouched — every reader compares the case- and
+    padding-insensitive key (``serial_match_key`` strips leading zeros), so the widened text finds
+    every row the short one found.
+    """
+    digits = provided[2:] if provided[:2].lower() == "0x" else provided
+    value = int(digits, 16)
+    width = max(len(format(value, "x")), SERIAL_HEX_MIN_WIDTH)
+    return format(value, f"0{width + (width % 2)}x")
+
+
 class AdminRevokeCertResponse(BaseModel):
     serial: str
     revoked: bool
@@ -2389,6 +2410,10 @@ async def admin_revoke_admin_cert(
             detail="Invalid serial format — must be hex string (up to 64 chars)",
         )
     serial = canonical_serial(provided)
+    # #862: what the operator READS is the value at its own width. `serial` above stays the #481
+    # write form, so rows, audit fields and the elevation-refusal records do not change text; `echo`
+    # is what the bodies, the response and the journal lines carry.
+    echo = _echo_serial(provided)
 
     # Check if already revoked (idempotent) — same insensitive match as the
     # enforcement lookup, so the answer cannot disagree with what refuses.
@@ -2430,8 +2455,8 @@ async def admin_revoke_admin_cert(
             {"serial_number": serial, "reason": existing.reason, "already_revoked": True},
         )
         db.commit()
-        logger.info("Admin cert %s already revoked (reason: %s)", serial, existing.reason)
-        return AdminRevokeCertResponse(serial=serial, revoked=True, reason=existing.reason, already_revoked=True)
+        logger.info("Admin cert %s already revoked (reason: %s)", echo, existing.reason)
+        return AdminRevokeCertResponse(serial=echo, revoked=True, reason=existing.reason, already_revoked=True)
 
     # MEMBERSHIP, default-deny (#684). Nothing is written and NOTHING IS AUDITED on a
     # miss: an ADMIN_CERT_REVOKED row for a serial that names no credential is the false
@@ -2444,7 +2469,7 @@ async def admin_revoke_admin_cert(
         # anywhere" rather than "this store does not vouch for it, so I will not act on it".
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=_ADMIN_UNREGISTERED_DETAIL.format(serial=serial),
+            detail=_ADMIN_UNREGISTERED_DETAIL.format(serial=echo),
         )
 
     # SLOT SCOPE (O1582). The registry row names the slot the credential belongs to (its
@@ -2463,7 +2488,7 @@ async def admin_revoke_admin_cert(
             _record_revoke_refusal(db, admin, serial, known.common_name, reason="cross_slot")
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=_ADMIN_CROSS_SLOT_DETAIL.format(serial=serial, slot=known.common_name),
+                detail=_ADMIN_CROSS_SLOT_DETAIL.format(serial=echo, slot=known.common_name),
             )
         # Everything else is a person: a bearer session, or a human-plane certificate whose identity
         # IS that person's user_id (RF-6 §2.1). Across a slot, that person spends a ceremony — the
@@ -2501,8 +2526,8 @@ async def admin_revoke_admin_cert(
     )
     db.commit()
 
-    logger.info("Admin cert %s revoked (reason: %s)", serial, req.reason)
-    return AdminRevokeCertResponse(serial=serial, revoked=True, reason=req.reason)
+    logger.info("Admin cert %s revoked (reason: %s)", echo, req.reason)
+    return AdminRevokeCertResponse(serial=echo, revoked=True, reason=req.reason)
 
 
 # --- Recovery-code reissue (ticket recovery-code-reissue #296) ---
