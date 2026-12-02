@@ -612,6 +612,17 @@ def utc_iso(ts: datetime) -> str:
     return ts.astimezone(UTC).isoformat()
 
 
+#: The key a receiver is told to deduplicate on: **both names, never either alone** (`iid 881`).
+#: `id` is the ledger primary key, and it is unique within one database incarnation — the constraint
+#: lives on one table, and a restore or a re-anchor restarts the sequence, so a later event can be
+#: handed an id the stream already carried. `timestamp` is that row's own write instant, which the
+#: ledger has always written and never rewrites. The pair separates a reused id from the event that
+#: held it first, and it stays byte-identical for a genuine repeat, so at-least-once duplicates still
+#: collapse into one. The operator-facing sentence is `docs/siem-audit-stream-schema.md` §4 and the
+#: collector surfaces beside it; `packages/core/tests/test_siem_event_pair_881.py` binds the two faces.
+DEDUP_KEY = ("id", "timestamp")
+
+
 def serialize_event_object(
     *,
     event_id: int,
@@ -630,7 +641,9 @@ def serialize_event_object(
 
     The id is the ledger primary key **carried through** (`R-2942`) — this function takes it as an
     argument and mints nothing. Absent optional values are JSON ``null``; present-but-empty is
-    ``""`` — the distinction the schema document's three recipes key on.
+    ``""`` — the distinction the schema document's three recipes key on. Both names in
+    :data:`DEDUP_KEY` are always emitted: a receiver's deduplication key is that pair, and a row
+    missing either half would be an event a collector cannot count.
     """
     return json.dumps(
         {
