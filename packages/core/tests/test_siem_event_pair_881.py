@@ -86,7 +86,14 @@ def _row(event_id: int, timestamp: datetime, serial: str) -> dict:
 
 
 def test_the_canonical_object_carries_both_names_the_key_is_named_by():
-    """The pair is a property of the wire, not of prose: every name in DEDUP_KEY is emitted."""
+    """The pair is a property of the wire, not of prose: every name in DEDUP_KEY is emitted.
+
+    Two assertions, in the two directions the constant can drift. The first pins the value itself; the
+    second only ever asked whether the key is a SUBSET of what ships, which a shrunken key satisfies — the
+    review's F1 set `DEDUP_KEY` back to the pre-881 `("id",)` in a scratch worktree and this file stayed
+    green at 11 passed. A key that loses a half cannot pass this cell any more.
+    """
+    assert DEDUP_KEY == ("id", "timestamp"), "the dedup key is no longer the pair this ticket was raised for"
     emitted = set(_object())
     assert set(DEDUP_KEY) <= emitted, f"the key names {sorted(DEDUP_KEY)}, the object carries {sorted(emitted)}"
 
@@ -240,4 +247,4 @@ def test_the_one_vendor_native_rule_is_named_where_the_vendor_has_one():
     setting; this cell exists so the splunk sentence cannot be dropped while the others keep their claim.
     """
     text = (REPO / "docs" / "siem" / "collectors" / "splunk" / "props.conf").read_text()
-    assert "| dedup venya_event.id, venya_event.timestamp" in text
+    assert "| spath input=venya_event_json | dedup id, timestamp" in text

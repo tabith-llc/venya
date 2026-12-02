@@ -1225,7 +1225,8 @@ class SiemSender:
       (`_is_tls_alert` is what separates the two), returns the count — leg 1867. The TLS 1.3 refused-
       certificate face lands here: the client half completes, `sendall` completes, and the reset arrives
       afterwards, so that arm claims the count while TLS 1.2 still fails inside the handshake and raises.
-      The claim is at-least-once and the receiver deduplicates on the ledger id; it is never a delivery proof.
+      The claim is at-least-once and the receiver deduplicates on the ledger id together with its write
+      instant; it is never a delivery proof.
     * a session the collector **accepts and closes** returns the count.
     * a session the collector **accepts and holds open** also returns the count, after the bound, and
       that is NOT a confirmation: RFC 5425 defines no acknowledgement, so "the peer did not object
@@ -1295,7 +1296,7 @@ class SiemSender:
                         # closed the socket (ENOTCONN/EPIPE). No TLS alert — this is the collector's
                         # close shape (measured at legs 1855/1867: rsyslog PermittedPeer, fluentd
                         # Ruby OpenSSL), not a refusal of the bytes. Claim the count at-least-once
-                        # (R-2942 cl.5); the receiver deduplicates on `id` (schema §4).
+                        # (R-2942 cl.5); the receiver deduplicates on `id` with `timestamp` (schema §4).
                         # A retry of rows the collector already stored produces duplicates bounded
                         # only by the attempt counter; the count is the smaller and more honest claim.
                         logger.info(
