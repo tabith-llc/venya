@@ -78,6 +78,18 @@ EXAMPLES: dict[tuple[str, ...], list[tuple[list[str], str]]] = {
         (["audit", "--key", "db/password", "--json"], "events for one secret, machine-readable"),
         (["audit", "--user", "jsmith", "--limit", "50"], "filter by user, cap results"),
     ],
+    # iid 882 / `R-3240` A3: the collector-side reconciliation. Read-local like `admin cert status` —
+    # two files in, one report out, no request and no ceremony inside the check.
+    ("siem", "reconcile"): [
+        (
+            ["siem", "reconcile", "--claim", "/var/lib/venya/export/pack", "--census", "/srv/siem/collector.ndjson"],
+            "which (id, timestamp) pairs the ledger claims that the collector does not report holding",
+        ),
+        (
+            ["siem", "reconcile", "--claim", "claim.ndjson", "--census", "census.ndjson"],
+            "two files of JSON rows; exit 0 reconciled, 1 mismatch, 2 inconclusive",
+        ),
+    ],
     ("recovery",): [
         (
             ["recovery", "RECOVERY-CODE", "newadmin"],

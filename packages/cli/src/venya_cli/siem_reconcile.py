@@ -1,0 +1,296 @@
+# Copyright (c) 2026 Tabith LLC.
+# Use of this source code is governed by the Business Source License 1.1
+# included in the LICENSE file at the root of this repository. As of the
+# Change Date listed there, the work is available under MPL 2.0.
+# SPDX-License-Identifier: BUSL-1.1
+
+"""`venya siem reconcile` — the SIEM delivery question, answered off-band (iid 882, `R-3240` A3).
+
+Leg 2242 measured the wire: the sender holds no socket-side observable that separates a collector
+which stored a batch from one which dropped it, because the peer kernel acknowledges the bytes into its
+receive queue whether or not its application reads them and RFC 5425 defines nothing above that. The
+question survives, so it moves to where both sides are actually visible: the core's own ledger on one
+hand, the collector's own report on the other, and this command between them. It reads two files and
+prints a diff. No listener, no credential, no setting key, no schedule.
+
+**The one question it answers**: which `(id, timestamp)` pairs does the claim side carry that the
+census side does not report holding.
+
+**The ceiling on a clean answer**, stated here because the surface has to say it: *no claimed pair is
+absent from what the collector reports holding* — never *all rows delivered*. A census is whatever the
+operator's collector chose to report, and a collector that lost rows and says so looks exactly like one
+that lost rows and says nothing.
+
+**Three states, not two.** `reconciled`, `mismatch` (with the pairs named), and `inconclusive` — the
+last is what an unreadable input, an unusable line, a declared count that disagrees with the bytes, or
+an empty side produces. An incomplete census can therefore never read as a clean one, which is the
+failure mode this family keeps running into. Each state carries its own exit code (0 / 1 / 2) so a
+script can tell "there is a gap" from "it could not answer".
+
+The pair is the shipped deduplication rule (`core.siem_stream.DEDUP_KEY`, schema §4, iid 881): both
+names, never either alone. `R-3223` AC2 rules that pair as *an audit id plus a per-incarnation
+discriminator*, with the mechanism left to the builder, and the mechanism that shipped is the row's own
+write instant (leg 2171, landed in merge 549) — no restore epoch, generation marker or core instance id
+exists in the payload today — measured, and the command is on the note below. A restored core
+can hand a new event an id this stream already carried, and a genuine repeat keeps the pair byte-identical
+— so the pair separates the reuse while still collapsing the duplicate. Nothing here invents a second key
+rule: a collector that re-wrote the instant so it no longer matches byte-for-byte is *named as such*
+(`id-held-at-another-instant`) rather than silently matched, because that is how a restored bed would
+otherwise manufacture a gap nobody lost.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+#: The pair a receiver keys on: **both names, never either alone**. This is the shipped comparison, not
+#: a second rule — `core.siem_stream.DEDUP_KEY` at `siem_stream.py:624`, pinned by
+#: `packages/core/tests/test_siem_event_pair_881.py`, which is the implementation of `R-3223` AC2 ("an
+#: audit id plus a per-incarnation discriminator, dedup keyed on the pair, mechanism the builder's
+#: call"). AC2's mechanism choice was taken at leg 2171 and landed in merge 549: the discriminator is
+#: the row's own **write instant**, chosen over a restore epoch / generation marker / core instance id
+#: because those are per-incarnation and go blind on a reload into the same database, while the instant
+#: is per event and every row already carries it. Nothing in `packages/*/src` defines such a marker
+#: today — measured, not assumed: `git grep -l <name> <face> -- packages | grep /src/` returns zero for
+#: each of `restore_epoch`, `generation_marker`, `instance_id`, `incarnation_id`, `boot_id`, `db_epoch`,
+#: against positive controls of 1 file for `DEDUP_KEY` and 27 for `timestamp`.
+#: The CLI does not depend on the core package, so the names are re-declared here and held to the
+#: shipped ones by `test_the_pair_rule_is_the_shipped_one_not_a_second_rule`.
+DEDUP_KEY = ("id", "timestamp")
+
+#: The claim source the product already writes — a Governance Export Pack directory
+#: (`core.siem_export_pack.MANIFEST_NAME`, `CLASS_FILE_SUFFIX`). Named here, and the agreement is
+#: pinned by a cell in `packages/cli/tests/test_siem_reconcile_cli_882.py`.
+MANIFEST_NAME = "manifest.json"
+ROWS_SUFFIX = ".ndjson"
+
+RECONCILED = "reconciled"
+MISMATCH = "mismatch"
+INCONCLUSIVE = "inconclusive"
+
+#: One exit code per state: a gap and a non-answer are different facts, and an operator's script
+#: should not have to parse prose to tell them apart.
+RC_BY_STATE = {RECONCILED: 0, MISMATCH: 1, INCONCLUSIVE: 2}
+
+CEILING_SENTENCE = (
+    "What this does NOT prove: a clean reconciliation means no claimed (id, timestamp) pair is absent "
+    "from what the collector reports holding. It is not a delivery proof, and it is not a promise that "
+    "every row arrived: the census is what the collector said about itself, and a collector that lost "
+    "rows and reports them looks the same as one that lost rows and reports nothing."
+)
+
+
+@dataclass
+class Side:
+    """One input, read as the pair list it is, with everything unusable named rather than dropped."""
+
+    label: str
+    path: str
+    files: list[str] = field(default_factory=list)
+    rows: int = 0
+    pairs: dict[tuple[int, str], int] = field(default_factory=dict)
+    unusable: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def duplicates(self) -> int:
+        """Rows that collapsed onto a pair already seen — at-least-once doing its job."""
+        return sum(n - 1 for n in self.pairs.values() if n > 1)
+
+    @property
+    def ids(self) -> list[int]:
+        return sorted({pid for pid, _ in self.pairs})
+
+    def span(self) -> str:
+        ids = self.ids
+        return f"ids {ids[0]}..{ids[-1]}" if ids else "no ids"
+
+
+def _pair(raw: Any, stamp: Any) -> tuple[int, str] | None:
+    """The pair as the ledger wrote it, or ``None`` when this line cannot be paired at all.
+
+    The id is the ledger primary key: an integer, and accepted as an all-digit string too, because
+    several collector stacks stringify numbers on export. The instant is compared as the string the
+    serializer emitted (`utc_iso` is a pure function of the stored value) and is NOT re-parsed — a
+    collector that turned it into an epoch or dropped the offset yields an unusable line, which lands
+    on `inconclusive` rather than quietly missing a pair.
+    """
+    if isinstance(raw, bool) or not isinstance(raw, int | str):
+        return None
+    try:
+        event_id = int(raw)
+    except ValueError:
+        return None
+    if not isinstance(stamp, str) or not stamp.strip():
+        return None
+    return event_id, stamp
+
+
+def read_side(label: str, path: str) -> Side:
+    """Read one side. A directory is read as an export pack (every `*.ndjson` in it, manifest checked)."""
+    side = Side(label=label, path=path)
+    root = Path(path)
+    if root.is_dir():
+        files = sorted(f for f in root.glob(f"*{ROWS_SUFFIX}") if f.is_file())
+        if not files:
+            side.problems.append(f"{path} is a directory with no {ROWS_SUFFIX} rows file in it")
+            return side
+        side.files = [str(f) for f in files]
+        _check_manifest(side, root, files)
+    elif root.is_file():
+        side.files = [path]
+    else:
+        side.problems.append(f"{path}: no such file or directory")
+        return side
+    for name in side.files:
+        try:
+            text = Path(name).read_text(encoding="utf-8")
+        except OSError as exc:
+            side.problems.append(f"{name}: unreadable ({exc.strerror or type(exc).__name__})")
+            continue
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if not line.strip():
+                continue
+            side.rows += 1
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                side.unusable.append(f"{Path(name).name}:{lineno}: not a JSON value")
+                continue
+            if not isinstance(obj, dict):
+                side.unusable.append(f"{Path(name).name}:{lineno}: not a JSON object")
+                continue
+            missing = [k for k in DEDUP_KEY if k not in obj]
+            if missing:
+                side.unusable.append(
+                    f"{Path(name).name}:{lineno}: no {' and '.join(missing)} field — the pair is the key (schema §4)"
+                )
+                continue
+            pair = _pair(obj[DEDUP_KEY[0]], obj[DEDUP_KEY[1]])
+            if pair is None:
+                side.unusable.append(
+                    f"{Path(name).name}:{lineno}: {DEDUP_KEY} present but not pairable "
+                    f"(id {obj[DEDUP_KEY[0]]!r}, timestamp {obj[DEDUP_KEY[1]]!r})"
+                )
+                continue
+            side.pairs[pair] = side.pairs.get(pair, 0) + 1
+    return side
+
+
+def _check_manifest(side: Side, root: Path, files: list[Path]) -> None:
+    """Where a pack manifest is present, its declared row counts must agree with the bytes on disk."""
+    manifest = root / MANIFEST_NAME
+    if not manifest.is_file():
+        side.notes.append("no manifest.json beside the rows: declared spans are not cross-checked")
+        return
+    per_file_rows: dict[str, int] = {}
+    try:
+        doc = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        side.problems.append(f"{manifest}: unreadable manifest ({type(exc).__name__})")
+        return
+    classes = doc.get("files") if isinstance(doc, dict) else None
+    if not isinstance(classes, list):
+        side.notes.append("manifest carries no `files` list: declared row counts are not cross-checked")
+        return
+    for entry in classes:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            continue
+        declared = entry.get("row_count")
+        located = root / entry["name"]
+        if not located.is_file():
+            side.problems.append(f"manifest names {entry['name']}, which is not in {side.path}")
+            continue
+        rows = sum(1 for line in located.read_text(encoding="utf-8").splitlines() if line.strip())
+        if isinstance(declared, int):
+            per_file_rows[entry["name"]] = rows  # carried artifacts declare no row count and are not summed
+            if declared != rows:
+                side.problems.append(f"{entry['name']}: the manifest declares {declared} row(s), the file holds {rows}")
+
+    declared_pack_total = doc.get("row_count") if isinstance(doc, dict) else None
+    if isinstance(declared_pack_total, int):
+        seen = sum(per_file_rows.values())
+        if declared_pack_total != seen:
+            side.problems.append(
+                f"{side.path}: the manifest declares {declared_pack_total} row(s) across the pack, "
+                f"the files hold {seen}"
+            )
+
+
+def reconcile(claim: Side, census: Side) -> dict[str, Any]:
+    """Pair the two sides and decide the state. Order matters: a side that cannot be trusted answers nothing."""
+    blockers = [f"{s.label}: {p}" for s in (claim, census) for p in s.problems]
+    blockers += [
+        f"{s.label}: {len(s.unusable)} line(s) could not be paired, first is {s.unusable[0]}"
+        for s in (claim, census)
+        if s.unusable
+    ]
+    if not claim.pairs:
+        blockers.append("claim: no pairable rows — an empty claim answers nothing")
+    if not census.pairs:
+        blockers.append(
+            "census: no pairable rows — either the collector stored nothing, or this export came from "
+            "the wrong store, index or time window; the two are not distinguishable from a census"
+        )
+    if blockers:
+        return {"state": INCONCLUSIVE, "reasons": blockers, "absent": [], "id_elsewhere": []}
+
+    absent = sorted(pair for pair in claim.pairs if pair not in census.pairs)
+    if not absent:
+        return {"state": RECONCILED, "reasons": [], "absent": [], "id_elsewhere": []}
+    census_ids = {pid for pid, _ in census.pairs}
+    id_elsewhere = sorted({pid for pid, _ in absent if pid in census_ids})
+    return {"state": MISMATCH, "reasons": [], "absent": absent, "id_elsewhere": id_elsewhere}
+
+
+def render(claim: Side, census: Side, verdict: dict[str, Any]) -> list[str]:
+    """The report: counts, the pair list, the state word, and the sentence naming the ceiling."""
+    out = ["SIEM delivery reconciliation — paired on (id, timestamp), schema §4"]
+    for side in (claim, census):
+        out.append(
+            f"  {side.label:<7} {side.path}: {side.rows} row(s), {len(side.pairs)} distinct pair(s), "
+            f"{side.span()}; duplicates collapsed: {side.duplicates}"
+        )
+        if len(side.files) > 1:
+            out.append(f"          from {len(side.files)} file(s): {', '.join(Path(f).name for f in side.files)}")
+        for note in side.notes:
+            out.append(f"          note: {note}")
+    out.append(f"  state   {verdict['state']}")
+    if verdict["state"] == INCONCLUSIVE:
+        for reason in verdict["reasons"]:
+            out.append(f"          why not: {reason}")
+        if claim.pairs and not census.pairs:
+            out.append(
+                f"          unaccounted: {len(claim.pairs)} claimed pair(s) ({claim.span()}) are not in the "
+                "census at all — the census is SILENT rather than contradictory, which is why the state "
+                "above is inconclusive and not mismatch"
+            )
+    if verdict["absent"]:
+        out.append(f"  absent  {len(verdict['absent'])} pair(s) the claim carries and the census does not:")
+        for event_id, stamp in verdict["absent"]:
+            out.append(f"          id {event_id} at {stamp}")
+    if verdict["id_elsewhere"]:
+        listed = ", ".join(str(i) for i in verdict["id_elsewhere"])
+        out.append(
+            f"  id-held-at-another-instant  {len(verdict['id_elsewhere'])} of those ids (or their timestamps) "
+            f"differ, not the id alone — pair check first: a re-written instant or a restored sequence "
+            f"looks like a gap here: {listed}"
+        )
+    out.append(f"  ceiling {CEILING_SENTENCE}")
+    return out
+
+
+def cmd_siem_reconcile(args: Any) -> int:
+    """`venya siem reconcile --claim PATH --census PATH` — two inputs, one report, three states."""
+    claim = read_side("claim", args.claim)
+    census = read_side("census", args.census)
+    verdict = reconcile(claim, census)
+    for line in render(claim, census, verdict):
+        print(line)
+    if verdict["state"] == INCONCLUSIVE:
+        print("  note    inconclusive is not reconciled: fix the named input and run it again.", flush=True)
+    return RC_BY_STATE[verdict["state"]]

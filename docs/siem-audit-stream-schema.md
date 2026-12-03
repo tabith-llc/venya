@@ -678,6 +678,57 @@ the count was claimed. This table is the stop census, not the whole of what the 
 Cells binding these three strings to the code that prints them:
 `packages/server/tests/test_siem_stop_lines_documented_873.py`.
 
+### What the sender cannot see is asked off-band (`iid 882`, `R-3240` A3)
+
+How far this transport can see is stated above, and leg 2242 measured the limit rather than asserting it.
+Driven through one real TLS listener, a collector that stores every row and hangs up and a collector that
+takes none of them answer the sender identically — the same `unwrap()` outcome, the same `recv()` answer,
+the same count claimed, the same counter moved — and a collector that reads the batch and throws it away
+while closing tidily looks like a healthy one. The reason is one layer down: the peer kernel acknowledges
+the bytes into its receive queue whether or not its application reads them, and RFC 5425 defines nothing
+above that. Measurement: `packages/core/tests/test_siem_discard_unobservable_882.py`. No announced event
+type can be derived from a signal the wire does not carry, so the announced vocabulary stays the ruled
+pair (`R-3040` cl.9) and the question moves to where both sides are visible.
+
+`venya siem reconcile --claim PATH --census PATH` (`packages/cli/src/venya_cli/siem_reconcile.py`) reads
+two files and prints one report. The claim side is the Governance Export Pack directory described below —
+the product's own rendering of its own ledger — or any file of JSON rows in the shape section 1 defines.
+The census side is the same row shape, exported from the collector's own store by whatever the operator's
+stack already offers: a Splunk `outputjson`, a Logstash file output, `jq` over the relay's spool, an index
+query written to a file. No listener, no credential, no setting key, and no request: like
+`admin cert status`, the verb is read-local, so it answers on a host whose core is down.
+
+Pairs are `(id, timestamp)`, both names, never either alone — section 4's rule, and the shipped
+comparison that implements `R-3223` AC2 (*an audit id plus a per-incarnation discriminator, dedup keyed on
+the pair, the mechanism the builder's call*, leg 2171 landed in merge 549): `DEDUP_KEY` at
+`packages/core/src/core/siem_stream.py`, with `test_siem_event_pair_881.py` holding the code, the page and
+the collector surfaces to the same pair. The discriminator that shipped is the row's own write instant,
+chosen over a restore epoch, a generation marker or a core instance id because those are per-incarnation
+and go blind on the ordinary restore shape — a reload into the same database — while the instant is per
+event and every row already carries it. No such marker exists in the payload today, so this command does
+not key on one it cannot have.
+
+That is what keeps a restored bed from lying in either direction: a row claimed twice collapses to one
+pair and cannot manufacture a gap, while a new event handed an id the stream already carried stays a
+distinct pair and cannot be covered by the older row. A census whose instant no longer matches
+byte-for-byte is named separately as an id held at another instant — the reader is told to check it, not
+silently matched and not silently missed. The residual the pair does not close, stated in section 4: a
+reused id at the identical microsecond, which is the mark of a restored clock rather than of any write
+this product makes.
+
+Three states, each with its own exit code, because a gap and a non-answer are different facts:
+
+| State | Exit | What it says, and the ceiling on it |
+|---|---|---|
+| `reconciled` | 0 | No claimed `(id, timestamp)` pair is absent from what the collector reports holding. It is not a proof that every row arrived: a census is what the collector said about itself, and a collector that lost rows and reports them reads the same as one that lost rows and reports nothing. |
+| `mismatch` | 1 | These pairs are claimed and not reported held, named by id and by instant. Where the id appears at a different instant, the report separates that line — a re-written instant or a restarted sequence looks like a gap here and is not one. |
+| `inconclusive` | 2 | The comparison could not be made: an input missing or unreadable, a line that cannot be paired, a pack whose bytes disagree with its manifest, or either side empty. The claimed span and how much of it is unaccounted for are printed, and the state is still not `mismatch`, because a silent census is as consistent with a failed export as with a collector that stored nothing. |
+
+The shape `iid 882` was filed on — a collector that accepted the session and kept nothing — arrives here as
+`inconclusive` with the unaccounted span named, not as a count of lost rows. That is the ceiling, stated
+plainly: this turns a silence into a question an operator can put to their collector, and it does not make
+the sender able to see what the wire never carried. Cells: `packages/cli/tests/test_siem_reconcile_cli_882.py`.
+
 **The pack, later (`R-2951`)**: the Governance Export Pack becomes a *rendering of the ledger
 derived from this schema* — not a parallel pipeline. One schema of record governs both artifacts;
 that derivation scope lives here, in this document, because `R-2951` operative 4 put it here.
@@ -696,7 +747,8 @@ ships — a product posture, not a lane's editorial.
   returns no count; a session it closes down with a bare reset after taking the write claims the count
   (leg 1867, section 7). A clean close is confirmation as far as this transport can see — but RFC 5425 defines no
   acknowledgement, so a returned number means "written, and the peer did not object", never "the
-  receiver stored it" (`R-2958` cl.1; section 7).
+  receiver stored it" (`R-2958` cl.1; section 7). What the count cannot say is asked off-band instead,
+  against the collector's own report: `venya siem reconcile` (section 7).
 - **No field-level masking** — suppression is per-class at the emitter (`R-2943` cl.1; section 5).
 - **No UDP or plaintext fallback** (`R-2941`; section 1).
 - **No durable drop counter across process restarts** — the gap event's count is

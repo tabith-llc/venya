@@ -41,6 +41,7 @@ def create_parser() -> argparse.ArgumentParser:
         venya list [prefix]                     # List secrets
         venya delete <key>                      # Delete a secret
         venya audit [filters]                   # Query audit log
+        venya siem reconcile                    # Compare the ledger's claim with a collector's report
         venya admin <subcommand>                # Admin operations
         venya role <subcommand>                 # Role management
         venya run <command>                     # Execute a command via executor
@@ -222,6 +223,38 @@ def create_parser() -> argparse.ArgumentParser:
         "--json",
         action="store_true",
         help="Output in JSON format",
+    )
+
+    # siem (iid 882, `R-3240` A3): the collector-side reconciliation. Read-local by design — the wire
+    # cannot answer this question (leg 2242 measured that it cannot), so both sides are files and the
+    # verb has to work on a host that cannot reach the core at all.
+    siem_parser = subparsers.add_parser(
+        "siem",
+        help="SIEM stream operations",
+        description="Operations over the audit stream sent to a SIEM collector.",
+    )
+    siem_sub = siem_parser.add_subparsers(dest="siem_command")
+    reconcile_parser = siem_sub.add_parser(
+        "reconcile",
+        help="Report which (id, timestamp) pairs the ledger claims that the collector's census does not hold",
+        description=(
+            "Reads the core's claim side (an export-pack directory, or any file of JSON rows) and the "
+            "collector's census side (the same row shape, exported from the collector's own store), pairs "
+            "them on (id, timestamp) per docs/siem-audit-stream-schema.md §4, and prints reconciled, "
+            "mismatch with the pairs named, or inconclusive. A clean run means no claimed pair is absent "
+            "from what the collector reported holding — never that every row arrived. "
+            "Exit 0 reconciled, 1 mismatch, 2 inconclusive."
+        ),
+    )
+    reconcile_parser.add_argument(
+        "--claim",
+        required=True,
+        help="Path to the core's claim: a Governance Export Pack directory, or a file of JSON rows",
+    )
+    reconcile_parser.add_argument(
+        "--census",
+        required=True,
+        help="Path to the collector's report: JSON rows carrying the same id and timestamp names",
     )
 
     # admin
