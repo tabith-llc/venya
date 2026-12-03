@@ -1413,5 +1413,5 @@ venya_warn_cli_face_mismatch() {
         warn "Build-face note: the user CLI for '${user:-root}' carries no readable build face; this install deployed ${deployed_face}."
     fi
     warn "  On a core host, 'venya --version' describes that client CLI, not the server tree above."
-    warn "  To bring the CLI onto this build: run install-venya-cli.sh as the same user (no sudo)."
+    warn "  To bring the CLI onto this build: as the same user (no sudo), fetch and run install-venya-cli.sh from your release page — for example: curl -fsSL https://github.com/tabith-llc/venya/releases/latest/download/install-venya-cli.sh | VENYA_SKIP_PROMPT=yes bash"
 }

@@ -13,4 +13,4 @@
 7f9285620c14ae931ee3631c6a8b8162a42b21a949119d9fdd75a808a0e86165  uninstall-venya-cli.sh  served uninstaller, workstation
 b7c897ab8f197b083b6623e526cad6b6361de4a2ad3e4287291f450616a52e42  uninstall-venya-core.sh  served uninstaller, root-run
 ccc5f0e92a88c163f4a6148a4a9e05c78a7d69bb567074250906eba4b6b01efd  uninstall-venya-executor.sh  served uninstaller, root-run
-c9345ff6c13209425a7d5dbff6aaa0d7e02fcb031c15ff9f4cb5e09f9ff49e62  venya-common.sh  shared library, fetched by installers
+631c5f3376a3d61428ee62583f4a069d43738152bbdd068500d7a8b34fc341ba  venya-common.sh  shared library, fetched by installers
