@@ -329,6 +329,24 @@ def test_a_line_missing_either_half_of_the_pair_is_unusable(tmp_path) -> None:
     assert len(side.unusable) == 3, side.unusable
 
 
+def test_the_inconclusive_note_names_the_remedy_and_not_only_the_rule(tmp_path) -> None:
+    """A prefixed census is told what to change, not only what the key is.
+
+    The row is a fluentd bucket written before the shipped example lifted the pair to the top level — the shape
+    `docs/siem-audit-stream-schema.md` still gives a `jq` recipe for. The rule half of that output lives in
+    `test_a_line_missing_either_half_of_the_pair_is_unusable`; this cell holds the remedy half, and the page points
+    at this phrase rather than at a line number, because wrapping a long line moves the number.
+    """
+    census = _raw(
+        tmp_path,
+        "census.ndjson",
+        '{"venya_event.id": 5, "venya_event.timestamp": "2026-11-15T18:40:00+00:00"}\n',
+    )
+    out = _run(_file(tmp_path, "claim.ndjson", [_line(5)]), census)
+    assert out["rc"] == 2, out["text"]
+    assert "`id` and `timestamp` at its top level" in out["text"], out["text"]
+
+
 def test_an_all_digit_string_id_is_the_same_pair_as_the_number(tmp_path) -> None:
     """Stacks that stringify numbers still reconcile: the id is the ledger key, whichever way it prints."""
     claim = read_side("claim", str(_file(tmp_path, "claim.ndjson", [_line(9)])))

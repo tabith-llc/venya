@@ -706,19 +706,24 @@ stack already offers: a Splunk `outputjson`, a Logstash file output, `jq` over t
 query written to a file. No listener, no credential, no setting key, and no request: like
 `admin cert status`, the verb is read-local, so it answers on a host whose core is down.
 
-**The census file's shape, before it is pointed at `--census`.** Both collectors store the pair under a
-prefixed key while the tool reads a row's own `id` and `timestamp`
+**The census file's shape, before it is pointed at `--census`.** The collectors store the pair under a prefixed
+key while the tool reads a row's own `id` and `timestamp`
 (`packages/cli/src/venya_cli/siem_reconcile.py:227`): the fluentd example writes FLAT keys literally named
-`venya_event.id` / `venya_event.timestamp` (`docs/siem/collectors/fluentd/venya-audit.conf:148`,
-`inject_key_prefix venya_event.`), and Logstash nests them as `[venya_event][id]`
-(`docs/siem/collectors/logstash/venya-audit.conf:93-94`, `target => "venya_event"`). So a raw bucket file
-answers `no id and timestamp field — the pair is the key` on every line and the verb exits
-**`inconclusive` (RC 2)** — which is the tool refusing to guess, not a reconciled result, and the shipped
-report prints that sentence itself (`siem_reconcile.py:356`). Transform the file first: for the fluentd shape
+`venya_event.id` / `venya_event.timestamp` (`docs/siem/collectors/fluentd/venya-audit.conf`, its
+`inject_key_prefix venya_event.` line), and Logstash nests them as `[venya_event][id]`
+(`docs/siem/collectors/logstash/venya-audit.conf:93-94`, `target => "venya_event"`). The shipped fluentd
+example now also **lifts the pair to the top level** of every row it writes — a `record_transformer` beside that
+prefix line, keeping both copies — so a bucket produced by the current example goes into `--census` directly and the
+prefixed names stay readable to the alert at the foot of that file. What still needs the hop is a bucket written
+**before** it, and any store that holds only the prefixed or nested form. Such a file answers
+`no id and timestamp field — the pair is the key` on every line and the verb exits **`inconclusive` (RC 2)** — which
+is the tool refusing to guess, not a reconciled result, and the report says what to do about it on its inconclusive
+`note` line (`packages/cli/src/venya_cli/siem_reconcile.py`, the `note` printed when the state is `inconclusive`).
+Transform that file first: for the fluentd shape
 `jq -c '{id: .["venya_event.id"], timestamp: .["venya_event.timestamp"]}'`, for a nested one
 `jq -c '{id: .venya_event.id, timestamp: .venya_event.timestamp}'`, and where the MSG was the canonical JSON
 `jq -c '.message | fromjson | {id, timestamp}'`. The forms do not port between collectors, which is the point of
-naming all three; each one above was run against `venya siem reconcile` and answered `reconciled`.
+naming all three; each one was run again against `venya siem reconcile` at this face and answered `reconciled`.
 
 Pairs are `(id, timestamp)`, both names, never either alone — section 4's rule, and the shipped
 comparison that implements `R-3223` AC2 (*an audit id plus a per-incarnation discriminator, dedup keyed on
