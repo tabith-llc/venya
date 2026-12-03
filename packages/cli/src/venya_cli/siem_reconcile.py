@@ -130,27 +130,45 @@ def _pair(raw: Any, stamp: Any) -> tuple[int, str] | None:
     return event_id, stamp
 
 
+def _read_text(path: Path, side: Side) -> str | None:
+    """Read a whole input, and turn every way it can fail into a named problem rather than a traceback.
+
+    `UnicodeDecodeError` is a `ValueError`, not an `OSError`, so a binary or mis-encoded export — a
+    signature carried in the pack, a census written by a Windows tool in UTF-16 — would otherwise escape
+    as a crash. An operator's unreadable census answers `inconclusive`, the same as any other input that
+    cannot be trusted.
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        why = "not valid UTF-8 text" if isinstance(exc, UnicodeDecodeError) else (exc.strerror or type(exc).__name__)
+        side.problems.append(f"{path}: unreadable ({why})")
+        return None
+
+
 def read_side(label: str, path: str) -> Side:
     """Read one side. A directory is read as an export pack (every `*.ndjson` in it, manifest checked)."""
     side = Side(label=label, path=path)
     root = Path(path)
     if root.is_dir():
-        files = sorted(f for f in root.glob(f"*{ROWS_SUFFIX}") if f.is_file())
+        try:
+            files = sorted(f for f in root.glob(f"*{ROWS_SUFFIX}") if f.is_file())
+        except OSError as exc:
+            side.problems.append(f"{path}: directory unreadable ({exc.strerror or type(exc).__name__})")
+            return side
         if not files:
             side.problems.append(f"{path} is a directory with no {ROWS_SUFFIX} rows file in it")
             return side
         side.files = [str(f) for f in files]
-        _check_manifest(side, root, files)
+        _check_manifest(side, root)
     elif root.is_file():
         side.files = [path]
     else:
         side.problems.append(f"{path}: no such file or directory")
         return side
     for name in side.files:
-        try:
-            text = Path(name).read_text(encoding="utf-8")
-        except OSError as exc:
-            side.problems.append(f"{name}: unreadable ({exc.strerror or type(exc).__name__})")
+        text = _read_text(Path(name), side)
+        if text is None:
             continue
         for lineno, line in enumerate(text.splitlines(), start=1):
             if not line.strip():
@@ -181,7 +199,7 @@ def read_side(label: str, path: str) -> Side:
     return side
 
 
-def _check_manifest(side: Side, root: Path, files: list[Path]) -> None:
+def _check_manifest(side: Side, root: Path) -> None:
     """Where a pack manifest is present, its declared row counts must agree with the bytes on disk."""
     manifest = root / MANIFEST_NAME
     if not manifest.is_file():
@@ -205,11 +223,15 @@ def _check_manifest(side: Side, root: Path, files: list[Path]) -> None:
         if not located.is_file():
             side.problems.append(f"manifest names {entry['name']}, which is not in {side.path}")
             continue
-        rows = sum(1 for line in located.read_text(encoding="utf-8").splitlines() if line.strip())
-        if isinstance(declared, int):
-            per_file_rows[entry["name"]] = rows  # carried artifacts declare no row count and are not summed
-            if declared != rows:
-                side.problems.append(f"{entry['name']}: the manifest declares {declared} row(s), the file holds {rows}")
+        if not isinstance(declared, int):
+            continue  # a carried artifact declares no row count and may be binary: nothing to compare
+        text = _read_text(located, side)
+        if text is None:
+            continue
+        rows = sum(1 for line in text.splitlines() if line.strip())
+        per_file_rows[entry["name"]] = rows  # summed across the class files the manifest declared
+        if declared != rows:
+            side.problems.append(f"{entry['name']}: the manifest declares {declared} row(s), the file holds {rows}")
 
     declared_pack_total = doc.get("row_count") if isinstance(doc, dict) else None
     if isinstance(declared_pack_total, int):

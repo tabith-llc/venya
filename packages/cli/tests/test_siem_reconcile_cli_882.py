@@ -172,6 +172,18 @@ def test_a_truncated_export_is_inconclusive_not_a_short_census(tmp_path) -> None
     assert "census.ndjson:2" in out["text"], out["text"]
 
 
+def test_a_non_utf8_census_is_inconclusive_and_not_a_crash(tmp_path) -> None:
+    """A binary or UTF-16 export answers the state word, because a traceback is not an answer an operator can act on."""
+    claim = _file(tmp_path, "claim.ndjson", [_line(1)])
+    census = tmp_path / "census.ndjson"
+    census.write_bytes('[{"id": 1, "timestamp": "2026-11-15T18:40:00+00:00"}]'.encode("utf-16"))
+    side = read_side("census", str(census))
+    assert side.pairs == {} and side.problems and "not valid UTF-8" in side.problems[0], side
+    out = _run(claim, census)
+    assert out["rc"] == 2, out["text"]
+    assert "not valid UTF-8" in out["text"], out["text"]
+
+
 def test_a_missing_input_is_inconclusive(tmp_path) -> None:
     """`collector unreachable`, in the only form an off-band tool can meet it: the file is not there."""
     claim = _file(tmp_path, "claim.ndjson", [_line(1)])
