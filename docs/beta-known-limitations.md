@@ -444,6 +444,50 @@ event — and the list-freshness sentences retire with their #586 follow-on, not
 
 ---
 
+### The served revocation list is a capped list, so a consumer that reads it can disagree with the core
+
+Status: known limitation in beta · Target: no date set · Tracked as: ticket 877 (this entry is its documented
+half — the page described the dial's revocation check and did not say what bounds it) and ticket 688
+(open: the ceiling itself, whose fix shape is still to be ruled between paginated issuance, refusing
+rather than truncating, and signal parity on the dial path).
+
+**What the limit is.** One constant, `MAX_CRL_ENTRIES`, defined once in
+`packages/server/src/server/ca.py` and read by every CRL face: the public GET on
+`packages/server/src/server/routes/executors.py`, and the list the core mints per dial in
+`_ensure_dial_crl_store` (same file). A revocation past that ceiling is not advertised on the served
+face, and the entries that leave are the oldest ones — the cap selects newest-first by `revoked_at`,
+with `serial_number` as the tie-break so the chosen population is determined rather than a coin flip.
+This entry names the constant and prints no number: one home is what keeps the sentence true when the
+number moves.
+
+**What still holds.** The product's own enforcement never consults the capped list — the database
+membership gate in `executor_revocation_state` (`packages/server/src/server/revocation.py`) reads the
+whole revocation population — so no shipped door admits a revoked credential. The dial path does the
+same before it routes anything: its gate re-reads that shared state, not the list. The divergence is
+with consumers that validate a peer credential against the published list instead of asking the core,
+which is the ordinary way to read a CRL.
+
+**What you see, and what to do.** On the served GET the shortfall is loud, not silent: the response
+carries `X-CRL-Truncated`, `X-CRL-Revocations-Total` and `X-CRL-Revocations-Served`, and
+`venya_crl_truncated_total` moves with it. If you need a statement about every revoked credential, ask
+the core or read the record (`revocation-table-operations-runbook.md`) rather than the published list.
+If you run an external validator against the published bytes, treat a serial missing from the list as
+"not advertised here" and not as "not revoked".
+
+**What is NOT claimed here.** Not that any shipped door lets a revoked credential through — none does,
+and saying otherwise would be the opposite of what this page is for. Not that a CRL consumer is covered:
+a third-party validator that trusts the published list alone can accept a credential the core refuses.
+Not that the dial path carries the GET path's headers — the truncation signal lives on the served GET,
+and that asymmetry is part of what ticket 688 has to rule on.
+
+**What changes at beta+:** the entry comes out when ticket 688's fix makes every revoked serial reachable from
+the CRL surface, or when that surface refuses rather than omitting. Raising the ceiling is a disclosure
+act and not a tuning knob: the constant's single home, its consumers, and the shipped value are pinned
+together in `packages/server/tests/test_crl_ceiling_relation_876.py`, so a move is one commit that says
+so out loud.
+
+---
+
 ## Certificates and credentials
 
 ### An administrator certificate issued before the marker fix is still refused at the proxy
@@ -847,6 +891,56 @@ named.
 
 **What changes at beta+:** when a carrying release is scheduled, this entry is deleted,
 not softened — the page's own maintenance rule.
+
+---
+
+### Schema bring-up happens at install time, so a database you created by hand is not a supported start path
+
+Status: ruled a documentation answer · Target: none — this is the supported shape, not a defect waiting
+for a fix · Tracked as: ticket 879 (answered as a documentation question; no boot-path migration and no new
+CLI verb are planned, and `--skip-migrations` stays exactly as shipped)
+
+**What happens when a core boots.** The server connects to the database its configuration names and
+creates nothing: the lifespan path calls `init_db` (`packages/server/src/server/dependencies.py`), which
+returns a backend, and no shipped source under `packages/core/src` or `packages/server/src` calls a
+schema-creation helper — re-derive with `git grep -n create_all -- packages/core/src packages/server/src`,
+which returns nothing at this tip (the same word appears in test venues and migration comments, which is
+what you get if you widen the pathspec to `packages`). The tables arrive with the installer's migration
+step in `install-venya-core.sh`, which prints `Database migrations complete`.
+
+**So:** point a core at a fresh `createdb` and it starts against an empty schema and fails; that is not
+a supported start path and there is no verb to make it one. The supported recovery for a database that
+was dropped or wiped is a reinstall (the installer's own re-run, which takes its pre-upgrade `pg_dump`
+and aborts before migrating if that dump fails) or a restore of that dump.
+
+**What is NOT claimed here:** not that a person who owns the schema cannot run the migrations by hand —
+they can, and this page neither recommends nor supports it; not that `venya init` is the answer (it
+bootstraps a core with a first administrator and carries `--installation-reset`, which is heavier and
+touches CA material); not that a schema verb is coming.
+
+---
+
+### A core that cannot reach its database refuses to boot, and the state reads as a 502 until the database is back
+
+Status: known limitation in beta · Target: no date set · Tracked as: ticket 878 (this entry is its documented
+half; the restart-pacing half landed with `db13eea3`)
+
+**What you see.** Startup raises, the process exits, and systemd brings it back on a pace — the shipped
+unit sets `Restart=always` with `RestartSec=5s` in its `[Service]` section, and `StartLimitIntervalSec=0`
+in its `[Unit]` section, which switches the start-rate cap off. So the unit does not park itself in
+`failed`: no `systemctl reset-failed`, no operator action, and the core returns on its own within about
+twenty seconds of its database answering. Meanwhile nothing is listening, and nginx serves 502.
+
+**Why it refuses instead of serving.** There is no degraded mode, on purpose. A core that cannot read
+its revocation record has no honest answer to give about a credential, so it declines to start rather
+than adjudicate against a ledger it does not have. What the state costs is availability: the durable
+revocation record and the certificate authority are untouched by a missing database.
+
+**What is NOT claimed here.** Not that you have to reset a start limit or restart the service — the
+pacing is the recovery path, and a unit whose database comes back recovers without help. Not that a
+degraded mode is planned; if one is ever ruled in, it has to say what the core answers about a revoked
+credential while it cannot read its record, and this entry comes out when that happens. Not the case one
+entry above, where the database exists and the schema inside it does not.
 
 ---
 

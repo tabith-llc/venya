@@ -387,14 +387,13 @@ alone would yield "erasure-without-pinning". **That premise is false as written,
 by the lead on 2026-10-07 before this note.** The grant exists and works on served installs; the
 missing half is the CALLER. Reproduced here so the code leg does not design an installer change:
 
-- `venya-dev/systemd/venya-core.service:19` -> `AmbientCapabilities=CAP_IPC_LOCK`, with the
-  comment at `:18` ("mlock requires CAP_IPC_LOCK"). Re-verified in this venue at `7b22d78`
-  (grep: line 7 `User=venya`, line 9 `ExecStart=/opt/venya/.venv/bin/venya-server`, line 19 the
-  capability).
-- `install-venya-core.sh:1076` installs THAT unit verbatim
-  (`sed "s|VENYA_ENV_DIR=/opt/venya|..." "$INSTALL_DIR/systemd/venya-core.service" >
-  "$SYSTEMD_DIR/venya-core.service"`), after a delete-then-create at `:1075` and with `chmod 600`
-  at `:1077`. So served installs carry the grant from the shipped unit.
+- `systemd/venya-core.service` -> `AmbientCapabilities=CAP_IPC_LOCK`, with the comment directly above
+  that key ("mlock requires CAP_IPC_LOCK"). Cited by key, not by line: the `[Unit]` lines added for ticket 878's
+  restart pacing moved it, and a number here would be true at one old face only. Re-verified in this venue
+  at `7b22d78` (grep: `User=venya`, `ExecStart=/opt/venya/.venv/bin/venya-server`, and the capability key).
+- `install-venya-core.sh` installs THAT unit verbatim, in its "Installing systemd service" block: delete
+  then create, the `sed` rewrite of `VENYA_ENV_DIR`, then `chmod 600` on the installed unit file. So served
+  installs carry the grant from the shipped unit.
 - Live on venya-core-1 (pid 3521, user `venya`): `CapEff: 0000000000004000` = CAP_IPC_LOCK
   (bit 14) PRESENT; `/proc/3521/limits` -> `Max locked memory 8388608 8388608 bytes` (8 MiB).
   (Lead-verified live evidence, quoted from the assignment spec; not re-run in this leg -- fleet

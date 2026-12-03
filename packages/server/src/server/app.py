@@ -395,7 +395,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     from core.utils.sensitive_log import secret
 
     logger.info(
-        "Database initialized: %s", secret(config.db.database_url) if config.db.database_url else "not configured"
+        "Database connected: %s", secret(config.db.database_url) if config.db.database_url else "not configured"
     )
     app.state.backend = backend  # type: ignore[attr-defined]
 
