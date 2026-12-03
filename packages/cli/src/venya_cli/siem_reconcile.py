@@ -353,5 +353,9 @@ def cmd_siem_reconcile(args: Any) -> int:
     for line in render(claim, census, verdict):
         print(line)
     if verdict["state"] == INCONCLUSIVE:
-        print("  note    inconclusive is not reconciled: fix the named input and run it again.", flush=True)
+        print(
+            "  note    inconclusive is not reconciled: fix the named input and run it again — each census row needs "
+            "`id` and `timestamp` at its top level — see docs/siem/collectors/fluentd/venya-audit.conf.",
+            flush=True,
+        )
     return RC_BY_STATE[verdict["state"]]
