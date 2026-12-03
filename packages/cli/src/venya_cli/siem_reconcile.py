@@ -54,9 +54,33 @@ from typing import Any
 #: the row's own **write instant**, chosen over a restore epoch / generation marker / core instance id
 #: because those are per-incarnation and go blind on a reload into the same database, while the instant
 #: is per event and every row already carries it. Nothing in `packages/*/src` defines such a marker
-#: today — measured, not assumed: `git grep -l <name> <face> -- packages | grep /src/` returns zero for
-#: each of `restore_epoch`, `generation_marker`, `instance_id`, `incarnation_id`, `boot_id`, `db_epoch`,
-#: against positive controls of 1 file for `DEDUP_KEY` and 27 for `timestamp`.
+#: today, and the census is a **definition** search, not a name search. This note names all six, so the
+#: bare form `git grep -l <name> <face> -- packages | grep /src/` answers 1 for each of `restore_epoch`,
+#: `generation_marker`, `instance_id`, `incarnation_id`, `boot_id`, `db_epoch` and the one file it finds
+#: is this paragraph — a sentence about a word cannot measure the absence of that word, so that shape is
+#: no longer quoted as evidence here. What was run instead anchors each name to an assignment,
+#: annotation or call, which is a check that can fail someday:
+#:
+#:     NAMES='restore_epoch|generation_marker|instance_id|incarnation_id|boot_id|db_epoch'
+#:     git grep -nE "($NAMES)\s*[:=(]" <face> -- packages | grep /src/
+#:
+#: 0 lines at `b467ea43`, at `12e63f00`, at `3bc61e40`, and 0 again with this paragraph in the tree: the
+#: six names appear here as words, never as definitions. The paired negative, run in a throwaway worktree
+#: and then removed: add one assignment of `boot_id` under `src/` and the same command answers 1, while a
+#: comment naming `db_epoch` in prose adds nothing — the shape separates a marker from a mention of one,
+#: which is what lets this paragraph count as evidence. Positive controls on the same shape: 2 lines for
+#: `DEDUP_KEY`, 47 for `timestamp`.
+#:
+#: One neighbour to keep apart, since this command's own claim input carries the word:
+#: `anchor_generation` in `packages/server/src/server/siem_export_pack_surface.py` — stamped by
+#: `anchor_generation_for`, kept in the roster as `{fingerprint_hex: generation}`, printed when a pack is
+#: built — is a CA key **generation per rotation, on the pack**. It is not a per-incarnation marker on
+#: the row: a restored core keeps its CA, so an event it hands out anew is signed under the same
+#: generation, and nothing in the pack says which boot wrote the row. `R-3223` AC2 asks the row-level
+#: question, so the write instant stays the answer and the conclusion above is unchanged. The bare word
+#: is everywhere (`grep -ri generation packages/*/src --include='*.py'` returns 85 lines, 22 of them in
+#: that one file), which is why this note cites a definition predicate rather than a word list.
+#:
 #: The CLI does not depend on the core package, so the names are re-declared here and held to the
 #: shipped ones by `test_the_pair_rule_is_the_shipped_one_not_a_second_rule`.
 DEDUP_KEY = ("id", "timestamp")
