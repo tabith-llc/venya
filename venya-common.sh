@@ -1413,5 +1413,15 @@ venya_warn_cli_face_mismatch() {
         warn "Build-face note: the user CLI for '${user:-root}' carries no readable build face; this install deployed ${deployed_face}."
     fi
     warn "  On a core host, 'venya --version' describes that client CLI, not the server tree above."
-    warn "  To bring the CLI onto this build: as the same user (no sudo), fetch and run install-venya-cli.sh from your release page — for example: curl -fsSL https://github.com/tabith-llc/venya/releases/latest/download/install-venya-cli.sh | VENYA_SKIP_PROMPT=yes bash"
+    # Name the face this operator installed from, not a fixed release URL: the directory holding the
+    # tarball this run used, the same sibling form install-venya-cli.sh fetches this library from
+    # (#856/report 521 — releases/latest is a different face than a LAN serve, and a note that names
+    # the wrong one sends an operator to a build they did not install).
+    local face_src="${TARBALL_URL:-${VENYA_TARBALL:-}}"
+    local face_base="${face_src%/*}"
+    if [ -z "$face_base" ] || [ "$face_base" = "$face_src" ]; then
+        # No source face to name (unset, or a bare file name): the release page is the honest default.
+        face_base="https://github.com/tabith-llc/venya/releases/latest/download"
+    fi
+    warn "  To bring the CLI onto this build: as the same user (no sudo), fetch and run install-venya-cli.sh from this install's source — for example: curl -fsSL ${face_base}/install-venya-cli.sh | VENYA_SKIP_PROMPT=yes bash"
 }
