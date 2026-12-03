@@ -4616,13 +4616,20 @@ def cmd_admin_export_sender_ca_cert(args: Any) -> int:
     armed SIEM stream mints a sender leaf (`CAManager.ensure_sender_ca`), so a core that has never armed
     a stream has nothing to export yet.
     """
+    import errno
+    import os
     import sys
     from pathlib import Path
 
     ca_dir = _resolve_ca_dir(args)
     sender_cert_path = Path(ca_dir) / SENDER_CA_CERT_NAME
 
-    if not sender_cert_path.exists():
+    # The read is the question, not Path.exists(): a directory the caller cannot traverse makes
+    # exists() answer False for a certificate that is sitting right there (#885), and telling an
+    # operator the file is missing sends them off to re-mint a CA to cure a permissions read.
+    try:
+        cert_data = sender_cert_path.read_bytes()
+    except FileNotFoundError:
         print(f"Error: sender-issuing CA certificate not found at {sender_cert_path}", file=sys.stderr)
         print(
             "The core writes this file the first time it mints a SIEM sender leaf: arm the audit stream "
@@ -4630,8 +4637,22 @@ def cmd_admin_export_sender_ca_cert(args: Any) -> int:
             file=sys.stderr,
         )
         return 1
-
-    cert_data = sender_cert_path.read_bytes()
+    except OSError as exc:
+        if exc.errno not in (errno.EACCES, errno.EPERM):
+            raise  # some other real fault; this verb has no business re-describing it
+        caller = f" (uid {os.getuid()})" if hasattr(os, "getuid") else ""
+        print(
+            f"Error: cannot read {sender_cert_path} — the sender-issuing CA directory {ca_dir} is not "
+            f"readable by the user running this command{caller}. Nothing was written: this command "
+            "cannot open the directory, so it cannot say whether the certificate is inside it.",
+            file=sys.stderr,
+        )
+        print(
+            "Run it as the user that owns the core's CA directory (on a core that is the venya user), "
+            "or read the file from there — the certificate itself needs no re-mint.",
+            file=sys.stderr,
+        )
+        return 1
     if b"PRIVATE KEY" in cert_data:  # trust-boundary guard: a public half, or nothing
         print(
             f"Error: {sender_cert_path} holds a private key block, so it is not the certificate this "

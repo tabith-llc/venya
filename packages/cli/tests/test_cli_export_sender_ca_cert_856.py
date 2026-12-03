@@ -20,6 +20,7 @@ road does and what it must never do.
 |---|---|
 | the certificate reaches a file, and stdout | the road not being a road: an operator still hand-copying out of `0700` |
 | a missing certificate names the mint, not a permission error | the row's own symptom coming back as advice to change a mode |
+| an unreadable CA directory names the read, not a missing file | #885: `exists()` answers False behind an unreadable directory, so the operator is sent to re-mint a CA to cure a permissions read |
 | a key block at that path is refused | a "certificate" that is really a private half leaving the core (AC3) |
 | the private half beside it never rides along | the collector ending up holding another host's credential (iid 843) |
 | the file name equals the server's constant | the copy drifting from `ca.py` and exporting a path that exists nowhere |
@@ -27,6 +28,8 @@ road does and what it must never do.
 No network, no guest, no ceremony: every cell is a file in a temporary directory and one function call.
 """
 
+import errno
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -52,6 +55,16 @@ def _ca_dir(tmp_path: Path, *, cert: bytes | None = CERT_PEM, key: bool = False)
 
 def _args(ca_dir: Path, output: Path | None = None) -> SimpleNamespace:
     return SimpleNamespace(ca_dir=str(ca_dir), output=str(output) if output else None)
+
+
+def _read_bytes_raising(exc: OSError, calls: list[str]):
+    """Stand in for the open site, and record what was asked for — so a mocked cell still proves it was reached."""
+
+    def _fake(self: Path) -> bytes:
+        calls.append(str(self))
+        raise exc
+
+    return _fake
 
 
 class TestTheRoadWorks:
@@ -126,6 +139,70 @@ class TestTheRoadRefuses:
         assert commands.cmd_admin_export_sender_ca_cert(args) == 1
 
         assert "not found" in capsys.readouterr().err.lower()
+
+    @pytest.mark.skipif(
+        hasattr(os, "geteuid") and os.geteuid() == 0,
+        reason="uid 0 is not blocked by a mode (CAP_DAC_OVERRIDE); the mocked cell beside this one is that face",
+    )
+    def test_an_unreadable_ca_directory_names_the_read_not_a_missing_file(self, tmp_path, capsys):
+        """#885, as the bed had it: the certificate is there, the `0700`/`0000` directory is not traversable.
+
+        Mechanism, because a permission cell that passes only under a privileged uid proves nothing: the CA
+        directory is `chmod 000` and read back as the same uid this suite runs as, and the cell first shows
+        the operating system answering `EACCES` and `exists()` answering False. That false absence is the
+        defect, so it is asserted here rather than papered over.
+        """
+        ca_dir = _ca_dir(tmp_path)
+        target = ca_dir / commands.SENDER_CA_CERT_NAME
+        ca_dir.chmod(0o000)
+        try:
+            with pytest.raises(PermissionError) as observed:
+                target.read_bytes()
+            assert observed.value.errno == errno.EACCES, "the OS did not answer EACCES, so nothing is proved"
+            assert not target.exists(), "exists() stopped being the false answer this cell exists to catch"
+
+            rc = commands.cmd_admin_export_sender_ca_cert(_args(ca_dir))
+            err = capsys.readouterr().err
+        finally:
+            ca_dir.chmod(0o755)
+
+        assert rc == 1
+        assert "not found" not in err.lower(), "an unreadable directory printed as an absent certificate"
+        assert "not readable" in err, "the permission sentence did not print"
+        assert str(ca_dir) in err, "the message does not name the directory the operator has to reach"
+        assert "venya init" not in err, "the run-around came back: advice to mint a CA for a read that needs none"
+
+    def test_the_same_refusal_under_a_uid_a_mode_cannot_bind(self, tmp_path, capsys, monkeypatch):
+        """The root/AppArmor face of the same rule: the fault is raised at the open site and named as itself.
+
+        The list of paths the stand-in was asked for is the proof the verb really reached the read, so the
+        mock is not asserting a shape nobody observed.
+        """
+        ca_dir = _ca_dir(tmp_path)
+        target = ca_dir / commands.SENDER_CA_CERT_NAME
+        calls: list[str] = []
+        monkeypatch.setattr(
+            Path, "read_bytes", _read_bytes_raising(PermissionError(errno.EACCES, "", str(target)), calls)
+        )
+
+        assert commands.cmd_admin_export_sender_ca_cert(_args(ca_dir)) == 1
+
+        assert calls == [str(target)], "the refusal never came from the open site"
+        err = capsys.readouterr().err.lower()
+        assert "not readable" in err and "not found" not in err
+
+    def test_an_unrelated_read_fault_is_not_dressed_as_a_permission_problem(self, tmp_path, monkeypatch):
+        """Only EACCES/EPERM get the new sentence: a failing device stays the fault the operating system said."""
+        ca_dir = _ca_dir(tmp_path)
+        target = ca_dir / commands.SENDER_CA_CERT_NAME
+        calls: list[str] = []
+        monkeypatch.setattr(Path, "read_bytes", _read_bytes_raising(OSError(errno.EIO, "", str(target)), calls))
+
+        with pytest.raises(OSError) as observed:
+            commands.cmd_admin_export_sender_ca_cert(_args(ca_dir))
+
+        assert observed.value.errno == errno.EIO
+        assert calls == [str(target)]
 
 
 class TestTheRoadIsWired:
