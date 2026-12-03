@@ -76,6 +76,9 @@ One line as the shipped emitter writes it, and one frame as it goes out — meas
   moves on traffic that lost nothing. A rising value is not by itself an incident. The discriminator
   is the collector's own census: count the `venya_event.id` values it stored, and compare that with
   what the core says it sent.
+* **The fluentd example says this about itself** where an operator is already editing it: the
+  `<transport tls>` block of `fluentd/venya-audit.conf` carries the same fact beside the parameters that
+  produce it, so the number can be read for what it means without leaving the collector's own file.
 * **Frame sizes are not bounded by the product.** The `fields` column is free-form and command text,
   role permission lists and command-policy lists ship verbatim (schema §5, disclosure). Measured
   serialisations at this pen: typical `command_executed` 262 B; `role_created` with 200 permissions
