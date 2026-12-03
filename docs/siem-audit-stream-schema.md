@@ -657,6 +657,14 @@ line nor the counter is a delivery failure claim in either direction and neither
 row: `R-3040` cl.9 keeps exactly two announced delivery failure types, and a refused-at-accept session is
 not a third.
 
+**Scope, so a cliff is read correctly.** The counter lives inside one process — its own help text reads
+`since process start` (`packages/server/src/server/metrics.py:296`, in the help block that begins at `:293`) — so
+the series steps **down** at every deploy, and a fall there means the core restarted rather than that events were
+lost. It is the same
+`counter_scope: "process"` statement the gap event makes above: what a receiver can act on durably is the id
+span and the collector's own census, and `venya siem reconcile` (next section) is how an operator settles the
+delivery question off-band, without reading a restart as a gap.
+
 ### What a stopped delivery says in the log (`iid 873`)
 
 An operator working a stream that has gone quiet greps the core's journal, so the three sentences the
@@ -697,6 +705,20 @@ The census side is the same row shape, exported from the collector's own store b
 stack already offers: a Splunk `outputjson`, a Logstash file output, `jq` over the relay's spool, an index
 query written to a file. No listener, no credential, no setting key, and no request: like
 `admin cert status`, the verb is read-local, so it answers on a host whose core is down.
+
+**The census file's shape, before it is pointed at `--census`.** Both collectors store the pair under a
+prefixed key while the tool reads a row's own `id` and `timestamp`
+(`packages/cli/src/venya_cli/siem_reconcile.py:227`): the fluentd example writes FLAT keys literally named
+`venya_event.id` / `venya_event.timestamp` (`docs/siem/collectors/fluentd/venya-audit.conf:148`,
+`inject_key_prefix venya_event.`), and Logstash nests them as `[venya_event][id]`
+(`docs/siem/collectors/logstash/venya-audit.conf:93-94`, `target => "venya_event"`). So a raw bucket file
+answers `no id and timestamp field — the pair is the key` on every line and the verb exits
+**`inconclusive` (RC 2)** — which is the tool refusing to guess, not a reconciled result, and the shipped
+report prints that sentence itself (`siem_reconcile.py:356`). Transform the file first: for the fluentd shape
+`jq -c '{id: .["venya_event.id"], timestamp: .["venya_event.timestamp"]}'`, for a nested one
+`jq -c '{id: .venya_event.id, timestamp: .venya_event.timestamp}'`, and where the MSG was the canonical JSON
+`jq -c '.message | fromjson | {id, timestamp}'`. The forms do not port between collectors, which is the point of
+naming all three; each one above was run against `venya siem reconcile` and answered `reconciled`.
 
 Pairs are `(id, timestamp)`, both names, never either alone — section 4's rule, and the shipped
 comparison that implements `R-3223` AC2 (*an audit id plus a per-incarnation discriminator, dedup keyed on
