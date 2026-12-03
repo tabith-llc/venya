@@ -46,7 +46,7 @@ Environment=VENYA_METRICS_PORT=10011
 # Admin CA key passphrase (os.environ-visible; the only thing ca.py reads).
 # Leading '-' = optional: absent when admin mTLS is disabled, so the unit still
 # starts. When enabled, the installer writes this file 0640 root:venya. Never
-# inline in this 0644 unit (that leaks the secret to every local user).
+# inline in this 0600 unit (it is a tracked file, and a secret here would reach every clone).
 EnvironmentFile=-/etc/venya/venya-core.env
 Restart=always
 # #878: 5 s between attempts, so an unreachable database costs twelve attempts a minute and one
