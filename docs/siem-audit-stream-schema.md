@@ -649,7 +649,7 @@ real TLS peers with real certificates and assert over ten repetitions rather tha
 row a hop refused at the accept and a hop admitted printed the same thing at the sender and moved nothing
 on the scrape face. The arm now carries a number with it: the cycle that sees the shape says so once on the
 console (`SIEM stream: … closed the session without giving a TLS verdict …`, `siem_stream_runtime.py`), and
-`venya_siem_accept_refused_sessions_total{destination="…"}` counts those sessions since process start —
+`venya_siem_no_tls_verdict_sessions_total{destination="…"}` counts those sessions since process start —
 absent while no stream is configured, `0` per destination while an arm has never seen the shape, the same
 absent-is-not-zero rule as `venya_siem_destination_lapsed` (`iid 832` AC 9 — the coordinate
 `metrics.py` words, and the rule `docs/deployment-config.md` states for all four families). Neither the

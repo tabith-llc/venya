@@ -51,7 +51,7 @@ from server import siem_stream_runtime as RT
 BUFFER = "venya_siem_buffer_dropped_total"
 OVERFLOW = "venya_siem_stream_overflow_total"
 LAPSED = "venya_siem_destination_lapsed"
-ACCEPT = "venya_siem_accept_refused_sessions_total"  # `iid 875`, the fourth family, same cap
+ACCEPT = "venya_siem_no_tls_verdict_sessions_total"  # `iid 875`, the fourth family, same cap
 
 
 # -------------------------------------------------------------------------------------------

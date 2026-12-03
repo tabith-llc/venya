@@ -49,9 +49,7 @@ import threading
 import time
 
 import pytest
-
-import core.siem_stream as siem_stream
-import tests.test_siem_tls13_send_confirm_1387 as tls1387
+from core import siem_stream
 from core.siem_stream import (
     CONNECTION_FAILURE_EVENT_TYPE,
     ERROR_CLASS_CONNECTION,
@@ -63,6 +61,7 @@ from core.siem_stream import (
     classify_delivery_error,
 )
 
+import tests.test_siem_tls13_send_confirm_1387 as tls1387
 from tests.test_siem_tls13_send_confirm_1387 import (  # the shipped TLS harness, reused
     _cert,
     _line,
@@ -215,9 +214,7 @@ class TestTheClassifierOrder:
 class TestTheSyslogTransportAgainstRealPeers:
     """The same claims through the shipped transport, against a real socket and real certificates."""
 
-    def test_a_collector_that_never_answers_the_handshake_announces_connection_failure(
-        self, cas, monkeypatch
-    ) -> None:
+    def test_a_collector_that_never_answers_the_handshake_announces_connection_failure(self, cas, monkeypatch) -> None:
         peer = _VanishingCollector("eof")
         _point_sender_at(monkeypatch, peer.port)
         try:
@@ -247,9 +244,7 @@ class TestTheSyslogTransportAgainstRealPeers:
         leg does NOT claim to fix), so only under 1.2 does the alert arrive inside the handshake and
         reach the classifier as itself.
         """
-        collector = _collector_on_ephemeral_port(
-            monkeypatch, cas, arm="refuse", tls_max=ssl.TLSVersion.TLSv1_2
-        )
+        collector = _collector_on_ephemeral_port(monkeypatch, cas, arm="refuse", tls_max=ssl.TLSVersion.TLSv1_2)
         try:
             transport = SiemSyslogTransport(_sender(cas, client=cas["client_refused"]))
             with pytest.raises(SiemHandshakeFailure) as caught:
@@ -316,7 +311,7 @@ class TestTheBoundaryThisLegDoesNotCross:
 
         What later moved, stated so this cell is read for what it tests: `iid 875` (merged as 544) added a
         tally on the sender OBJECT (`SiemSender.accept_refused_sessions`, carried by the drain and exposed
-        as `venya_siem_accept_refused_sessions_total`) and one console sentence. That is a count, not a
+        as `venya_siem_no_tls_verdict_sessions_total`) and one console sentence. That is a count, not a
         return value and not an announced row: the two faces still answer with the same number here, the
         announced vocabulary is still the ruled pair, and the next cell in this class pins that.
 

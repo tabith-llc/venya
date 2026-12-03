@@ -595,7 +595,7 @@ class SiemStream:
         It is a WARNING and not an announced audit row on purpose: `R-3040` cl.9 rules exactly two
         announced delivery failure event types, and a third name here would be the second mechanism the
         row forbids. The count an operator alerts on is the scrape face
-        (`venya_siem_accept_refused_sessions_total`); this line is the one a person reads at the moment.
+        (`venya_siem_no_tls_verdict_sessions_total`); this line is the one a person reads at the moment.
         """
         for outcome in result.outcomes:
             refused = getattr(outcome, "accept_refused", 0)

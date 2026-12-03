@@ -289,9 +289,11 @@ class SiemStreamCollector:
         # rather than a new mechanism, and it reads a number the drain already moves
         # (`SiemDestinationState.accept_refused_sessions`), so this class still holds none.
         accept_refused = CounterMetricFamily(
-            "venya_siem_accept_refused_sessions_total",
-            "Sessions a SIEM destination wrote to and then saw close without a TLS alert; the count is "
-            "claimed at-least-once and is never a delivery proof since process start (refs #875)",
+            "venya_siem_no_tls_verdict_sessions_total",
+            "Sessions a SIEM destination wrote to and then saw close with no TLS verdict: it covers both "
+            "a refusal at the accept and a collector that stores the bytes and hangs up silently, because "
+            "the sender cannot tell those apart. Claimed at-least-once, never a delivery proof, counted "
+            "since process start (refs #875, #882)",
             labels=["destination"],
         )
         if stream is None:
