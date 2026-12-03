@@ -12,7 +12,7 @@ lets `sendall` finish, and then hangs up with no TLS alert is the close shape (`
 operator as the same thing — `delivered` moved, `lapsed` stayed 0, and the published family named none of
 it. The arm is decided once, at `core/siem_stream.py` inside `send_lines`, so the count is taken there and
 carried: `SiemDeliveryOutcome.accept_refused` for the cycle, `SiemDestinationState.accept_refused_sessions`
-for the process, `venya_siem_accept_refused_sessions_total` for the scrape, and one WARNING for the person
+for the process, `venya_siem_no_tls_verdict_sessions_total` for the scrape, and one WARNING for the person
 watching the console.
 
 Every cell below drives the SHIPPED decision code — `send_lines`, `_is_refusal_shape`, `_is_tls_alert`,
@@ -40,7 +40,7 @@ from prometheus_client import REGISTRY, generate_latest
 from server import metrics as M
 from server import siem_stream_runtime as RT
 
-ACCEPT = "venya_siem_accept_refused_sessions_total"
+ACCEPT = "venya_siem_no_tls_verdict_sessions_total"
 # The shipped sentence this branch must NOT relabel (negative (a)).
 CLOSE_SHAPE_LINE = (
     "SIEM syslog: collector closed the session after %d line(s) were written; "

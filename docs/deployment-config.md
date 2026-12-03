@@ -258,12 +258,12 @@ straight off the process environment by `start_metrics_server` in
 `venya_siem_buffer_dropped_total` (lines the emitter buffer shed at its bound),
 `venya_siem_stream_overflow_total` (lines the staged handoff shed while a send was in flight),
 `venya_siem_destination_lapsed{destination="…"}` (1 while an arm is in its give-up state), and
-`venya_siem_accept_refused_sessions_total{destination="…"}` (sessions this core wrote to and then saw the
+`venya_siem_no_tls_verdict_sessions_total{destination="…"}` (sessions this core wrote to and then saw the
 collector hang up with no TLS verdict, so the count was claimed at-least-once rather than confirmed). All
 four are read from the running stream at scrape time — the surface holds no copy of the numbers — and while a stream is bound all four are present: zero with no loss, a per-destination `0` while
 an arm is armed and has never seen that shape. With the section not configured the two counters still read
 `0` (that is what they mean since process start), while `venya_siem_destination_lapsed` and
-`venya_siem_accept_refused_sessions_total` are **absent** — no line for either at all, no `# TYPE` header.
+`venya_siem_no_tls_verdict_sessions_total` are **absent** — no line for either at all, no `# TYPE` header.
 Absence there is *no data because nothing is configured*, not *no loss*: an alert keyed on the name
 finds the deployment unconfigured rather than healthy, and the healthy idle face is what a `0` sample
 means. Before this row the drop counts existed only in process memory and the WARNING lines; an
