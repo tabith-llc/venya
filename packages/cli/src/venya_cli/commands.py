@@ -51,6 +51,7 @@ from .executor_key import (
 )
 from .name_resolution import dial_failure_text
 from .secret_holder import SecretHolder
+from .siem_reconcile import cmd_siem_reconcile
 
 # --- Version-mismatch advisory (ticket cli-version-mismatch-upgrade-nudge) ---
 # Ruled design (#324 D1-D4): nudge only, never a gate; one /health fetch per
@@ -182,6 +183,20 @@ def run_command(args: Any) -> int:
         and getattr(args, "admin_cert_command", None) == "status"
     ):
         return cmd_admin_cert_status(args)
+
+    # iid 882: `venya siem reconcile` is read-local in the same sense RF-8a's status check is — it
+    # opens two files the operator named and prints a diff, so it dispatches BEFORE the APIClient
+    # exists. A reconciliation is meant for the hour the core is unreachable or the collector is
+    # suspect; a client constructor that demands an admin pair or a session would stop it answering.
+    # No request is made on this path, so no ceremony can hide inside the check.
+    if getattr(args, "command", None) == "siem":
+        if getattr(args, "siem_command", None) != "reconcile":
+            print(
+                "Error: venya siem needs a subcommand — `reconcile` (see `venya siem --help`).",
+                file=sys.stderr,
+            )
+            return 1
+        return cmd_siem_reconcile(args)
 
     # Server URL precedence (matches the --server-url help text and the
     # revoke-admin-cert handler): explicit flag > VENYA_SERVER_URL env >

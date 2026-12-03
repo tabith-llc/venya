@@ -75,7 +75,16 @@ _spec.loader.exec_module(gen)
 
 #: The sha the coordinates were last RE-PINNED by the generator, or ``None`` when they never have
 #: been. Set by running the generator at the cut commit (`--write`) and filling this in from ITS
-#: OWN stdout, in the same changeset. It is no longer ``None``: the generator ran at `25ece37`
+#: OWN stdout, in the same changeset. The newest strike is this one: at `bc1b1247` (leg 2249, the
+#: `siem reconcile` verb) `--write` reported `re-pinned 107 cites and re-keyed 4 manifest keys` — two
+#: files on this page's roots grew ahead of their cited symbols, `packages/cli/src/venya_cli/cli.py`
+#: by +33 (the `siem` parser block, so `477 -> 510`) and `packages/cli/src/venya_cli/commands.py` by
+#: +15 (the read-local dispatch that lands before the API client is constructed, so `2318 -> 2333`,
+#: `3675 -> 3690`, `4112 -> 4127`). No cite left the page, no key outside those two files moved, and
+#: every other cite re-resolved to the line it already printed — exact by verification rather than
+#: inheritance. `--check` read `would change: True` before that run and `would change: False` after it
+#: (`107 cites; manifest keys src/run: (93, 93)` — the same totals as the face before it, so nothing
+#: was dropped). It is no longer ``None``: the generator ran at `25ece37`
 #: (`d3897ec`, 105 cites re-pinned, manifest 96 -> 93 keys). At the face named below `--write`
 #: reported `re-pinned 107 cites and re-keyed 12 manifest keys at 108bdc49…`: the twelve keys are
 #: all `packages/server/src/server/ca.py`, shifted +25, +29, +193 and nine times +201 by this
@@ -124,7 +133,7 @@ _spec.loader.exec_module(gen)
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
 PINNED_AT: str | None = (
-    "46e7d03d0161dd2147d012110234c5c7eeeac2ee"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "b467ea43f16847c6f3acaff0a7eb23571cd7231b"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.

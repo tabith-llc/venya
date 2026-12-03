@@ -31,6 +31,8 @@ the path named, and no built-in server URL is printed in its place.
 - [`venya delete`](#venya-delete)
 - [`venya update-metadata`](#venya-update-metadata)
 - [`venya audit`](#venya-audit)
+- [`venya siem`](#venya-siem) *(group)*
+  - [`venya siem reconcile`](#venya-siem-reconcile)
 - [`venya admin`](#venya-admin) *(group)*
   - [`venya admin enroll`](#venya-admin-enroll)
   - [`venya admin remove`](#venya-admin-remove)
@@ -268,6 +270,38 @@ venya audit [OPTIONS]
 venya audit --days 7  # last 7 days of audit events
 venya audit --key db/password --json  # events for one secret, machine-readable
 venya audit --user jsmith --limit 50  # filter by user, cap results
+```
+
+## `venya siem`
+
+SIEM stream operations
+
+```
+venya siem
+```
+
+Subcommands:
+
+- [`venya siem reconcile`](#venya-siem-reconcile) — Report which (id, timestamp) pairs the ledger claims that the collector's census does not hold
+
+### `venya siem reconcile`
+
+Report which (id, timestamp) pairs the ledger claims that the collector's census does not hold
+
+```
+venya siem reconcile --claim CLAIM --census CENSUS
+```
+
+| Argument | Required | Type / choices | Default | Description |
+|----------|----------|----------------|---------|-------------|
+| `--claim` | **yes** | string | — | Path to the core's claim: a Governance Export Pack directory, or a file of JSON rows |
+| `--census` | **yes** | string | — | Path to the collector's report: JSON rows carrying the same id and timestamp names |
+
+**Examples**
+
+```bash
+venya siem reconcile --claim /var/lib/venya/export/pack --census /srv/siem/collector.ndjson  # which (id, timestamp) pairs the ledger claims that the collector does not report holding
+venya siem reconcile --claim claim.ndjson --census census.ndjson  # two files of JSON rows; exit 0 reconciled, 1 mismatch, 2 inconclusive
 ```
 
 ## `venya admin`

@@ -257,7 +257,10 @@ def test_help_exits_zero(path):
 EXPECTED_SUBCOMMAND_COUNTS: dict[tuple[str, ...], int] = {
     # top 16→17: `setup` added by feature/cli-setup-command (deliberate
     # interlock update, cli-reference regenerated in the same commit).
-    (): 17,
+    # top 17→18: `siem` added by leg 2249 (iid 882, `R-3240` A3 — the collector-side
+    # reconciliation: two files in, one report out, read-local; deliberate interlock update,
+    # cli-reference regenerated and its EXAMPLES entry added in the same commit).
+    (): 18,
     # admin 24→25: `admin remove-executor` added by
     # feature/admin-executor-removal-391 (deliberate interlock update,
     # cli-reference regenerated in the same commit).
@@ -285,6 +288,8 @@ EXPECTED_SUBCOMMAND_COUNTS: dict[tuple[str, ...], int] = {
     # update, cli-reference regenerated and its EXAMPLES entry added in the same commit.
     ("admin", "cert"): 3,
     ("role",): 7,
+    # siem: one leaf today — `reconcile`. A second verb at this level moves this count on purpose.
+    ("siem",): 1,
     # exec 5→6: `exec list` added by feature/version-surfaces (ruling
     # condition 6 — deliberate interlock update, cli-reference regenerated
     # in the same commit).
