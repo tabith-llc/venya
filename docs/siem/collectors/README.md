@@ -70,6 +70,12 @@ One line as the shipped emitter writes it, and one frame as it goes out — meas
   well be sitting in your collector. Check the collector — count the `venya_event.id` +
   `venya_event.timestamp` pairs that arrived — rather than reading the exception as the outcome, and
   expect a retry to duplicate what the first attempt already stored, because that duplication is the same promised face.
+* **What the no-verdict counter counts, and what it does not.** `venya_siem_no_tls_verdict_sessions_total`
+  rises on every session this core wrote to and then saw close without a TLS verdict — and at the
+  fluentd example in this directory that close is the ordinary end of a healthy send, so the counter
+  moves on traffic that lost nothing. A rising value is not by itself an incident. The discriminator
+  is the collector's own census: count the `venya_event.id` values it stored, and compare that with
+  what the core says it sent.
 * **Frame sizes are not bounded by the product.** The `fields` column is free-form and command text,
   role permission lists and command-policy lists ship verbatim (schema §5, disclosure). Measured
   serialisations at this pen: typical `command_executed` 262 B; `role_created` with 200 permissions
