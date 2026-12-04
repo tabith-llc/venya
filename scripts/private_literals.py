@@ -30,6 +30,13 @@ code, must be completely site-agnostic."* These classes answer it:
 * ``dev-hostname`` — a development or estate HOST NAME. The IP regex was structurally
   blind to this class, and that blindness is why a sweep "cleaned the guard" while
   shipping the hostnames.
+* ``serve-origin`` — the address a service answers on, in the two shapes the hostname and
+  address classes cannot see together: a wildcard-DNS name (``*.xip.io`` and its two
+  siblings — a resolver that turns the NAME into an address, so it is an address wearing a
+  label) and a private-range address carrying a ``:port``. Use ``<core-host>:<port>``, or an
+  RFC 5737 documentation range.
+* ``overlay-network`` — the estate's virtual-network name. Use ``<overlay-network>``: the
+  deployed name identifies a topology the customer has no part in.
 * ``operator-identity`` — a personal local part before ``@``, in any domain. The
   sanctioned fixture forms (``admin@example.com``, ``admin-bot@workstation``) are NOT
   matched, so the guard does not eat its own replacement.
@@ -68,16 +75,45 @@ from pathlib import Path
 # The classes
 # --------------------------------------------------------------------------
 
+#: The private-range alternation, spelled ONCE and composed into both patterns that use
+#: it: ``RFC1918`` judges the bare literal, ``SERVE_ORIGIN`` the same range wearing a port.
+#: A second copy of these three arms would be the drift this module exists to prevent.
+RFC1918_SRC = (
+    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}" r"|192\.168\.\d{1,3}\.\d{1,3}" r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+)
+
 #: Any RFC1918 literal (superset of the dev-topology 10.27.27.x / 10.27.28.x
 #: ranges). Lookarounds keep version strings and longer numerics out.
-RFC1918 = re.compile(
-    r"(?<![\d.])(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
-    r"|192\.168\.\d{1,3}\.\d{1,3}"
-    r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?![\d.])"
-)
+RFC1918 = re.compile(rf"(?<![\d.])(?:{RFC1918_SRC})(?![\d.])")
 
 #: Development / estate host names. See BOUNDARY LAW in the module docstring.
 DEV_HOSTNAME = re.compile(r"(?<![\w-])(?:montana|idaho|wyoming|colorado|utah|texas|venya-test-workstation)(?![\w])")
+
+#: The wildcard-DNS suffixes that turn a hostname into an address at the resolver. A name
+#: of this shape is not a name: the resolver answers with whatever address the label spells,
+#: so ``core.xip.io`` is a private host wearing a public-looking label. ``DEV_HOSTNAME`` is
+#: an ENUMERATED list of estate names and cannot see a domain that did not exist when it
+#: was written — measured at leg 2300, a file holding a wildcard-DNS host, a port-bearing
+#: private address and the network name below reported ONE hit between them.
+WILDCARD_DNS_SUFFIXES: tuple[str, ...] = ("xip", "nip", "sslip")
+
+#: Where a service answers, in the two shapes neither of the classes above can see alone:
+#: a wildcard-DNS host, or a private-range address carrying a ``:port`` (the port is the
+#: half that says "this is a service endpoint", and the address alone is already refused).
+#:
+#: The hostname arm keys on the literal ``.<suffix>.io`` and requires a label character
+#: before the dot, rather than matching a run of labels up to it. Same strings match, and
+#: it is measurably cheaper on a surface this guard re-reads on every commit: the run-of-
+#: labels form backtracks over every line that does not end in a wildcard suffix (0.75s
+#: against 0.44s over one 298k-line tree, measured at leg 2300 with both patterns).
+SERVE_ORIGIN = re.compile(
+    rf"(?<=[\w-])\.(?:{'|'.join(WILDCARD_DNS_SUFFIXES)})\.io\b" rf"|(?<![\d.])(?:{RFC1918_SRC}):[0-9]{{1,5}}\b"
+)
+
+#: The estate's virtual-network name. A boundary law of its own: ``venya-network`` and
+#: ``venya-netdump`` are other words and stay green, while ``venya-net.xml`` — the deployed
+#: network's own config file — is refused, because a ``.`` is not part of a name.
+OVERLAY_NETWORK = re.compile(r"(?<![\w-])venya-net(?![\w-])")
 
 #: The operator's local parts, in ONE place. The rule is that a test file
 #: carries no operator identity, and this module is the guard's own vocabulary bearer — it must
@@ -148,6 +184,14 @@ UNREACHABLE_ISSUE_REF = re.compile(r"(?<![\w#])#[1-9][0-9]{1,3}(?![\w-])")
 #: prints one number while a different instrument prints another teaches a reader to trust
 #: whichever one they happened to see. ``scripts/pre_tag_scrub.py`` prints both.
 CITE_CENSUS_ERE = re.compile(r"(?<![A-Za-z0-9_/#])#[0-9]{2,4}\b")
+
+#: Loopback, as a REPORTING instrument and nothing else. ``127.0.0.0/8`` is not a private
+#: identifier this rule refuses — that posture is the owner's word, and this class list is
+#: not where it gets decided — but a green run that never mentions loopback cannot be told
+#: apart from a green run that never looked. So the count prints beside every verdict and
+#: refuses nothing. Same reason ``CITE_CENSUS_ERE`` lives here: one vocabulary home, and
+#: the number a reviewer reads is produced by the module that owns the rule.
+LOOPBACK_ADDRESS = re.compile(r"(?<![\w.])127\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\d.])")
 
 
 #:
@@ -364,6 +408,8 @@ OWNER_ATTRIBUTION = re.compile(
 PRIVATE_CLASSES: dict[str, re.Pattern[str]] = {
     "rfc1918-address": RFC1918,
     "dev-hostname": DEV_HOSTNAME,
+    "serve-origin": SERVE_ORIGIN,
+    "overlay-network": OVERLAY_NETWORK,
     "operator-identity": OPERATOR_IDENTITY,
     "workspace-path": WORKSPACE_PATH,
     "bare-operator-name": BARE_OPERATOR_NAME,
@@ -371,6 +417,55 @@ PRIVATE_CLASSES: dict[str, re.Pattern[str]] = {
     "unreachable-issue-ref": UNREACHABLE_ISSUE_REF,
     "owner-attribution": OWNER_ATTRIBUTION,
 }
+
+# --------------------------------------------------------------------------
+# Scope — which STAGE each class reaches, then which files it reaches
+# --------------------------------------------------------------------------
+
+#: The classes that judge a RELEASE ARTIFACT and not a working tree. They are not weaker
+#: and they are not optional anywhere a release passes: they run at every stage that gates
+#: bytes on their way to a customer — ``pre-tag``, ``--stage scan`` and the ``--bundle`` face
+#: — and nowhere else.
+#
+#: The reason is cost, measured rather than assumed. A per-commit hook pays for every class
+#: on every line of the tree, forever, for every seat; the two classes above catch five lines
+#: tree-wide and none of them in an installer, a docroot or a tarball member. Best-of-3 on one
+#: 848-file / 302,953-line corpus: ten classes 4.13s, eight 3.43s, against a hook ceiling of
+#: 4.0s. Withholding them at pre-commit is what clears it; withholding them anywhere an
+#: artifact is judged would be the coverage loss this module exists to prevent, so the stage
+#: list is the whole mechanism and there is no second copy of it in either consumer.
+RELEASE_ONLY_CLASSES: frozenset[str] = frozenset({"serve-origin", "overlay-network"})
+
+#: The stages that judge an artifact, and therefore the whole table. ``bundle`` names the
+#: ``--bundle`` face of ``scripts/pre_tag_scrub.py``, which replaces a stage's tree walk with
+#: an archive's members; it is named here so a caller cannot pass a tree stage by accident and
+#: quietly hand an artifact the smaller table.
+ARTIFACT_STAGES: frozenset[str] = frozenset({"pre-tag", "scan", "bundle"})
+
+
+def classes_for(stage: str) -> dict[str, re.Pattern[str]]:
+    """The classes ``stage`` judges: the whole table at an artifact face, minus the deferred two.
+
+    One table, one authority, read by import from both consumers — the executable guard and the
+    pytest interlock. A per-call-site list of names would be the #689 shape again: a rule
+    written in one place and applied in another, free to disagree a week later.
+
+    The returned dict is the module's own value at an artifact face (object identity holds,
+    which a cell asserts), and a fresh dict when a class is withheld.
+    """
+    if stage in ARTIFACT_STAGES:
+        return PRIVATE_CLASSES
+    return {name: pattern for name, pattern in PRIVATE_CLASSES.items() if name not in RELEASE_ONLY_CLASSES}
+
+
+def deferred_classes(stage: str) -> tuple[str, ...]:
+    """The classes ``stage`` does NOT judge, named so the run can say so out loud.
+
+    A shorter class count in a verdict line reads as the whole rule unless the run says which
+    classes live at the other faces. This is that sentence's source.
+    """
+    return tuple(sorted(RELEASE_ONLY_CLASSES - set(classes_for(stage))))
+
 
 # --------------------------------------------------------------------------
 # Scope — which files each class reaches
@@ -487,9 +582,20 @@ def census_cite_lines(text: str, path: Path | str | None) -> list[tuple[int, str
 
 #: One fixture per class that MUST redden it. Keyed by class so a new class without
 #: a negative is a KeyError at import time in the test, not a silent green.
+#: The two shapes ``serve-origin`` refuses, one per line, so the paired negative can judge
+#: each arm on its own and prove the OLD table saw neither: a wildcard-DNS host reddens
+#: ``serve-origin`` while ``DEV_HOSTNAME`` and ``RFC1918`` are both silent, and the same is
+#: true of the port-bearing address beside the address class that does fire.
+SERVE_ORIGIN_ARMS: tuple[str, ...] = (
+    "the console answers at core.xip.io",
+    "the API answers at http://10.27.27.64:8080",
+)
+
 DETECTION_FIXTURES: dict[str, str] = {
     "rfc1918-address": "seeded 10.27.28.0/24 in the allowlist",
     "dev-hostname": "read over SSH as win on montana (rc=0)",
+    "serve-origin": SERVE_ORIGIN_ARMS[0],
+    "overlay-network": "the guest joins venya-net at boot",
     "operator-identity": f"identity: {OPERATOR_LOCAL_PARTS[0]}@montana",
     "workspace-path": "copies live in /media/dust/dust-ext1/tabith/reference-docs/",
     # The two new classes each get a fixture that MUST redden, keyed by class name — a class
@@ -564,6 +670,11 @@ SANCTIONED_EXAMPLES: tuple[str, ...] = (
     "192.0.2.1",
     "198.51.100.7",
     "203.0.113.0/24",
+    # The sanctioned forms for the two serve/overlay classes: a placeholder, and a
+    # documentation range that is allowed to carry a port because it is not private.
+    "the API listens on <core-host>:<port>",
+    "192.0.2.10:8443",
+    "<overlay-network>",
     "admin@example.com",
     "admin-bot@workstation",
     "core-1-relay",
@@ -588,6 +699,12 @@ LOOKALIKE_EXAMPLES: tuple[str, ...] = (
     "austin@example.com",
     "version 1.10.27",
     "wyomingish",
+    # The three lookalikes the serve/overlay classes must NOT eat: a longer name that
+    # CONTAINS the network name, an address-shaped label that is a public name, and a
+    # domain that merely resembles a wildcard-DNS one.
+    "the venv is .venv and the compose network is venya-network",
+    "10.27.27.64.example.com is a name, not an origin",
+    "xipio.com is a different domain",
     # ``owner`` inside ``ownership``: the word that matched a phrase-grep and means
     # something else entirely.
     "CA material left with the ownership and modes intact",
@@ -696,7 +813,9 @@ def is_excluded(path: Path) -> bool:
     return path.name in VOCABULARY_BEARERS
 
 
-def offending_lines(text: str, path: Path | str | None = None) -> list[tuple[str, int, str]]:
+def offending_lines(
+    text: str, path: Path | str | None = None, classes: dict[str, re.Pattern[str]] | None = None
+) -> list[tuple[str, int, str]]:
     """``(class, line-number, stripped-line)`` for every private literal in one file.
 
     ``path`` is the file the text came from, and it is what the scope law reads: pass it
@@ -705,16 +824,21 @@ def offending_lines(text: str, path: Path | str | None = None) -> list[tuple[str
     line text is here for a human staring at a failed commit; a caller that PUBLISHES a
     finding prints the descriptor and not the line — these are the bytes this rule
     exists to keep out of artifacts, and a report that quotes them reopens the ticket.
+
+    ``classes`` is the stage's view of the table (``classes_for(stage)``); ``None`` is the whole
+    rule, which is what a caller judging the vocabulary itself — a test, a hand-run — wants.
     """
     found: list[tuple[str, int, str]] = []
     for lineno, line in enumerate(text.splitlines(), 1):
-        for cls, pattern in PRIVATE_CLASSES.items():
+        for cls, pattern in (PRIVATE_CLASSES if classes is None else classes).items():
             if in_scope(cls, path) and pattern.search(line):
                 found.append((cls, lineno, line.strip()))
     return found
 
 
-def scan_offenders(rel: str, text: str, recorded: dict[str, int] | None = None) -> list[str]:
+def scan_offenders(
+    rel: str, text: str, recorded: dict[str, int] | None = None, classes: dict[str, re.Pattern[str]] | None = None
+) -> list[str]:
     """Refusal descriptors for ONE file, in the ``class: file:line`` shape consumers print.
 
     Every class is judged the same way except the Markdown-scoped ones, which are
@@ -728,10 +852,14 @@ def scan_offenders(rel: str, text: str, recorded: dict[str, int] | None = None) 
     Both halves live here, once, because the executable hook and the pytest interlock
     judge the same rule; two implementations of one grandfather decision is how a rule
     written in one place gets applied in another.
+
+    ``classes`` is the stage's view, passed straight through to ``offending_lines``; ``None`` is
+    the whole rule. Both consumers keep calling the same function object, so a change to how a
+    hit is judged lands in both at once.
     """
     scoped: dict[str, list[tuple[int, str]]] = {cls: [] for cls in SHIPPED_MD_ONLY if in_scope(cls, rel)}
     out: list[str] = []
-    for cls, lineno, line in offending_lines(text, rel):
+    for cls, lineno, line in offending_lines(text, rel, classes):
         if cls in SHIPPED_MD_ONLY:
             scoped[cls].append((lineno, line))
         else:

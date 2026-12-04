@@ -253,6 +253,8 @@ class TestGuardCoversItsOwnBlindSpots:
     # and a third copy in a test would need a third exclusion. `DETECTION_FIXTURES`
     # is keyed by class, so a new class with no negative is a KeyError, not a green.
     HOST_FIXTURE = DETECTION_FIXTURES["dev-hostname"] + "\n"
+    SERVE_ORIGIN_FIXTURE = private_literals.SERVE_ORIGIN_ARMS[0] + "\n"
+    OVERLAY_FIXTURE = DETECTION_FIXTURES["overlay-network"] + "\n"
     IDENTITY_FIXTURE = DETECTION_FIXTURES["operator-identity"] + "\n"
     ADDRESS_FIXTURE = DETECTION_FIXTURES["rfc1918-address"] + "\n"
     PATH_FIXTURE = DETECTION_FIXTURES["workspace-path"] + "\n"
@@ -271,6 +273,35 @@ class TestGuardCoversItsOwnBlindSpots:
             "finding that six files were invisible to it is wrong and this cell "
             "is lying about its own premise"
         )
+
+    def test_the_serve_and_network_classes_red_and_the_old_table_saw_neither(self):
+        """THE contrast that proves legs 2300's two classes were missing, in both
+        directions, on both arms.
+
+        ``DEV_HOSTNAME`` is an ENUMERATED list of estate names, so a wildcard-DNS host — a
+        resolver that turns the label into an address — was invisible to it, and the
+        network name was invisible to it and to the address pattern too. Measured at
+        ``e1cc808c``: a file holding a wildcard-DNS host, a port-bearing private address
+        and the network name reported ONE hit, the address alone.
+        """
+        assert "serve-origin" in _class_of(
+            self.SERVE_ORIGIN_FIXTURE, private_literals.MD_SCOPE_PROBE
+        ), "a wildcard-DNS serve host no longer reddens"
+        assert private_literals.DEV_HOSTNAME.search(self.SERVE_ORIGIN_FIXTURE) is None, (
+            "DEV_HOSTNAME now sees a wildcard-DNS host — then the leg-2300 premise that the "
+            "enumerated estate-name list cannot cover a domain is false, and this cell must "
+            "be re-derived rather than left standing"
+        )
+        assert private_literals.RFC1918.search(self.SERVE_ORIGIN_FIXTURE) is None
+        assert "overlay-network" in _class_of(self.OVERLAY_FIXTURE, private_literals.MD_SCOPE_PROBE)
+        assert private_literals.DEV_HOSTNAME.search(self.OVERLAY_FIXTURE) is None
+        assert private_literals.RFC1918.search(self.OVERLAY_FIXTURE) is None
+        # Each arm of the serve-origin pattern, on its own: the port-bearing arm reddens
+        # alongside the address class, because the port is what says "this is an endpoint".
+        arm_one, arm_two = private_literals.SERVE_ORIGIN_ARMS
+        assert private_literals.SERVE_ORIGIN.search(arm_one), arm_one
+        assert private_literals.SERVE_ORIGIN.search(arm_two), arm_two
+        assert "rfc1918-address" in _class_of(arm_two, private_literals.MD_SCOPE_PROBE)
 
     def test_identity_and_path_classes_red(self):
         assert "operator-identity" in [c for c, _n, _l in _offending_lines(self.IDENTITY_FIXTURE)]
@@ -373,15 +404,26 @@ class TestOneVocabularyAndNarrowExclusions:
     """
 
     def test_the_two_consumers_share_one_vocabulary(self):
-        """Object identity, not equal content — a copied table would read identical."""
+        """Object identity, not equal content — a copied table would read identical.
+
+        The subject of the first assertion MOVED, and the reason is a mechanism change rather
+        than a loosened check: the guard no longer imports the table at all. Its view of the
+        vocabulary is a CALL — ``classes_for(stage)``, which hands back THIS module's dict at an
+        artifact face — so there is nothing for the guard to copy and no stale copy it could
+        hold. Pinning the call and the table it returns is the same guarantee, tested at the seam
+        that exists; the stage-by-stage proof lives in ``test_gate_stage_scope_2302.py``.
+        """
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
         import pre_tag_scrub
 
-        assert pre_tag_scrub.PRIVATE_CLASSES is PRIVATE_CLASSES, (
-            "scripts/pre_tag_scrub.py and this interlock hold DIFFERENT pattern tables; "
+        assert pre_tag_scrub.classes_for is private_literals.classes_for, (
+            "scripts/pre_tag_scrub.py and this interlock call DIFFERENT stage tables; "
             "one rule now has two vocabularies that can drift, which is the #689 "
             "mechanism reproduced inside the guard written to stop it"
         )
+        assert (
+            pre_tag_scrub.classes_for("pre-tag") is PRIVATE_CLASSES
+        ), "the stage table handed to a release face is not this module's table"
         # And the SCAN, not just the table. This used to pin `offending_lines`; the
         # hook's per-file question grew a file scope and a grandfather lookup, so the
         # shared object moved to `scan_offenders`, which owns all three and calls the
@@ -428,6 +470,24 @@ class TestOneVocabularyAndNarrowExclusions:
             "of the rule this interlock reads — path drift, and the import is stale"
         )
         assert private_literals.PRIVATE_LITERALS_FILENAME in INTERLOCK_EXCLUDES
+
+    def test_the_stage_scope_is_one_table_and_this_file_judges_all_of_it(self):
+        """#882 gave two classes a stage scope, because a per-commit hook pays for every class on
+        every line forever. This file follows the SAME table by import and holds no copy: it judges
+        the whole rule, so a class the hook defers is still enforced by the suite.
+
+        The stage's own proof — that the deferred classes still refuse at pre-tag, ``--stage scan``
+        and ``--bundle`` — lives in ``test_gate_stage_scope_2302.py``, which runs both halves.
+        """
+        import pre_tag_scrub
+
+        assert (
+            pre_tag_scrub.classes_for is private_literals.classes_for
+        ), "the interlock grew its own stage table — the one-rule-two-vocabularies shape again"
+        whole = set(PRIVATE_CLASSES)
+        assert set(private_literals.classes_for("pre-commit")) == whole - private_literals.RELEASE_ONLY_CLASSES
+        for stage in sorted(private_literals.ARTIFACT_STAGES):
+            assert set(private_literals.classes_for(stage)) == whole, f"{stage} lost a class the suite enforces"
 
     def test_pre_tag_script_names_the_surface_it_scans(self):
         """The hook and this interlock must walk the SAME top levels, or the release
