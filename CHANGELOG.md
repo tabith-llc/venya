@@ -29,12 +29,32 @@ Notable changes to Venya will be documented in this file.
 - The audit route now refuses a query parameter it never declared instead of dropping it silently, and reads a declared parameter in either FastAPI's spellings, so a caller's typo gets an answer instead of a quiet ignore (ticket 357)
 - `venya admin` certificate revoke now acts only on the caller's own slot and refuses a serial the store never issued, so the ceremony cannot be spent on a credential that does not exist (ticket 684)
 - The admin mint now refuses a credential under a name the revocation record still holds, so a revoked name cannot come back through the mint door (ticket 846)
+- The already-initialized refusal now says what `--installation-reset` deletes before it points at it, at every point the wipe is offered (ticket 764)
+- The CLI refuses a missing admin credential pair by name, before the dial, so a first-run state says what to set instead of answering a bare 403 (ticket 765)
+- The admin passphrase refusal pins the next command that can answer it, instead of pointing at a door where no CA is minted (ticket 786)
+- `venya admin generate-admin-cert` marks the credential's plane only under `--machine-plane`, so the credential it returns is one the admin surface admits (ticket 835)
+- The machine-plane mint names the admin allow-list condition in its readout, so a credential that will meet the gate arrives with the list to satisfy written down (ticket 838)
+- The admin 403 body names the check that failed, so an allow-list refusal no longer reads as a missing certificate (ticket 839)
+- The admin allow-list refusal names both repair roads — the widening one and the fresh-serial one — instead of only the road that widens the slot (ticket 850)
+- The allow-list refusal names the file and the page where the operator actually reads the admitted names, so the printed repair path is the one that exists (ticket 851)
 
 ### Fixed
 
 - Revoking an administrator, an executor or a core relay credential and then losing or restoring the database from an older backup no longer lets that credential sign in again — the anchor kept verifying what only the dropped database had recorded as revoked (ticket 751)
 - A durable record that cannot be read refuses admission with the same availability answer a stalled revocation read already gives, so the new store cannot become a silent pass-through on its own failure path
 - A revoked certificate could be presented around by padding alone — the stored serial and the presented serial differed only in width — and it can no longer: one canonical hex width now runs through the store, the CLI mirrors and every operator surface that prints a serial, and the revoke gates accept the installer-minted relay leaf serials they used to cap below (tickets 481, 482, 682, 862)
+- Load alone no longer advances the revocation failure threshold — the executor's verdict joins the durable record instead of a pooled read that load can starve, so a healthy executor no longer self-stops by design (ticket 603)
+- A re-run no longer leaves CA material group-readable wider than the docs promise — the modes on disk match what the backup doc states (ticket 606)
+- The core uninstaller checks the state directory's type before it sweeps, so a symlinked `/var/lib/venya` no longer defeats both the survivor sweep and the verification (ticket 755)
+- The CLI spends the revoke ceremony only where a session can answer it, so a re-run no longer burns a ceremony that cannot complete (ticket 762)
+- Paged audit rows now order by a keyset that stays correct while the ledger moves, and the cursor resolves within the caller's filter, bound to its column (ticket 463)
+- The audit_events model now declares the two indexes the migrated schema already carries, and the paging premise has a pin that can fail (ticket 565)
+- The core env carrier names the admin key beside the cert, so sourcing the file the docs tell operators to source no longer kills the CLI (ticket 841)
+- The CLI installer re-run prefights the tool venv's removability before it mutates, so a root-owned venv no longer leaves the CLI unrunnable mid-unpack (ticket 840)
+- The core installer proves the core answers before it claims success, and a version-changing re-run no longer migrates the schema under a still-live old process (ticket 587)
+- An unattended executor re-run reads the server URL back from the stored executor config instead of stopping at rc 1 asking for a value the file already holds (ticket 822)
+- The audit trail now records the two refusal roads that rated themselves loudly and wrote nothing, so a loud refusal leaves a row like every other act (ticket 602)
+- A request the schema refused now writes an audit row — without the body, and the refused body stays out of the journal and the window (ticket 833)
 
 ## [0.1.0beta3] - 2026-11-18
 
