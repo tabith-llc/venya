@@ -6,11 +6,11 @@ Notable changes to Venya will be documented in this file.
 
 ### New features
 
-- Revocation no longer depends on a database you have not lost: every credential revoke also writes a durable, append-only record beside the CA anchor at `/var/lib/venya/revocation/revocations.jsonl` (directory 0700, file 0600), holding the revoked serial, that certificate's expiry and the moment it was revoked — and the record is keyed on the serial, never on a name
+- Revocation no longer lives in the database alone: every credential revoke also writes a durable, append-only record beside the CA anchor at `/var/lib/venya/revocation/revocations.jsonl` (directory 0700, file 0600), holding the revoked serial, that certificate's expiry and the moment it was revoked — and the record is keyed on the serial, never on a name
 
 ### Breaking changes
 
-- Uninstalling a core now removes `/var/lib/venya` — the estate CA, its keys and the durable revocation record — together with the database it used to outlive, so if your runbook assumed the CA survived a core uninstall, change it: run the uninstaller with `VENYA_PURGE_CA=no` to keep the CA and the record beside it as one pair, which is the deliberate choice now rather than the accident
+- Uninstalling a core now removes `/var/lib/venya` — the CA, its keys and the durable revocation record — together with the database it used to outlive, so if your runbook assumed the CA survived a core uninstall, change it: run the uninstaller with `VENYA_PURGE_CA=no` to keep the CA and the record beside it as one pair, which is the deliberate choice now rather than the accident
 
 ### Changed
 
@@ -44,7 +44,7 @@ Notable changes to Venya will be documented in this file.
 - `venya audit`, its help line and `get_audit` say which column is the authoritative argument list and which is the display copy
 - The core installer compares the schema face before it changes anything: it reads the alembic head the incoming tarball ships and the stamp the live database stores, prints both, and refuses when the stored stamp is neither that head nor one of its ancestors — `VENYA_ALLOW_AHEAD_SCHEMA=yes` is the named override, a knob of its own and deliberately not `VENYA_ALLOW_DOWNGRADE`
 - A pre-upgrade restore point in `/var/backups/venya` is now taken whenever the schema moves, including on a same-version re-run, where it used to key on two version strings differing; the three newest are kept, and a failed dump stops the run before any migration
-- `VENYA_PURGE_CA=yes` on the core uninstaller is now the only way to remove the estate CA, and it is a separate choice from `VENYA_SKIP_PROMPT` — skipping the prompt does not authorise it
+- `VENYA_PURGE_CA=yes` on the core uninstaller is now the only way to remove the CA, and it is a separate choice from `VENYA_SKIP_PROMPT` — skipping the prompt does not authorise it
 - The full-lifecycle test plan carries the guard-crossing rule for middleware and auth-routing cells: such a cell mounts the shipped session middleware and the real router, or says which half it is not crossing
 - Signing in with a key the core does not recognise now leaves a clear record on the core saying which user id had no credentials to offer and why the challenge was still issued; previously the browser was handed an empty choice, volunteered some other key it happened to hold, and the next answer blamed that key — an accurate-sounding dead end with no trace behind it. The log line names the user id and nothing else: no challenge, no credential material, and the response a client sees is byte-for-byte what it was before
 - `venya exec audit`, `venya exec list` and `venya exec availability` take `--core-url` (or its alias `--server-url`) to say which core they should dial, and when nothing is named they now also read `/etc/venya/executor.toml` on that host, where the only way to point these three verbs at a chosen core was to edit a config file
