@@ -253,6 +253,8 @@ class TestGuardCoversItsOwnBlindSpots:
     # and a third copy in a test would need a third exclusion. `DETECTION_FIXTURES`
     # is keyed by class, so a new class with no negative is a KeyError, not a green.
     HOST_FIXTURE = DETECTION_FIXTURES["dev-hostname"] + "\n"
+    SERVE_ORIGIN_FIXTURE = private_literals.SERVE_ORIGIN_ARMS[0] + "\n"
+    OVERLAY_FIXTURE = DETECTION_FIXTURES["overlay-network"] + "\n"
     IDENTITY_FIXTURE = DETECTION_FIXTURES["operator-identity"] + "\n"
     ADDRESS_FIXTURE = DETECTION_FIXTURES["rfc1918-address"] + "\n"
     PATH_FIXTURE = DETECTION_FIXTURES["workspace-path"] + "\n"
@@ -271,6 +273,35 @@ class TestGuardCoversItsOwnBlindSpots:
             "finding that six files were invisible to it is wrong and this cell "
             "is lying about its own premise"
         )
+
+    def test_the_serve_and_network_classes_red_and_the_old_table_saw_neither(self):
+        """THE contrast that proves legs 2300's two classes were missing, in both
+        directions, on both arms.
+
+        ``DEV_HOSTNAME`` is an ENUMERATED list of estate names, so a wildcard-DNS host — a
+        resolver that turns the label into an address — was invisible to it, and the
+        network name was invisible to it and to the address pattern too. Measured at
+        ``e1cc808c``: a file holding a wildcard-DNS host, a port-bearing private address
+        and the network name reported ONE hit, the address alone.
+        """
+        assert "serve-origin" in _class_of(
+            self.SERVE_ORIGIN_FIXTURE, private_literals.MD_SCOPE_PROBE
+        ), "a wildcard-DNS serve host no longer reddens"
+        assert private_literals.DEV_HOSTNAME.search(self.SERVE_ORIGIN_FIXTURE) is None, (
+            "DEV_HOSTNAME now sees a wildcard-DNS host — then the leg-2300 premise that the "
+            "enumerated estate-name list cannot cover a domain is false, and this cell must "
+            "be re-derived rather than left standing"
+        )
+        assert private_literals.RFC1918.search(self.SERVE_ORIGIN_FIXTURE) is None
+        assert "overlay-network" in _class_of(self.OVERLAY_FIXTURE, private_literals.MD_SCOPE_PROBE)
+        assert private_literals.DEV_HOSTNAME.search(self.OVERLAY_FIXTURE) is None
+        assert private_literals.RFC1918.search(self.OVERLAY_FIXTURE) is None
+        # Each arm of the serve-origin pattern, on its own: the port-bearing arm reddens
+        # alongside the address class, because the port is what says "this is an endpoint".
+        arm_one, arm_two = private_literals.SERVE_ORIGIN_ARMS
+        assert private_literals.SERVE_ORIGIN.search(arm_one), arm_one
+        assert private_literals.SERVE_ORIGIN.search(arm_two), arm_two
+        assert "rfc1918-address" in _class_of(arm_two, private_literals.MD_SCOPE_PROBE)
 
     def test_identity_and_path_classes_red(self):
         assert "operator-identity" in [c for c, _n, _l in _offending_lines(self.IDENTITY_FIXTURE)]

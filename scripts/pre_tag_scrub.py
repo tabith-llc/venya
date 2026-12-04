@@ -27,7 +27,7 @@ hunts secret-*shaped* strings (high-entropy tokens, key formats). This class is 
 names, personal local parts, private subnets and workspace paths — ordinary prose with
 zero entropy. Its presence in the chain proves nothing about this rule.
 
-One implementation, three stages (the house shape of
+One implementation, three stages plus one artifact face (the house shape of
 ``scripts/detect_secrets_baseline_guard.py``, which this file copies conventions from):
 
 * ``--stage pre-commit`` — the whole shipped-text surface as it stands in the working
@@ -37,8 +37,28 @@ One implementation, three stages (the house shape of
 * ``--stage pre-tag --ref <rev>`` — the surface as it exists AT THAT REF, read through
   ``git ls-tree``/``git show`` so a dirty worktree cannot flatter the thing about to be
   tagged. This is the release-recipe command.
-* ``--stage scan [--root DIR]`` — the same walk with no git at all, for a lane test that
-  needs to point the rule at a fixture tree.
+* ``--stage scan [--repo DIR]`` — the same walk with no git at all, for a lane test that
+  needs to point the rule at a fixture tree. ``--repo`` and nothing else: this docstring
+  used to advertise ``--root``, a flag argparse has never defined, so the documented form
+  exited 2 with ``unrecognized arguments`` and a reader concluded the no-git face did not
+  exist and hand-rolled a grep — which is how one rule grows a second vocabulary.
+
+**The artifact face, ``--bundle <archive.tar.gz>`` (repeatable).** A release bundle is the
+file the customer fetches, and in the alpha-era releases the large majority of the
+measured internal-address literals sat INSIDE the tarballs rather than in the tree (#882).
+A tree walk and a top-level read both miss those. Each named archive is unpacked into a
+scratch directory this process owns and removes on every exit path, including the failing
+ones, and then walked with the SAME vocabulary, the SAME exclusion table and the SAME
+refusals — an archive that unpacks to nothing is a refusal, not a pass. A member is
+reported carrying its bundle's name, so an operator can tell which artifact to fix. The
+face replaces the stage's tree walk rather than adding to it (run the stage again without
+``--bundle`` for the tree verdict), and it needs no git repository, because a staging
+directory is not one.
+
+**Every verdict carries a loopback count.** ``127.0.0.0/8`` is not a private identifier
+this rule refuses, and whether it should be is not this file's call to make; but a green
+run that never mentions loopback cannot be told apart from one that never looked. The
+count prints and refuses nothing.
 
 **The vocabulary lives in ``scripts/private_literals.py`` and nowhere else.** This file
 imports the pattern table, the fixtures and the surface definition, because two pattern
@@ -55,8 +75,11 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 from pathlib import Path
 
@@ -69,6 +92,7 @@ from private_literals import (
     EXCLUDED_DIRS,
     EXCLUDED_SUFFIXES,
     INTERLOCK_FILENAME,
+    LOOPBACK_ADDRESS,
     PRIVATE_CLASSES,
     PRIVATE_LITERALS_FILENAME,
     SHIPPED_REFS_BASELINE,
@@ -76,6 +100,7 @@ from private_literals import (
     UNREACHABLE_ISSUE_REF,
     census_cite_lines,
     cite_lines,
+    in_scope,
     parse_scrub_baseline,
     scan_offenders,
     surface_files,
@@ -88,6 +113,10 @@ from private_literals import (
 MIN_FILES = 400
 
 STAGES = ("pre-commit", "pre-tag", "scan")
+
+#: The scratch root the artifact face extracts into. Named so a directory that outlives its
+#: run is recognisable, and so a test can prove the cleanup happened instead of trusting it.
+BUNDLE_SCRATCH_PREFIX = "pre-tag-scrub-bundle-"
 
 
 def _git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -389,6 +418,11 @@ def _verdict(items: list[tuple[str, str]], offenders: list[str], stage: str, tar
             "    rfc1918-address    -> an RFC 5737 documentation range (192.0.2/198.51.100/203.0.113)\n"
             "    dev-hostname       -> a role word ('the dev box', 'the admin workstation') or a\n"
             "                        `<core-host>` placeholder; the shipped relay CN shape is <host>-relay\n"
+            "    serve-origin       -> `<core-host>:<port>`, or an RFC 5737 documentation range\n"
+            "                        (192.0.2/198.51.100/203.0.113); a wildcard-DNS name is an\n"
+            "                        address wearing a label\n"
+            "    overlay-network    -> `<overlay-network>`: the deployed network name identifies a\n"
+            "                        topology the reader has no part in\n"
             "    operator-identity  -> admin@example.com\n"
             "    workspace-path     -> a workspace-relative path ('the reference-docs/ directory')\n"
             "    unreachable-issue-ref -> the words, or 'ticket 565' written out: a bare hash-id\n"
@@ -479,9 +513,149 @@ def extra_items(root: Path, paths: list[str]) -> list[tuple[str, str]]:
     return items
 
 
-def run(stage: str, root: Path, ref: str | None = None, extra: list[str] | None = None) -> tuple[int, str]:
+def _loopback_line(items: list[tuple[str, str]]) -> str:
+    """How much loopback the scanned surface carries — printed on EVERY verdict, refusing nothing.
+
+    ``127.0.0.0/8`` is allowed by design and is not in ``PRIVATE_CLASSES``; making it a hit
+    is a posture change and belongs to nobody reading this file. What a reviewer cannot do
+    is infer it: a green run that says nothing about loopback looks identical to a tree with
+    no loopback in it, and the served bundle carries a few hundred such lines. So the count
+    prints beside the residual, at every stage and on every verdict, and stays non-refusing.
+    """
+    lines = files = 0
+    for _rel, text in items:
+        hits = sum(1 for line in text.splitlines() if LOOPBACK_ADDRESS.search(line))
+        if hits:
+            lines += hits
+            files += 1
+    return (
+        f"  Loopback: {lines} lines across {files} file(s) (not a hit class — allowed by design, "
+        "counted so a reviewer sees it rather than a silent pass).\n"
+    )
+
+
+def bundle_members(archive: Path, dest: Path) -> int:
+    """Untar ``archive`` into ``dest``, which the caller owns and removes; return the member count.
+
+    ``filter="data"`` is tarfile's unsafe-member refusal — absolute paths, ``..`` hops and
+    links pointing outside ``dest`` raise instead of writing. An archive off a build host is
+    not a trusted input, and the scratch directory is the only thing between its members and
+    this workspace.
+    """
+    with tarfile.open(archive) as handle:
+        handle.extractall(dest, filter="data")
+        return len(handle.getmembers())
+
+
+def _bundle_face(
+    bundles: list[str], stage: str, root: Path, extra: list[str], scratch: Path
+) -> tuple[list[tuple[str, str]], list[str], str, dict[str, int], tuple[int, str] | None]:
+    """(items, offenders, target, recorded, refusal) for the artifact face.
+
+    One item list, one vocabulary, one verdict: the archives contribute members instead of a
+    tree, and nothing here decides what counts as private. The grandfather baseline is read
+    from INSIDE each archive — a bundle ships its own ``.shipped-refs-baseline``, and a face
+    that ignored it would report every covered cite in the artifact as a fresh disclosure.
+    An archive with no baseline file is judged with an empty one, which makes every cite new:
+    fail closed, never silent.
+    """
+    items: list[tuple[str, str]] = []
+    recorded: dict[str, int] = {}
+    targets: list[str] = []
+    for index, given in enumerate(bundles, start=1):
+        archive = Path(given)
+        if not archive.is_absolute():
+            archive = root / archive
+        if not archive.is_file():
+            return [], [], "", {}, (1, f"REFUSED: --bundle {given!r} is not a readable file\n")
+        dest = scratch / f"b{index}"
+        dest.mkdir()
+        try:
+            members = bundle_members(archive, dest)
+        except (tarfile.TarError, OSError, ValueError) as exc:
+            return [], [], "", {}, (1, f"REFUSED: --bundle {given!r} could not be unpacked — {exc}\n")
+        if members == 0:
+            return (
+                [],
+                [],
+                "",
+                {},
+                (
+                    1,
+                    (
+                        f"REFUSED: --bundle {given!r} holds ZERO members — an empty artifact is a broken\n"
+                        "  guard, not a clean one. Never pass on nothing: it advertises coverage it never had.\n"
+                    ),
+                ),
+            )
+        baseline = dest / SHIPPED_REFS_BASELINE
+        try:
+            per_archive = parse_scrub_baseline(baseline.read_text() if baseline.is_file() else None) or {}
+        except (ValueError, TypeError) as exc:
+            return [], [], "", {}, (1, f"REFUSED: {SHIPPED_REFS_BASELINE} inside {given!r} cannot be read — {exc}\n")
+        before = len(items)
+        for rel, text in worktree_items(dest):
+            items.append((f"{archive.name}/{rel}", text))
+        for rel, count in per_archive.items():
+            recorded[f"{archive.name}/{rel}"] = count
+        targets.append(f"{given} ({len(items) - before} of {members} members on the shipped surface)")
+    try:
+        extras = extra_items(root, extra)
+    except RuntimeError as exc:
+        return [], [], "", {}, (1, f"REFUSED: {exc}\n")
+    items.extend(extras)
+    return items, scan_texts(items, recorded), ", ".join(targets), recorded, None
+
+
+def _member_spans(items: list[tuple[str, str]]) -> str:
+    """Every span that fired, one per line: ``class: member:line -> 'token'``.
+
+    The refusal list names the class, the member and the line; an operator holding the
+    archive also needs the token, or has to unpack it to find out which of two identical
+    lines is the offender. This reads the SAME pattern table and the SAME scope law
+    (``in_scope``) and adds no vocabulary of its own — it is a reporting pass over what the
+    verdict already decided, so it runs on the failure path only. It prints the matched span
+    and never the line around it: those bytes are what this rule exists to keep out of
+    artifacts. A cite the grandfather baseline already covers appears here too, because this
+    section says what fired and the list above says what is refused.
+    """
+    out: list[str] = []
+    for rel, text in items:
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for cls, pattern in PRIVATE_CLASSES.items():
+                if not in_scope(cls, rel):
+                    continue
+                match = pattern.search(line)
+                if match:
+                    out.append(f"    - {cls}: {rel}:{lineno} -> {match.group(0)!r}")
+    return "\n".join(out)
+
+
+def run(
+    stage: str,
+    root: Path,
+    ref: str | None = None,
+    extra: list[str] | None = None,
+    bundles: list[str] | None = None,
+) -> tuple[int, str]:
     """(rc, output) for one stage. Single code path for all three, so no stage can
     be more permissive than another by accident."""
+    if bundles:
+        scratch = Path(tempfile.mkdtemp(prefix=BUNDLE_SCRATCH_PREFIX))
+        try:
+            items, offenders, target, _recorded, refusal = _bundle_face(bundles, stage, root, extra or [], scratch)
+        finally:
+            # Every exit path, including a refusal and an exception: the scratch directory is
+            # this process' to make and this process' to remove.
+            shutil.rmtree(scratch, ignore_errors=True)
+        if refusal is not None:
+            return refusal[0], refusal[1] + _loopback_line(items)
+        rc, output = _verdict(items, offenders, stage, target)
+        if rc:
+            output += "\n  Spans that fired (the refusal list above decides what is refused):\n" + _member_spans(items)
+        return rc, output + _loopback_line(items) + _shrink_note(
+            "scan", "HEAD", "no-face", "the archive's own baseline"
+        )
     if stage == "pre-tag":
         if not ref:
             return 1, "REFUSED: --stage pre-tag needs --ref <rev> — a tag candidate is a REF, not a worktree.\n"
@@ -531,7 +705,8 @@ def run(stage: str, root: Path, ref: str | None = None, extra: list[str] | None 
     rc, output = _verdict(items, offenders, stage, target)
     # The shrink rule states what it did on every verdict, including the ones it did not
     # decide: a stage that skipped a comparison in silence is the face leg 1657 closes.
-    return rc, output + _shrink_note(stage, parent, parent_state, baseline_face)
+    # The loopback count rides the same rule — every verdict, whatever it decided.
+    return rc, output + _loopback_line(items) + _shrink_note(stage, parent, parent_state, baseline_face)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -541,6 +716,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stage", choices=STAGES, required=True)
     parser.add_argument("--ref", help="tag candidate rev — required for --stage pre-tag")
     parser.add_argument("--repo", help="repository root (default: git's toplevel for the cwd)")
+    parser.add_argument(
+        "--bundle",
+        action="append",
+        default=[],
+        metavar="ARCHIVE",
+        help="a release bundle to unpack and scan with the same vocabulary — repeat once per artifact. "
+        "Each archive is extracted into a scratch directory this process owns and removes; it does "
+        "not have to sit in a git repository. This face replaces the stage's tree walk, so run the "
+        "stage again without --bundle for the tree verdict. An archive that unpacks to nothing is "
+        "a refusal, not a pass.",
+    )
     parser.add_argument(
         "--path",
         action="append",
@@ -559,8 +745,13 @@ def main(argv: list[str] | None = None) -> int:
 
     started = time.monotonic()
     try:
-        root = Path(args.repo).resolve() if args.repo else repo_root()
-        rc, output = run(args.stage, root, args.ref, args.path)
+        if args.repo:
+            root = Path(args.repo).resolve()
+        elif args.bundle:
+            root = Path.cwd()  # the artifact face needs no repository: a staging directory is not one
+        else:
+            root = repo_root()
+        rc, output = run(args.stage, root, args.ref, args.path, args.bundle)
     except (RuntimeError, ValueError) as exc:
         # Fail loud, and fail CLOSED: an undecided run must not read as a pass.
         print(f"pre-tag scrub guard cannot decide: {exc}", file=sys.stderr)
