@@ -404,15 +404,26 @@ class TestOneVocabularyAndNarrowExclusions:
     """
 
     def test_the_two_consumers_share_one_vocabulary(self):
-        """Object identity, not equal content — a copied table would read identical."""
+        """Object identity, not equal content — a copied table would read identical.
+
+        The subject of the first assertion MOVED, and the reason is a mechanism change rather
+        than a loosened check: the guard no longer imports the table at all. Its view of the
+        vocabulary is a CALL — ``classes_for(stage)``, which hands back THIS module's dict at an
+        artifact face — so there is nothing for the guard to copy and no stale copy it could
+        hold. Pinning the call and the table it returns is the same guarantee, tested at the seam
+        that exists; the stage-by-stage proof lives in ``test_gate_stage_scope_2302.py``.
+        """
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
         import pre_tag_scrub
 
-        assert pre_tag_scrub.PRIVATE_CLASSES is PRIVATE_CLASSES, (
-            "scripts/pre_tag_scrub.py and this interlock hold DIFFERENT pattern tables; "
+        assert pre_tag_scrub.classes_for is private_literals.classes_for, (
+            "scripts/pre_tag_scrub.py and this interlock call DIFFERENT stage tables; "
             "one rule now has two vocabularies that can drift, which is the #689 "
             "mechanism reproduced inside the guard written to stop it"
         )
+        assert (
+            pre_tag_scrub.classes_for("pre-tag") is PRIVATE_CLASSES
+        ), "the stage table handed to a release face is not this module's table"
         # And the SCAN, not just the table. This used to pin `offending_lines`; the
         # hook's per-file question grew a file scope and a grandfather lookup, so the
         # shared object moved to `scan_offenders`, which owns all three and calls the
