@@ -419,6 +419,55 @@ PRIVATE_CLASSES: dict[str, re.Pattern[str]] = {
 }
 
 # --------------------------------------------------------------------------
+# Scope — which STAGE each class reaches, then which files it reaches
+# --------------------------------------------------------------------------
+
+#: The classes that judge a RELEASE ARTIFACT and not a working tree. They are not weaker
+#: and they are not optional anywhere a release passes: they run at every stage that gates
+#: bytes on their way to a customer — ``pre-tag``, ``--stage scan`` and the ``--bundle`` face
+#: — and nowhere else.
+#
+#: The reason is cost, measured rather than assumed. A per-commit hook pays for every class
+#: on every line of the tree, forever, for every seat; the two classes above catch five lines
+#: tree-wide and none of them in an installer, a docroot or a tarball member. Best-of-3 on one
+#: 848-file / 302,953-line corpus: ten classes 4.13s, eight 3.43s, against a hook ceiling of
+#: 4.0s. Withholding them at pre-commit is what clears it; withholding them anywhere an
+#: artifact is judged would be the coverage loss this module exists to prevent, so the stage
+#: list is the whole mechanism and there is no second copy of it in either consumer.
+RELEASE_ONLY_CLASSES: frozenset[str] = frozenset({"serve-origin", "overlay-network"})
+
+#: The stages that judge an artifact, and therefore the whole table. ``bundle`` names the
+#: ``--bundle`` face of ``scripts/pre_tag_scrub.py``, which replaces a stage's tree walk with
+#: an archive's members; it is named here so a caller cannot pass a tree stage by accident and
+#: quietly hand an artifact the smaller table.
+ARTIFACT_STAGES: frozenset[str] = frozenset({"pre-tag", "scan", "bundle"})
+
+
+def classes_for(stage: str) -> dict[str, re.Pattern[str]]:
+    """The classes ``stage`` judges: the whole table at an artifact face, minus the deferred two.
+
+    One table, one authority, read by import from both consumers — the executable guard and the
+    pytest interlock. A per-call-site list of names would be the #689 shape again: a rule
+    written in one place and applied in another, free to disagree a week later.
+
+    The returned dict is the module's own value at an artifact face (object identity holds,
+    which a cell asserts), and a fresh dict when a class is withheld.
+    """
+    if stage in ARTIFACT_STAGES:
+        return PRIVATE_CLASSES
+    return {name: pattern for name, pattern in PRIVATE_CLASSES.items() if name not in RELEASE_ONLY_CLASSES}
+
+
+def deferred_classes(stage: str) -> tuple[str, ...]:
+    """The classes ``stage`` does NOT judge, named so the run can say so out loud.
+
+    A shorter class count in a verdict line reads as the whole rule unless the run says which
+    classes live at the other faces. This is that sentence's source.
+    """
+    return tuple(sorted(RELEASE_ONLY_CLASSES - set(classes_for(stage))))
+
+
+# --------------------------------------------------------------------------
 # Scope — which files each class reaches
 # --------------------------------------------------------------------------
 
@@ -764,7 +813,9 @@ def is_excluded(path: Path) -> bool:
     return path.name in VOCABULARY_BEARERS
 
 
-def offending_lines(text: str, path: Path | str | None = None) -> list[tuple[str, int, str]]:
+def offending_lines(
+    text: str, path: Path | str | None = None, classes: dict[str, re.Pattern[str]] | None = None
+) -> list[tuple[str, int, str]]:
     """``(class, line-number, stripped-line)`` for every private literal in one file.
 
     ``path`` is the file the text came from, and it is what the scope law reads: pass it
@@ -773,16 +824,21 @@ def offending_lines(text: str, path: Path | str | None = None) -> list[tuple[str
     line text is here for a human staring at a failed commit; a caller that PUBLISHES a
     finding prints the descriptor and not the line — these are the bytes this rule
     exists to keep out of artifacts, and a report that quotes them reopens the ticket.
+
+    ``classes`` is the stage's view of the table (``classes_for(stage)``); ``None`` is the whole
+    rule, which is what a caller judging the vocabulary itself — a test, a hand-run — wants.
     """
     found: list[tuple[str, int, str]] = []
     for lineno, line in enumerate(text.splitlines(), 1):
-        for cls, pattern in PRIVATE_CLASSES.items():
+        for cls, pattern in (PRIVATE_CLASSES if classes is None else classes).items():
             if in_scope(cls, path) and pattern.search(line):
                 found.append((cls, lineno, line.strip()))
     return found
 
 
-def scan_offenders(rel: str, text: str, recorded: dict[str, int] | None = None) -> list[str]:
+def scan_offenders(
+    rel: str, text: str, recorded: dict[str, int] | None = None, classes: dict[str, re.Pattern[str]] | None = None
+) -> list[str]:
     """Refusal descriptors for ONE file, in the ``class: file:line`` shape consumers print.
 
     Every class is judged the same way except the Markdown-scoped ones, which are
@@ -796,10 +852,14 @@ def scan_offenders(rel: str, text: str, recorded: dict[str, int] | None = None) 
     Both halves live here, once, because the executable hook and the pytest interlock
     judge the same rule; two implementations of one grandfather decision is how a rule
     written in one place gets applied in another.
+
+    ``classes`` is the stage's view, passed straight through to ``offending_lines``; ``None`` is
+    the whole rule. Both consumers keep calling the same function object, so a change to how a
+    hit is judged lands in both at once.
     """
     scoped: dict[str, list[tuple[int, str]]] = {cls: [] for cls in SHIPPED_MD_ONLY if in_scope(cls, rel)}
     out: list[str] = []
-    for cls, lineno, line in offending_lines(text, rel):
+    for cls, lineno, line in offending_lines(text, rel, classes):
         if cls in SHIPPED_MD_ONLY:
             scoped[cls].append((lineno, line))
         else:

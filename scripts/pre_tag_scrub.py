@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import re
 import shutil
 import subprocess
 import sys
@@ -93,13 +94,14 @@ from private_literals import (
     EXCLUDED_SUFFIXES,
     INTERLOCK_FILENAME,
     LOOPBACK_ADDRESS,
-    PRIVATE_CLASSES,
     PRIVATE_LITERALS_FILENAME,
     SHIPPED_REFS_BASELINE,
     SHIPPED_SURFACE,
     UNREACHABLE_ISSUE_REF,
     census_cite_lines,
     cite_lines,
+    classes_for,
+    deferred_classes,
     in_scope,
     parse_scrub_baseline,
     scan_offenders,
@@ -140,16 +142,23 @@ def repo_root(start: Path | None = None) -> Path:
     return Path(out.stdout.strip())
 
 
-def scan_texts(items: list[tuple[str, str]], recorded: dict[str, int] | None = None) -> list[str]:
+def scan_texts(
+    items: list[tuple[str, str]],
+    recorded: dict[str, int] | None = None,
+    classes: dict[str, re.Pattern[str]] | None = None,
+) -> list[str]:
     """Offenders over (relative-path, text) pairs, using the single vocabulary.
 
     ``recorded`` is the grandfather baseline for the Markdown-scoped classes; ``None``
     is "nothing is covered yet", which makes every such hit a new one rather than a
     silent pass.
+
+    ``classes`` is the stage's view from ``classes_for`` — the table this file never builds
+    itself. ``None`` is the whole rule, which is what a caller testing the vocabulary wants.
     """
     offenders: list[str] = []
     for rel, text in items:
-        offenders.extend(scan_offenders(rel, text, recorded))
+        offenders.extend(scan_offenders(rel, text, recorded, classes))
     return offenders
 
 
@@ -398,7 +407,13 @@ def _in_surface(rel: str) -> bool:
     return parts[0] in SHIPPED_SURFACE[0]
 
 
-def _verdict(items: list[tuple[str, str]], offenders: list[str], stage: str, target: str) -> tuple[int, str]:
+def _verdict(
+    items: list[tuple[str, str]],
+    offenders: list[str],
+    stage: str,
+    target: str,
+    classes: dict[str, re.Pattern[str]],
+) -> tuple[int, str]:
     """The single pass/fail decision, shared by every stage.
 
     Three ways to fail, and only one way to pass, checked in this order:
@@ -461,7 +476,7 @@ def _verdict(items: list[tuple[str, str]], offenders: list[str], stage: str, tar
     return (
         0,
         f"OK: {len(items)} shipped files scanned at {target}; zero private identifiers "
-        f"({len(PRIVATE_CLASSES)} classes).\n" + _residual_line(items),
+        f"({len(classes)} classes).\n" + _residual_line(items),
     )
 
 
@@ -548,7 +563,12 @@ def bundle_members(archive: Path, dest: Path) -> int:
 
 
 def _bundle_face(
-    bundles: list[str], stage: str, root: Path, extra: list[str], scratch: Path
+    bundles: list[str],
+    stage: str,
+    root: Path,
+    extra: list[str],
+    scratch: Path,
+    classes: dict[str, re.Pattern[str]],
 ) -> tuple[list[tuple[str, str]], list[str], str, dict[str, int], tuple[int, str] | None]:
     """(items, offenders, target, recorded, refusal) for the artifact face.
 
@@ -604,10 +624,10 @@ def _bundle_face(
     except RuntimeError as exc:
         return [], [], "", {}, (1, f"REFUSED: {exc}\n")
     items.extend(extras)
-    return items, scan_texts(items, recorded), ", ".join(targets), recorded, None
+    return items, scan_texts(items, recorded, classes), ", ".join(targets), recorded, None
 
 
-def _member_spans(items: list[tuple[str, str]]) -> str:
+def _member_spans(items: list[tuple[str, str]], classes: dict[str, re.Pattern[str]]) -> str:
     """Every span that fired, one per line: ``class: member:line -> 'token'``.
 
     The refusal list names the class, the member and the line; an operator holding the
@@ -622,7 +642,7 @@ def _member_spans(items: list[tuple[str, str]]) -> str:
     out: list[str] = []
     for rel, text in items:
         for lineno, line in enumerate(text.splitlines(), 1):
-            for cls, pattern in PRIVATE_CLASSES.items():
+            for cls, pattern in classes.items():
                 if not in_scope(cls, rel):
                     continue
                 match = pattern.search(line)
@@ -639,21 +659,31 @@ def run(
     bundles: list[str] | None = None,
 ) -> tuple[int, str]:
     """(rc, output) for one stage. Single code path for all three, so no stage can
-    be more permissive than another by accident."""
+    be more permissive than another by accident.
+
+    The classes are chosen once here, by the stage — or by ``bundle``, which replaces a stage's
+    tree walk with an archive's members and is an artifact face whatever stage flag arrived
+    with it. Nothing below picks its own subset.
+    """
+    classes = classes_for("bundle" if bundles else stage)
     if bundles:
         scratch = Path(tempfile.mkdtemp(prefix=BUNDLE_SCRATCH_PREFIX))
         try:
-            items, offenders, target, _recorded, refusal = _bundle_face(bundles, stage, root, extra or [], scratch)
+            items, offenders, target, _recorded, refusal = _bundle_face(
+                bundles, stage, root, extra or [], scratch, classes
+            )
         finally:
             # Every exit path, including a refusal and an exception: the scratch directory is
             # this process' to make and this process' to remove.
             shutil.rmtree(scratch, ignore_errors=True)
         if refusal is not None:
             return refusal[0], refusal[1] + _loopback_line(items)
-        rc, output = _verdict(items, offenders, stage, target)
+        rc, output = _verdict(items, offenders, stage, target, classes)
         if rc:
             output += (
-                "\n  Spans that fired (the refusal list above decides what is refused):\n" + _member_spans(items) + "\n"
+                "\n  Spans that fired (the refusal list above decides what is refused):\n"
+                + _member_spans(items, classes)
+                + "\n"
             )
         return rc, output + _loopback_line(items) + _shrink_note(
             "scan", "HEAD", "no-face", "the archive's own baseline"
@@ -701,14 +731,37 @@ def run(
         recorded, at_parent, baseline_face, parent, parent_state = _baseline_faces(root, stage, ref)
     except (ValueError, TypeError) as exc:
         return 1, f"REFUSED: {SHIPPED_REFS_BASELINE} cannot be read — {exc}\n"
-    offenders = scan_texts(items, recorded) + _inflation_offenders(
+    offenders = scan_texts(items, recorded, classes) + _inflation_offenders(
         recorded, at_parent, baseline_face, root, parent, parent_state
     )
-    rc, output = _verdict(items, offenders, stage, target)
+    rc, output = _verdict(items, offenders, stage, target, classes)
     # The shrink rule states what it did on every verdict, including the ones it did not
     # decide: a stage that skipped a comparison in silence is the face leg 1657 closes.
-    # The loopback count rides the same rule — every verdict, whatever it decided.
-    return rc, output + _loopback_line(items) + _shrink_note(stage, parent, parent_state, baseline_face)
+    # The loopback count rides the same rule — every verdict, whatever it decided — and so does
+    # the deferral line: a stage that judges fewer classes says which, and where the rest live.
+    return (
+        rc,
+        output
+        + _loopback_line(items)
+        + _deferral_line(stage)
+        + _shrink_note(stage, parent, parent_state, baseline_face),
+    )
+
+
+def _deferral_line(stage: str) -> str:
+    """Which classes this stage does not judge, and where they are judged instead.
+
+    A verdict line that says "8 classes" next to a rule that has ten is a shorter list read as
+    the whole rule, which is the coverage claim this file exists to keep honest. So the deferred
+    names print, on every verdict of the stage that defers them, with the faces that carry them.
+    """
+    deferred = deferred_classes(stage)
+    if not deferred:
+        return ""
+    return (
+        f"  Not judged here: {', '.join(deferred)} — these gate the artifact, so they run at "
+        "--stage pre-tag, --stage scan and --bundle, and the release recipe must run one of them.\n"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

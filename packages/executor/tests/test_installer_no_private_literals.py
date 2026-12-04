@@ -460,6 +460,24 @@ class TestOneVocabularyAndNarrowExclusions:
         )
         assert private_literals.PRIVATE_LITERALS_FILENAME in INTERLOCK_EXCLUDES
 
+    def test_the_stage_scope_is_one_table_and_this_file_judges_all_of_it(self):
+        """#882 gave two classes a stage scope, because a per-commit hook pays for every class on
+        every line forever. This file follows the SAME table by import and holds no copy: it judges
+        the whole rule, so a class the hook defers is still enforced by the suite.
+
+        The stage's own proof — that the deferred classes still refuse at pre-tag, ``--stage scan``
+        and ``--bundle`` — lives in ``test_gate_stage_scope_2302.py``, which runs both halves.
+        """
+        import pre_tag_scrub
+
+        assert (
+            pre_tag_scrub.classes_for is private_literals.classes_for
+        ), "the interlock grew its own stage table — the one-rule-two-vocabularies shape again"
+        whole = set(PRIVATE_CLASSES)
+        assert set(private_literals.classes_for("pre-commit")) == whole - private_literals.RELEASE_ONLY_CLASSES
+        for stage in sorted(private_literals.ARTIFACT_STAGES):
+            assert set(private_literals.classes_for(stage)) == whole, f"{stage} lost a class the suite enforces"
+
     def test_pre_tag_script_names_the_surface_it_scans(self):
         """The hook and this interlock must walk the SAME top levels, or the release
         recipe guards a different tree than the commit does."""
