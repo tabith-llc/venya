@@ -145,13 +145,12 @@ so the absence is legible rather than implied.
 - **Hardware attestation of FIDO2 authenticators.** Not claimed anywhere on this page. Registration
   requests `"attestation": "none"`, so possession of a registered credential ships and device
   genuineness does not — roadmap, and it is a *missing* capability, not an unverified one.
-- **Audit export, SIEM or alerting integration.** Nothing is **deployed**. The trail is queryable and
-  forwarded to the core over CA-mandatory HTTPS, and the customer-facing collector arms exist as ruled
-  code in `packages/core/src/core/siem_stream.py` — the syslog stream arm and, on `beta4`'s feature
-  branch, the webhook arm. No released collector run has been performed against them, so no row above
-  cites one, and shipping remains `beta4`'s act. The collector format is documented as a schema
-  contract in `docs/siem-audit-stream-schema.md`, whose delivery-semantics section is closed
-  (`R-2950`) and whose webhook arm is section 9.
+- **Audit export, SIEM or alerting integration.** The stream ships in beta4: the core forwards
+  the ledger as RFC 5424 syslog over TLS 6514 to the collector the operator names, and
+  `venya siem reconcile` compares the ledger's claim with the collector's report. No released
+  collector run has been performed against the webhook arm, so no row above cites one. The
+  collector format is documented as a schema contract in `docs/siem-audit-stream-schema.md`,
+  whose delivery-semantics section is closed (`R-2950`) and whose webhook arm is section 9.
 - **SIEM delivery failures are announced as two separate event types, not one.** The two names are
   `audit_delivery_handshake_failure` (our client certificate was refused, the trust chain is unknown, or
   the negotiation itself failed — the customer is being told to register) and
