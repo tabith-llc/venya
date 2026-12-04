@@ -40,7 +40,7 @@ for the threat-model pitch see the [README](../README.md).
 
 | Package | Distribution | Contents |
 |---|---|---|
-| `packages/core` | `core` | Shared library: IAM models, role manager, session manager, encryption engine (envelope encryption, KEK/DEK), DB models + Alembic migrations (`core/migrations.py`) |
+| `packages/core` | `core` | Shared library: IAM models, role manager, session manager, encryption engine (envelope encryption, KEK/DEK), DB models + Alembic migrations (`core/migrations.py`), the SIEM audit-stream emitter (`core/siem_stream.py`) |
 | `packages/server` | `server` | FastAPI application: REST API, FIDO2 ceremonies, secrets routes, executor enrollment/revocation, audit, admin mTLS enforcement, static enrollment/login pages |
 | `packages/executor` | `executor` | Daemon: mTLS registration + rotation + revocation polling, relay listener, sandbox execution (sbx), secret injection, output filtering via the Rust extension, egress allowlist enforcement |
 | `packages/cli` | `venya-cli` | Workstation CLI (`venya`): init/enroll/login (FIDO2 via python-fido2, USB HID), admin operations (mTLS client cert), secrets, `run`, executor lifecycle. Deps: httpx2, fido2, cryptography — nothing server-side |

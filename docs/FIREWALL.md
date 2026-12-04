@@ -32,7 +32,7 @@ install steps see [installation.md](installation.md).
 | 5432/tcp | PostgreSQL | `localhost` | The `venya` database (connection string `postgresql://venya:…@localhost/venya`). Stock Ubuntu PostgreSQL listens on loopback; keep it that way. |
 
 A host firewall on the core needs **443/tcp inbound** (from workstations, executors, and
-admin hosts) and **8443/tcp outbound** (to executors). Loopback (8080, 10011, 5432) needs no
+admin hosts) and **8443/tcp outbound** (to executors) and — when a collector is configured — the stream's outbound **TLS 6514** to the host `VENYA_SIEM__COLLECTOR_HOST` names (`docs/siem/collectors/` carries the worked examples). Loopback (8080, 10011, 5432) needs no
 external rule and must not be forwarded.
 
 ---
