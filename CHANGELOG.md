@@ -7,15 +7,24 @@ Notable changes to Venya will be documented in this file.
 ### New features
 
 - Revocation no longer lives in the database alone: every credential revoke also writes a durable, append-only record beside the CA anchor at `/var/lib/venya/revocation/revocations.jsonl` (directory 0700, file 0600), holding the revoked serial, that certificate's expiry and the moment it was revoked — and the record is keyed on the serial, never on a name
+- Venya can now stream its audit trail to your SIEM or log collector: the core forwards the ledger as RFC 5424 syslog over TLS on port 6514, with mutual authentication and mandatory CA verification and no plaintext path, one canonical JSON event per message — the wire shape, the field table and the delivery semantics are written out in `docs/siem-audit-stream-schema.md`
 
 ### Breaking changes
 
 - Uninstalling a core now removes `/var/lib/venya` — the CA, its keys and the durable revocation record — together with the database it used to outlive, so if your runbook assumed the CA survived a core uninstall, change it: run the uninstaller with `VENYA_PURGE_CA=no` to keep the CA and the record beside it as one pair, which is the deliberate choice now rather than the accident
 
+### Added
+
+- `venya siem reconcile` compares the core ledger's claim against a collector's own report and answers one of three states — `reconciled`, `mismatch` with the disagreeing pairs named, or `inconclusive` (ticket 882)
+- Worked collector example configurations under `docs/siem/collectors/` for Fluentd, Logstash, Splunk and the rsyslog relay that fronts Logstash and Splunk, each run against a real collector daemon before it was shipped (tickets 886, 887)
+- SIEM configuration keys: the section keys `VENYA_SIEM__COLLECTOR_HOST`, `VENYA_SIEM__CA_CERT_PATH`, `VENYA_SIEM__CLIENT_CERT_PATH`, `VENYA_SIEM__CLIENT_KEY_PATH`, `VENYA_SIEM__FLUSH_SECONDS` and `VENYA_SIEM__MAX_BUFFER_SIZE` set the endpoint and its TLS material; the delivery keys `VENYA_SIEM_BACKOFF_BASE_SECONDS`, `VENYA_SIEM_BACKOFF_CAP_SECONDS`, `VENYA_SIEM_REQUEST_TIMEOUT_SECONDS` and `VENYA_SIEM_DELIVERY_ATTEMPT_BOUND` set the retry shape; and the export family `VENYA_SIEM_EXPORT_ENABLED`, `VENYA_SIEM_EXPORT_CAPTURE_WINDOW_SECONDS` and `VENYA_SIEM_EXPORT_PAGE_ROWS` gate the signed export pack
+- Three delivery event classes announce what happens when the stream cannot reach its collector: `audit_delivery_handshake_failure`, `audit_delivery_connection_failure` and `audit_delivery_gave_up` (ticket 858)
+
 ### Changed
 
 - Admin, executor and core-relay admission now consult both stores and refuse a serial either one names, so a revocation recorded in the database and a revocation recorded beside the CA have the same effect — with no new response wording and nothing to reconcile between them
 - A credential revoked before a database act stays revoked after it, and a credential that was never revoked is still admitted: the record can only ever add a refusal, never remove one
+- The audit stream to a collector is at-least-once — the schema document's own claim is "at-least-once, id-keyed, duplicates documented, gaps named" — so a retry can deliver a record the collector already stored, and the receiver deduplicates on the (id, timestamp) pair; no shipped collector example deduplicates, because deduplication is the SIEM's duty (ticket 881)
 
 ### Fixed
 
