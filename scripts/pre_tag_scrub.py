@@ -536,9 +536,19 @@ def _loopback_line(items: list[tuple[str, str]]) -> str:
     is infer it: a green run that says nothing about loopback looks identical to a tree with
     no loopback in it, and the served bundle carries a few hundred such lines. So the count
     prints beside the residual, at every stage and on every verdict, and stays non-refusing.
+
+    The literal skip is a byte test on text the scan already read, and it is equivalent rather
+    than an approximation: every match of ``LOOPBACK_ADDRESS`` contains the substring ``127.``,
+    so a text without that substring has no match to drop. It is not a path, suffix or directory
+    exclusion, and a file holding ``127.`` without a valid address still takes the slow path and
+    counts zero. ``test_gate_stage_scope_2302.py`` pins the equivalence by tallying the same items
+    with and without the skip and demanding the same tuple, so a future widening of the pattern
+    that could match without the literal turns that cell red instead of losing hits quietly.
     """
     lines = files = 0
     for _rel, text in items:
+        if "127." not in text:
+            continue  # no match is possible without the literal; see the docstring
         hits = sum(1 for line in text.splitlines() if LOOPBACK_ADDRESS.search(line))
         if hits:
             lines += hits

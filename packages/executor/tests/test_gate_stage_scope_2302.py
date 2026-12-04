@@ -26,6 +26,7 @@ not a vocabulary bearer, and a refused token written in it would redden the tree
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -180,3 +181,69 @@ class TestTheDeferralIsSchedulingNotCoverage:
                     fixture, None, private_literals.classes_for("pre-commit")
                 )
             }
+
+
+class TestTheLoopbackPrefilterCannotDropAHit:
+    """#882 — the count stays on every face and pays for itself with a byte test.
+
+    ``_loopback_line`` skips a file whose text does not contain the literal ``127.``, because
+    every match of ``LOOPBACK_ADDRESS`` contains that substring. That is an equivalence, and an
+    equivalence is a claim about a pattern that somebody can change later — so the third cell
+    below tallies the same items with the skip and without it and demands the same tuple. If the
+    pattern ever grows a match that does not carry the literal, that cell goes red instead of a
+    reviewer's release silently counting less loopback than it holds.
+
+    The loopback REPORTING cells live in ``test_release_artifact_bundle_scan_2300.py``; this class
+    pins the prefilter beside the stage pins, which is where the verdict line it costs is decided.
+    """
+
+    @staticmethod
+    def _tally(items: list[tuple[str, str]], prefilter: bool) -> tuple[int, int]:
+        """(lines, files) the shipped loopback count would print, with or without the skip."""
+        lines = files = 0
+        for _rel, text in items:
+            if prefilter and "127." not in text:
+                continue
+            hits = sum(1 for line in text.splitlines() if private_literals.LOOPBACK_ADDRESS.search(line))
+            if hits:
+                lines += hits
+                files += 1
+        return lines, files
+
+    @staticmethod
+    def _printed(items: list[tuple[str, str]]) -> tuple[int, int]:
+        match = re.search(r"Loopback: (\d+) lines across (\d+) file", pre_tag_scrub._loopback_line(items))
+        assert match, "the verdict line stopped carrying a loopback count"
+        return int(match.group(1)), int(match.group(2))
+
+    def test_a_loopback_line_is_counted(self):
+        items = [("packages/core/bind.py", 'addr = "127.0.0.1"\n')]
+        assert self._printed(items) == (1, 1)
+        assert self._tally(items, False) == (1, 1)
+
+    def test_a_prefixed_string_that_is_not_an_address_is_not_counted(self):
+        """The prefilter's own substring is not the matcher: these three carry ``127.`` and
+        must still count ZERO, which is what proves the skip cannot be doing the matching."""
+        items = [
+            (
+                "packages/core/lookalikes.py",
+                'a = "2127.0.0.1"\nb = "x127.0.0.1"\nc = "127.1.2.3.4"\n',
+            )
+        ]
+        assert private_literals.LOOPBACK_ADDRESS.search(items[0][1]) is None, (
+            "a lookalike now matches the loopback pattern — the count would be wrong in both "
+            "directions and this cell is the only thing standing between that and a release"
+        )
+        assert self._printed(items) == (0, 0)
+        assert self._tally(items, True) == (0, 0)
+
+    def test_the_skip_and_the_full_scan_agree_on_the_same_items(self):
+        """The tripwire. Same items, two routes, one tuple — including the file that has the
+        literal and no address, which takes the slow path and counts nothing."""
+        items = [
+            ("packages/core/bind.py", 'one = "127.0.0.1"\ntwo = "127.0.0.53"\n'),
+            ("packages/core/lookalikes.py", 'a = "2127.0.0.1"\nb = "127.1.2.3.4"\n'),
+            ("docs/page.md", "nothing about a loopback address here\n"),
+            ("packages/core/clean.py", "port = 8080\n"),
+        ]
+        assert self._printed(items) == self._tally(items, False) == self._tally(items, True) == (2, 1)
