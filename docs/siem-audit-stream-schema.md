@@ -1,10 +1,9 @@
 # SIEM Audit Stream Schema
 
 **Status: schema contract, beta4 feature (`R-2694`).** The emitter face (serializer, envelope,
-class control, gap-event arithmetic, TLS 6514 transport) exists as ruled code on
-`feature/siem-sender-envelope` (leg 1381, `packages/core/src/core/siem_stream.py`); nothing ships
-to a deployed collector until the beta4 release lands it. `docs/controls.md` states the shipping
-side: nothing ships today.
+class control, gap-event arithmetic, TLS 6514 transport) is ruled code in
+`packages/core/src/core/siem_stream.py` (leg 1381) and the beta4 release carries it to a deployed
+collector. `docs/controls.md` states the shipping side.
 
 ## 1. What the stream is, and what it is not
 
