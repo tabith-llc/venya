@@ -387,7 +387,7 @@ the per-release records, not here (they rot with every merge).
 - **Run it yourself:** an [interactive MCP driver](docs/mcp-manual-drive.py) speaks the
   protocol over stdio exactly like an LLM client would, so you can call each tool by hand
   and see the redaction proof yourself.
-- **Verified MCP clients:** [opencode](https://opencode.com) and local LLMs
+- **Verified MCP clients:** [opencode](https://opencode.ai) and local LLMs
   via [omlx.ai](https://omlx.ai) — both drive `venya-mcp` as a stdio server.
 - **Hardware:** FIDO2 ceremonies verified with Yubico Security Keys.
 - **Longer timeouts for testing:** default session idle is 15 min inside a 4 h
