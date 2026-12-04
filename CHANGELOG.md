@@ -2,7 +2,7 @@
 
 Notable changes to Venya will be documented in this file.
 
-## [Unreleased]
+## [0.1.0beta4] - 2026-12-04
 
 ### New features
 

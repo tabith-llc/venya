@@ -535,10 +535,11 @@ class TestReleaseDateReader:
     def test_the_untagged_version_has_no_date_to_compare(self, tmp_path):
         """A version no tag names has no date to compare — the reader answers None, not HEAD's day.
 
-        ``0.1.0beta3`` is tagged, so the untagged shape is planted: a venue holding one tag answers
+        The declared plate moves release over release and the assert below pins the one this cell
+        reasons against; the untagged shape is planted: a venue holding one tag answers
         None for a version it has no tag for, and the tag's UTC day for the version it does.
         """
-        assert declared_version(_ROOT) == "0.1.0beta3", "the declared plate moved; re-derive this cell"
+        assert declared_version(_ROOT) == "0.1.0beta4", "the declared plate moved; re-derive this cell"
         repo = planted_crossing_tag(tmp_path / "untagged")
         assert release_date_utc(repo, "0.0.0-no-such-release") is None
         assert release_date_utc(repo, "0.0.0-crossing") == CROSSING_UTC_DAY
@@ -554,16 +555,17 @@ class TestPlantedDefects:
     paired with the same input corrected.
     """
 
-    DECLARED = "0.1.0beta3"
-    # A PLANTED pair, not the beta3 tag face: readme_problems is a pure function, and these two agree
-    # with each other so the pair can be refused for other reasons. The real v0.1.0beta3 dates 2026-11-18
-    # in UTC, which is what TestRealTree compares against the README.
+    DECLARED = "0.1.0beta4"
+    # A PLANTED pair, not the beta4 tag face — the real tag's UTC day does not exist until the tag
+    # act, so the day here is planted on purpose: readme_problems is a pure function, and these two
+    # agree with each other so the pair can be refused for other reasons. (The real v0.1.0beta3
+    # dated 2026-11-18 in UTC; the planted day stays deliberately apart from any real face.)
     TAG_UTC = "2026-11-17"
-    GOOD = "Current release: 0.1.0beta3, released 2026-11-17"
+    GOOD = "Current release: 0.1.0beta4, released 2026-11-17"
 
     def test_the_good_face_is_green(self):
         assert readme_problems(self.DECLARED, self.GOOD, self.TAG_UTC) == []
-        assert site_problems(self.DECLARED, ["Version 0.1.0beta3 released 2026-11-17"], self.TAG_UTC) == []
+        assert site_problems(self.DECLARED, ["Version 0.1.0beta4 released 2026-11-17"], self.TAG_UTC) == []
 
     def test_a_missing_readme_line_is_red(self):
         """The case the ruling names: an empty face is refused, never read as agreement."""
@@ -573,7 +575,7 @@ class TestPlantedDefects:
     def test_a_readme_version_that_disagrees_is_red(self):
         problems = readme_problems(self.DECLARED, "Current release: 0.1.0beta2, released 2026-11-17", self.TAG_UTC)
         print(problems)
-        assert any("beta2" in p and "beta3" in p for p in problems)
+        assert any("beta2" in p and "beta4" in p for p in problems)
 
     def test_a_readme_with_no_version_at_all_is_red(self):
         problems = readme_problems(self.DECLARED, "Released 2026-11-17 — see the changelog", self.TAG_UTC)
@@ -581,7 +583,7 @@ class TestPlantedDefects:
         assert any("states no version" in p for p in problems)
 
     def test_a_readme_date_that_is_missing_is_red(self):
-        problems = readme_problems(self.DECLARED, "Current release: 0.1.0beta3", self.TAG_UTC)
+        problems = readme_problems(self.DECLARED, "Current release: 0.1.0beta4", self.TAG_UTC)
         print(problems)
         assert any("no release date" in p for p in problems)
 
@@ -589,7 +591,7 @@ class TestPlantedDefects:
         """The same instant, read two ways: ``2026-11-16T20:30:00-07:00`` is ``2026-11-17`` in UTC."""
         iso = "2026-11-16T20:30:00-07:00"
         assert utc_date(iso) == "2026-11-17"
-        local = "Current release: 0.1.0beta3, released 2026-11-16"
+        local = "Current release: 0.1.0beta4, released 2026-11-16"
         problems = readme_problems(self.DECLARED, local, utc_date(iso))
         print(problems)
         assert any("in UTC" in p for p in problems), "a local-clock date must not read green"
@@ -603,7 +605,7 @@ class TestPlantedDefects:
 
     def test_a_human_date_that_disagrees_in_value_is_red(self):
         problems = readme_problems(
-            self.DECLARED, "Current release: 0.1.0beta3, released October 30, 2026", self.TAG_UTC
+            self.DECLARED, "Current release: 0.1.0beta4, released October 30, 2026", self.TAG_UTC
         )
         print(problems)
         assert any("in UTC" in p for p in problems), "a prose date on the wrong day must not read green"
@@ -612,7 +614,7 @@ class TestPlantedDefects:
         """`October 2026` names no day and `February 30` names no date — neither coerces into a pass."""
         assert facts("Current release: 0.1.0beta3, released October 2026")[1] is None
         assert iso_of_prose("released February 30, 2026") is None
-        assert readme_problems(self.DECLARED, "Current release: 0.1.0beta3, released October 2026", self.TAG_UTC)
+        assert readme_problems(self.DECLARED, "Current release: 0.1.0beta4, released October 2026", self.TAG_UTC)
 
     def test_an_untagged_date_is_reported_and_not_refused(self):
         """The draft state the rule names: a version line written before its tag.
@@ -645,14 +647,14 @@ class TestPlantedDefects:
         assert any("alpha15" in p for p in problems)
 
     def test_a_site_date_that_is_missing_is_red(self):
-        problems = site_problems(self.DECLARED, ["Version 0.1.0beta3"], self.TAG_UTC)
+        problems = site_problems(self.DECLARED, ["Version 0.1.0beta4"], self.TAG_UTC)
         print(problems)
         assert any("no release date" in p for p in problems)
 
     def test_a_site_date_that_disagrees_with_the_readme_is_red(self):
         """No tag to appeal to, and the two faces still cannot both be right about the day."""
         problems = site_problems(
-            self.DECLARED, ["Version 0.1.0beta3, released 2026-11-18"], None, readme_date="2026-11-17"
+            self.DECLARED, ["Version 0.1.0beta4, released 2026-11-18"], None, readme_date="2026-11-17"
         )
         print(problems)
         assert any("where the README says" in p for p in problems)
@@ -665,7 +667,7 @@ class TestPlantedDefects:
 
     def test_a_version_line_buried_below_the_title_is_not_accepted(self):
         """The rule says FIRST line below the title. Three sections down is not that line."""
-        readme = "# Venya\n\n> Start at docs/agents.md\n\n## Install\n\nVersion 0.1.0beta3 (2026-11-17)\n"
+        readme = "# Venya\n\n> Start at docs/agents.md\n\n## Install\n\nVersion 0.1.0beta4 (2026-11-17)\n"
         assert top_line(readme) == "> Start at docs/agents.md"
         assert readme_problems(self.DECLARED, top_line(readme), self.TAG_UTC)
 
