@@ -52,6 +52,13 @@ the doc that governs it, and you can hold the code to it.
   sees the whole log and everyone else sees only their own events, enforced server-side.
   Reading a secret value is a separate, elevation-gated act that writes its own audit
   event — [docs/architecture.md](docs/architecture.md) "Secret lifecycle".
+- **Audit stream to your SIEM.** The same trail flows outward: the core forwards it to an
+  external collector as RFC 5424 syslog over TLS with mutual authentication, and
+  `venya siem reconcile` compares what the ledger holds against what your collector
+  reports — the wire contract is
+  [docs/siem-audit-stream-schema.md](docs/siem-audit-stream-schema.md), and worked
+  collector examples (Fluentd, Logstash, Splunk, rsyslog relay) live in
+  [docs/siem/collectors/](docs/siem/collectors/README.md).
 - **Change and recovery governance.** Deployed bytes trace to committed source,
   and backup is validated by a restore drill
   rather than by a file existing ([docs/BACKUPS.md](docs/BACKUPS.md)).
@@ -90,39 +97,6 @@ trust anchor into the assume-compromised zone and voids the isolation above —
 both services would run as the same OS user, letting a compromised executor
 reach the core's key material. On a single physical machine, run the core and
 each executor as separate virtual machines.
-
----
-
-## Coming Soon
-
-The following are planned for future releases:
-
-- **Single sign-on (SSO).** Enterprise directory authentication (LDAP first)
-  hybridized with WebAuthn hardware-key binding — passwords for identity,
-  physical keys for privileged operations.
-- **FIDO2 hardware attestation.** At enrollment, verify that security keys are
-  genuine FIDO2-certified authenticators — checking attestation statements
-  against FIDO Alliance metadata (make, model, and certification level), a
-  depth beyond the enrollment-time attestation-CA allow/deny checks some
-  products ship today — not merely holders of a registered credential.
-- **PIV smart-card support.** FIPS 201 (PIV) certificate authentication for
-  federal and regulated environments — a secondary login method alongside
-  WebAuthn using dual-credential keys (FIDO2 + PIV, e.g. YubiKey 5-series),
-  with configurable agency trust anchors and certificate revocation checking.
-- **High-availability core.** Multi-node core deployment for availability
-  without changing the trust-anchor model.
-- **More secret shapes.** Beyond the shipped stack (env injection, askpass,
-  sudo-stdin, sshpass): a custom shape registry so teams can define their own
-  consumption patterns safely.
-- **Offline-capable installation.** Self-contained install — vendored
-  dependencies and locally seeded sandbox images; no internet access required
-  from core or executor hosts at install or run time.
-- **Fully air-gapped deployment.** Including guidance for local inference
-  stacks — on the roadmap, behind the offline-capable tier.
-- **TPM credential sealing.** Bind core service credentials to the host TPM so
-  a stolen disk image alone cannot yield key material.
-- **Audit export / SIEM integration.** Forward the append-only audit trail to
-  external collectors (SIEM) for long-term retention and correlation.
 
 ---
 
@@ -482,21 +456,60 @@ Visit [venya.ai](https://venya.ai/) to learn more or apply for beta access.
 | [Alpha Demo Guide](docs/alpha-demo.md) | 5-minute end-to-end demo |
 | [Example Workflow](docs/example-workflow.md) | Narrated incident-response walkthrough — every MCP call and its exact output |
 | [Installation Guide](docs/installation.md) | Full deployment instructions |
+| [Upgrade Guide](docs/UPGRADE.md) | Step-by-step core upgrade with each command's expected output, drill-observed |
 | [Beta Known Limitations](docs/beta-known-limitations.md) | What works in a beta release, what does not yet, and what an operator does about each |
 | [CLI Reference](docs/cli-reference.md) | Every `venya` command and argument — generated from the parser, test-enforced against drift |
+| [SIEM Audit Stream Schema](docs/siem-audit-stream-schema.md) | The wire contract for forwarding the audit trail to your collector — framing, field table, delivery semantics |
+| [Collector Examples](docs/siem/collectors/README.md) | Worked Fluentd, Logstash, Splunk and rsyslog-relay configurations, each run against a real daemon |
 | [Architecture](docs/architecture.md) | Technical deep dive |
+| [Controls](docs/controls.md) | Every control one row at a time, with the file:symbol it lives at and the command that re-derives it |
 | [Deployment Configuration](docs/deployment-config.md) | Required config fields, env-var mapping, validation timing |
 | [Making Venya Easier to Use](docs/ease-of-use.md) | Deliberate relaxations: the scp worked recipe, per-knob gain/loss catalog, the never-relax list |
 | [Deployment Sizing Guide](docs/deployment-sizing.md) | How many executors you need + measured CPU/RAM/disk/throughput figures |
 | [Cert & Key Rotation Runbook](docs/cert-rotation-runbook.md) | Rotation procedures for every certificate and key, source-cited |
+| [Windows Admin Certificate](docs/win11-admin-cert.md) | Check and renew the Windows administrator certificate, every command cited to the shipped surfaces |
+| [Secret Shapes](docs/secret-shapes.md) | How each kind of secret may be consumed, including the pairing a passphrase-protected key needs |
+| [Revocation Runbook](docs/revocation-table-operations-runbook.md) | Revocation-plane operations, with every lock-behavior claim measured on a live core |
 | [Firewall & Network Requirements](docs/FIREWALL.md) | Ports/protocols per host type — *(beta, untested)* |
 | [Backup & Restore](docs/BACKUPS.md) | What to back up, the crypto pairings, restore + backup security — *(restore procedure validated by physical drill, 2026-09-30, on 0.1.0alpha16; record at the top of the doc)* |
 | [FAQ](docs/faq.md) | Frequently asked questions |
+| [Security Landscape](docs/security-landscape.md) | The published comparison of what each examined platform ships — so you can check the combination claim yourself |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting policy + safe harbor |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute (incl. license terms for contributions) |
 | [Agent Instructions](docs/agents.md) | Brief for LLM agents operating Venya via MCP |
 | [Agent Prompts](docs/agent-prompts.md) | Paste-ready operating contract for your agent's instruction file (AGENTS.md / CLAUDE.md / Cursor rules) |
 | [Third-Party Notices](THIRD-PARTY-NOTICES.md) | Third-party components and licenses (incl. required proprietary Docker sbx) |
+
+---
+
+## Coming Soon
+
+The following are planned for future releases:
+
+- **Single sign-on (SSO).** Enterprise directory authentication (LDAP first)
+  hybridized with WebAuthn hardware-key binding — passwords for identity,
+  physical keys for privileged operations.
+- **FIDO2 hardware attestation.** At enrollment, verify that security keys are
+  genuine FIDO2-certified authenticators — checking attestation statements
+  against FIDO Alliance metadata (make, model, and certification level), a
+  depth beyond the enrollment-time attestation-CA allow/deny checks some
+  products ship today — not merely holders of a registered credential.
+- **PIV smart-card support.** FIPS 201 (PIV) certificate authentication for
+  federal and regulated environments — a secondary login method alongside
+  WebAuthn using dual-credential keys (FIDO2 + PIV, e.g. YubiKey 5-series),
+  with configurable agency trust anchors and certificate revocation checking.
+- **High-availability core.** Multi-node core deployment for availability
+  without changing the trust-anchor model.
+- **More secret shapes.** Beyond the shipped stack (env injection, askpass,
+  sudo-stdin, sshpass): a custom shape registry so teams can define their own
+  consumption patterns safely.
+- **Offline-capable installation.** Self-contained install — vendored
+  dependencies and locally seeded sandbox images; no internet access required
+  from core or executor hosts at install or run time.
+- **Fully air-gapped deployment.** Including guidance for local inference
+  stacks — on the roadmap, behind the offline-capable tier.
+- **TPM credential sealing.** Bind core service credentials to the host TPM so
+  a stolen disk image alone cannot yield key material.
 
 ---
 
