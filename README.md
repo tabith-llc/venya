@@ -487,16 +487,24 @@ Visit [venya.ai](https://venya.ai/) to learn more or apply for beta access.
 | [Alpha Demo Guide](docs/alpha-demo.md) | 5-minute end-to-end demo |
 | [Example Workflow](docs/example-workflow.md) | Narrated incident-response walkthrough — every MCP call and its exact output |
 | [Installation Guide](docs/installation.md) | Full deployment instructions |
+| [Upgrade Guide](docs/UPGRADE.md) | Step-by-step core upgrade with each command's expected output, drill-observed |
 | [Beta Known Limitations](docs/beta-known-limitations.md) | What works in a beta release, what does not yet, and what an operator does about each |
 | [CLI Reference](docs/cli-reference.md) | Every `venya` command and argument — generated from the parser, test-enforced against drift |
+| [SIEM Audit Stream Schema](docs/siem-audit-stream-schema.md) | The wire contract for forwarding the audit trail to your collector — framing, field table, delivery semantics |
+| [Collector Examples](docs/siem/collectors/README.md) | Worked Fluentd, Logstash, Splunk and rsyslog-relay configurations, each run against a real daemon |
 | [Architecture](docs/architecture.md) | Technical deep dive |
+| [Controls](docs/controls.md) | Every control one row at a time, with the file:symbol it lives at and the command that re-derives it |
 | [Deployment Configuration](docs/deployment-config.md) | Required config fields, env-var mapping, validation timing |
 | [Making Venya Easier to Use](docs/ease-of-use.md) | Deliberate relaxations: the scp worked recipe, per-knob gain/loss catalog, the never-relax list |
 | [Deployment Sizing Guide](docs/deployment-sizing.md) | How many executors you need + measured CPU/RAM/disk/throughput figures |
 | [Cert & Key Rotation Runbook](docs/cert-rotation-runbook.md) | Rotation procedures for every certificate and key, source-cited |
+| [Windows Admin Certificate](docs/win11-admin-cert.md) | Check and renew the Windows administrator certificate, every command cited to the shipped surfaces |
+| [Secret Shapes](docs/secret-shapes.md) | How each kind of secret may be consumed, including the pairing a passphrase-protected key needs |
+| [Revocation Runbook](docs/revocation-table-operations-runbook.md) | Revocation-plane operations, with every lock-behavior claim measured on a live core |
 | [Firewall & Network Requirements](docs/FIREWALL.md) | Ports/protocols per host type — *(beta, untested)* |
 | [Backup & Restore](docs/BACKUPS.md) | What to back up, the crypto pairings, restore + backup security — *(restore procedure validated by physical drill, 2026-09-30, on 0.1.0alpha16; record at the top of the doc)* |
 | [FAQ](docs/faq.md) | Frequently asked questions |
+| [Security Landscape](docs/security-landscape.md) | The published comparison of what each examined platform ships — so you can check the combination claim yourself |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting policy + safe harbor |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute (incl. license terms for contributions) |
 | [Agent Instructions](docs/agents.md) | Brief for LLM agents operating Venya via MCP |
