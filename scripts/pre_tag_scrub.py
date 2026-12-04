@@ -652,7 +652,9 @@ def run(
             return refusal[0], refusal[1] + _loopback_line(items)
         rc, output = _verdict(items, offenders, stage, target)
         if rc:
-            output += "\n  Spans that fired (the refusal list above decides what is refused):\n" + _member_spans(items)
+            output += (
+                "\n  Spans that fired (the refusal list above decides what is refused):\n" + _member_spans(items) + "\n"
+            )
         return rc, output + _loopback_line(items) + _shrink_note(
             "scan", "HEAD", "no-face", "the archive's own baseline"
         )
