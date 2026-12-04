@@ -52,6 +52,13 @@ the doc that governs it, and you can hold the code to it.
   sees the whole log and everyone else sees only their own events, enforced server-side.
   Reading a secret value is a separate, elevation-gated act that writes its own audit
   event — [docs/architecture.md](docs/architecture.md) "Secret lifecycle".
+- **Audit stream to your SIEM.** The same trail flows outward: the core forwards it to an
+  external collector as RFC 5424 syslog over TLS with mutual authentication, and
+  `venya siem reconcile` compares what the ledger holds against what your collector
+  reports — the wire contract is
+  [docs/siem-audit-stream-schema.md](docs/siem-audit-stream-schema.md), and worked
+  collector examples (Fluentd, Logstash, Splunk, rsyslog relay) live in
+  [docs/siem/collectors/](docs/siem/collectors/README.md).
 - **Change and recovery governance.** Deployed bytes trace to committed source,
   and backup is validated by a restore drill
   rather than by a file existing ([docs/BACKUPS.md](docs/BACKUPS.md)).
@@ -121,8 +128,6 @@ The following are planned for future releases:
   stacks — on the roadmap, behind the offline-capable tier.
 - **TPM credential sealing.** Bind core service credentials to the host TPM so
   a stolen disk image alone cannot yield key material.
-- **Audit export / SIEM integration.** Forward the append-only audit trail to
-  external collectors (SIEM) for long-term retention and correlation.
 
 ---
 

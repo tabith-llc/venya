@@ -6,8 +6,8 @@ Notable changes to Venya will be documented in this file.
 
 ### New features
 
-- Revocation no longer lives in the database alone: every credential revoke also writes a durable, append-only record beside the CA anchor at `/var/lib/venya/revocation/revocations.jsonl` (directory 0700, file 0600), holding the revoked serial, that certificate's expiry and the moment it was revoked — and the record is keyed on the serial, never on a name
 - Venya can now stream its audit trail to your SIEM or log collector: the core forwards the ledger as RFC 5424 syslog over TLS on port 6514, with mutual authentication and mandatory CA verification and no plaintext path, one canonical JSON event per message — the wire shape, the field table and the delivery semantics are written out in `docs/siem-audit-stream-schema.md`
+- Revocation no longer lives in the database alone: every credential revoke also writes a durable, append-only record beside the CA anchor at `/var/lib/venya/revocation/revocations.jsonl` (directory 0700, file 0600), holding the revoked serial, that certificate's expiry and the moment it was revoked — and the record is keyed on the serial, never on a name
 
 ### Breaking changes
 
