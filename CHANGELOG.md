@@ -17,19 +17,24 @@ Notable changes to Venya will be documented in this file.
 
 - `venya siem reconcile` compares the core ledger's claim against a collector's own report and answers one of three states — `reconciled`, `mismatch` with the disagreeing pairs named, or `inconclusive` (ticket 882)
 - Worked collector example configurations under `docs/siem/collectors/` for Fluentd, Logstash, Splunk and the rsyslog relay that fronts Logstash and Splunk, each run against a real collector daemon before it was shipped (tickets 886, 887)
-- SIEM configuration keys: the section keys `VENYA_SIEM__COLLECTOR_HOST`, `VENYA_SIEM__CA_CERT_PATH`, `VENYA_SIEM__CLIENT_CERT_PATH`, `VENYA_SIEM__CLIENT_KEY_PATH`, `VENYA_SIEM__FLUSH_SECONDS` and `VENYA_SIEM__MAX_BUFFER_SIZE` set the endpoint and its TLS material; the delivery keys `VENYA_SIEM_BACKOFF_BASE_SECONDS`, `VENYA_SIEM_BACKOFF_CAP_SECONDS`, `VENYA_SIEM_REQUEST_TIMEOUT_SECONDS` and `VENYA_SIEM_DELIVERY_ATTEMPT_BOUND` set the retry shape; and the export family `VENYA_SIEM_EXPORT_ENABLED`, `VENYA_SIEM_EXPORT_CAPTURE_WINDOW_SECONDS` and `VENYA_SIEM_EXPORT_PAGE_ROWS` gate the signed export pack
+- SIEM configuration keys: the section keys `VENYA_SIEM__COLLECTOR_HOST`, `VENYA_SIEM__CA_CERT_PATH`, `VENYA_SIEM__CLIENT_CERT_PATH`, `VENYA_SIEM__CLIENT_KEY_PATH`, `VENYA_SIEM__FLUSH_SECONDS` and `VENYA_SIEM__MAX_BUFFER_SIZE` set the endpoint and its TLS material; the delivery keys `VENYA_SIEM_BACKOFF_BASE_SECONDS`, `VENYA_SIEM_BACKOFF_CAP_SECONDS`, `VENYA_SIEM_REQUEST_TIMEOUT_SECONDS` and `VENYA_SIEM_DELIVERY_ATTEMPT_BOUND` set the retry shape; and the export family `VENYA_SIEM_EXPORT_ENABLED`, `VENYA_SIEM_EXPORT_CAPTURE_WINDOW_SECONDS` and `VENYA_SIEM_EXPORT_PAGE_ROWS` gate the signed governance-pack export
 - Three delivery event classes announce what happens when the stream cannot reach its collector: `audit_delivery_handshake_failure`, `audit_delivery_connection_failure` and `audit_delivery_gave_up` (ticket 858)
+- `venya audit` now carries the `--event-type` flag, so an operator filters the ledger by event type from the command line instead of paging the whole log to find one kind of event — the flag the CLI reference already names (ticket 874)
 
 ### Changed
 
 - Admin, executor and core-relay admission now consult both stores and refuse a serial either one names, so a revocation recorded in the database and a revocation recorded beside the CA have the same effect — with no new response wording and nothing to reconcile between them
 - A credential revoked before a database act stays revoked after it, and a credential that was never revoked is still admitted: the record can only ever add a refusal, never remove one
 - The audit stream to a collector is at-least-once — the schema document's own claim is "at-least-once, id-keyed, duplicates documented, gaps named" — so a retry can deliver a record the collector already stored, and the receiver deduplicates on the (id, timestamp) pair; no shipped collector example deduplicates, because deduplication is the SIEM's duty (ticket 881)
+- The audit route now refuses a query parameter it never declared instead of dropping it silently, and reads a declared parameter in either FastAPI's spellings, so a caller's typo gets an answer instead of a quiet ignore (ticket 357)
+- `venya admin` certificate revoke now acts only on the caller's own slot and refuses a serial the store never issued, so the ceremony cannot be spent on a credential that does not exist (ticket 684)
+- The admin mint now refuses a credential under a name the revocation record still holds, so a revoked name cannot come back through the mint door (ticket 846)
 
 ### Fixed
 
 - Revoking an administrator, an executor or a core relay credential and then losing or restoring the database from an older backup no longer lets that credential sign in again — the anchor kept verifying what only the dropped database had recorded as revoked (ticket 751)
 - A durable record that cannot be read refuses admission with the same availability answer a stalled revocation read already gives, so the new store cannot become a silent pass-through on its own failure path
+- A revoked certificate could be presented around by padding alone — the stored serial and the presented serial differed only in width — and it can no longer: one canonical hex width now runs through the store, the CLI mirrors and every operator surface that prints a serial, and the revoke gates accept the installer-minted relay leaf serials they used to cap below (tickets 481, 482, 682, 862)
 
 ## [0.1.0beta3] - 2026-11-18
 
