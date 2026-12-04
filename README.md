@@ -100,37 +100,6 @@ each executor as separate virtual machines.
 
 ---
 
-## Coming Soon
-
-The following are planned for future releases:
-
-- **Single sign-on (SSO).** Enterprise directory authentication (LDAP first)
-  hybridized with WebAuthn hardware-key binding — passwords for identity,
-  physical keys for privileged operations.
-- **FIDO2 hardware attestation.** At enrollment, verify that security keys are
-  genuine FIDO2-certified authenticators — checking attestation statements
-  against FIDO Alliance metadata (make, model, and certification level), a
-  depth beyond the enrollment-time attestation-CA allow/deny checks some
-  products ship today — not merely holders of a registered credential.
-- **PIV smart-card support.** FIPS 201 (PIV) certificate authentication for
-  federal and regulated environments — a secondary login method alongside
-  WebAuthn using dual-credential keys (FIDO2 + PIV, e.g. YubiKey 5-series),
-  with configurable agency trust anchors and certificate revocation checking.
-- **High-availability core.** Multi-node core deployment for availability
-  without changing the trust-anchor model.
-- **More secret shapes.** Beyond the shipped stack (env injection, askpass,
-  sudo-stdin, sshpass): a custom shape registry so teams can define their own
-  consumption patterns safely.
-- **Offline-capable installation.** Self-contained install — vendored
-  dependencies and locally seeded sandbox images; no internet access required
-  from core or executor hosts at install or run time.
-- **Fully air-gapped deployment.** Including guidance for local inference
-  stacks — on the roadmap, behind the offline-capable tier.
-- **TPM credential sealing.** Bind core service credentials to the host TPM so
-  a stolen disk image alone cannot yield key material.
-
----
-
 ## The Problem
 
 Infrastructure teams are adopting AI agents (Claude Code, Cursor, autonomous coding assistants) to manage servers, deploy applications, and troubleshoot incidents. But these agents need credentials to do their work — SSH keys, API tokens, database passwords.
@@ -510,6 +479,37 @@ Visit [venya.ai](https://venya.ai/) to learn more or apply for beta access.
 | [Agent Instructions](docs/agents.md) | Brief for LLM agents operating Venya via MCP |
 | [Agent Prompts](docs/agent-prompts.md) | Paste-ready operating contract for your agent's instruction file (AGENTS.md / CLAUDE.md / Cursor rules) |
 | [Third-Party Notices](THIRD-PARTY-NOTICES.md) | Third-party components and licenses (incl. required proprietary Docker sbx) |
+
+---
+
+## Coming Soon
+
+The following are planned for future releases:
+
+- **Single sign-on (SSO).** Enterprise directory authentication (LDAP first)
+  hybridized with WebAuthn hardware-key binding — passwords for identity,
+  physical keys for privileged operations.
+- **FIDO2 hardware attestation.** At enrollment, verify that security keys are
+  genuine FIDO2-certified authenticators — checking attestation statements
+  against FIDO Alliance metadata (make, model, and certification level), a
+  depth beyond the enrollment-time attestation-CA allow/deny checks some
+  products ship today — not merely holders of a registered credential.
+- **PIV smart-card support.** FIPS 201 (PIV) certificate authentication for
+  federal and regulated environments — a secondary login method alongside
+  WebAuthn using dual-credential keys (FIDO2 + PIV, e.g. YubiKey 5-series),
+  with configurable agency trust anchors and certificate revocation checking.
+- **High-availability core.** Multi-node core deployment for availability
+  without changing the trust-anchor model.
+- **More secret shapes.** Beyond the shipped stack (env injection, askpass,
+  sudo-stdin, sshpass): a custom shape registry so teams can define their own
+  consumption patterns safely.
+- **Offline-capable installation.** Self-contained install — vendored
+  dependencies and locally seeded sandbox images; no internet access required
+  from core or executor hosts at install or run time.
+- **Fully air-gapped deployment.** Including guidance for local inference
+  stacks — on the roadmap, behind the offline-capable tier.
+- **TPM credential sealing.** Bind core service credentials to the host TPM so
+  a stolen disk image alone cannot yield key material.
 
 ---
 
