@@ -7,9 +7,10 @@
 """CA (Certificate Authority) management for executor mTLS.
 
 Generates CA key/cert during initialization and signs executor CSRs.
-The CA keypair itself is ECDSA P-256; a submitted CSR may carry any public key
-on the accepted-curve list (``accepted_csr_curve_names()`` — P-256/P-384/P-521,
-refs #503 option A). Supports passphrase-based encryption for CA private key
+The CA keypair itself is minted on the product's one mint curve
+(``core.utils.algorithm_policy.MINT_CURVE_NAME``, refs #889); a submitted CSR may carry any public
+key on the accepted-curve list (``accepted_csr_curve_names()`` — P-256/P-384/P-521, refs #503
+option A). Supports passphrase-based encryption for CA private key
 storage.
 """
 
@@ -21,6 +22,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from core.utils.algorithm_policy import (
+    MINT_CURVE_NAME,  # noqa: F401 — re-exported here beside the accepted list below; readers ask `server.ca`
+    is_accepted_key_family,
+    mint_curve,
+)
 from core.utils.cert_serial import canonical_serial
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -112,6 +118,12 @@ ACCEPTED_CSR_CURVE_LABELS: dict[str, str] = {
     "secp521r1": "P-521",
 }
 
+#: What the CA SIGNS for, beside what the product MINTS on and the key families it accepts (refs #889).
+#: The three live in ``core.utils.algorithm_policy`` because the executor mints keys too and depends on
+#: ``core``, not on this package; they are re-exported here so the promise above and the algorithm it is
+#: about are read in one place. A cell holds ``MINT_CURVE_NAME`` to be one of the names in
+#: ``ACCEPTED_CSR_CURVE_LABELS``, so an edit that mints something this CA will not sign cannot pass.
+
 
 def accepted_csr_curve_names() -> tuple[str, ...]:
     """Return the curve names a CSR public key may use."""
@@ -128,21 +140,13 @@ def siem_sender_cn(anchor_generation: int) -> str:
 
 
 def _sender_leaf_curve() -> ec.EllipticCurve:
-    """The curve a sender keypair is generated on: the CA's own, read off the accepted list.
+    """The curve a sender keypair is generated on: the product's mint curve (#889).
 
-    `ACCEPTED_CSR_CURVE_LABELS` is the CA's promise about what it will sign (#503), and `initialize` mints
-    the CA itself on P-256, which is that list's head. Taking the curve from the list rather than naming a
-    curve literal keeps the sender inside the promise without restating it; the map exists because a curve
-    NAME is not something the key generator accepts.
+    Kept as its own name because the sender's callers read it, but it is no longer its own choice: it
+    asks the one place that answers "which curve do we mint on", so it carries no second copy of the
+    curve map and cannot drift from the four other mints in this file.
     """
-    curves = {"secp256r1": ec.SECP256R1(), "secp384r1": ec.SECP384R1(), "secp521r1": ec.SECP521R1()}
-    name = accepted_csr_curve_names()[0]
-    if name not in curves:  # pragma: no cover — reached only if the accepted list grows past this map
-        raise ValueError(
-            f"the CA accepts curve {name!r}, which _sender_leaf_curve cannot build a key on; add it there — "
-            "refusing to pick a curve the CA would reject"
-        )
-    return curves[name]
+    return mint_curve()
 
 
 def csr_curve_hint() -> str:
@@ -501,8 +505,8 @@ class CAManager:
     def initialize(self) -> None:
         """Generate a new CA keypair and self-signed certificate.
 
-        Creates the CA directory (if needed), generates an ECDSA P-256
-        keypair, and creates a self-signed CA certificate. The key is always
+        Creates the CA directory (if needed), generates a keypair on the product's
+        mint curve (``MINT_CURVE_NAME``, refs #889), and creates a self-signed CA certificate. The key is always
         stored encrypted: the passphrase comes from VENYA_CA_KEY_PASSPHRASE
         (or the configured ``ca_security.key_passphrase_env``).
 
@@ -528,8 +532,8 @@ class CAManager:
         self.ca_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(str(self.ca_dir), 0o700)
 
-        # Generate ECDSA P-256 keypair
-        private_key = ec.generate_private_key(ec.SECP256R1())
+        # Generate the keypair on the product's mint curve (`MINT_CURVE_NAME`, refs #889)
+        private_key = ec.generate_private_key(mint_curve())
 
         # Load passphrase for encryption
         passphrase = _load_passphrase(self._key_passphrase_env)
@@ -701,7 +705,7 @@ class CAManager:
                 "deliberately and re-anchor every collector that copied it."
             )
         else:
-            private_key = ec.generate_private_key(ec.SECP256R1())
+            private_key = ec.generate_private_key(mint_curve())
             key_pem = _serialize_key_encrypted(private_key, passphrase, self._key_passphrase_env)
             try:
                 key_fd = os.open(str(self.sender_ca_key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -851,13 +855,11 @@ class CAManager:
             raise ValueError("CSR signature verification failed")
 
         pub_key = csr.public_key()
-        if not isinstance(pub_key, ec.EllipticCurvePublicKey):
+        if not is_accepted_key_family(pub_key):
             # ValueError, not TypeError (#503): this is caller-supplied CSR material, and
             # the registration route maps ValueError to a clean 400. A TypeError here was
             # the defect — it escaped the route's `except RuntimeError` block as a 500.
-            raise ValueError(  # noqa: TRY004 — CA input validation; ValueError → 400 at caller
-                f"Unsupported CSR key type: {type(pub_key).__name__}. {csr_curve_hint()}"
-            )
+            raise ValueError(f"Unsupported CSR key type: {type(pub_key).__name__}. {csr_curve_hint()}")
         if pub_key.curve.name not in accepted_csr_curve_names():
             raise ValueError(f"Unsupported curve: {pub_key.curve.name}. {csr_curve_hint()}")
 
@@ -981,10 +983,8 @@ class CAManager:
             raise ValueError("CSR signature verification failed")
 
         pub_key = csr.public_key()
-        if not isinstance(pub_key, ec.EllipticCurvePublicKey):
-            raise ValueError(  # noqa: TRY004 — CA input validation; ValueError is the bad-input class here
-                f"Unsupported CSR key type: {type(pub_key).__name__}. {csr_curve_hint()}"
-            )
+        if not is_accepted_key_family(pub_key):
+            raise ValueError(f"Unsupported CSR key type: {type(pub_key).__name__}. {csr_curve_hint()}")
         if pub_key.curve.name not in accepted_csr_curve_names():
             raise ValueError(f"Unsupported curve: {pub_key.curve.name}. {csr_curve_hint()}")
 
@@ -1494,8 +1494,9 @@ class AdminCAManager:
     def initialize(self) -> None:
         """Generate a new admin CA keypair and self-signed certificate.
 
-        Creates the admin CA directory (if needed), generates an ECDSA P-256
-        keypair, and creates a self-signed admin CA certificate. The key is
+        Creates the admin CA directory (if needed), generates a keypair on the
+        product's mint curve (``MINT_CURVE_NAME``, refs #889), and creates a self-signed admin CA
+        certificate. The key is
         always stored encrypted: the passphrase comes from
         VENYA_ADMIN_CA_KEY_PASSPHRASE (or the configured admin passphrase env).
 
@@ -1515,8 +1516,8 @@ class AdminCAManager:
         self.ca_path.mkdir(parents=True, exist_ok=True)
         os.chmod(str(self.ca_path), 0o700)
 
-        # Generate ECDSA P-256 keypair
-        private_key = ec.generate_private_key(ec.SECP256R1())
+        # Generate the keypair on the product's mint curve (`MINT_CURVE_NAME`, refs #889)
+        private_key = ec.generate_private_key(mint_curve())
 
         # Load passphrase for encryption
         passphrase = _load_passphrase(self._key_passphrase_env)
@@ -1670,7 +1671,7 @@ class AdminCAManager:
         serial = int.from_bytes(secrets.token_bytes(8), "big")
 
         # Generate new keypair for this admin cert
-        admin_key = ec.generate_private_key(ec.SECP256R1())
+        admin_key = ec.generate_private_key(mint_curve())
 
         subject = x509.Name(
             [
@@ -1806,13 +1807,11 @@ class AdminCAManager:
             raise ValueError("CSR signature verification failed")
 
         pub_key = csr.public_key()
-        if not isinstance(pub_key, ec.EllipticCurvePublicKey):
+        if not is_accepted_key_family(pub_key):
             # ValueError, not TypeError (#503): this is caller-supplied CSR material,
             # and the caller maps ValueError to a clean 400. A TypeError here would
             # escape the route's error handling as a 500.
-            raise ValueError(  # noqa: TRY004 — CA input validation; ValueError → 400 at caller
-                f"Unsupported CSR key type: {type(pub_key).__name__}. {csr_curve_hint()}"
-            )
+            raise ValueError(f"Unsupported CSR key type: {type(pub_key).__name__}. {csr_curve_hint()}")
         if pub_key.curve.name not in accepted_csr_curve_names():
             raise ValueError(f"Unsupported curve: {pub_key.curve.name}. {csr_curve_hint()}")
 

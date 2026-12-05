@@ -41,9 +41,9 @@ import hashlib
 import logging
 from datetime import UTC, datetime, timedelta
 
+from core.utils.algorithm_policy import is_accepted_key_family
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import update
@@ -204,7 +204,7 @@ def _preflight_csr_key(csr: x509.CertificateSigningRequest) -> None:
     inside ``sign_admin_csr``).
     """
     public_key = csr.public_key()
-    if not isinstance(public_key, ec.EllipticCurvePublicKey):
+    if not is_accepted_key_family(public_key):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unsupported CSR key type: {type(public_key).__name__}. {csr_curve_hint()}",

@@ -42,6 +42,7 @@ import httpx2
 # Failing fast at import time is correct — a security-critical dependency
 # must not be silently unavailable at runtime.
 import tomli_w  # type: ignore[import-not-found]
+from core.utils.algorithm_policy import is_accepted_key_family, mint_curve
 from core.utils.cert_serial import canonical_serial, serial_match_key
 from core.version import VersionAction, canonical_release, version_line  # leg 1196 render (see core.version)
 from cryptography import x509
@@ -1273,12 +1274,17 @@ class CertificateManager:
 
 
 def _generate_ecdsa_p256_keypair() -> ec.EllipticCurvePrivateKey:
-    """Generate an ECDSA P-256 private keypair.
+    """Generate the ECDSA private keypair this daemon's identity is minted on.
+
+    The curve is not named here: it is read from the one place the product's mint curve lives
+    (``core.utils.algorithm_policy.MINT_CURVE_NAME``, refs #889), the same value the server's CA mints on,
+    so an algorithm decision moves both halves together. The name keeps its P-256 spelling because tests
+    and callers pin it by that name.
 
     Returns:
         Private key instance.
     """
-    return ec.generate_private_key(ec.SECP256R1())
+    return ec.generate_private_key(mint_curve())
 
 
 def _create_csr(private_key: ec.EllipticCurvePrivateKey, executor_id: str) -> bytes:
@@ -1361,7 +1367,7 @@ def _verify_ca_signature(cert: x509.Certificate, ca_cert: x509.Certificate) -> N
 
     ca_public_key = ca_cert.public_key()
 
-    if not isinstance(ca_public_key, ec.EllipticCurvePublicKey):
+    if not is_accepted_key_family(ca_public_key):
         raise CertificateValidationError(f"Unsupported CA key type: {type(ca_public_key).__name__}")
 
     try:

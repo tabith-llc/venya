@@ -62,11 +62,13 @@ from core.siem_export_pack import (
     write_pack_signature,
 )
 from core.siem_stream import EVENT_CLASSES, utc_iso
+from core.utils import algorithm_policy
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509 import load_der_x509_crl, load_pem_x509_certificate
 from cryptography.x509.oid import NameOID
+from server import ca as ca_module
 from server import siem_export_sign as S
 from server.ca import CAManager, accepted_csr_curve_names
 
@@ -1343,11 +1345,23 @@ def test_the_signing_surface_names_no_machine():
 
 
 def test_the_module_reads_every_accepted_curve_or_refuses_loudly():
-    """The curve map and the CA's accepted list are one set, or this cell says which is stale."""
+    """The curve map, the CA's accepted list and the mint curve are one set, or this cell names the stale half.
+
+    Extended by refs #889: the map is now the SHARED one in `core.utils.algorithm_policy`, so the cell
+    holds three things equal instead of two — the accepted names, the map that can build a key on each,
+    and the single curve the product mints on. A future edit that mints something the CA will not sign
+    fails here rather than at the first registration.
+    """
     assert set(S._LEAF_CURVES) == set(
         accepted_csr_curve_names()
     ), "the CA's acceptance list grew; _LEAF_CURVES is now the half that lies"
     assert accepted_csr_curve_names()[0] in S._LEAF_CURVES
+    # the mint curve is one of the curves the CA signs for, and it is the SAME object the policy home
+    # holds (not a copy that a later edit can move on its own)
+    assert ca_module.MINT_CURVE_NAME in accepted_csr_curve_names()
+    assert ca_module.MINT_CURVE_NAME is algorithm_policy.MINT_CURVE_NAME
+    assert S._LEAF_CURVES is algorithm_policy.CURVE_OBJECTS
+    assert algorithm_policy.mint_curve().name == ca_module.MINT_CURVE_NAME
 
 
 def test_the_signing_step_is_wired_to_no_route_or_middleware():

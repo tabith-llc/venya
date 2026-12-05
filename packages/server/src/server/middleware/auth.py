@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from core.utils.algorithm_policy import ANCHOR_KEY_FAMILIES, is_accepted_key_family
 from core.utils.cert_serial import canonical_serial, serial_match_clause
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
@@ -202,9 +203,25 @@ def _executor_ca_certs(request: Request) -> list[x509.Certificate] | None:
 
 
 def _cert_signature_verifies(cert: x509.Certificate, issuer: x509.Certificate) -> bool:
-    """Check whether a leaf's signature cryptographically verifies against a CA anchor."""
+    """Check whether a leaf's signature cryptographically verifies against a CA anchor.
+
+    Every miss still answers `False` — the caller fails the request closed either way — but the two
+    misses are no longer the same silent `False`. An anchor whose key family this check does not verify
+    and an anchor that signed something else used to be indistinguishable to an operator reading a log
+    (refs #889, with the companion issue filed under leg 2321); each now names its own reason.
+    """
     try:
         public_key = issuer.public_key()
+    except Exception as exc:
+        logger.warning("Leaf issuer key unreadable (%s: %s) — the leaf fails closed", type(exc).__name__, exc)
+        return False
+    if not is_accepted_key_family(public_key, ANCHOR_KEY_FAMILIES):
+        logger.warning(
+            "Leaf issuer key type %s is not a family this check verifies — the leaf fails closed",
+            type(public_key).__name__,
+        )
+        return False
+    try:
         if isinstance(public_key, ec.EllipticCurvePublicKey):
             public_key.verify(cert.signature, cert.tbs_certificate_bytes, ec.ECDSA(cert.signature_hash_algorithm))
             return True
@@ -216,7 +233,10 @@ def _cert_signature_verifies(cert: x509.Certificate, issuer: x509.Certificate) -
                 cert.signature_hash_algorithm,
             )
             return True
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "Leaf signature does not verify against the anchor (%s) — the leaf fails closed", type(exc).__name__
+        )
         return False
     return False
 
