@@ -96,6 +96,15 @@ class TestPathNotesStayOnTheirOwnPath:
                 leaks.append(" ".join(path))
         assert not leaks, f"the note leaked onto paths with no declared note: {leaks}"
 
+    def test_path_notes_target_real_leaf_paths(self):
+        """A note whose key is misspelled, or whose verb was renamed, fails the suite.
+
+        The drift cell compares the doc to the same generator, so a dropped sentence is
+        silent without this guard — the key, not the bytes, is the thing to check.
+        """
+        orphans = sorted(" ".join(k) for k in gen._PATH_NOTES if k not in LEAF_PATHS)
+        assert not orphans, f"_PATH_NOTES keys that are not real leaf paths: {orphans}"
+
 
 class TestExampleValidity:
     @pytest.mark.parametrize(
