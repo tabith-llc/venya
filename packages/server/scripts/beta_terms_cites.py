@@ -57,40 +57,40 @@ HE = "install-venya-executor.sh"
 #: containing that literal. Kinds: pin | dated | exempt.
 MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # ---- #586 entry: the dial door
-    "packages/server/src/server/routes/executors.py:641": (E, "def _build_relay_ssl_context", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:695-696": (E, "VERIFY_CRL_CHECK_LEAF", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:721": (E, "def _ensure_dial_crl_store", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:639": (E, "def _build_relay_ssl_context", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:693-694": (E, "VERIFY_CRL_CHECK_LEAF", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:719": (E, "def _ensure_dial_crl_store", 1, "pin"),
     f"{E}:1979": (E, "crl_capath = _ensure_dial_crl_store(request, db)", 1, "pin"),
     f"{E}:1994": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
     f"{E}:789": (E, "Executor certificate revoked", 1, "pin"),
     f"{E}:699": (E, "_STALE_LIST_DETAIL = REVOCATION_UNAVAILABLE_DETAIL", 1, "pin"),
     f"{E}:1987": (E, "Server TLS misconfiguration", 1, "pin"),
     # ---- the `.../executors.py:N` short forms the #586 entry prints
-    "packages/server/src/server/routes/executors.py:2117": (
+    "packages/server/src/server/routes/executors.py:2115": (
         E,
         "crl_capath = await _dial_crl_store_offloaded(request, db)",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2132": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:843": (E, "Executor certificate revoked", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:718": (
+    "packages/server/src/server/routes/executors.py:2130": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:841": (E, "Executor certificate revoked", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:716": (
         E,
         "_STALE_LIST_DETAIL = REVOCATION_UNAVAILABLE_DETAIL",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2125": (E, "Server TLS misconfiguration", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:2123": (E, "Server TLS misconfiguration", 1, "pin"),
     ":1997": (E, "Server TLS misconfiguration", 2, "pin"),
-    "packages/server/src/server/routes/executors.py:676": (E, "VERIFY_X509_STRICT", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:725-730": (
+    "packages/server/src/server/routes/executors.py:674": (E, "VERIFY_X509_STRICT", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:723-728": (
         E,
         "refuse everything until a properly refreshed list arrives",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2106-2108": (E, "Scope note (ruled boundary)", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:1702": (
+    "packages/server/src/server/routes/executors.py:2104-2106": (E, "Scope note (ruled boundary)", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:1700": (
         E,
         "is_online = 0.0 <= delta.total_seconds() < 60",
         1,
@@ -134,7 +134,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # #835 (R-3159): the installer's own sign call and the marker line the CLI mint now
     # mirrors — both cited by the corrected beta-terms workaround, both live coordinates.
     "install-venya-core.sh:805": (HC, "cert, key_pem, cert_pem = cm.sign_admin_cert(sys.argv[1])", 1, "pin"),
-    "packages/server/src/server/ca.py:1737": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
+    "packages/server/src/server/ca.py:1735": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
     "install-venya-core.sh:1466": (HC, '-CAcreateserial -out "$RELAY_DIR/relay-client.crt" -days 365', 1, "pin"),
     "install-venya-core.sh:1457": (HC, '-subj "/O=Venya/CN=${CORE_HOSTNAME}-relay"', 1, "pin"),
     "install-venya-core.sh:1449": (HC, '-out "$RELAY_DIR/relay-client.key"', 1, "pin"),
@@ -144,43 +144,43 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     ":1063": (HC, '-out "$INNER_DIR/inner.key"', 1, "pin"),
     ":1065": (HC, 'chmod 600 "$INNER_DIR/inner.key"', 1, "pin"),
     "install-venya-executor.sh:732": (HE, "printf 'relay_client_ids = ", 1, "pin"),
-    "packages/server/src/server/ca.py:487": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
-    "packages/server/src/server/ca.py:882": (
+    "packages/server/src/server/ca.py:488": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
+    "packages/server/src/server/ca.py:881": (
         C,
         "not_valid_after(now + timedelta(days=EXECUTOR_VALIDITY_DAYS))",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1116": (
+    "packages/server/src/server/ca.py:1113": (
         C,
         "def generate_crl(self, db_session, max_entries: int = MAX_CRL_ENTRIES, revocations=None)",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1162": (C, "db_session.query(ExecutorCertRevocation)", 1, "pin"),
-    "packages/server/src/server/ca.py:1171": (C, "builder = builder.next_update(now + timedelta(hours=1))", 1, "pin"),
-    "packages/server/src/server/ca.py:1970": (C, "builder = builder.next_update(now + timedelta(hours=1))", 2, "pin"),
-    "packages/server/src/server/ca.py:53": (C, "EXECUTOR_VALIDITY_DAYS = 30", 1, "pin"),
-    "packages/server/src/server/ca.py:58": (C, "EXECUTOR_LEAF_EKU", 1, "pin"),
-    "packages/server/src/server/ca.py:1205": (C, "ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600", 1, "pin"),
-    "packages/server/src/server/ca.py:52": (C, "CA_VALIDITY_DAYS = 3650", 1, "pin"),
-    "packages/server/src/server/ca.py:575": (C, "not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))", 1, "pin"),
-    "packages/server/src/server/ca.py:1198": (C, "ADMIN_CA_VALIDITY_DAYS = 3650", 1, "pin"),
-    "packages/server/src/server/ca.py:1557": (
+    "packages/server/src/server/ca.py:1159": (C, "db_session.query(ExecutorCertRevocation)", 1, "pin"),
+    "packages/server/src/server/ca.py:1168": (C, "builder = builder.next_update(now + timedelta(hours=1))", 1, "pin"),
+    "packages/server/src/server/ca.py:1966": (C, "builder = builder.next_update(now + timedelta(hours=1))", 2, "pin"),
+    "packages/server/src/server/ca.py:54": (C, "EXECUTOR_VALIDITY_DAYS = 30", 1, "pin"),
+    "packages/server/src/server/ca.py:59": (C, "EXECUTOR_LEAF_EKU", 1, "pin"),
+    "packages/server/src/server/ca.py:1202": (C, "ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600", 1, "pin"),
+    "packages/server/src/server/ca.py:53": (C, "CA_VALIDITY_DAYS = 3650", 1, "pin"),
+    "packages/server/src/server/ca.py:576": (C, "not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))", 1, "pin"),
+    "packages/server/src/server/ca.py:1195": (C, "ADMIN_CA_VALIDITY_DAYS = 3650", 1, "pin"),
+    "packages/server/src/server/ca.py:1555": (
         C,
         "not_valid_after(now + timedelta(days=ADMIN_CA_VALIDITY_DAYS))",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1627": (C, "def sign_admin_cert", 1, "pin"),
+    "packages/server/src/server/ca.py:1625": (C, "def sign_admin_cert", 1, "pin"),
     ":1244-1247": (C, "encryption_algorithm=serialization.NoEncryption()", 1, "pin"),
     # ---- models, middleware, cli
     "packages/core/src/core/iam/models.py:382": (M, "Revoked executor certificate serial numbers", 1, "pin"),
     f"{M}:379": (M, "class ExecutorCertRevocation", 1, "pin"),
     f"{M}:613": (M, "class AdminCertRevocation", 1, "pin"),
-    "packages/server/src/server/middleware/auth.py:991": (A, "async def _validate_executor_mtls", 1, "pin"),
-    "packages/server/src/server/middleware/auth.py:1106": (A, "rev = executor_revocation_state(", 1, "pin"),
-    "packages/server/src/server/middleware/auth.py:603": (
+    "packages/server/src/server/middleware/auth.py:993": (A, "async def _validate_executor_mtls", 1, "pin"),
+    "packages/server/src/server/middleware/auth.py:1108": (A, "rev = executor_revocation_state(", 1, "pin"),
+    "packages/server/src/server/middleware/auth.py:605": (
         A,
         "ssl_crl, so this lookup is the enforcement point",
         1,
@@ -230,7 +230,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     f"{TCF}:55": (TCF, "assert ADMIN_SHORT_CERT_LIFETIME_SECONDS == 3600", 1, "pin"),
     "packages/server/src/server/routes/admin.py:1079": (AD, "executor's next heartbeat (~30 s)", 1, "pin"),
     f"{HL}:78": (HL, "def _check_ca", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:829": (E, "def _dial_crl_verdict_for", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:827": (E, "def _dial_crl_verdict_for", 1, "pin"),
     "executors.py:702": (E, "def _ensure_dial_crl_store", 1, "pin"),
     "executors.py:628": (E, "def _build_relay_ssl_context", 1, "pin"),
     "executors.py:1571": (E, "is_online = 0.0 <= delta.total_seconds() < 60", 1, "pin"),
