@@ -56,6 +56,7 @@ duplicates documented, gaps named. A signature is a proof of what was signed, ne
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -75,6 +76,7 @@ from core.siem_export_pack import (
     write_pack_signature,
 )
 from core.siem_stream import EVENT_CLASSES, utc_iso
+from core.utils.algorithm_policy import ANCHOR_KEY_FAMILIES, CURVE_OBJECTS, is_accepted_key_family, mint_curve
 from core.utils.cert_serial import canonical_serial
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -82,10 +84,12 @@ from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.x509 import load_der_x509_certificate, load_der_x509_crl, load_pem_x509_certificate
 
 from .audit_lifecycle import EXPORT_PACK_LEAF_ISSUED, audit_lifecycle
-from .ca import CAManager, accepted_csr_curve_names
+from .ca import CAManager
 from .middleware.auth import _cert_signature_verifies
 from .revocation_read import for_site
 from .revocation_snapshot import REVOCATION_SNAPSHOT_MAX_AGE_SECONDS
+
+logger = logging.getLogger("venya.server")
 
 #: The refusal label for the pack build's one revocation read. `CAManager.generate_crl` takes the site
 #: from the caller's `for_site` scope (`ca.py:755-758`), so without this the pack mint entered the seam
@@ -254,26 +258,12 @@ class EphemeralSigningLeaf:
         object.__setattr__(self, "_key", None)
 
 
-#: Curve name → curve object, keyed by the shipped acceptance list. `ca.ACCEPTED_CSR_CURVE_LABELS` is
-#: the one source of which names the CA will sign for; this map says how to make a key on each. A cell
-#: holds the two key sets equal, so the day the accepted list grows this refuses to be the stale half.
-_LEAF_CURVES: dict[str, ec.EllipticCurve] = {
-    "secp256r1": ec.SECP256R1(),
-    "secp384r1": ec.SECP384R1(),
-    "secp521r1": ec.SECP521R1(),
-}
-
-
-def _leaf_curve() -> ec.EllipticCurve:
-    """The first curve the CA accepts, as a curve the key generator can use."""
-    name = accepted_csr_curve_names()[0]
-    try:
-        return _LEAF_CURVES[name]
-    except KeyError:  # pragma: no cover — reached only if the accepted list grows past this map
-        raise ValueError(
-            f"the CA accepts curve {name!r}, which _LEAF_CURVES cannot build a key on; add it there — "
-            "refusing to pick a curve the CA would reject"
-        ) from None
+#: Curve name → curve object. This name is now the SHARED map, not a copy of it: the map lives in
+#: `core.utils.algorithm_policy.CURVE_OBJECTS` beside `ca.ACCEPTED_CSR_CURVE_LABELS` (refs #889), because
+#: a second map here was one more thing to keep equal by hand. The cell in
+#: `test_siem_export_pack_signing_1402.py` still holds the two key sets equal, so the day the accepted
+#: list grows this refuses to be the stale half.
+_LEAF_CURVES = CURVE_OBJECTS
 
 
 def capture_export_anchor(ca: CAManager) -> ExportAnchor:
@@ -367,7 +357,7 @@ def mint_ephemeral_signing_leaf(ca: CAManager, *, anchor_generation: int) -> Eph
     if isinstance(anchor_generation, bool) or not isinstance(anchor_generation, int) or anchor_generation < 1:
         raise ValueError(f"anchor_generation must be an integer >= 1, got {anchor_generation!r}")
     cn = f"{PACK_LEAF_CN_PREFIX}-g{anchor_generation}"
-    key = ec.generate_private_key(_leaf_curve())
+    key = ec.generate_private_key(mint_curve())
     csr = (
         x509.CertificateSigningRequestBuilder()
         .subject_name(x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, cn)]))
@@ -657,21 +647,40 @@ def verify_export_pack_at_T(
 
 
 def _crl_signature_verifies(crl: x509.CertificateRevocationList, issuer: x509.Certificate) -> bool:
-    """Does this CRL carry the pinned anchor's signature? Fail closed on any miss.
+    """Does this CRL carry the pinned anchor's signature? Fail closed on any miss, saying which miss.
 
     The same two key-shape branches as the shipped leaf check
     (`middleware/auth.py::_cert_signature_verifies`), on the CRL's own `tbs_certlist_bytes`: the leaf
     check is imported, not restated, and this half exists only because that helper is written for
     certificates and a CRL's signed region is a different object.
+
+    Both denials still answer `False` — failing closed is the direction — but they used to answer it
+    through the same silent `return False`, so an anchor whose key family this check does not verify was
+    indistinguishable in the log from an anchor that signed something else (refs #889, with the companion issue
+    filed under leg 2321). Each branch now names its own reason at the level the surrounding capture code
+    already uses.
     """
     try:
         public_key = issuer.public_key()
+    except Exception as exc:
+        logger.warning("CRL anchor key unreadable (%s: %s) — refusing the CRL", type(exc).__name__, exc)
+        return False
+    if not is_accepted_key_family(public_key, ANCHOR_KEY_FAMILIES):
+        logger.warning(
+            "CRL anchor key type %s is not a family this check verifies — refusing the CRL",
+            type(public_key).__name__,
+        )
+        return False
+    try:
         if isinstance(public_key, ec.EllipticCurvePublicKey):
             public_key.verify(crl.signature, crl.tbs_certlist_bytes, ec.ECDSA(crl.signature_hash_algorithm))
             return True
         if isinstance(public_key, rsa.RSAPublicKey):
             public_key.verify(crl.signature, crl.tbs_certlist_bytes, padding.PKCS1v15(), crl.signature_hash_algorithm)
             return True
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "CRL signature does not verify over the pinned anchor (%s) — refusing the CRL", type(exc).__name__
+        )
         return False
     return False

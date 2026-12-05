@@ -27,10 +27,10 @@ from uuid import uuid4
 
 import httpx2
 from core.iam.models import AuditEvent, CommandPolicy, Executor, ExecutorCert, ExecutorEnrollmentToken, User
+from core.utils.algorithm_policy import is_accepted_key_family
 from core.utils.cert_serial import canonical_serial, serial_match_clause, serial_match_key, serials_equal
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -119,10 +119,8 @@ def validate_csr_key_strength(csr: x509.CertificateSigningRequest) -> None:
     """
     public_key = csr.public_key()
 
-    if not isinstance(public_key, ec.EllipticCurvePublicKey):
-        raise ValueError(  # noqa: TRY004 — API input validation; ValueError → 400 at caller
-            f"Unsupported key type: {type(public_key).__name__}. {csr_curve_hint()}"
-        )
+    if not is_accepted_key_family(public_key):
+        raise ValueError(f"Unsupported key type: {type(public_key).__name__}. {csr_curve_hint()}")
 
     curve_name = public_key.curve.name
     if curve_name not in accepted_csr_curve_names():
