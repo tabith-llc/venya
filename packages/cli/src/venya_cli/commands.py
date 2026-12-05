@@ -4664,7 +4664,10 @@ def cmd_admin_export_sender_ca_cert(args: Any) -> int:
         )
         print(
             "Run it as the user that owns the core's CA directory (on a core that is the venya user), "
-            "or read the file from there — the certificate itself needs no re-mint.",
+            "or read the file from there — the certificate itself needs no re-mint. A per-user CLI "
+            "install is usually not executable by that user, so run the CLI from the core's own "
+            "environment: the installer's default puts it at /opt/venya/.venv/bin/venya, and a "
+            "custom VENYA_INSTALL_DIR moves that path.",
             file=sys.stderr,
         )
         return 1

@@ -190,6 +190,10 @@ class TestTheRoadRefuses:
         assert calls == [str(target)], "the refusal never came from the open site"
         err = capsys.readouterr().err.lower()
         assert "not readable" in err and "not found" not in err
+        assert "/opt/venya/.venv/bin/venya" in err, (
+            "the advice names no road the operator can walk: a per-user CLI install is not "
+            "executable by the CA directory's owning user (#889)"
+        )
 
     def test_an_unrelated_read_fault_is_not_dressed_as_a_permission_problem(self, tmp_path, monkeypatch):
         """Only EACCES/EPERM get the new sentence: a failing device stays the fault the operating system said."""
