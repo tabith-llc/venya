@@ -74,6 +74,29 @@ class TestDocDrift:
             assert heading in text, f"no section for 'venya {' '.join(path)}'"
 
 
+class TestPathNotesStayOnTheirOwnPath:
+    """#889's paired negative: the per-path note is keyed, so the sentence declared for one
+    verb must render under that verb and under no other."""
+
+    def test_the_declared_note_sits_under_its_own_path_and_no_other(self):
+        declared = ("admin", "export-sender-ca-cert")
+        note_text = gen._PATH_NOTES[declared]
+
+        own: list[str] = []
+        gen._render_parser(declared, gen.PARSER_BY_PATH[declared], own)
+        assert note_text in "\n".join(own), "the declared note is not under its own verb"
+
+        leaks = []
+        for path in sorted(LEAF_PATHS):
+            if path == declared:
+                continue
+            out: list[str] = []
+            gen._render_parser(path, gen.PARSER_BY_PATH[path], out)
+            if note_text in "\n".join(out):
+                leaks.append(" ".join(path))
+        assert not leaks, f"the note leaked onto paths with no declared note: {leaks}"
+
+
 class TestExampleValidity:
     @pytest.mark.parametrize(
         "path,argv",

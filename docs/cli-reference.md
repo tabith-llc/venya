@@ -859,6 +859,8 @@ venya admin export-sender-ca-cert  # sender-issuing CA certificate to stdout (th
 venya admin export-sender-ca-cert -o /secure/sender-ca.pem  # write to a file
 ```
 
+A per-user CLI install is usually not executable by the user that owns the core's CA directory, so run the CLI from the core's own environment: the installer's default puts it at `/opt/venya/.venv/bin/venya`, and a custom `VENYA_INSTALL_DIR` moves that path.
+
 ### `venya admin export-ca-key`
 
 Export the CA private key (encrypted with passphrase)

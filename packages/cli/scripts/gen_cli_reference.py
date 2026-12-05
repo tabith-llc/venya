@@ -612,6 +612,18 @@ _RUN_NOTE = """> **REMAINDER semantics (`run` only):** everything after the firs
 > (`venya run -- /usr/bin/true`). Venya's own options (`--secret`, `--executor-id`,
 > `--server-url`) must come BEFORE the command."""
 
+# #889: the sender-CA refusal's advice names a road the reference must carry too, and the road is a
+# property of the verb's handler, not of any argument — so it lives here, keyed per path like
+# EXAMPLES, and renders under that verb's own section and no other.
+_PATH_NOTES: dict[tuple[str, ...], str] = {
+    ("admin", "export-sender-ca-cert"): (
+        "A per-user CLI install is usually not executable by the user that owns the core's "
+        "CA directory, so run the CLI from the core's own environment: the installer's "
+        "default puts it at `/opt/venya/.venv/bin/venya`, and a custom `VENYA_INSTALL_DIR` "
+        "moves that path."
+    ),
+}
+
 
 def _examples(path: tuple[str, ...]) -> list[str]:
     entries = EXAMPLES.get(path, [])
@@ -659,6 +671,10 @@ def _render_parser(path: tuple[str, ...], parser: argparse.ArgumentParser, out: 
         out.append("")
         out.append(_RUN_NOTE)
     out.extend(_examples(path))
+    note = _PATH_NOTES.get(path)
+    if note:
+        out.append("")
+        out.append(note)
 
 
 def generate() -> str:
