@@ -126,6 +126,22 @@ _spec.loader.exec_module(gen)
 #: at `cd453c08` (this branch taking dev `46e7d03d`) reported `re-pinned 107 cites and re-keyed 5
 #: manifest keys` — five `install-venya-core.sh` coordinates moved to the lines this branch's
 #: installer edit put them on, and no other cite moved.
+#: The strike at `e1bd554b` (leg 2423, #893's routing of the nine literal mint bypasses) reported
+#: `re-pinned 107 cites and re-keyed 9 manifest keys at e1bd554b…`: five `install-venya-core.sh`
+#: keys moved +17, the height of this branch's own policy-read insertions (the CA-key import
+#: comment and the TLS-curve derivation block), three `commands.py` keys moved +38 for this
+#: branch's mint-curve mirror block, and the one `cli.py` key moved +20 from #742's two landed
+#: commits (`ac8b42eb`, `98c825a7`) — drift that already reddened this cell at the base face
+#: before this branch's first commit. No key outside those three files moved. `--check` read
+#: `would change: True` before that run and `would change: False` after it (107 cites; manifest
+#: keys src/run: (93, 93) — the same totals as the face before it).
+#: The post-merge re-strike at the scratch-merge face `c45602c3` (leg 2433: dev `24f47906` + this
+#: branch's `7ef489a3`) reported `re-pinned 107 cites and re-keyed 4 manifest keys at c45602c3…`:
+#: the one `cli.py` key moved +7 and three `commands.py` keys moved +9/+15/+15, all of it dev's
+#: `af4a1548` (#778, the admin-gate outcome in the generated reference) landing after the branch's
+#: own strike — no key outside those two files moved, and the branch's routing content is untouched.
+#: `--check` read `would change: True` before that run and `would change: False` after it (107
+#: cites; manifest keys src/run: (93, 93)).
 #: A commit cannot contain its own sha, so this
 #: value names the settled release face the pin was struck against (the parent of the commit that
 #: sets it) rather than the one the generator first ran at: the strict cell diffs `PINNED_AT..HEAD`
@@ -133,7 +149,7 @@ _spec.loader.exec_module(gen)
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
 PINNED_AT: str | None = (
-    "316df6205fe88c0058f57f13b4cddd6ef3aa6652"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "7ef489a3825700d26103bf7d1974c79112aea9ab"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.
