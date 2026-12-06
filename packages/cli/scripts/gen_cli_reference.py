@@ -629,7 +629,14 @@ _PATH_NOTES: dict[tuple[str, ...], str] = {
         "otherwise it asks for a security key. SSL_CERT_FILE names the CA bundle "
         "used to verify the core's TLS certificate; when it is unset the CA "
         "installed by `venya setup` is used, and when neither resolves the dial "
-        "is refused. --json changes only the output format."
+        "is refused. --json changes only the output format. "
+        "The admin-gate outcome, named here and in the generated "
+        "reference — the core's admin gate answers this path with 403 when the "
+        "admin certificate is missing or does not verify against the admin CA, "
+        "when it is revoked, or when the certificate's identity is not on this "
+        "core's admin allow-list; the refusal detail names the failed check, and "
+        "docs/deployment-config.md names the allow-list slot and the admin mTLS "
+        "keys."
     ),
     ("admin", "export-sender-ca-cert"): (
         "A per-user CLI install is usually not executable by the user that owns the core's "
