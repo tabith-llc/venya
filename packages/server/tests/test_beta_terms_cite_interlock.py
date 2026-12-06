@@ -142,6 +142,13 @@ _spec.loader.exec_module(gen)
 #: own strike — no key outside those two files moved, and the branch's routing content is untouched.
 #: `--check` read `would change: True` before that run and `would change: False` after it (107
 #: cites; manifest keys src/run: (93, 93)).
+#: The merge-face re-strike at `6824568e` (leg 2435: dev `fb3a4c71` — 2428's installer fix — +
+#: this branch's `689929e6`) reported `re-pinned 107 cites and re-keyed 5 manifest keys at
+#: 6824568e…`: five `install-venya-core.sh` keys moved +17, the height of 2428's carried-key
+#: warning insertions landing between the branch's strike and this merge face. The `cli.py` and
+#: `commands.py` keys did NOT move — 2428 touches neither file — and no key outside
+#: `install-venya-core.sh` moved. `--check` read `would change: True` before that run and
+#: `would change: False` after it (107 cites; manifest keys src/run: (93, 93)).
 #: A commit cannot contain its own sha, so this
 #: value names the settled release face the pin was struck against (the parent of the commit that
 #: sets it) rather than the one the generator first ran at: the strict cell diffs `PINNED_AT..HEAD`
@@ -149,7 +156,7 @@ _spec.loader.exec_module(gen)
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
 PINNED_AT: str | None = (
-    "7ef489a3825700d26103bf7d1974c79112aea9ab"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "6824568ea3dddd23a21c4d9636e320d09410301a"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.
