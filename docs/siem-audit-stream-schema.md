@@ -58,6 +58,13 @@ the JSON on purpose: the ledger column stores offset-aware datetimes
 `datetime.now(UTC)`), and choosing JSON inside MSG is what lets that shape survive a syslog parse
 without re-encoding (`R-2940` cl.1–2).
 
+**The column name to query is `timestamp`, not `created_at`.** In the core ledger model
+(`packages/core/src/core/iam/models.py`), 13 of the 29 tables name their time column
+`created_at`; `audit_events` is the exception — its time column is `timestamp`, the row's own
+write instant described in section 4. A query written against `created_at` is refused on this
+table as an unknown column. The model is correct as it stands; the note exists so a
+receiver's first SQL does not have to learn the shape from an error message.
+
 ## 3. Field table
 
 Sourced from the core ledger model `AuditEvent` (`packages/core/src/core/iam/models.py:167`, class
