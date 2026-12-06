@@ -17,7 +17,10 @@ naming a literal:
 
 * which curve do we generate a key on — ``MINT_CURVE_NAME`` / ``mint_curve()``;
 * which curve names can be turned into a curve object — ``CURVE_OBJECTS`` / ``curve_object()``;
-* which public-key families do we accept — ``is_accepted_key_family()``.
+* which public-key families do we accept — ``is_accepted_key_family()``;
+* which curve names the policy names ALLOWED, and which it names EXCLUDED — ``ALLOWED_CSR_CURVE_NAMES``,
+  ``REFUSED_FOR_NEW_ANCHOR_CURVE_NAMES``, ``EXCLUDED_KEY_FAMILY_NAMES`` and the refusal sentences
+  (refs #892).
 
 It lives in ``core`` because both the server and the executor mint keys and the executor depends on
 ``core`` but not on ``server``: a constant that only the server can see would leave the executor's
@@ -28,7 +31,10 @@ holds ``MINT_CURVE_NAME`` to be one of the names the CA accepts, so the two can 
 different curves.
 
 Nothing here chooses a new algorithm. ``MINT_CURVE_NAME`` names the curve the product has always
-minted on; the next decision is one line here and one line in the CA's accepted list.
+minted on; the named sets below NAME the advisory's excluded set as data (refs #892) — the sets the
+CA's acceptance path will READ are moved together with the mint default only once the wiring step
+lands, and that sequencing is the owner's (R-3283), not a seat's. Naming a set here changes no
+behaviour today: the accepted set below is exactly the set the gate accepted before the naming.
 """
 
 from __future__ import annotations
@@ -64,6 +70,72 @@ ACCEPTED_KEY_FAMILIES: tuple[type, ...] = (ec.EllipticCurvePublicKey,)
 #: one would fail closed on material it is meant to trust. The two lists are separate choices and are
 #: never merged.
 ANCHOR_KEY_FAMILIES: tuple[type, ...] = (ec.EllipticCurvePublicKey, rsa.RSAPublicKey)
+
+# --- the named excluded-curve set (refs #892) ----------------------------------------------------
+#
+# Before this naming a curve entered acceptance by being PRESENT in a map: acceptance was an
+# absence, and a future map edit silently changed the policy. The sets below NAME the lists — the
+# allowed set and the advisory's excluded set — as code the policy readers consume, so a refusal
+# can say WHICH set excluded a key instead of merely that a check missed. This step lands the
+# NAMING; the enforcement wiring (the CA's acceptance path reading the named list instead of its
+# own label map) and the mint-default flip are later steps whose order is the owner's (R-3283).
+#
+# The CONTENT is the advisory's, not a seat's (R-3263; AC4 of #892 ties the final content to the
+# algorithm decision row). The advisory's not-approved set (facts row
+# F-nsa-primary-source-20261206-names-no-curve-but-cnsa-2-0-excludes-curves-below-p-384-20261206)
+# names EdDSA and elliptic curves other than P-384/P-521; R-3283 (iid 891) names P-256 as refused
+# for new anchors, with the enforced refusal riding the mint-default flip. The committed endpoint
+# is ML-DSA-87 with ML-KEM-1024 (CNSA 2.0); P-384 is interim, never a destination.
+
+#: The curve names the policy ALLOWS: the acceptance set today, named. ``MINT_CURVE_NAME`` is one
+#: of them (a cell holds the two together), and every name here has an entry in ``CURVE_OBJECTS``
+#: (a cell holds that too), so the named list can never promise a curve the product cannot build.
+ALLOWED_CSR_CURVE_NAMES: tuple[str, ...] = ("secp256r1", "secp384r1", "secp521r1")
+
+#: Named refused-for-new-anchors per R-3283 (iid 891). The ENFORCED refusal of these names arrives
+#: with the mint-default flip: until then the names stay in ``ALLOWED_CSR_CURVE_NAMES`` and the
+#: gate accepts them, so no path that legitimately renews an existing P-256 anchor is refused by
+#: this mechanism. When 891 lands it moves this content and the allowed set together — the
+#: mechanism does not move with it.
+REFUSED_FOR_NEW_ANCHOR_CURVE_NAMES: tuple[str, ...] = ("secp256r1",)
+
+#: The key-family names the policy names as EXCLUDED outright: EdDSA, which the advisory's
+#: not-approved set names. The product has never minted or signed one; the naming exists so a
+#: family refusal can say WHICH decision excluded it, not merely that a check missed.
+EXCLUDED_KEY_FAMILY_NAMES: tuple[str, ...] = ("Ed25519PublicKey", "Ed448PublicKey")
+
+
+def curve_refusal_sentence(curve_name: str) -> str:
+    """The sentence a gate refusal appends, naming the policy set that excluded ``curve_name``.
+
+    The RED arm of #892: a refusal that does not name the list is indistinguishable from a check
+    that missed. Built from the named sets at call time, so it cannot advertise a list that
+    differs from the one the policy names.
+    """
+    if curve_name in REFUSED_FOR_NEW_ANCHOR_CURVE_NAMES:
+        return (
+            f"the algorithm policy names {curve_name} as refused for new anchors; the interim "
+            "schedule moves the mint default to P-384, and P-384 is interim, never the destination "
+            "— the committed endpoint is ML-DSA-87 with ML-KEM-1024 (CNSA 2.0)"
+        )
+    allowed = ", ".join(ALLOWED_CSR_CURVE_NAMES)
+    return (
+        f"the algorithm policy's named allowed set is {allowed}; {curve_name} is not named in it, "
+        "and a curve enters acceptance only by being named there"
+    )
+
+
+def family_refusal_sentence(key_type_name: str) -> str:
+    """The sentence a gate refusal appends when the KEY FAMILY (not the curve) excludes the key."""
+    if key_type_name in EXCLUDED_KEY_FAMILY_NAMES:
+        return (
+            "the algorithm policy names EdDSA as an excluded family — the advisory's not-approved "
+            "set names EdDSA, and the product has never minted or signed one"
+        )
+    return (
+        "the algorithm policy accepts ECDSA signing keys only; the family set is named in the "
+        "policy and read at the gate"
+    )
 
 
 def curve_object(name: str) -> ec.EllipticCurve:
