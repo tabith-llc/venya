@@ -658,7 +658,7 @@ mkdir -p /var/log/venya
 # install-venya-core.sh uses for its .env (installer-rerun-env-custom-keys-clobbered).
 # An operator key inside an installer-owned table cannot be carried without fighting
 # the installer's own value for that table (#738 AC2), so it is dropped and NAMED.
-MANAGED_TOML_KEYS="server_url executor_id log_level daemonize injection_method secret_base_fd ca_bundle dns_resolver relay_client_ids"
+MANAGED_TOML_KEYS="server_url executor_id log_level daemonize secret_base_fd ca_bundle dns_resolver relay_client_ids"
 MANAGED_TOML_TABLES="mtls audit"
 MANAGED_TOML_TABLE_KEYS="mtls:ca_cert mtls:cert mtls:key audit:remote_url audit:ca_cert_path"
 
@@ -721,7 +721,6 @@ fi
     printf 'executor_id = "%s"\n' "$EXECUTOR_ID"
     printf 'log_level = "info"\n'
     printf 'daemonize = false\n'
-    printf 'injection_method = "sbx"\n'
     printf 'secret_base_fd = 100\n'
     printf 'ca_bundle = "%s"\n' "$CA_BUNDLE_PATH"
     printf 'dns_resolver = "%s"\n' "$DNS_RESOLVER"
