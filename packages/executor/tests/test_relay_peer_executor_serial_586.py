@@ -44,6 +44,7 @@ what AC7's "both CRL interlocks stay green" means for a change like this one.
 """
 
 import logging
+import re
 import ssl
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -165,6 +166,24 @@ def _peer_state(*, executor=(), relay=(), revoked: bool = False, answered: bool 
 
 def _payload(session_id: str = "s1") -> dict:
     return {"session_id": session_id, "command": ["echo", "hi"], "secrets": []}
+
+
+#: The operational-fault class all begins with this token (``REFUSE_NO_ANSWER`` and
+#: ``REFUSE_NOT_WIRED`` in ``executor/relay_listener.py``), so the journal is scanned for the
+#: STATUS TOKEN and not for the digits (#741): the listener binds an ephemeral port, and a port
+#: the kernel happens to hand out can carry "503" inside it.
+FAULT_503_TOKEN = re.compile(r"\b503\b")
+
+
+def _assert_no_operational_fault(lines: str) -> None:
+    """A kill is not a fault, and a fault is not a kill — matched as a token, not a substring (#741).
+
+    The refusal journal names the peer as ``host:port``, and the port is the kernel's to choose: a
+    journal from a boot on port 18503 carries the digits "503" with no fault in it, which is how the
+    raw substring made this cell's verdict depend on assigned digits. The word boundary is the whole
+    cure; ``TestTheFaultCheckIsATokenMatchNotASubstring`` below pins both directions on fixtures.
+    """
+    assert not FAULT_503_TOKEN.search(lines), lines
 
 
 # ---------------------------------------------------------------------------
@@ -355,7 +374,7 @@ class TestRealDoorRefusesARevokedExecutorPeer:
         assert getattr(excinfo.value, "response", None) is None, "the door answered HTTP instead of refusing"
         lines = "\n".join(r.getMessage() for r in caplog.records if r.name == RELAY_LOGGER)
         assert REFUSE_PEER_EXECUTOR_REVOKED in lines, lines
-        assert "503" not in lines, lines  # a kill is not a fault, and a fault is not a kill
+        _assert_no_operational_fault(lines)  # a kill is not a fault, and a fault is not a kill
 
     def test_the_relay_arm_answers_first_at_the_real_door(self, peer_pk, caplog):
         """Deterministic precedence, proven on the door rather than asserted in prose.
@@ -504,6 +523,40 @@ class TestRealDoorRefusesARevokedExecutorPeer:
         finally:
             listener.stop()
         assert sessions == ["s1", "s3"], sessions
+
+
+class TestTheFaultCheckIsATokenMatchNotASubstring:
+    """#741's paired negatives, on journals written by hand — no listener, no handshake.
+
+    The cell these guard reads a real listener's journal, whose port the kernel assigns, so the
+    instrument that decides "was there a fault?" has to be proved on text we control: a port that
+    carries the digits reads clean, and a real status token still fails the check with the journal
+    in its message.
+    """
+
+    @pytest.mark.parametrize(
+        "journal",
+        [
+            f"Relay :8443 refused a new connection from 127.0.0.1:18503 — {REFUSE_PEER_EXECUTOR_REVOKED}",
+            f"Relay :8443 refused a new connection from 127.0.0.1:5030 — {REFUSE_PEER_EXECUTOR_REVOKED}",
+            f"Relay :8443 refused a new connection from 127.0.0.1:50312 — {REFUSE_PEER_EXECUTOR_REVOKED}",
+        ],
+    )
+    def test_port_digits_carrying_503_are_not_an_operational_fault(self, journal: str) -> None:
+        """The positive half: the before-shape (``assert "503" not in lines``) fails all three."""
+        assert "503" in journal, "the fixture lost its digits — the cell would prove nothing"
+        _assert_no_operational_fault(journal)
+
+    @pytest.mark.parametrize(
+        "fault",
+        [REFUSE_NO_ANSWER, "HTTP/1.1 503 Service Unavailable"],
+    )
+    def test_a_real_503_status_token_is_still_an_operational_fault(self, fault: str) -> None:
+        """The negative half: the cure must not swallow a genuine fault, and it says which journal."""
+        journal = f"Relay :8443 refused a new connection from 127.0.0.1:41893 — {fault}"
+        with pytest.raises(AssertionError) as excinfo:
+            _assert_no_operational_fault(journal)
+        assert fault in str(excinfo.value), "the failure message must carry the journal, as the cell's did"
 
 
 # ---------------------------------------------------------------------------
