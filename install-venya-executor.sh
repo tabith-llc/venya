@@ -1091,6 +1091,9 @@ getent group kvm >/dev/null && usermod -aG kvm venya 2>/dev/null || true
 if [ "${VENYA_SKIP_DOCKER_LOGIN:-}" = "yes" ]; then
     warn "VENYA_SKIP_DOCKER_LOGIN=yes — skipping Docker auth."
     warn "Sandbox execution will fail (503) until: sudo -H -u venya sbx login"
+    # #701: the skip path records itself so the summary's completion claim can
+    # carry the degraded qualifier — the same remedy the warn above already names.
+    DEGRADED_DOCKER_AUTH=1
 elif sudo -H -u venya sbx ls < /dev/null > /dev/null 2>&1; then
     info "sbx already authenticated (sbx ls OK)"
 else
@@ -1109,6 +1112,14 @@ else
         else
             error "sbx login failed for '${DOCKER_USER}'. Check the API key/token."
             error "Re-run the installer with corrected VENYA_DOCKER_USERNAME/VENYA_DOCKER_API_KEY."
+            error "sbx login is venya-scoped — a login under your own account leaves this gate"
+            error "refusing even though you signed in."
+            error "This run stopped at the Docker-auth gate: the payload ($INSTALL_DIR) and the"
+            error "config (/etc/venya/executor.toml) are already on the new face, but no unit step"
+            error "ran — the sandboxd unit/drop-in and the executor unit were not refreshed, and a"
+            error "later 'systemctl restart venya-executor' would switch the service to the new"
+            error "code without those unit refreshes. Re-run this installer with valid credentials"
+            error "to finish the unit steps."
             exit 1
         fi
     else
@@ -1116,6 +1127,12 @@ else
         error "Set VENYA_DOCKER_USERNAME + VENYA_DOCKER_API_KEY (token; stdin-only handling),"
         error "or run this installer interactively to be prompted."
         error "Degraded install (executor runs, sandbox executes fail 503): VENYA_SKIP_DOCKER_LOGIN=yes"
+        error "This run stopped at the Docker-auth gate: the payload ($INSTALL_DIR) and the"
+        error "config (/etc/venya/executor.toml) are already on the new face, but no unit step"
+        error "ran — the sandboxd unit/drop-in and the executor unit were not refreshed, and a"
+        error "later 'systemctl restart venya-executor' would switch the service to the new"
+        error "code without those unit refreshes. Re-run this installer with valid credentials"
+        error "to finish the unit steps."
         exit 1
     fi
 fi
@@ -1299,7 +1316,16 @@ venya_verify_install \
 # --- Summary ---
 echo ""
 echo "============================================"
-echo "  Venya Executor installed to $INSTALL_DIR"
+if [ -n "${DEGRADED_DOCKER_AUTH:-}" ]; then
+    # #701: on the skip path the completion claim carries the degraded qualifier
+    # naming the same remedy the gate's warn already gives — the last lines of the
+    # run are what an automated deployment reads.
+    echo "  Venya Executor installed to $INSTALL_DIR — DEGRADED:"
+    echo "  Docker auth was skipped (VENYA_SKIP_DOCKER_LOGIN=yes); sandbox execution"
+    echo "  will fail (503) until: sudo -H -u venya sbx login"
+else
+    echo "  Venya Executor installed to $INSTALL_DIR"
+fi
 echo "============================================"
 echo ""
 echo "Manage the executor:"
