@@ -130,11 +130,6 @@ venya_check_existing
 
 info "Installing Venya Core to $INSTALL_DIR"
 
-# Remove the inert server.toml from any prior install. Runs only after the
-# reinstall gate (venya_check_existing), so an aborted install leaves it in place.
-# The server reads /opt/venya/.env, never this file (core-server-toml-inert).
-rm -f /etc/venya/server.toml
-
 # --- Upgrade support: capture the INSTALLED version BEFORE anything is
 # replaced (ticket installer-upgrade-version-guard-and-backup). The old venv
 # survives until the venv rebuild, but the source tree is
@@ -261,6 +256,12 @@ VENYA_DB_PASSPHRASE_FLOOR_REFUSAL
     fi
     unset _db_pp_points
 fi
+
+# Remove the inert server.toml from any prior install (#665: this sits AFTER the
+# #573 passphrase floor, so the floor refusal's "Nothing was written." is true on
+# every path, and a refusal at the reinstall gate or the floor leaves the file in
+# place). The server reads /opt/venya/.env, never this file (core-server-toml-inert).
+rm -f /etc/venya/server.toml
 
 # --- Recovery-code pepper — same stored-reuse rule: rotating it on re-run
 # would silently invalidate every issued recovery code. Fresh install:
@@ -991,8 +992,12 @@ fi
 # is chosen; warn-only, the install proceeds either way.
 venya_strip_inactive_pg_markers "$PG_MAIN_DIR"
 # pg_ident peer map: OS user 'venya' -> DB role 'venya_audit' (marker-guarded idempotent).
+# The directory passes as a POSITIONAL and the payload stays single-quoted (#677,
+# the same form as this file's migration payload): a cluster name carrying a quote
+# is data, never script text — nothing in it is expanded or split in the
+# superuser payload.
 if ! grep -q "^venya_map venya venya_audit" "$PG_MAIN_DIR/pg_ident.conf" 2>/dev/null; then
-    sudo -u postgres bash -c "echo 'venya_map venya venya_audit' >> '$PG_MAIN_DIR/pg_ident.conf'"
+    sudo -u postgres bash -c 'echo "venya_map venya venya_audit" >> "$1/pg_ident.conf"' _ "$PG_MAIN_DIR"
 fi
 # pg_hba line MUST precede the default "local all all peer" (first match wins).
 if ! grep -q "venya_audit.*peer map=venya_map" "$PG_MAIN_DIR/pg_hba.conf" 2>/dev/null; then
