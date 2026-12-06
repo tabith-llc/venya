@@ -39,6 +39,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from core.utils import algorithm_policy
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -612,7 +613,7 @@ class TestCsrShape:
 
     def test_csr_curve_is_admin_accepted(self, tmp_path, monkeypatch):
         csr = x509.load_pem_x509_csr(self._run(tmp_path, monkeypatch).calls[-1]["json"]["csr_pem"].encode())
-        assert csr.public_key().curve.name == "secp256r1"
+        assert csr.public_key().curve.name == algorithm_policy.MINT_CURVE_NAME
         assert csr.public_key().curve.name in ADMIN_CSR_CURVE_NAMES
 
     def test_the_mirrored_curve_list_matches_the_server_authority(self):

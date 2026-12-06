@@ -16,6 +16,7 @@ import stat
 from pathlib import Path
 
 import pytest
+from core.utils import algorithm_policy
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -90,8 +91,9 @@ class TestInitAdminCa:
         result = cmd_admin_init_admin_ca(args2)
         assert result == 1
 
-    def test_init_admin_ca_key_is_ecdsa_p256(self, admin_ca_dir):
-        """Admin CA key should be ECDSA P-256."""
+    def test_init_admin_ca_key_is_ecdsa_on_the_mint_curve(self, admin_ca_dir):
+        """Admin CA key is ECDSA on the policy's mint curve — #891 moved the default to P-384
+        (interim); the cell rides the constant, not a literal."""
         args = type("Args", (), {"output_dir": admin_ca_dir})()
         cmd_admin_init_admin_ca(args)
 
@@ -99,7 +101,7 @@ class TestInitAdminCa:
         passphrase = os.environ.get("VENYA_ADMIN_CA_KEY_PASSPHRASE")
         key = serialization.load_pem_private_key(key_data, password=passphrase.encode() if passphrase else None)
         assert isinstance(key, ec.EllipticCurvePrivateKey)
-        assert isinstance(key.curve, ec.SECP256R1)
+        assert key.curve.name == algorithm_policy.MINT_CURVE_NAME
 
     def test_init_admin_ca_cert_has_correct_subject(self, admin_ca_dir):
         """Admin CA cert should have correct subject."""
@@ -145,7 +147,7 @@ class TestGenerateAdminCert:
                 "identity": "admin@example.com",
                 "ca_dir": admin_ca_initialized,
                 "output_dir": output_dir,
-        "machine_plane": True,
+                "machine_plane": True,
             },
         )()
         result = cmd_admin_generate_admin_cert(args)
@@ -166,7 +168,7 @@ class TestGenerateAdminCert:
                 "identity": "operator@venya.internal",
                 "ca_dir": admin_ca_initialized,
                 "output_dir": output_dir,
-        "machine_plane": True,
+                "machine_plane": True,
             },
         )()
         cmd_admin_generate_admin_cert(args)
@@ -201,7 +203,7 @@ class TestGenerateAdminCert:
                 "identity": "test-admin",
                 "ca_dir": admin_ca_initialized,
                 "output_dir": output_dir,
-        "machine_plane": True,
+                "machine_plane": True,
             },
         )()
         cmd_admin_generate_admin_cert(args)
@@ -227,7 +229,7 @@ class TestGenerateAdminCert:
                 "identity": "test",
                 "ca_dir": str(tmp_path / "nonexistent"),
                 "output_dir": output_dir,
-        "machine_plane": True,
+                "machine_plane": True,
             },
         )()
         result = cmd_admin_generate_admin_cert(args)
@@ -247,7 +249,7 @@ class TestGenerateAdminCert:
                 "identity": "test",
                 "ca_dir": admin_ca_initialized,
                 "output_dir": output_dir,
-        "machine_plane": True,
+                "machine_plane": True,
             },
         )()
         result = cmd_admin_generate_admin_cert(args)
@@ -283,7 +285,7 @@ class TestSecretFileCreationModes:
                 "identity": "modes@example.com",
                 "ca_dir": admin_ca_initialized,
                 "output_dir": str(out),
-        "machine_plane": True,
+                "machine_plane": True,
             },
         )()
         old = os.umask(0o022)
@@ -308,7 +310,7 @@ class TestSecretFileCreationModes:
                 "identity": "replace@example.com",
                 "ca_dir": admin_ca_initialized,
                 "output_dir": str(out),
-        "machine_plane": True,
+                "machine_plane": True,
             },
         )()
         old = os.umask(0o022)

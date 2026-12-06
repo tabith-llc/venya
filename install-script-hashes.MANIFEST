@@ -5,7 +5,7 @@
 # served .sha256 sidecars AFTER those substitutions. Do not hand-edit this file.
 3ae0faccdbc94d6d58a4e020ea7ff1267e2d27aca7fd276653c3af46656656b6  install-venya-cli.ps1  served Windows installer, conditional by ref
 7369864c61a39e8913a78df1ee6906f7c1062539308248dd491b4dcb5c4a23ff  install-venya-cli.sh  served installer, workstation
-f09c9b80a330687d9e875a6b8cb29d39d0c7f3270c51bee8e973740d0f5f00b0  install-venya-core.sh  served installer, root-run
+9b59df455f4f883cfc5965cb2a895944190f99653551214c9d29f1c18415b34c  install-venya-core.sh  served installer, root-run
 314c565b21846a2cdce12840119b976a192353cec69ff0fa26147d3e55ca2886  install-venya-executor.sh  served installer, root-run
 2ad8c5372e31202ffbdd4d86f14e705979fa142a99617c06546fc2cee14c8dd6  scripts/deploy-record.sh  repo build helper, not served
 6af34d944411831186653b56058f10e36bf09befa04ff3f82ada6cb38d08263f  scripts/pin-requirements.sh  repo build helper, not served

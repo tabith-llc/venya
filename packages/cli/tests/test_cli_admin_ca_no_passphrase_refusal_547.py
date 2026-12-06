@@ -34,6 +34,7 @@ import stat
 from pathlib import Path
 
 import pytest
+from core.utils import algorithm_policy
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from venya_cli.commands import (
@@ -54,7 +55,11 @@ def _admin_ca(tmp_path: Path, phrase: str) -> Path:
 
 
 def _gen_args(ca_dir: Path, out: Path) -> object:
-    return type("Args", (), {"identity": "admin@example.com", "ca_dir": str(ca_dir), "output_dir": str(out), "machine_plane": True})()
+    return type(
+        "Args",
+        (),
+        {"identity": "admin@example.com", "ca_dir": str(ca_dir), "output_dir": str(out), "machine_plane": True},
+    )()
 
 
 def _args(output_dir) -> object:
@@ -135,7 +140,7 @@ class TestEncryptedPathStillWorks:
 
         key = serialization.load_pem_private_key(key_bytes, password=passphrase.encode())
         assert isinstance(key, ec.EllipticCurvePrivateKey)
-        assert isinstance(key.curve, ec.SECP256R1)
+        assert key.curve.name == algorithm_policy.MINT_CURVE_NAME
         # Wrong passphrase must not open it.
         with pytest.raises(ValueError):
             serialization.load_pem_private_key(key_bytes, password=b"not-it")

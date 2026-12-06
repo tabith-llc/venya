@@ -53,7 +53,7 @@ from cryptography.x509.oid import NameOID
 from server import revocation_record
 from server.ca import CAManager
 
-SWAPPED_IN_CURVE = "secp384r1"  # the next curve in the family, already carried by CURVE_OBJECTS
+SWAPPED_IN_CURVE = "secp521r1"  # a family curve DISTINCT from the post-#891 mint default: the swap cell needs old and new anchors on different curves, and #891 moved the shipped default to secp384r1
 EXECUTOR_ID = "swap-exec"
 
 
@@ -111,6 +111,7 @@ class TestAnExistingHolderFollowsTheSwap:
         self, tmp_path, monkeypatch
     ):
         """The walk-forward road, in one cell: old leaf under old anchor, new leaf under new anchor."""
+        shipped_mint_curve = algorithm_policy.MINT_CURVE_NAME
         old_manager, old_ca = _stand_up_anchor(tmp_path / "ca-old", monkeypatch)
         new_manager, new_ca = _stand_up_anchor(tmp_path / "ca-new", monkeypatch, mint_curve_name=SWAPPED_IN_CURVE)
 
@@ -121,7 +122,7 @@ class TestAnExistingHolderFollowsTheSwap:
         # The two anchors are the SAME subject name, so nothing but the key tells them apart.
         assert old_ca.subject == new_ca.subject
         assert old_ca.public_key() != new_ca.public_key()
-        assert old_ca.public_key().curve.name == "secp256r1"
+        assert old_ca.public_key().curve.name == shipped_mint_curve
         assert new_ca.public_key().curve.name == SWAPPED_IN_CURVE
 
         # Same holder, same identity, a leaf minted after the swap.
@@ -232,5 +233,5 @@ class TestCrossFamilyStaysRefusedAcrossTheSwap:
         """The tripwire on this file's own honesty: the shipped lists are what the census found."""
         assert algorithm_policy.ACCEPTED_KEY_FAMILIES == (ec.EllipticCurvePublicKey,)
         assert algorithm_policy.ANCHOR_KEY_FAMILIES == (ec.EllipticCurvePublicKey, rsa.RSAPublicKey)
-        assert algorithm_policy.MINT_CURVE_NAME == "secp256r1", "the mint default moved outside a cell"
+        assert algorithm_policy.MINT_CURVE_NAME == "secp384r1", "the mint default moved outside a cell"
         assert SWAPPED_IN_CURVE in algorithm_policy.CURVE_OBJECTS, "the swap curve is not one we ship"

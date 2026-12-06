@@ -1360,7 +1360,9 @@ from cryptography.x509.oid import NameOID
 from datetime import UTC, datetime, timedelta
 # #893: the CA key's curve comes from the policy module, not a literal — the install venv
 # carries core (venya-core-requirements.txt exports it), so the mint reads the authority.
-from core.utils.algorithm_policy import mint_curve
+# #891: the named base-size floor rides the same read — the NEW root mint is refused below if
+# the policy names a curve under the floor.
+from core.utils.algorithm_policy import mint_curve, require_anchor_floor
 
 ca_dir = Path('/var/lib/venya/ca')
 ca_dir.mkdir(parents=True, exist_ok=True)
@@ -1399,6 +1401,11 @@ else:
     if key_exists:
         ca_key = serialization.load_pem_private_key(ca_key_path.read_bytes(), password=passphrase)
     else:
+        # #891: the named floor gates the NEW root mint — a below-floor curve is refused here,
+        # by name, before any key byte exists. The gate reads the policy's mint curve at call time.
+        # An incumbent key is loaded above, never re-minted, and an existing P-256 anchor keeps
+        # verifying (the floor gates new mints, not reads).
+        require_anchor_floor()
         ca_key = ec.generate_private_key(mint_curve())
         ca_key_path.write_bytes(ca_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.BestAvailableEncryption(passphrase)))
         ca_key_path.chmod(0o600)

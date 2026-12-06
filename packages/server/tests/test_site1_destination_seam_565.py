@@ -37,6 +37,7 @@ import stat
 from pathlib import Path
 
 import pytest
+from core.utils import algorithm_policy
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from server.ca import AdminCAManager
@@ -135,17 +136,19 @@ class TestDeliveredLeafVsCAKey:
         this run carries is the admin CA's, and it does not reach the return.
 
         Mechanism, stated because the byte-grep alone would not prove it: a
-        passwordless parse reaching an EC P-256 key is what "delivered
-        unencrypted" means, and the encrypted-PEM armor being absent is its
-        paired negative (the same call on an encrypted body raises TypeError,
-        which the cell below shows on the CA key). #537's suite uses that shape
-        for the opposite claim, deliberately mirrored here.
+        passwordless parse reaching an EC key on the policy's mint curve is
+        what "delivered unencrypted" means, and the encrypted-PEM armor being
+        absent is its paired negative (the same call on an encrypted body raises
+        TypeError, which the cell below shows on the CA key). #537's suite uses
+        that shape for the opposite claim, deliberately mirrored here. The curve
+        itself is not pinned here: #891 moved the mint default, and the leaf rides
+        the constant.
         """
         _cert, key_pem, _cert_pem = manager.sign_admin_cert(_IDENTITY)
 
         leaf = serialization.load_pem_private_key(key_pem, password=None)
         assert isinstance(leaf, ec.EllipticCurvePrivateKey), "the delivered leaf must parse without a passphrase"
-        assert isinstance(leaf.curve, ec.SECP256R1)
+        assert leaf.curve.name == algorithm_policy.MINT_CURVE_NAME
         assert b"ENCRYPTED" not in key_pem, "the leaf return must keep the ruled posture until RF-10 retires it"
 
     def test_ca_key_on_disk_stays_encrypted_under_the_same_passphrase(self, manager):

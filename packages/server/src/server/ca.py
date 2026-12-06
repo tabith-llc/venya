@@ -26,6 +26,7 @@ from core.utils.algorithm_policy import (
     MINT_CURVE_NAME,  # noqa: F401 — re-exported here beside the accepted list below; readers ask `server.ca`
     is_accepted_key_family,
     mint_curve,
+    require_anchor_floor,
 )
 from core.utils.cert_serial import canonical_serial
 from cryptography import x509
@@ -528,6 +529,11 @@ class CAManager:
         # refusal, and it lands here — before the mkdir below — so "Nothing was written."
         # is true of this door rather than merely inherited from the write-side sentence.
         _refuse_if_below_floor(self._key_passphrase_env)
+        # #891: the named base-size floor gates the NEW root mint, before any filesystem work —
+        # the same "Nothing was written." door as the guards above. An existing anchor is not
+        # read through this gate: the floor gates new mints, not verification. The gate reads the
+        # policy's mint curve at call time — never a caller's imported copy of the name.
+        require_anchor_floor()
 
         self.ca_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(str(self.ca_dir), 0o700)
@@ -705,6 +711,11 @@ class CAManager:
                 "deliberately and re-anchor every collector that copied it."
             )
         else:
+            # #891: the named floor gates the NEW sender-CA anchor mint — a below-floor curve is
+            # refused by name before any key byte exists. The gate reads the policy's mint curve
+            # at call time. An incumbent key is loaded above and never re-minted; the floor gates
+            # new mints, not verification.
+            require_anchor_floor()
             private_key = ec.generate_private_key(mint_curve())
             key_pem = _serialize_key_encrypted(private_key, passphrase, self._key_passphrase_env)
             try:
@@ -1512,6 +1523,9 @@ class AdminCAManager:
             raise RuntimeError(_unencrypted_key_refusal(self._key_passphrase_env))
         # #573: floor refusal before any filesystem work — see CAManager.initialize.
         _refuse_if_below_floor(self._key_passphrase_env)
+        # #891: the named base-size floor gates the NEW admin-CA mint, before any filesystem work
+        # — the same "Nothing was written." door as the guards above. Call-time policy read.
+        require_anchor_floor()
 
         self.ca_path.mkdir(parents=True, exist_ok=True)
         os.chmod(str(self.ca_path), 0o700)

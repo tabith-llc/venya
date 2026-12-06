@@ -124,10 +124,11 @@ class TestTheMirrorMatchesTheAuthority:
         assert _mint_curve().name == algorithm_policy.mint_curve().name
 
     def test_routed_keygen_shape_is_unchanged(self):
-        """The neutrality proof: the same shape class the literal produced before."""
+        """The neutrality proof: the routed keygen produces the shape the POLICY names — the
+        literal it replaced is gone, and #891's flip moved the default with the constant."""
         key = ec.generate_private_key(_mint_curve())
-        assert isinstance(key.curve, ec.SECP256R1)
-        assert key.curve.name == "secp256r1"
+        assert isinstance(key.curve, type(algorithm_policy.mint_curve()))
+        assert key.curve.name == algorithm_policy.MINT_CURVE_NAME
         assert isinstance(key.public_key(), ec.EllipticCurvePublicKey)
 
 
@@ -152,6 +153,8 @@ class TestTheInstallerReadResolves:
         assert case, "the installer's curve-name mapping is gone"
         arms = case.group(1)
         policy_name = algorithm_policy.MINT_CURVE_NAME
+        # An arm carries the policy name at its head (``secp384r1)``) or inside an alternation
+        # (``secp384r1|secp521r1)``) — both spellings put the name on an OpenSSL arm.
         assert re.search(
-            rf"(^|\||\s){re.escape(policy_name)}\)", arms
+            rf"(^|\||\s){re.escape(policy_name)}([|)])", arms
         ), f"the policy names {policy_name!r} and the installer's case map has no arm for it"

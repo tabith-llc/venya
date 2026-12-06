@@ -21,6 +21,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from core.utils import algorithm_policy
 from core.utils.cert_serial import canonical_serial
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -317,8 +318,9 @@ class TestAdminSignCert:
             ec.ECDSA(cert.signature_hash_algorithm),
         )
 
-    def test_admin_key_is_ecdsa_p256(self, admin_ca_dir, admin_ca_security):
-        """Admin cert key should be ECDSA P-256."""
+    def test_admin_key_is_ecdsa_on_the_mint_curve(self, admin_ca_dir, admin_ca_security):
+        """Admin cert key is ECDSA on the policy's mint curve — #891 moved the default to P-384
+        (interim); the cell rides the constant, not a literal."""
         os.environ["VENYA_ADMIN_CA_KEY_PASSPHRASE"] = "test_passphrase"
         manager = AdminCAManager(Path(admin_ca_dir), admin_ca_security)
         manager.initialize()
@@ -328,7 +330,7 @@ class TestAdminSignCert:
         # Verify key can be loaded from PEM
         loaded_key = serialization.load_pem_private_key(key_pem, password=None)
         assert isinstance(loaded_key, ec.EllipticCurvePrivateKey)
-        assert isinstance(loaded_key.curve, ec.SECP256R1)
+        assert loaded_key.curve.name == algorithm_policy.MINT_CURVE_NAME
 
     def test_admin_ca_cert_pem(self, admin_ca_dir, admin_ca_security):
         """get_admin_ca_cert_pem() should return valid PEM."""

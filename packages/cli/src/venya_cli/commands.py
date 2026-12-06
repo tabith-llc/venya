@@ -2141,7 +2141,9 @@ ADMIN_CSR_CURVE_NAMES: tuple[str, ...] = ("secp256r1", "secp384r1", "secp521r1")
 # policy names another curve, the parity cell is RED and this mirror + the resolver move in
 # ONE place — the proven exit path a default flip needs, instead of five literals scattered
 # through this file (the bypass class #893 routes).
-_MINT_CURVE_NAME: str = "secp256r1"
+_MINT_CURVE_NAME: str = (
+    "secp384r1"  # #891: the mirror moved with the policy flip (R-3283 D1, P-384 interim); the 893 parity cell holds the two equal.
+)
 
 #: name → constructor for the curves the product mints on — the CLI's copy of the policy's
 #: CURVE_OBJECTS, kept to the accepted family. A name outside it raises; guessing is refused.
