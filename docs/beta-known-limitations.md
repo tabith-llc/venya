@@ -421,7 +421,7 @@ beat every 30 seconds: `ExecutorDaemon._main_loop`,
 revocation poll on the same tick); the core's heartbeat route states the same cadence ("Executors
 POST to this endpoint every 30s", `packages/server/src/server/routes/executors.py`, `heartbeat`),
 and server-side changes reach each executor "on each executor's next heartbeat (~30 s)"
-(`packages/server/src/server/routes/admin.py:1079`). The core's fleet view marks a credential
+(`packages/server/src/server/routes/admin.py:1080`). The core's fleet view marks a credential
 no-longer-online once 60 seconds pass without a beat (`list_executors`,
 `packages/server/src/server/routes/executors.py:1700`), so about a minute is the outer edge of
 what an operator waits to SEE the stop. These figures are better than the "roughly five minutes"
