@@ -121,7 +121,7 @@ already wrote. Read the boot lines after a restart: if the daemon reports a prec
 set, the file still owns it.
 
 **A re-run keeps what you added.** The installer rebuilds this file on every run, and the rebuild owns the keys it
-writes — `server_url`, `executor_id`, `log_level`, `daemonize`, `injection_method`, `secret_base_fd`, `ca_bundle`,
+writes — `server_url`, `executor_id`, `log_level`, `daemonize`, `secret_base_fd`, `ca_bundle`,
 `dns_resolver`, `relay_client_ids`, and the `[mtls]` and `[audit]` tables. Anything else you put in the file is read
 back before the rebuild and written again where TOML still reads it at that level: a top-level key like
 `sandbox_memory_mb = 2048` is emitted ahead of the first table header, so it stays a top-level value and still wins
@@ -143,7 +143,6 @@ For the collector-side reading of the forwarded audit stream configured under `[
 | key inside a table (`[mtls] cert`, `[audit] remote_url`, …) | yes | `VENYA_EXECUTOR_<TABLE>__<KEY>` | yes |
 | `[executor] max_concurrent_commands` (RF-3) | yes | `VENYA_EXECUTOR__MAX_CONCURRENT_COMMANDS` — the aliased form only | yes |
 | key the file does not carry | n/a | environment (then `.env`, then default) | no — nothing is being overridden |
-| `injection_method` | n/a | not read from either source | n/a |
 
 The concurrency knob above has a floor and **no** ceiling: the code refuses `max_concurrent_commands` below 1 at config
 load (`ConcurrencyConfig._at_least_one_slot`, `packages/executor/src/executor/config.py`) and checks no upper bound at
