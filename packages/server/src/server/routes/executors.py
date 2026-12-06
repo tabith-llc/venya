@@ -2171,6 +2171,15 @@ async def execute_command_on_executor(
         # TransportError — same 503 class (ticket d1-remote-protocol-error-500).
         logger.warning("Executor connection lost mid-response for session %s: %s", session.id, e)
         raise HTTPException(status_code=503, detail="Executor unreachable (connection lost mid-response)")
+    except httpx2.TransportError as e:
+        # #702: the rest of the TransportError family — ReadError, WriteError,
+        # ProxyError, LocalProtocolError, CloseError, UnsupportedProtocol and the
+        # bare parents — used to escape to a bare 500 while their siblings above
+        # were classified. Every class under TransportError is a transport failure
+        # (the MRO carries nothing else), so this arm answers the SAME 503
+        # unreachable class as the connection-lost sibling: no new response shape.
+        logger.warning("Executor transport failure for session %s (%s): %s", session.id, type(e).__name__, e)
+        raise HTTPException(status_code=503, detail="Executor unreachable (connection lost mid-response)")
     except httpx2.HTTPStatusError as e:
         logger.warning("Executor returned HTTP %d for session %s: %s", e.response.status_code, session.id, e)
         detail = GENERIC_RELAY_ERROR_DETAIL
