@@ -178,6 +178,14 @@ SCAN_TIMEOUT_SQLSTATE = "57014"
 #: it carries its own name beside the two above and its own line in ``note_source_missing``.
 MISSING_SOURCE_SQLSTATE = "42P01"
 
+#: PostgreSQL ``insufficient_privilege`` on a read — #837. The revocation relation is THERE, and the
+#: ``SELECT`` was refused because its ``GRANT`` was revoked from the role the core connects as (a
+#: migration, a role rebuild, or someone tidying grants). The fault is the same CLASS as a missing
+#: source: the read cannot answer, the certificate verified, and nothing about the caller's
+#: credential is at issue — so it answers the same unavailable 503 and is never the credential 403.
+#: Its own name because the repair differs: this one is a ``GRANT``, not a migration.
+PERMISSION_LOST_SQLSTATE = "42501"
+
 #: The ONE refusal sentence for a revocation-plane read that could not be answered — shared by
 #: the stale-snapshot 503 and the bounded-read 503, because both are LIST-STATE faults and ops
 #: must see one wording. ``routes/executors.py`` keeps its shipped ``_STALE_LIST_DETAIL`` name
@@ -468,6 +476,18 @@ def is_missing_source(exc: BaseException) -> bool:
     return _sqlstate_hit(exc, MISSING_SOURCE_SQLSTATE)
 
 
+def is_permission_lost(exc: BaseException) -> bool:
+    """True for a revocation read refused by a revoked ``GRANT`` (SQLSTATE 42501), same walker.
+
+    A sibling arm of ``is_missing_source`` and not a widening of it: the two faults have different
+    repairs (a ``GRANT`` versus a migration), and a predicate named for a missing relation answering
+    yes about one that is present and merely unreadable is the quiet kind of drift this module's
+    comments exist to stop. Both names route to the SAME 503 and the SAME counter series, so the
+    caller's arm is one ``or``, never a second implementation.
+    """
+    return _sqlstate_hit(exc, PERMISSION_LOST_SQLSTATE)
+
+
 def note_refusal(site: str, exc: BaseException) -> None:
     """Count EVERY refusal (cumulative, never latched) and WARN once (latched).
 
@@ -520,26 +540,38 @@ def note_scan_refusal(site: str, exc: BaseException) -> None:
 
 
 def note_source_missing(site: str, exc: BaseException) -> None:
-    """Count a gone-source refusal on the SAME #603 series, and warn once in its own wording.
+    """Count an unreachable-source refusal on the SAME #603 series, and warn once in its own wording.
 
     The counter is shared with the lock arm on purpose (#836 AC: the alerting surface must not stay
     blind to the permanent fault) and ``site`` already tells the paths apart — #657 settled that
     this series carries more than one arm while its name and label set stay fixed. The LINE is its
     own, because the repair for a relation that does not exist is the migration, never a deadline
     number: a seat that read the lock line would tune ``revocation_read_lock_timeout_ms`` for it.
+
+    #837 added the second state to the same line: a revoked ``GRANT`` leaves the relation on disk,
+    so the CAUSE clause is what differs and the rest of the sentence — UNAVAILABLE, not a
+    revocation, not the certificate — is the one sentence both faults owe the operator.
     """
     metrics.REVOCATION_READ_REFUSALS_TOTAL.labels(site=site).inc()
     global _source_missing_warned
     if not _source_missing_warned:
         _source_missing_warned = True
+        state = PERMISSION_LOST_SQLSTATE if is_permission_lost(exc) else MISSING_SOURCE_SQLSTATE
+        cause = (
+            "its GRANT on the revocation source has been REVOKED — the relation is there"
+            if state == PERMISSION_LOST_SQLSTATE
+            else "found NO SOURCE relation"
+        )
         logger.warning(
-            "Revocation read at '%s' found NO SOURCE relation (SQLSTATE %s) — the revocation plane "
+            "Revocation read at '%s' %s (SQLSTATE %s) — the revocation plane "
             "is UNAVAILABLE. That is not a revocation and not an all-clear: callers answer the "
             "shipped stale-class 503, and the caller's certificate is not the thing to fix here. "
             "This line fires ONCE per process by design; the alerting surface is the cumulative "
-            "counter venya_revocation_read_refusals_total{site=} (refs #836). Underlying fault: %r",
+            "counter venya_revocation_read_refusals_total{site=} "
+            "(refs #836, #837). Underlying fault: %r",
             site,
-            MISSING_SOURCE_SQLSTATE,
+            cause,
+            state,
             exc,
         )
 

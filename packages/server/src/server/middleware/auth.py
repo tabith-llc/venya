@@ -42,6 +42,7 @@ from ..revocation_read import (
     current_lock_timeout_ms,
     for_site,
     is_missing_source,
+    is_permission_lost,
     note_source_missing,
 )
 
@@ -743,12 +744,18 @@ class SessionMiddleware(BaseHTTPMiddleware):
             # an operator reading "bring a valid client certificate" would rotate a good
             # certificate and the fault would stay. It is still a refusal, never an all-clear.
             # Any other fault keeps the shipped fail-closed pair below it, byte-for-byte.
-            if is_missing_source(exc):
+            # #837: a revoked GRANT on that relation (SQLSTATE 42501) is the same availability
+            # fault wearing different SQL — the relation is on disk and the SELECT was refused, so
+            # the certificate that verified minutes ago is still good. One arm, one counter, one
+            # 503; only the CAUSE clause in the line differs, because the repair is a GRANT and not
+            # a migration.
+            if is_missing_source(exc) or is_permission_lost(exc):
                 note_source_missing(ADMIN_MTLS_REVOCATION_SITE, exc)
                 logger.warning(
-                    "Admin route %s: the revocation source is missing — failing closed as "
+                    "Admin route %s: the revocation source is %s — failing closed as "
                     "UNAVAILABLE, not as a revocation and not as a credential fault: %r",
                     path,
+                    "unreachable (its GRANT was revoked)" if is_permission_lost(exc) else "missing",
                     exc,
                 )
                 return JSONResponse(
