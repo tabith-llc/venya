@@ -647,7 +647,7 @@ def create_parser() -> argparse.ArgumentParser:
     revoke_admin_cert_parser.add_argument(
         "--server-url",
         default=None,
-        help="Core server URL (default: from config or VENYA_SERVER_URL)",
+        help="Core server URL (default: VENYA_SERVER_URL, then config.json)",
     )
 
     # admin reissue-recovery-code
@@ -739,7 +739,7 @@ def create_parser() -> argparse.ArgumentParser:
         "--server-url",
         dest="server_url",
         default=None,
-        help="Core server URL (default: from config or VENYA_SERVER_URL)",
+        help="Core server URL (default: VENYA_SERVER_URL, then config.json)",
     )
     # No --print/stdout escape, on purpose and stated for the record: the certificate
     # and its private key are a matched pair, and the key never crosses the CLI
@@ -851,7 +851,7 @@ def create_parser() -> argparse.ArgumentParser:
         "--core-url",
         "--server-url",
         dest="core_url",
-        help="Core server URL (default: from config or VENYA_SERVER_URL)",
+        help="Core server URL (default: VENYA_SERVER_URL, then config.json)",
     )
     register_parser.add_argument(
         "--output-dir",
@@ -907,7 +907,7 @@ def create_parser() -> argparse.ArgumentParser:
         "--server-url",
         dest="server_url",
         default=None,
-        help="Core server URL (default: from config or VENYA_SERVER_URL)",
+        help="Core server URL (default: VENYA_SERVER_URL, then config.json)",
     )
     admin_cert_restore_parser.add_argument(
         "--user-id",
@@ -961,7 +961,7 @@ def create_parser() -> argparse.ArgumentParser:
         "--core-url",
         "--server-url",
         dest="core_url",
-        help="Core server URL (default: from config or VENYA_SERVER_URL)",
+        help="Core server URL (default: VENYA_SERVER_URL, then config.json)",
     )
     heartbeat_parser.add_argument(
         "--cert-path",

@@ -976,7 +976,7 @@ venya admin revoke-admin-cert --serial SERIAL [OPTIONS]
 |----------|----------|----------------|---------|-------------|
 | `--serial` | **yes** | string | — | Hex serial number of certificate to revoke |
 | `--reason` | no | string | `unspecified` | Revocation reason (default: unspecified) |
-| `--server-url` | no | string | — | Core server URL (default: from config or VENYA_SERVER_URL) |
+| `--server-url` | no | string | — | Core server URL (default: VENYA_SERVER_URL, then config.json) |
 
 **Examples**
 
@@ -1047,7 +1047,7 @@ venya admin cert renew [OPTIONS]
 |----------|----------|----------------|---------|-------------|
 | `--cert-path` | no | string | — | Where to write the new certificate (default: $VENYA_ADMIN_CERT). This is an OUTPUT path — `renew` writes it and never reads a certificate from it. |
 | `--key-path` | no | string | — | Where to write the new private key, mode 0600 (default: $VENYA_ADMIN_KEY). Unlike `admin cert status`, the key path is an OUTPUT: the keypair is generated on this workstation and the private key never leaves it. |
-| `--server-url` | no | string | — | Core server URL (default: from config or VENYA_SERVER_URL) |
+| `--server-url` | no | string | — | Core server URL (default: VENYA_SERVER_URL, then config.json) |
 | `--user-id` | no | string | — | User ID to authenticate as for the login session (default: from config) |
 
 **Examples**
@@ -1069,7 +1069,7 @@ venya admin cert restore-name --identity IDENTITY [OPTIONS]
 | Argument | Required | Type / choices | Default | Description |
 |----------|----------|----------------|---------|-------------|
 | `--identity` | **yes** | string | — | Admin identity (common name) to re-admit to the mint door |
-| `--server-url` | no | string | — | Core server URL (default: from config or VENYA_SERVER_URL) |
+| `--server-url` | no | string | — | Core server URL (default: VENYA_SERVER_URL, then config.json) |
 | `--user-id` | no | string | — | User ID to authenticate as for the login session (default: from config) |
 
 **Examples**
@@ -1306,7 +1306,7 @@ venya exec register [OPTIONS]
 | Argument | Required | Type / choices | Default | Description |
 |----------|----------|----------------|---------|-------------|
 | `--executor-id` | no | string | — | Executor ID (default: executor_id from /etc/venya/executor.toml) |
-| `--core-url`, `--server-url` | no | string | — | Core server URL (default: from config or VENYA_SERVER_URL) |
+| `--core-url`, `--server-url` | no | string | — | Core server URL (default: VENYA_SERVER_URL, then config.json) |
 | `--output-dir` | no | string | `/etc/venya/executor` | Directory to save cert and key (default: /etc/venya/executor) |
 | `--enrollment-token` | no | string | — | Enrollment token for bootstrap registration (from admin executor-enroll; falls back to VENYA_EXECUTOR_ENROLLMENT_TOKEN env) |
 | `--ca-bundle` | no | string | — | Path to CA bundle for verifying core server TLS |
@@ -1401,7 +1401,7 @@ venya exec heartbeat [OPTIONS]
 
 | Argument | Required | Type / choices | Default | Description |
 |----------|----------|----------------|---------|-------------|
-| `--core-url`, `--server-url` | no | string | — | Core server URL (default: from config or VENYA_SERVER_URL) |
+| `--core-url`, `--server-url` | no | string | — | Core server URL (default: VENYA_SERVER_URL, then config.json) |
 | `--cert-path` | no | string | `/etc/venya/executor/executor.crt` | Path to executor certificate (default: /etc/venya/executor/executor.crt) |
 | `--key-path` | no | string | — | Path to executor private key (default: derive from --cert-path) |
 | `--ca-bundle` | no | string | — | Path to CA bundle for verifying core server TLS (default: config-dir CA, then ca_bundle in executor.toml, then the certificate-sibling ca.crt) |
