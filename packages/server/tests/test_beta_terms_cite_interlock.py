@@ -135,6 +135,13 @@ _spec.loader.exec_module(gen)
 #: before this branch's first commit. No key outside those three files moved. `--check` read
 #: `would change: True` before that run and `would change: False` after it (107 cites; manifest
 #: keys src/run: (93, 93) — the same totals as the face before it).
+#: The post-merge re-strike at the scratch-merge face `c45602c3` (leg 2433: dev `24f47906` + this
+#: branch's `7ef489a3`) reported `re-pinned 107 cites and re-keyed 4 manifest keys at c45602c3…`:
+#: the one `cli.py` key moved +7 and three `commands.py` keys moved +9/+15/+15, all of it dev's
+#: `af4a1548` (#778, the admin-gate outcome in the generated reference) landing after the branch's
+#: own strike — no key outside those two files moved, and the branch's routing content is untouched.
+#: `--check` read `would change: True` before that run and `would change: False` after it (107
+#: cites; manifest keys src/run: (93, 93)).
 #: A commit cannot contain its own sha, so this
 #: value names the settled release face the pin was struck against (the parent of the commit that
 #: sets it) rather than the one the generator first ran at: the strict cell diffs `PINNED_AT..HEAD`
@@ -142,7 +149,7 @@ _spec.loader.exec_module(gen)
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
 PINNED_AT: str | None = (
-    "e1bd554bbcea1c8f75192a226f5dc6d6ce794a49"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "7ef489a3825700d26103bf7d1974c79112aea9ab"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.
