@@ -43,6 +43,7 @@ from ..audit_lifecycle import (
 )
 from ..dependencies import enrollment_manager, get_current_user, get_db, require_admin
 from ..rate_limit import rate_limit_admin_token_gen
+from ..revocation_read import bounded_read, for_site
 from ..utils.executor_id import validate_executor_id
 from ..utils.token_binding import compute_binding_hash
 from ..utils.user_id import USER_ID_PATTERN
@@ -1395,6 +1396,14 @@ async def admin_list_executors(
     return AdminExecutorListResponse(executors=result)
 
 
+#: #703 — the seam's site labels for the admin executor arm, so a bounded refusal names the path
+#: that hit it. The vocabulary already carries both names (they entered the closed set with the
+#: #662 widening); the executor-cert arm's reads enter the seam here, and the shared helper's
+#: read takes its label from the surrounding for_site scope.
+ADMIN_EXECUTOR_REVOKE_SITE = "admin/executor-revoke"
+ADMIN_REMOVE_EXECUTOR_SITE = "admin/remove-executor"
+
+
 def _revoke_record_serial(
     db: Session,
     executor_id: str,
@@ -1439,11 +1448,15 @@ def _revoke_record_serial(
         plane="executor",
         timeout_ms=record_timeout_ms,
     )
-    existing = (
-        db.query(ExecutorCertRevocation)
-        .filter(serial_match_clause(ExecutorCertRevocation.serial_number, serial))
-        .first()
-    )
+    # #703: the population read is inside the bounded seam — a held ACCESS EXCLUSIVE on
+    # ExecutorCertRevocation raises RevocationReadUnavailable here instead of parking the loop.
+    # The site label comes from the caller's for_site scope (revoke vs remove name themselves).
+    with bounded_read(db):
+        existing = (
+            db.query(ExecutorCertRevocation)
+            .filter(serial_match_clause(ExecutorCertRevocation.serial_number, serial))
+            .first()
+        )
     if existing is not None:
         return False
     db.add(
@@ -1511,11 +1524,13 @@ async def admin_revoke_executor(
         # #481); the duplicate check below reads case/padding-insensitively, so a
         # legacy spelling of the same serial is an idempotent no-op, not a second row.
         serial_arg = canonical_serial(serial_arg)
-        existing = (
-            db.query(ExecutorCertRevocation)
-            .filter(serial_match_clause(ExecutorCertRevocation.serial_number, serial_arg))
-            .first()
-        )
+        # #703: the idempotency read is inside the bounded seam, labelled for this route.
+        with bounded_read(db, site=ADMIN_EXECUTOR_REVOKE_SITE):
+            existing = (
+                db.query(ExecutorCertRevocation)
+                .filter(serial_match_clause(ExecutorCertRevocation.serial_number, serial_arg))
+                .first()
+            )
         if existing is not None:
             # Q3 (#301): the ATTEMPT is the record — the duplicate still
             # emits, with the no-op visible in fields.
@@ -1632,9 +1647,11 @@ async def admin_revoke_executor(
     if not already and executor_row is not None:
         executor_row.revoked_at = now
 
-    serial_revocation_present = not _revoke_record_serial(
-        db, executor_id, cert.serial_number, now, "Admin revocation", not_after=getattr(cert, "not_after", None)
-    )
+    # #703: label the scope so the shared helper's bounded read names THIS path on refusal.
+    with for_site(ADMIN_EXECUTOR_REVOKE_SITE):
+        serial_revocation_present = not _revoke_record_serial(
+            db, executor_id, cert.serial_number, now, "Admin revocation", not_after=getattr(cert, "not_after", None)
+        )
     # Q3 (#301): record the attempt — an identity-form duplicate emits with
     # already_revoked visible in fields.
     audit_lifecycle(
@@ -1718,9 +1735,16 @@ async def admin_remove_executor(
     cert = db.query(ExecutorCert).filter(ExecutorCert.executor_id == executor_id).first()
     revoked_serial = cert.serial_number if cert is not None else None
     if cert is not None:
-        _revoke_record_serial(
-            db, executor_id, cert.serial_number, now, "Removed by admin", not_after=getattr(cert, "not_after", None)
-        )
+        # #703: label the scope so the shared helper's bounded read names THIS path on refusal.
+        with for_site(ADMIN_REMOVE_EXECUTOR_SITE):
+            _revoke_record_serial(
+                db,
+                executor_id,
+                cert.serial_number,
+                now,
+                "Removed by admin",
+                not_after=getattr(cert, "not_after", None),
+            )
 
     certs_removed = db.query(ExecutorCert).filter(ExecutorCert.executor_id == executor_id).delete()
     db.delete(executor_row)

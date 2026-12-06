@@ -149,6 +149,14 @@ _spec.loader.exec_module(gen)
 #: `commands.py` keys did NOT move — 2428 touches neither file — and no key outside
 #: `install-venya-core.sh` moved. `--check` read `would change: True` before that run and
 #: `would change: False` after it (107 cites; manifest keys src/run: (93, 93)).
+#: The strike at `087ef66d` (leg 2454, the #703 bounded-read branch rebased onto dev `c2bb5b01` —
+#: #665+#677 and #680+#681 landed since the branch was cut) reported `re-pinned 107 cites and
+#: re-keyed 1 manifest keys at 087ef66d…`: the one `routes/admin.py` key moved +1, the height of
+#: the branch's own `bounded_read`/`for_site` import line landing above the cited symbols, and no
+#: key outside that file moved. The conflict the rebase raised in this manifest and the page was
+#: generator-resolved, never hand-resolved: both took the upstream face, and the generator ran AT
+#: THE REBASED FACE to re-pin from the live tree. `--check` read `would change: True` before that
+#: run and `would change: False` after it (107 cites; manifest keys src/run: (93, 93)).
 #: A commit cannot contain its own sha, so this
 #: value names the settled release face the pin was struck against (the parent of the commit that
 #: sets it) rather than the one the generator first ran at: the strict cell diffs `PINNED_AT..HEAD`
@@ -156,7 +164,7 @@ _spec.loader.exec_module(gen)
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
 PINNED_AT: str | None = (
-    "6824568ea3dddd23a21c4d9636e320d09410301a"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "087ef66d80c752bd2b66e552cb5bf8c5baf4d327"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.
