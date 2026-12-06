@@ -298,6 +298,13 @@ admin) and the executor re-registers. Target hosts hold nothing — no backup ne
    users, roles, executor rows all equal), and the migration-`031` append-only audit
    enforcement (the `venya_audit` role + grants) survived — INSERT/SELECT work, UPDATE and
    DELETE stay `permission denied`.
+
+   The restored audit rows come back carrying the audit IDs they had at dump time, and a restore
+   reuses those IDs against the new incarnation — a receiver that keys on the ID alone stores one
+   ID twice under two payloads, which is the defect ticket 881 measured. The receiver's rule does
+   not change across a restore: deduplication keys on the pair — `id` together with `timestamp` —
+   never on the ID alone (schema §4 and the shipped `DEDUP_KEY` in `core.siem_stream`; fix
+   `a07a5e82`, ruling R-3223 — the composite-key ruling booked as O1689).
 4. Restore the secret material **with ownership/modes intact**:
    ```bash
    sudo tar -xzpf /root/venya-backup/venya-secrets-<stamp>.tar.gz -C /
