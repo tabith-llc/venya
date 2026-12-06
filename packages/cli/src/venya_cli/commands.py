@@ -21,6 +21,7 @@ from urllib.parse import quote
 import httpx2
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import BestAvailableEncryption
 
 from .api_client import (
@@ -2129,6 +2130,43 @@ def cmd_admin_cert_status(args: Any) -> int:
 ADMIN_CSR_CURVE_NAMES: tuple[str, ...] = ("secp256r1", "secp384r1", "secp521r1")
 
 
+# --- #893: the curve this CLI's own keygens mint on, mirrored from the policy authority ---
+#
+# `packages/core/src/core/utils/algorithm_policy.py::MINT_CURVE_NAME` is the authority for the
+# curve every product keypair is built on. The CLI package is standalone and may not import
+# core (tests/test_capability_isolation.py::test_no_core_imports_in_source keeps it so), so
+# the name is repeated HERE on purpose, exactly as ADMIN_CSR_CURVE_NAMES above is, and a CLI
+# cell asserts this mirror against the authority so the two can never rot apart silently.
+# The five keygens in this file ask `_mint_curve()` instead of naming a curve: when the
+# policy names another curve, the parity cell is RED and this mirror + the resolver move in
+# ONE place — the proven exit path a default flip needs, instead of five literals scattered
+# through this file (the bypass class #893 routes).
+_MINT_CURVE_NAME: str = "secp256r1"
+
+#: name → constructor for the curves the product mints on — the CLI's copy of the policy's
+#: CURVE_OBJECTS, kept to the accepted family. A name outside it raises; guessing is refused.
+_MINT_CURVE_CONSTRUCTORS: dict[str, type[ec.EllipticCurve]] = {
+    "secp256r1": ec.SECP256R1,
+    "secp384r1": ec.SECP384R1,
+    "secp521r1": ec.SECP521R1,
+}
+
+
+def _mint_curve() -> ec.EllipticCurve:
+    """The curve object this CLI mints keypairs on: the mirrored name, resolved here.
+
+    The policy module's own rule for a name it does not carry — raise, never fall back —
+    kept here so the mirror cannot widen silently.
+    """
+    try:
+        return _MINT_CURVE_CONSTRUCTORS[_MINT_CURVE_NAME]()
+    except KeyError:
+        raise ValueError(
+            f"curve {_MINT_CURVE_NAME!r} has no entry in the CLI's mint-curve resolver; "
+            "add it there — refusing to pick a curve nobody chose"
+        ) from None
+
+
 #: The admin mint gate's first words, raised core-side by ``server.ca.ADMIN_MINT_REFUSAL_MARKER`` and
 #: relayed verbatim in this error text. The CLI cannot import the server, so the literal is carried
 #: twice and pinned by cells on both faces: `tests/test_admin_cert_renew_mint_gate_846.py` here,
@@ -2223,7 +2261,7 @@ def cmd_admin_cert_renew(client: APIClient, args: Any) -> int:
         client.use_session_only_transport()
 
         print("Generating ECDSA P-256 keypair on this workstation...")
-        private_key = ec.generate_private_key(ec.SECP256R1())
+        private_key = ec.generate_private_key(_mint_curve())
 
         # The subject is built plainly and claims NO identity — sign_admin_csr
         # discards every attribute of it and rebuilds the subject from the
@@ -3641,7 +3679,7 @@ def executor_register(client: APIClient, args: Any) -> int:
     # Step 1: Generate ECDSA P-256 keypair
     try:
         print("Generating ECDSA P-256 keypair...")
-        private_key = ec.generate_private_key(ec.SECP256R1())
+        private_key = ec.generate_private_key(_mint_curve())
     except Exception as e:
         print(f"Key generation failed: {e}", file=sys.stderr)
         return 1
@@ -3987,7 +4025,7 @@ def executor_cert_renew(args: Any) -> int:
     # Generate new ECDSA P-256 keypair + CSR
     try:
         print("Generating new ECDSA P-256 keypair...")
-        new_private_key = ec.generate_private_key(ec.SECP256R1())
+        new_private_key = ec.generate_private_key(_mint_curve())
     except Exception as e:
         print(f"Key generation failed: {e}", file=sys.stderr)
         return 1
@@ -5370,7 +5408,7 @@ def cmd_admin_init_admin_ca(args: Any) -> int:
 
     try:
         # Generate ECDSA P-256 keypair
-        private_key = ec.generate_private_key(ec.SECP256R1())
+        private_key = ec.generate_private_key(_mint_curve())
 
         # Serialize the key — always encrypted; the guard at the top of this handler
         # refuses the passphrase-less case before any work is done (#547).
@@ -5899,7 +5937,7 @@ def cmd_admin_generate_admin_cert(args: Any) -> int:
         ca_cert = x509.load_pem_x509_certificate(ca_cert_path.read_bytes())
 
         # Generate new keypair for admin cert
-        admin_key = ec.generate_private_key(ec.SECP256R1())
+        admin_key = ec.generate_private_key(_mint_curve())
 
         # Build certificate
         now = datetime.now(UTC)

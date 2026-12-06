@@ -130,15 +130,15 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/executor/src/executor/daemon.py:1956": (D, "relay_client_ids is empty", 1, "pin"),
     "packages/executor/src/executor/daemon.py:1413": (D, "CA certificate expired", 1, "pin"),
     # ---- installers and CA
-    "install-venya-core.sh:1464": (HC, "-CA /var/lib/venya/ca/ca.crt -CAkey /var/lib/venya/ca/ca.key", 2, "pin"),
+    'install-venya-core.sh:1498': (HC, "-CA /var/lib/venya/ca/ca.crt -CAkey /var/lib/venya/ca/ca.key", 2, "pin"),
     # #835 (R-3159): the installer's own sign call and the marker line the CLI mint now
     # mirrors — both cited by the corrected beta-terms workaround, both live coordinates.
     "install-venya-core.sh:805": (HC, "cert, key_pem, cert_pem = cm.sign_admin_cert(sys.argv[1])", 1, "pin"),
     "packages/server/src/server/ca.py:1735": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
-    "install-venya-core.sh:1466": (HC, '-CAcreateserial -out "$RELAY_DIR/relay-client.crt" -days 365', 1, "pin"),
-    "install-venya-core.sh:1457": (HC, '-subj "/O=Venya/CN=${CORE_HOSTNAME}-relay"', 1, "pin"),
-    "install-venya-core.sh:1449": (HC, '-out "$RELAY_DIR/relay-client.key"', 1, "pin"),
-    "install-venya-core.sh:1409": (HC, "-out /etc/venya/tls/server.key", 1, "pin"),
+    'install-venya-core.sh:1500': (HC, '-CAcreateserial -out "$RELAY_DIR/relay-client.crt" -days 365', 1, "pin"),
+    'install-venya-core.sh:1491': (HC, '-subj "/O=Venya/CN=${CORE_HOSTNAME}-relay"', 1, "pin"),
+    'install-venya-core.sh:1483': (HC, '-out "$RELAY_DIR/relay-client.key"', 1, "pin"),
+    'install-venya-core.sh:1443': (HC, "-out /etc/venya/tls/server.key", 1, "pin"),
     ":967": (HC, "chmod 600 /etc/venya/tls/server.key", 1, "pin"),
     ":1007": (HC, 'chmod 600 "$RELAY_DIR/relay-client.key"', 1, "pin"),
     ":1063": (HC, '-out "$INNER_DIR/inner.key"', 1, "pin"),
@@ -187,22 +187,22 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         "pin",
     ),
     f"{A}:203-206": (A, "dropped expired certs at the outer TLS layer", 1, "exempt"),
-    "packages/cli/src/venya_cli/cli.py:510": (L, '"split-ca-key"', 1, "pin"),
+    "packages/cli/src/venya_cli/cli.py:537": (L, '"split-ca-key"', 1, "pin"),
     "packages/executor/src/executor/config.py:422": (CFG, "relay_client_ids: list[str] = Field(", 1, "pin"),
     # ---- the two live NoEncryption() writers and the four comments
-    "packages/cli/src/venya_cli/commands.py:2333": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
+    "packages/cli/src/venya_cli/commands.py:2380": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
     f"{CM}:3241": (CM, "NoEncryption(), an executor private key in the clear beside the cert", 1, "pin"),
     "packages/core/src/core/iam/models.py:744": (M, "class CoreRelayCredential", 1, "pin"),
     f"{CM}:3678": (CM, "the renew path wrote NoEncryption(): an executor private key", 1, "pin"),
     # the page prints these two as BARE `commands.py:N` on the continuation line — same file, so
     # keyed here; the guard still demands the page say a full path (see the ambiguity cell)
-    "packages/cli/src/venya_cli/commands.py:3690": (
+    "packages/cli/src/venya_cli/commands.py:3743": (
         CM,
         "NoEncryption(), an executor private key in the clear beside the cert",
         1,
         "pin",
     ),
-    "packages/cli/src/venya_cli/commands.py:4127": (
+    "packages/cli/src/venya_cli/commands.py:4180": (
         CM,
         "the renew path wrote NoEncryption(): an executor private key",
         1,
