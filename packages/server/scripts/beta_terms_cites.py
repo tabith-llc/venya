@@ -130,49 +130,49 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/executor/src/executor/daemon.py:1956": (D, "relay_client_ids is empty", 1, "pin"),
     "packages/executor/src/executor/daemon.py:1413": (D, "CA certificate expired", 1, "pin"),
     # ---- installers and CA
-    "install-venya-core.sh:1503": (HC, "-CA /var/lib/venya/ca/ca.crt -CAkey /var/lib/venya/ca/ca.key", 2, "pin"),
+    'install-venya-core.sh:1510': (HC, "-CA /var/lib/venya/ca/ca.crt -CAkey /var/lib/venya/ca/ca.key", 2, "pin"),
     # #835 (R-3159): the installer's own sign call and the marker line the CLI mint now
     # mirrors — both cited by the corrected beta-terms workaround, both live coordinates.
     "install-venya-core.sh:806": (HC, "cert, key_pem, cert_pem = cm.sign_admin_cert(sys.argv[1])", 1, "pin"),
-    "packages/server/src/server/ca.py:1735": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
-    "install-venya-core.sh:1505": (HC, '-CAcreateserial -out "$RELAY_DIR/relay-client.crt" -days 365', 1, "pin"),
-    "install-venya-core.sh:1496": (HC, '-subj "/O=Venya/CN=${CORE_HOSTNAME}-relay"', 1, "pin"),
-    "install-venya-core.sh:1488": (HC, '-out "$RELAY_DIR/relay-client.key"', 1, "pin"),
-    "install-venya-core.sh:1448": (HC, "-out /etc/venya/tls/server.key", 1, "pin"),
+    'packages/server/src/server/ca.py:1749': (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
+    'install-venya-core.sh:1512': (HC, '-CAcreateserial -out "$RELAY_DIR/relay-client.crt" -days 365', 1, "pin"),
+    'install-venya-core.sh:1503': (HC, '-subj "/O=Venya/CN=${CORE_HOSTNAME}-relay"', 1, "pin"),
+    'install-venya-core.sh:1495': (HC, '-out "$RELAY_DIR/relay-client.key"', 1, "pin"),
+    'install-venya-core.sh:1455': (HC, "-out /etc/venya/tls/server.key", 1, "pin"),
     ":967": (HC, "chmod 600 /etc/venya/tls/server.key", 1, "pin"),
     ":1007": (HC, 'chmod 600 "$RELAY_DIR/relay-client.key"', 1, "pin"),
     ":1063": (HC, '-out "$INNER_DIR/inner.key"', 1, "pin"),
     ":1065": (HC, 'chmod 600 "$INNER_DIR/inner.key"', 1, "pin"),
     "install-venya-executor.sh:731": (HE, "printf 'relay_client_ids = ", 1, "pin"),
-    "packages/server/src/server/ca.py:488": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
-    "packages/server/src/server/ca.py:881": (
+    'packages/server/src/server/ca.py:489': (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
+    'packages/server/src/server/ca.py:892': (
         C,
         "not_valid_after(now + timedelta(days=EXECUTOR_VALIDITY_DAYS))",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1113": (
+    'packages/server/src/server/ca.py:1124': (
         C,
         "def generate_crl(self, db_session, max_entries: int = MAX_CRL_ENTRIES, revocations=None)",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1159": (C, "db_session.query(ExecutorCertRevocation)", 1, "pin"),
-    "packages/server/src/server/ca.py:1168": (C, "builder = builder.next_update(now + timedelta(hours=1))", 1, "pin"),
-    "packages/server/src/server/ca.py:1966": (C, "builder = builder.next_update(now + timedelta(hours=1))", 2, "pin"),
-    "packages/server/src/server/ca.py:54": (C, "EXECUTOR_VALIDITY_DAYS = 30", 1, "pin"),
-    "packages/server/src/server/ca.py:59": (C, "EXECUTOR_LEAF_EKU", 1, "pin"),
-    "packages/server/src/server/ca.py:1202": (C, "ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600", 1, "pin"),
-    "packages/server/src/server/ca.py:53": (C, "CA_VALIDITY_DAYS = 3650", 1, "pin"),
-    "packages/server/src/server/ca.py:576": (C, "not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))", 1, "pin"),
-    "packages/server/src/server/ca.py:1195": (C, "ADMIN_CA_VALIDITY_DAYS = 3650", 1, "pin"),
-    "packages/server/src/server/ca.py:1555": (
+    'packages/server/src/server/ca.py:1170': (C, "db_session.query(ExecutorCertRevocation)", 1, "pin"),
+    'packages/server/src/server/ca.py:1179': (C, "builder = builder.next_update(now + timedelta(hours=1))", 1, "pin"),
+    'packages/server/src/server/ca.py:1980': (C, "builder = builder.next_update(now + timedelta(hours=1))", 2, "pin"),
+    'packages/server/src/server/ca.py:55': (C, "EXECUTOR_VALIDITY_DAYS = 30", 1, "pin"),
+    'packages/server/src/server/ca.py:60': (C, "EXECUTOR_LEAF_EKU", 1, "pin"),
+    'packages/server/src/server/ca.py:1213': (C, "ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600", 1, "pin"),
+    'packages/server/src/server/ca.py:54': (C, "CA_VALIDITY_DAYS = 3650", 1, "pin"),
+    'packages/server/src/server/ca.py:582': (C, "not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))", 1, "pin"),
+    'packages/server/src/server/ca.py:1206': (C, "ADMIN_CA_VALIDITY_DAYS = 3650", 1, "pin"),
+    'packages/server/src/server/ca.py:1569': (
         C,
         "not_valid_after(now + timedelta(days=ADMIN_CA_VALIDITY_DAYS))",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1625": (C, "def sign_admin_cert", 1, "pin"),
+    'packages/server/src/server/ca.py:1639': (C, "def sign_admin_cert", 1, "pin"),
     ":1244-1247": (C, "encryption_algorithm=serialization.NoEncryption()", 1, "pin"),
     # ---- models, middleware, cli
     "packages/core/src/core/iam/models.py:382": (M, "Revoked executor certificate serial numbers", 1, "pin"),
@@ -190,19 +190,19 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/cli/src/venya_cli/cli.py:537": (L, '"split-ca-key"', 1, "pin"),
     "packages/executor/src/executor/config.py:422": (CFG, "relay_client_ids: list[str] = Field(", 1, "pin"),
     # ---- the two live NoEncryption() writers and the four comments
-    "packages/cli/src/venya_cli/commands.py:2380": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
+    'packages/cli/src/venya_cli/commands.py:2382': (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
     f"{CM}:3241": (CM, "NoEncryption(), an executor private key in the clear beside the cert", 1, "pin"),
     "packages/core/src/core/iam/models.py:744": (M, "class CoreRelayCredential", 1, "pin"),
     f"{CM}:3678": (CM, "the renew path wrote NoEncryption(): an executor private key", 1, "pin"),
     # the page prints these two as BARE `commands.py:N` on the continuation line — same file, so
     # keyed here; the guard still demands the page say a full path (see the ambiguity cell)
-    "packages/cli/src/venya_cli/commands.py:3743": (
+    'packages/cli/src/venya_cli/commands.py:3745': (
         CM,
         "NoEncryption(), an executor private key in the clear beside the cert",
         1,
         "pin",
     ),
-    "packages/cli/src/venya_cli/commands.py:4180": (
+    'packages/cli/src/venya_cli/commands.py:4182': (
         CM,
         "the renew path wrote NoEncryption(): an executor private key",
         1,

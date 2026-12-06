@@ -157,6 +157,16 @@ _spec.loader.exec_module(gen)
 #: generator-resolved, never hand-resolved: both took the upstream face, and the generator ran AT
 #: THE REBASED FACE to re-pin from the live tree. `--check` read `would change: True` before that
 #: run and `would change: False` after it (107 cites; manifest keys src/run: (93, 93)).
+#: The fourth-rebase strike at `bd006b6c` (leg 2477: this branch rebased onto dev `6e9631f6`,
+#: 611's #599 interlock pair landing beside this one) — the ruled reconciliation took the DEV
+#: face as the base for the three conflicting generator-owned paths and let the generators be
+#: authoritative at the rebased face: the install-hash generator rehashed the branch's installer
+#: line (the manifest rehash of the branch's `install-venya-core.sh` is its arithmetic), and the
+#: beta-terms generator reported `re-pinned 107 cites and re-keyed 23 manifest keys at
+#: bd006b6c…` — this branch's installer/ca/commands movements resolved against the merged tree,
+#: and 611's executor re-pin survives by the same arithmetic. `--check` read `would change:
+#: False` after the run (107 cites; manifest keys src/run: (93, 93)). PINNED_AT is re-struck to
+#: the replayed functional commit per the parent rule; the dev-face pin above named 611's face.
 #: A commit cannot contain its own sha, so this
 #: value names the settled release face the pin was struck against (the parent of the commit that
 #: sets it) rather than the one the generator first ran at: the strict cell diffs `PINNED_AT..HEAD`
@@ -164,7 +174,7 @@ _spec.loader.exec_module(gen)
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
 PINNED_AT: str | None = (
-    "38b7763a1e7da301f757656851a6fc3f0ef34d66"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "bd006b6cebad6318a504655fd4d1ecd5571eb926"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.
