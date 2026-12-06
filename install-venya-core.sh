@@ -1336,6 +1336,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from datetime import UTC, datetime, timedelta
+# #893: the CA key's curve comes from the policy module, not a literal — the install venv
+# carries core (venya-core-requirements.txt exports it), so the mint reads the authority.
+from core.utils.algorithm_policy import mint_curve
 
 ca_dir = Path('/var/lib/venya/ca')
 ca_dir.mkdir(parents=True, exist_ok=True)
@@ -1374,7 +1377,7 @@ else:
     if key_exists:
         ca_key = serialization.load_pem_private_key(ca_key_path.read_bytes(), password=passphrase)
     else:
-        ca_key = ec.generate_private_key(ec.SECP256R1())
+        ca_key = ec.generate_private_key(mint_curve())
         ca_key_path.write_bytes(ca_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.BestAvailableEncryption(passphrase)))
         ca_key_path.chmod(0o600)
     now = datetime.now(UTC)
@@ -1404,9 +1407,23 @@ else:
     print(('CA certificate re-issued from existing key' if key_exists else 'CA generated (key encrypted)') + '; anchor fingerprint (record it: this is the value a Governance Export Pack is verified against): ' + _anchor_fingerprint(ca_cert_path))
 " <<<"$CA_KEY_PASSPHRASE"
 
+# #893: the TLS key curve comes from the policy module, not a literal — one read, three uses
+# below. The policy names the curve in cryptography's vocabulary; OpenSSL calls the same curve
+# prime256v1 for secp256r1 and shares the name for the other two, so the expanded commands
+# below are the ones this installer has always run. A policy name this installer has no
+# OpenSSL name for is a refusal, never a guess.
+MINT_CURVE_NAME=$(sudo -u venya env PATH="$INSTALL_DIR/.venv/bin:$PATH" \
+    python -c 'from core.utils.algorithm_policy import MINT_CURVE_NAME; print(MINT_CURVE_NAME)') \
+    || { error "cannot read the mint curve from the policy module — refusing to guess a TLS key curve."; exit 1; }
+case "$MINT_CURVE_NAME" in
+    secp256r1) MINT_CURVE_OSSL=prime256v1 ;;
+    secp384r1|secp521r1) MINT_CURVE_OSSL="$MINT_CURVE_NAME" ;;
+    *) error "policy names curve '$MINT_CURVE_NAME', which this installer has no OpenSSL name for — refusing to guess."; exit 1 ;;
+esac
+
 # Sign server cert with openssl CLI (cryptography 50.0.1 Rust backend bug:
 # builder.sign() rejects valid ECPrivateKey from _rust.openssl.ec module)
-openssl ecparam -genkey -name prime256v1 -noout -out /etc/venya/tls/server.key
+openssl ecparam -genkey -name "$MINT_CURVE_OSSL" -noout -out /etc/venya/tls/server.key
 chown venya:venya /etc/venya/tls/server.key
 chmod 600 /etc/venya/tls/server.key
 
@@ -1446,7 +1463,7 @@ mkdir -p "$RELAY_DIR"
 chown venya:venya "$RELAY_DIR"
 chmod 700 "$RELAY_DIR"
 
-openssl ecparam -genkey -name prime256v1 -noout -out "$RELAY_DIR/relay-client.key"
+openssl ecparam -genkey -name "$MINT_CURVE_OSSL" -noout -out "$RELAY_DIR/relay-client.key"
 chown venya:venya "$RELAY_DIR/relay-client.key"
 chmod 600 "$RELAY_DIR/relay-client.key"
 
@@ -1504,7 +1521,7 @@ info "Relay client certificate signed and verified: CN=${CORE_HOSTNAME}-relay (c
 # Q6 — uvicorn discards the inner peer after TLS verification).
 INNER_DIR="/etc/venya/tls"
 
-openssl ecparam -genkey -name prime256v1 -noout -out "$INNER_DIR/inner.key"
+openssl ecparam -genkey -name "$MINT_CURVE_OSSL" -noout -out "$INNER_DIR/inner.key"
 chown venya:venya "$INNER_DIR/inner.key"
 chmod 600 "$INNER_DIR/inner.key"
 
