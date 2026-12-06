@@ -944,14 +944,28 @@ class TestNoSecondRulebook:
             "can be written as a literal or a constant) fix the call site instead."
         )
         assert {"dial/crl-mint", "poll/fallback-read"} <= found, "a #656 site lost its label"
-        # #662 is unmerged at this base, so none of its four labels is in the tree yet. The moment it
-        # lands, ALL FOUR must appear: one missing means a call site lost its label while the
-        # vocabulary still permits it, which is a silent narrowing of an operator's alert surface.
-        # The empty half of this test is TODAY's face, and it is stated rather than assumed.
-        seen_662 = frozenset(_ADMIN_662_LABELS & found)
-        assert seen_662 in (frozenset(), _ADMIN_662_LABELS), (
-            f"partial #662 label set at this face: {sorted(seen_662)} — either #662 is unmerged "
-            "(expect none of the four) or it landed with a call site missing (expect all four)"
+        # The four labels below entered the closed set AHEAD of their merges (#662's widening, stated
+        # there), and they now arrive across TWO legs: the executor-cert arm pair
+        # (``admin/executor-revoke``, ``admin/remove-executor``) landed with #703's bounded read of
+        # the admin executor-revoke/remove paths; the admin-cert arm pair
+        # (``admin/certs-revoke``, ``admin/executors-certs``) arrives with #662. Each PAIR is
+        # all-or-nothing: one label of a pair without its partner means a call site lost its label
+        # while the vocabulary still permits it — the silent narrowing of an operator's alert
+        # surface this cell has always guarded against. The empty face of each pair is the honest
+        # "leg not landed yet" state and is stated rather than assumed.
+        _EXECUTOR_ARM_703 = frozenset({"admin/executor-revoke", "admin/remove-executor"})
+        _CERT_ARM_662 = frozenset({"admin/certs-revoke", "admin/executors-certs"})
+        seen_703 = frozenset(_ADMIN_662_LABELS & found) & _EXECUTOR_ARM_703
+        seen_662 = frozenset(_ADMIN_662_LABELS & found) & _CERT_ARM_662
+        assert seen_703 in (frozenset(), _EXECUTOR_ARM_703), (
+            f"partial #703 executor-arm label set at this face: {sorted(seen_703)} — either the leg "
+            "has not landed (expect none of the pair) or it landed with a call site missing (expect "
+            "both of the pair)"
+        )
+        assert seen_662 in (frozenset(), _CERT_ARM_662), (
+            f"partial #662 cert-arm label set at this face: {sorted(seen_662)} — either #662 is "
+            "unmerged (expect none of the pair) or it landed with a call site missing (expect both "
+            "of the pair)"
         )
         assert "admin-mtls" in found, (
             "#658's admin-plane label is no longer reachable from the seam — either it moved under "
