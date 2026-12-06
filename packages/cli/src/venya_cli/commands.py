@@ -467,7 +467,22 @@ def cmd_init(client: APIClient, args: Any) -> int:
         return 1
     except Fido2ClientError as e:
         error_text = str(e)
-        if "already initialized" in error_text.lower():
+        if "step 1 locked" in error_text.lower():
+            # #670 note 2: the server's lock message names what locked and the path
+            # forward; the CLI carries it to the operator and restates the path as the
+            # command line it is. The wire sentence says `wipes`, the CLI-side text says
+            # `deletes` — the same split the pending-enrollment branch below uses.
+            print(f"FIDO2 registration failed: {error_text}", file=sys.stderr)
+            print(
+                "The pending-admin slot is locked after repeated supersede churn. The path "
+                "forward is a full reset — it deletes every credential, enrollment token, "
+                "role membership and session, every user except system, and the admin and "
+                "user roles, with no undo short of restoring a backup:",
+                file=sys.stderr,
+            )
+            print(f"  venya init {args.user_id} --installation-reset", file=sys.stderr)
+            return 1
+        elif "already initialized" in error_text.lower():
             print(f"FIDO2 registration failed: {error_text}", file=sys.stderr)
             return 1
         elif "pending enrollment" in error_text.lower():

@@ -55,6 +55,13 @@ class User(Base):
     enrolled_at = Column(DateTime(timezone=True), nullable=True)
     session_timeout = Column(Integer, default=900)
     recovery_code_hash = Column(String(64), nullable=True)
+    #: #670: how many times THIS pending-admin slot has been superseded by a later
+    #: step-1 call. One abandoned-then-retried ceremony costs one supersede; the count
+    #: rides the row so a supersede carries it forward, a completion never touches it
+    #: (an enrolled row is out of the supersede branch entirely), and the operator's
+    #: --installation-reset wipes the row and with it the count — the lock's named
+    #: path forward really exists. See routes/init.py SUPERSEDE_CAP.
+    pending_supersede_count = Column(Integer, nullable=False, default=0, server_default="0")
 
     # Relationships
     roles = relationship("RoleMember", back_populates="user")

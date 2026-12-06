@@ -206,6 +206,28 @@ RESET_WIPE_SCOPE = (
 #: sentences say `wipes` while the CLI-side text says `deletes`.
 RESET_WIPE_FINALITY = "with no undo short of restoring a backup"
 
+#: #670, the owner's C-shape (O1774): the cap counts SUPERSEDES per pending-admin slot,
+#: never ceremony completions — a legitimately abandoned-then-retried enrollment costs ONE
+#: supersede and never trips the cap. The number is policy, not security: the count rides
+#: the row the supersede deletes, so the lock's named path forward (`--installation-reset`
+#: wipes the users table and with it the count) really recovers the slot. Five allows five
+#: consecutive abandoned attempts — each one supersede — well past any legitimate retry
+#: pattern (the Finding-B residue is a key-less failed ceremony, retried once or twice).
+SUPERSEDE_CAP = 5
+
+#: #670 note 2: at the cap the slot locks with an EXPLICIT operator message — what locked
+#: and how to proceed — never a silent 409. The named path is the product's own reset,
+#: and its cost travels with the name (the RESET_WIPE constants are the same sentence the
+#: initialized-core 409 carries, so the two faces cannot drift).
+INIT_SUPERSEDE_LOCK_DETAIL = (
+    "Init step 1 locked: this core's pending-admin slot has been superseded "
+    f"{SUPERSEDE_CAP} times without a ceremony completing — the churn bound (#670) fired, "
+    "and this refusal wrote nothing. The pending slot exists so an abandoned ceremony can "
+    "retry without a reset; after this many supersede cycles it locks to bound "
+    "unauthenticated churn. Path forward: `venya init <user_id> --installation-reset`, "
+    f"which wipes {RESET_WIPE_SCOPE}, {RESET_WIPE_FINALITY}."
+)
+
 
 def require_admin_when_initialized(
     request: Request,
@@ -431,6 +453,9 @@ async def init_core(
         _lock_first_admin_bootstrap(db)
 
         admin_role = db.query(Role).filter(Role.name == "admin").first()
+        # #670: the supersede count the fresh row carries forward — 0 on the fresh-init
+        # path, old+1 when a supersede happened above.
+        carried_supersede_count = 0
 
         if admin_role is not None:
             # Check if admin has enrolled members
@@ -470,6 +495,19 @@ async def init_core(
                 .filter(RoleMember.role_id == admin_role.id, User.enrolled_at.is_(None))
                 .all()
             )
+            if stale_pending:
+                # #670 note 1: the cap counts SUPERSEDES per slot, never completions — a
+                # completed ceremony leaves an enrolled row this branch never reads, and
+                # the count rides the row, so a legitimately abandoned-then-retried
+                # enrollment costs one supersede and the fresh row carries it forward.
+                slot_count = max(int(s.pending_supersede_count or 0) for s in stale_pending)
+                if slot_count >= SUPERSEDE_CAP:
+                    # #670 note 2: lock with the NAMED path forward, never a silent 409.
+                    # The raise precedes every delete below: the refusal writes nothing.
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=INIT_SUPERSEDE_LOCK_DETAIL,
+                    )
             for stale in stale_pending:
                 db.query(RoleMember).filter(RoleMember.user_id == stale.user_id).delete()
                 db.query(User).filter(User.user_id == stale.user_id).delete()
@@ -483,6 +521,7 @@ async def init_core(
                     "Init step 1: superseded %d abandoned pending enrollment(s)",
                     len(stale_pending),
                 )
+                carried_supersede_count = slot_count + 1
 
         # Fresh init: create admin role, CA, and pending user
         config = getattr(request.app.state, "config", None)
@@ -513,6 +552,9 @@ async def init_core(
             user_id=req.user_id,
             auth_mode="security-key",
             enrolled_at=None,  # Pending FIDO2 enrollment
+            # #670: the slot's supersede count carries forward across a supersede; a
+            # fresh init starts at zero.
+            pending_supersede_count=carried_supersede_count,
         )
         db.add(admin_user)
 
