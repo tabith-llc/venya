@@ -181,6 +181,17 @@ read as executor settings and are not — mapped below the table.
 | `executor_enrollment.token_ttl_seconds` | `VENYA_EXECUTOR_ENROLLMENT__TOKEN_TTL_SECONDS` |
 | `executor_enrollment.require_token` | `VENYA_EXECUTOR_ENROLLMENT__REQUIRE_TOKEN` |
 
+`fido2.user_verification` defaults to **discouraged** on this release, and the
+shipped default stays discouraged (ruling `R-2857`). The validator accepts
+exactly three values — `discouraged`, `preferred`, `required` — and refuses
+any other. Request behaviour: the assertion path continues to enforce the UV
+flag only when a ceremony stores `required`, so the stricter setting binds the
+assertion path to the flag the ceremony stored. The PIN-less cost sits beside
+that choice and is taken on knowingly, in the ruling's words: "a PIN-less
+authenticator, and any passkey, reaches the admin plane on a touch alone --
+the PIN barrier on an admin key is that key's own policy, not venya's, and no
+per-plane (admin-vs-user) distinction exists in code or docs."
+
 `executor_enrollment.require_token` defaults to **true** (landed at `f1a6486`,
 2026-09-20; the pre-GitLab ticket slug was `executor-rotation-require-token-400`,
 which is **not** issue #400): `POST /api/v1/executors/register`
