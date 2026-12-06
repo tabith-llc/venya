@@ -182,6 +182,7 @@ read. It is a technical self-description, not an attestation, and an assessor's 
 from the shipped tree plus an assessor, not from this file.
 
 `docs/controls.md` is guarded by a test (`packages/server/tests/test_controls_doc_cite_interlock.py`):
-it parses every row here, resolves each `file::symbol` against the recorded commit, and reddens when a
-symbol stops resolving. That is what keeps a page like this true after the day it was written —
+it parses every row here, resolves each `file::symbol` against the recorded commit — requiring the name
+to be *bound* there, as a definition or a module-level value, rather than merely printed somewhere in
+the file — and reddens when a symbol stops resolving. That is what keeps a page like this true after the day it was written —
 line numbers rot within a day or two on this tree, and prose that nobody reads is prose nobody checks.
