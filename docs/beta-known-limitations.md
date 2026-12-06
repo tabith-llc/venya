@@ -119,9 +119,9 @@ leaves (`CAManager.ca_cert_path`, `packages/server/src/server/ca.py:489`, leaf m
 `ExecutorCertRevocation` alone (`CAManager.generate_crl`,
 `packages/server/src/server/ca.py:1124`, query at `packages/server/src/server/ca.py:1170`; the model
 is titled "Revoked executor certificate serial numbers",
-`packages/core/src/core/iam/models.py:382`). The consequence for a **core relay** credential is that
+`packages/core/src/core/iam/models.py:389`). The consequence for a **core relay** credential is that
 this list can never name it — and that is no longer a hole in the door, because #597 gave that class
-its own registry (`CoreRelayCredential`, `packages/core/src/core/iam/models.py:744`) and the door
+its own registry (`CoreRelayCredential`, `packages/core/src/core/iam/models.py:751`) and the door
 matches against it (`peer_revocation_refusal`). For an **executor-class** peer the list already named
 the serial; what was missing was anyone at `:8443` asking, and #586 Gap A added that ask
 (`peer_executor_revocation_refusal`, fed by `revoked_executor_serials` on the daemon state, carried on
@@ -625,8 +625,8 @@ key-custody paths, not day-to-day use. The stored files are `0600` and root- or
 different reasons. The count is live call sites, not grep hits —
 `git grep -n 'NoEncryption()' <ref> -- 'packages/*/src/*'` returns **six lines** at this anchor,
 and four of them are comments, not calls: three sit inside writers that now encrypt
-(`cmd_admin_cert_renew`, `packages/cli/src/venya_cli/commands.py:2382`; `executor_register`,
-`packages/cli/src/venya_cli/commands.py:3745`; `executor_cert_renew`, `packages/cli/src/venya_cli/commands.py:4182`, each describing the shape the
+(`cmd_admin_cert_renew`, `packages/cli/src/venya_cli/commands.py:2397`; `executor_register`,
+`packages/cli/src/venya_cli/commands.py:3760`; `executor_cert_renew`, `packages/cli/src/venya_cli/commands.py:4197`, each describing the shape the
 writer replaced) and one is the `key_passphrase` module docstring
 (`packages/executor/src/executor/key_passphrase.py:10`), which says outright that the executor leaf
 key *used to* be serialized that way. The two that remain are the pair below. Re-derive it that
