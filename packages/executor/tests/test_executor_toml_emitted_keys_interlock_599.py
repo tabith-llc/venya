@@ -75,6 +75,27 @@ def _emitted_but_absent(emitted: set[str], fields) -> set[str]:
     return {key for key in emitted if key not in fields}
 
 
+def _assert_table_keys_have_fields(text: str) -> None:
+    """The table-key check, with its non-vacuity precondition (finding 2 of leg 2452).
+
+    The per-key assertions are the cell's own, unchanged. The precondition ahead of them is
+    what makes the cell red-capable: an EMPTY table-key declaration would run the loop zero
+    times and pass green on nothing, so the declaration is asserted non-empty first — clearing
+    MANAGED_TOML_TABLE_KEYS reddens the cell instead of hiding behind an empty loop.
+    """
+    emitted = _emitted_table_keys(text)
+    assert emitted, (
+        "MANAGED_TOML_TABLE_KEYS carries no entries — the table-key check would pass "
+        "vacuously; the declaration is the diff's input and must be non-empty"
+    )
+    for table, key in sorted(emitted):
+        model = TABLE_MODELS.get(table)
+        assert model is not None, f"emitted table {table!r} has no model in the interlock"
+        assert (
+            key in model.model_fields
+        ), f"the installer emits {table}:{key} but {model.__name__} has no such field (#599)"
+
+
 class TestEmittedKeysHaveReaders:
     def test_writer_block_was_found(self):
         """Non-vacuity control: the extraction found the writer it is meant to diff.
@@ -105,13 +126,27 @@ class TestEmittedKeysHaveReaders:
         )
 
     def test_every_emitted_table_key_has_a_field(self):
+        _assert_table_keys_have_fields(_script_text())
+
+    def test_emptied_table_declaration_reddens_the_check(self):
+        """The control's own proof (finding 2, leg 2452): the same check fed a text whose
+        MANAGED_TOML_TABLE_KEYS is cleared REJECTS it. A check that cannot fail on an empty
+        declaration is decoration; this cell fails if the precondition is ever removed."""
         text = _script_text()
-        for table, key in sorted(_emitted_table_keys(text)):
-            model = TABLE_MODELS.get(table)
-            assert model is not None, f"emitted table {table!r} has no model in the interlock"
-            assert (
-                key in model.model_fields
-            ), f"the installer emits {table}:{key} but {model.__name__} has no such field (#599)"
+        emptied = re.sub(
+            r'^(MANAGED_TOML_TABLE_KEYS=)"[^"]*"',
+            r'\1""',
+            text,
+            count=1,
+            flags=re.MULTILINE,
+        )
+        assert emptied != text, "the plant did not change the declaration — the control is blind"
+        try:
+            _assert_table_keys_have_fields(emptied)
+        except AssertionError as exc:
+            assert "vacuously" in str(exc), f"the rejection is not the vacuity guard: {exc}"
+        else:
+            raise AssertionError("the emptied declaration was accepted — the cell passes vacuously")
 
 
 class TestTheDeadKeyIsGoneAndTheLiveKeysLand:
