@@ -1060,7 +1060,7 @@ venya_guard_injection "CA_KEY_PASSPHRASE" "$CA_KEY_PASSPHRASE"
 # never came up. These names are split OUT of both carriers below and left in
 # `$ENV_KEYS_DROPPED_FILE`, a copy of what the run removed and nothing more.
 # `server.siem_stream_runtime.REMOVED_SENDER_ENV_NAMES` is the same list in product code; the census
-# cell in `packages/server/tests/test_installer_refused_siem_keys_843.py` binds the two.
+# cell in `packages/server/tests/test_installer_probe_and_alive_843.py` binds the two.
 ENV_KEYS_REFUSED="VENYA_SIEM__CLIENT_CERT_PATH VENYA_SIEM__CLIENT_KEY_PATH"
 ENV_KEYS_DROPPED_FILE="/etc/venya/venya-core-refused-keys.env"
 ENV_KEYS_DROPPED=""
@@ -1250,7 +1250,22 @@ if [ -f /etc/venya/venya-core.env ]; then
             print
         }
     ' /etc/venya/venya-core.env)"
-    CORE_ENV_INERT="$(awk '/^[[:space:]]*export[[:space:]]+[A-Za-z_]/ { printf " %s", $0 }' /etc/venya/venya-core.env | sed -e 's/^ //' -e 's/[[:space:]]*$//')"
+    # #859: a refused name is dropped below, so this warning must not announce it as carried —
+    # one name, one statement. The exclusion mirrors the carry pass's own idiom above.
+    CORE_ENV_INERT="$(awk -v refused="${ENV_KEYS_REFUSED:-}" '
+        BEGIN { n = split(refused, f, " "); for (i = 1; i <= n; i++) drop[f[i]] = 1 }
+        /^[[:space:]]*export[[:space:]]+[A-Za-z_]/ {
+            line = $0
+            sub(/^[[:space:]]+/, "", line)
+            sub(/^export[[:space:]]+/, "", line)
+            eq = index(line, "=")
+            if (eq > 1) {
+                key = substr(line, 1, eq - 1)
+                sub(/[[:space:]]+$/, "", key)
+                if (key in drop) next
+            }
+            printf " %s", $0
+        }' /etc/venya/venya-core.env | sed -e 's/^ //' -e 's/[[:space:]]*$//')"
     if [ -n "$CORE_ENV_INERT" ]; then
         warn "Carried as found, but systemd does not read an export-prefixed EnvironmentFile line, so this sets nothing in the service: ${CORE_ENV_INERT} — spell it NAME=value (docs/UPGRADE.md)."
     fi
@@ -1294,7 +1309,9 @@ chmod 0640 /etc/venya/venya-core.env
 # this file — it is a record, not a second carrier (finding 244 deleted the second plaintext copy
 # for that reason, and this one holds no passphrase).
 if [ -n "${ENV_KEYS_DROPPED:-}" ]; then
-    ENV_KEYS_DROPPED_NAMES="$(printf '%s\n' "$ENV_KEYS_DROPPED" | sed -E 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/' | tr '\n' ' ')"
+    # #859: one statement per distinct name — a name refused in BOTH carriers was printed twice;
+    # the sources string already names every carrier the run read.
+    ENV_KEYS_DROPPED_NAMES="$(printf '%s\n' "$ENV_KEYS_DROPPED" | sed -E 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/' | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
     rm -f "$ENV_KEYS_DROPPED_FILE"
     printf '%s\n' "$ENV_KEYS_DROPPED" > "$ENV_KEYS_DROPPED_FILE"
     chown root:venya "$ENV_KEYS_DROPPED_FILE"
