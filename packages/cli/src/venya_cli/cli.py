@@ -277,7 +277,27 @@ def create_parser() -> argparse.ArgumentParser:
     # that reaches a READ field joins `cmd_admin_configure` (see that function).
 
     # admin list
-    admin_list_parser = admin_sub.add_parser("list", help="List all registered users")
+    # #742: the verb reads four environment inputs on the way to the core, and the
+    # help named none of them — the discovery path was "run it, be refused, infer
+    # the variables elsewhere". The sentence is the same one the generated reference
+    # section carries (test_admin_list_env_inputs_742.py ties the two faces).
+    admin_list_parser = admin_sub.add_parser(
+        "list",
+        help="List all registered users",
+        description=(
+            "Reaches the core and lists every registered user. Four environment "
+            "inputs are read: the address is resolved in the order VENYA_SERVER_URL, "
+            "then config.json (managed by `venya config`), then the built-in default "
+            "http://localhost:8000 — this verb has no --server-url flag, so with "
+            "nothing set the default is dialed. VENYA_ADMIN_CERT and VENYA_ADMIN_KEY "
+            "name the admin certificate pair: when both are set and readable the "
+            "command authenticates with the certificate and no ceremony is needed, "
+            "otherwise it asks for a security key. SSL_CERT_FILE names the CA bundle "
+            "used to verify the core's TLS certificate; when it is unset the CA "
+            "installed by `venya setup` is used, and when neither resolves the dial "
+            "is refused. --json changes only the output format."
+        ),
+    )
     admin_list_parser.add_argument(
         "--json",
         action="store_true",

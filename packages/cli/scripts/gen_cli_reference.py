@@ -616,6 +616,21 @@ _RUN_NOTE = """> **REMAINDER semantics (`run` only):** everything after the firs
 # property of the verb's handler, not of any argument — so it lives here, keyed per path like
 # EXAMPLES, and renders under that verb's own section and no other.
 _PATH_NOTES: dict[tuple[str, ...], str] = {
+    # #742: same sentence as the parser's description for this verb — the test
+    # suite ties the two faces so the generated section cannot drift from --help.
+    ("admin", "list"): (
+        "Reaches the core and lists every registered user. Four environment "
+        "inputs are read: the address is resolved in the order VENYA_SERVER_URL, "
+        "then config.json (managed by `venya config`), then the built-in default "
+        "http://localhost:8000 — this verb has no --server-url flag, so with "
+        "nothing set the default is dialed. VENYA_ADMIN_CERT and VENYA_ADMIN_KEY "
+        "name the admin certificate pair: when both are set and readable the "
+        "command authenticates with the certificate and no ceremony is needed, "
+        "otherwise it asks for a security key. SSL_CERT_FILE names the CA bundle "
+        "used to verify the core's TLS certificate; when it is unset the CA "
+        "installed by `venya setup` is used, and when neither resolves the dial "
+        "is refused. --json changes only the output format."
+    ),
     ("admin", "export-sender-ca-cert"): (
         "A per-user CLI install is usually not executable by the user that owns the core's "
         "CA directory, so run the CLI from the core's own environment: the installer's "
