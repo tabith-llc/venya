@@ -940,7 +940,16 @@ def cmd_admin_configure(client: APIClient, args: Any) -> int:
 
 
 def cmd_admin_list(client: APIClient, args: Any) -> int:
-    """List all users."""
+    """List all users.
+
+    #778: the admin-gate outcome, named where the operator reads it — the core's
+    admin gate answers this path with 403 when the admin certificate is missing
+    or does not verify against the admin CA, when it is revoked, or when the
+    certificate's identity is not on this core's admin allow-list; the refusal
+    detail names the failed check (the server middleware auth module's
+    named-cause 403 family), and docs/deployment-config.md names the
+    allow-list slot and the admin mTLS keys.
+    """
     try:
         result = client.get("/api/v1/admin/users")
         users = result.get("users", [])
@@ -3157,6 +3166,12 @@ def executor_list(client: APIClient, args: Any) -> int:
     only: no version gating anywhere in this path (scope guard). Table mode
     adds a warn-only per-executor line (stderr) when a reported version
     disagrees with the core's (#324) — display only, never a gate.
+
+    #778: this path is admin-gated — the core's admin gate answers it with 403
+    when the admin certificate is missing or does not verify against the admin
+    CA, when it is revoked, or when the certificate's identity is not on this
+    core's admin allow-list; the refusal detail names the failed check, and
+    docs/deployment-config.md names the allow-list slot and the admin mTLS keys.
     """
     try:
         result = client.get("/api/v1/admin/executors")
