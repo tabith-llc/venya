@@ -264,7 +264,7 @@ is refused, and the only direction the two can disagree is the refusing one.
 |---|---|---|
 | the serial is on the admin list, **or in the durable revocation record** | `403` | `Admin certificate revoked` — unchanged by ticket 658, unchanged by ticket 751 |
 | the read could not answer inside the deadline | `503` | the shared list-state sentence, `… request refused (no revocation asserted)` |
-| the revocation SOURCE is gone — `42P01`: renamed, dropped, a migration that did not land | `503` | the SAME shared list-state sentence — ticket 836, counted on the same series, and the journal names the relation rather than the credential |
+| the revocation SOURCE is gone — `42P01`: renamed, dropped, a migration that did not land — **or its `GRANT` was revoked, `42501`: the relation is there and the `SELECT` was refused** | `503` | the SAME shared list-state sentence — ticket 836 for the missing relation and ticket 837 for the lost grant, counted on the same series, and the journal names the source and says UNAVAILABLE rather than the credential |
 | the durable record is present but cannot be read, or its read cannot answer inside `VENYA_REVOCATION_RECORD__READ_TIMEOUT_MS` | `503` | the SAME shared list-state sentence, through the SAME arm and the SAME counter — an unreadable record is a list-state fault, never an all-clear and never a claim about the certificate (ticket 751) |
 | any other backend/lookup fault | `403` | `Admin access requires valid client certificate` — unchanged by #658 |
 

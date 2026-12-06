@@ -294,13 +294,17 @@ class TestAdminRevocationReadTruthTable658:
         start = text.index("async def _validate_admin_mtls")
         block = text[start : text.index("async def dispatch", start)]
         arm = block.index("except Exception as exc:")
-        branch = block.index("if is_missing_source(exc):", arm)
+        # #837 widened this one literal: the arm now reads
+        # ``if is_missing_source(exc) or is_permission_lost(exc):``, because a revoked GRANT on the
+        # relation is the same availability fault. The pin is taken at the shared prefix so it keeps
+        # naming the same branch instead of freezing one spelling of its condition.
+        branch = block.index("if is_missing_source(exc)", arm)
         shipped = block.index('"Admin access requires valid client certificate"', arm)
         assert branch < shipped, (
             "the gone-source branch moved BELOW the shipped credential pair, so a renamed or "
             "dropped revocation table answers the credential 403 again (#836)"
         )
-        assert block.count("if is_missing_source(exc):") == 1, "two branches for one fault class"
+        assert block.count("if is_missing_source(exc)") == 1, "two branches for one fault class"
 
     def test_the_admin_plane_extends_the_seam_and_does_not_fork_it(self, counter):
         """AC's "extend, do not fork": no second deadline mechanism may appear in this middleware.
