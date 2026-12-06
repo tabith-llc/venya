@@ -62,9 +62,6 @@ from executor.relay_listener import (
     RelayListener,
     revocation_accept_reason,
 )
-
-# Reuse the real-PKI builders of the relay suite (house pattern: import plain
-# helpers, define fixtures locally — tests.test_relay_rotation_579.py does the same).
 from tests.test_relay_listener import (
     ALLOWED,
     SERVER_CN,
@@ -79,6 +76,15 @@ from tests.test_relay_listener import (
     _write_cert_only,
     _write_dir,
 )
+
+# Reuse the real-PKI builders of the relay suite (house pattern: import plain
+# helpers, define fixtures locally — tests.test_relay_rotation_579.py does the same).
+#
+# And the operational-fault check itself, shared rather than copied (refs leg 2418): the sibling
+# cell in tests.test_relay_peer_executor_serial_586.py cured the same digit dependence first, so
+# one import keeps the two journals read by ONE rule instead of two rules that can drift. The
+# fixture cell below pins both directions on THIS file's journal shape.
+from tests.test_relay_peer_executor_serial_586 import _assert_no_operational_fault
 
 RELAY_LOGGER = "venya.executor.relay"
 
@@ -370,7 +376,7 @@ class TestGateAtTheListener:
             listener.stop()
         lines = _relay_lines(caplog)
         assert "403 REVOKED" in lines, lines
-        assert "503" not in lines, lines
+        _assert_no_operational_fault(lines)  # a port's digits are not a fault; the status token is
 
     def test_bootstrap_refusal_is_named_apart_from_revocation(self, gate_pk, caplog):
         """DoD point 3: a reader must be able to tell 'revoked' from 'broken'.
@@ -551,6 +557,28 @@ class TestRefusalIsRecorded:
             assert resp_ok.status_code == 200, resp_ok.text
         finally:
             listener.stop()
+
+
+class TestTheGateJournalIsReadForTheTokenNotTheDigits:
+    """#741's shape at THIS door (refs leg 2418): fixtures, no listener, no handshake.
+
+    The cell above reads a real listener's journal, whose ``host:port`` field the kernel fills in,
+    so the instrument deciding "was there a fault?" is proved on text we control — a port carrying
+    the digits reads clean, and a real status token still fails with the journal in its message.
+    """
+
+    @pytest.mark.parametrize("port", [18503, 5030, 50312])
+    def test_port_digits_carrying_503_are_not_an_operational_fault(self, port: int) -> None:
+        journal = f"Relay :8443 refused a new connection from 127.0.0.1:{port} — {REFUSE_REVOKED}"
+        assert "503" in journal, "the fixture lost its digits — the cell would prove nothing"
+        _assert_no_operational_fault(journal)
+
+    @pytest.mark.parametrize("fault", [REFUSE_NO_ANSWER, REFUSE_NOT_WIRED])
+    def test_a_real_503_status_token_is_still_an_operational_fault(self, fault: str) -> None:
+        journal = f"Relay :8443 refused a new connection from 127.0.0.1:41893 — {fault}"
+        with pytest.raises(AssertionError) as excinfo:
+            _assert_no_operational_fault(journal)
+        assert fault in str(excinfo.value), "the failure message must carry the journal, as the cell's did"
 
 
 def _drive_to_threshold(daemon_config, answer):
