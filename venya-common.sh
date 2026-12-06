@@ -509,7 +509,64 @@ venya_download_tarball() {
 
 # --- 11. Extract tarball ---
 
+# Paths inside INSTALL_DIR that a stale-file purge must never remove (#754). Each is a
+# runtime or config artifact the installer manages in-tree that is NOT ref code, so it
+# never confuses filename-based face identification, and each is rebuilt or rewritten by
+# the installer right after extraction:
+#   .venv               the virtualenv — venya_create_venv rebuilds it after extraction
+#   .local              the uv-managed Python toolchain (UV_PYTHON_INSTALL_DIR)
+#   .deploy-stamp       deploy-freshness stamp — rewritten by the installer after extraction
+#   .env                the env/config file (#826 class) — may carry operator values
+#   packages/*/target   the cargo build cache — purging forces a full Rust rebuild for no gain
+# Key material, the CA and TLS are deliberately absent from this list: they live under
+# /etc/venya and /var/lib/venya, OUTSIDE INSTALL_DIR, so an in-tree purge cannot reach them
+# (protected by location, the #826 boundary).
+venya_stale_is_protected() {
+    case "$1" in
+        .venv|.venv/*|.local|.local/*|.deploy-stamp|.env) return 0 ;;
+        packages/*/target|packages/*/target/*) return 0 ;;
+    esac
+    return 1
+}
+
 venya_extract_tarball() {
+    # Stale-file purge (#754): before extraction, name and remove files present in the
+    # incumbent tree that the incoming tarball does not carry. tar only adds or overwrites,
+    # so a file the previous release shipped and this one dropped (the ticket's measured
+    # case: an alembic version file the ref lacks) survives an rc-0 load and makes
+    # filename-based face identification answer the wrong face — an operator who trusts that
+    # answer wipes a healthy host. The ref's file set is enumerated from THIS tarball, never
+    # a hardcoded list. Protected paths are never removed; the tarball is removed only after
+    # extraction; INSTALL_DIR itself is never removed.
+    if [ -d "$INSTALL_DIR" ] && [ -f "$TARBALL_FILE" ]; then
+        local -A ref_files=()
+        local entry rel f frel removed=0
+        while IFS= read -r entry; do
+            case "$entry" in */) continue ;; esac   # a directory member is not a file to keep
+            rel="${entry#*/}"                        # strip the top component, matching --strip-components=1
+            [ -n "$rel" ] || continue
+            ref_files["$rel"]=1
+        done < <(tar tzf "$TARBALL_FILE")
+
+        # Never purge on an empty or unreadable reference set — that would delete the whole
+        # unprotected tree. A valid tarball lists many files, so zero is a fault, not a face.
+        if [ "${#ref_files[@]}" -eq 0 ]; then
+            warn "Stale-file purge (#754) skipped: the incoming tarball listed no files — refusing to purge the incumbent tree on an empty reference set."
+        else
+            while IFS= read -r -d '' f; do
+                frel="${f#"$INSTALL_DIR"/}"
+                [ -n "${ref_files[$frel]+x}" ] && continue       # the ref carries it — keep
+                venya_stale_is_protected "$frel" && continue      # protected — keep
+                rm -f -- "$f"
+                info "Removed stale file the incoming release does not carry: $frel"
+                removed=$((removed + 1))
+            done < <(find "$INSTALL_DIR" -type f -print0)
+            if [ "$removed" -gt 0 ]; then
+                info "Stale-file purge (#754): removed $removed file(s) absent from the incoming release."
+            fi
+        fi
+    fi
+
     mkdir -p "$INSTALL_DIR"
     tar xzf "$TARBALL_FILE" -C "$INSTALL_DIR" --strip-components=1
     rm -f "$TARBALL_FILE"
