@@ -3,8 +3,11 @@
 > **How to read this page.** Sections 1-5 are written from the product's own shipped
 > surfaces: the CLI help text, the CLI refusal text, the Windows installer's printed
 > warnings, and the server constants. Every command printed here was read in
-> `packages/cli/src/venya_cli/cli.py` (`create_parser`, verified at `dev` `7b055e4`), and
-> every quoted clause cites the file and symbol it came from.
+> `packages/cli/src/venya_cli/cli.py` (`create_parser`), and every quoted clause names the file
+> and the SYMBOL it came from. The cites name a symbol instead of a line number on purpose: a
+> symbol can be checked on any machine, including one holding nothing but the installed
+> artifact, while a line number rots at the next edit and lands a reader inside a different
+> function (iid 779). Where a number still appears on this page it is a dated record and says so.
 > **Section 6 is different: each cell carries its own run status, and cells 2 and 3 are now
 > RUN AND PASSING.** The only Windows physical this page held when section 6 was written was a
 > read-only guest preflight (section 6 says which reads and when); no install, ceremony, or
@@ -20,14 +23,14 @@ certificate. Three numbers describe it, and they are not interchangeable:
 
 | Number | What it is | Where it is set |
 |---|---|---|
-| **60 minutes** | the lifetime of a person's certificate | `ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600`, `packages/server/src/server/ca.py:803` (module-level, the `# --- Admin CA constants ---` block) |
+| **60 minutes** | the lifetime of a person's certificate | `ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600`, in `packages/server/src/server/ca.py` (module-level, the `# --- Admin CA constants ---` block) |
 | **90 days** | the lifetime of the core's own machine-plane pair | `ADMIN_CERT_VALIDITY_DAYS = 90`, same module, consumed by `AdminCAManager.sign_admin_cert` |
-| **15 characters** | the length floor on the passphrase that protects the key this page's renewal writes | `MIN_PASSPHRASE_CODE_POINTS = 15`, `packages/cli/src/venya_cli/commands.py:4497` |
+| **15 characters** | the length floor on the passphrase that protects the key this page's renewal writes | `MIN_PASSPHRASE_CODE_POINTS = 15`, in `packages/cli/src/venya_cli/commands.py` |
 
 The 60-minute value is not a remembered convention: it is consumed at signing time
-(`packages/server/src/server/routes/admin_certs.py:317`, inside `async def
-admin_issue_cert`, which calls `AdminCAManager.sign_admin_csr` with
-`lifetime_seconds=ADMIN_SHORT_CERT_LIFETIME_SECONDS`), and a test pins the number so it
+(inside `async def admin_issue_cert` in
+`packages/server/src/server/routes/admin_certs.py`, which calls `AdminCAManager.sign_admin_csr`
+with `lifetime_seconds=ADMIN_SHORT_CERT_LIFETIME_SECONDS`), and a test pins the number so it
 cannot drift unremembered — `packages/server/tests/test_clock_skew_fraction_rf7.py:55`,
 `assert ADMIN_SHORT_CERT_LIFETIME_SECONDS == 3600` in
 `TestToleranceFractionInterlock.test_lifetime_constant_is_the_ruled_60_minutes`.
@@ -60,10 +63,9 @@ venya admin cert status
 
 This is the read that never needs a desktop — the ruled reason it exists is that a headless
 job must be able to pre-flight its own credential "without hiding a ceremony inside the
-check" (`cmd_admin_cert_status` docstring, `packages/cli/src/venya_cli/commands.py:1754-1755`,
-citing dossier §4.5). Its own shipped help says the same, quoted from
-`packages/cli/src/venya_cli/cli.py:486-488` (`create_parser`, the `admin cert` group
-description):
+check" (`cmd_admin_cert_status` docstring, in `packages/cli/src/venya_cli/commands.py`,
+citing dossier §4.5). Its own shipped help says the same, quoted from `create_parser` in
+`packages/cli/src/venya_cli/cli.py` — the `admin cert` group description:
 
 > `status` is read-local — it reads the certificate only, with no request, no security-key
 > ceremony and no private key.
@@ -72,15 +74,15 @@ It works with `VENYA_ADMIN_KEY` unset, because the lifetime question needs only 
 half. Read the certificate from a remote session, decide whether the window is big enough
 for the job, and renew at the console only if it is not.
 
-Flags (all read from `cli.py:497-520`; full table in
+Flags (all read from the `admin_cert_status_parser` block in `cli.py`; full table in
 [cli-reference.md](cli-reference.md), which is generated):
 
 - `--cert-path` — the certificate to read (default `$VENYA_ADMIN_CERT`).
 - `--within MINUTES` — also advise renewing if it dies inside that job window. The advisory
   never changes the exit code.
 
-Three answers, and the order is the shipped one (`cmd_admin_cert_status`,
-`packages/cli/src/venya_cli/commands.py:1751`):
+Three answers, and the order is the shipped one (`cmd_admin_cert_status` in
+`packages/cli/src/venya_cli/commands.py`):
 
 1. no readable certificate, or one outside its validity window → one sentence on stderr
    naming `venya admin cert renew`, exit non-zero;
@@ -90,7 +92,7 @@ Three answers, and the order is the shipped one (`cmd_admin_cert_status`,
 One honesty clause ships with the readout: every number is computed against **this
 workstation's clock**, not the core's. A certificate that reads "not yet valid" locally
 almost always means clock skew, and the refusal says so and tells you to fix the clock first
-(`admin_cert_expiry_refusal`, `packages/cli/src/venya_cli/commands.py:1737-1746`).
+(`admin_cert_expiry_refusal` in `packages/cli/src/venya_cli/commands.py`).
 
 ## 3. Renew it — a session, then one ceremony at the desktop
 
@@ -101,12 +103,14 @@ venya login <user-id>          # a session bearer, from a user enrolled on this 
 venya admin cert renew         # one touch mints a fresh 60-minute certificate
 ```
 
-Both lines are shipped surfaces: `login` is `cli.py:870`
-(`subparsers.add_parser("login", help="Authenticate with a security key")`), `renew` is
-`cli.py:523-535` (`admin_cert_sub.add_parser("renew", ...)`).
+Both lines are shipped surfaces, both in `packages/cli/src/venya_cli/cli.py`: `login` is the
+`subparsers.add_parser("login", help="Authenticate with a security key")` call, and this page's
+`renew` is `admin_cert_renew_parser`, the `admin_cert_sub.add_parser("renew", ...)` call. The
+executor has a `cert renew` of its own (`cert_renew_parser`) on a different plane — the two
+verbs are not each other's.
 
-The renewal needs a **session, not a certificate**. Its help states it, quoted from
-`cli.py:527-533`:
+The renewal needs a **session, not a certificate**. Its help states it, quoted from the
+`help=` of `admin_cert_renew_parser` in `cli.py`:
 
 > Mint a fresh short-lived admin certificate from the core and write the certificate and its
 > NEW private key locally, atomically. This needs a login session (run `venya login` first)
@@ -116,15 +120,16 @@ The renewal needs a **session, not a certificate**. Its help states it, quoted f
 
 So an expired certificate does not lock you out of renewing it — that is the point of the
 design. And a renewal attempted with no session is refused locally before any dial
-(`cmd_admin_cert_renew`, `packages/cli/src/venya_cli/commands.py:1902-1910`): *"`venya admin
+(`cmd_admin_cert_renew` in `packages/cli/src/venya_cli/commands.py`): *"`venya admin
 cert renew` needs a login session, not an admin certificate — no session bearer is
 available, so nothing was sent and the security key was not asked for."*
 
-The refusal order is deliberately cheap-first (`commands.py:1889-1928`): nowhere to write →
+The refusal order is deliberately cheap-first (the order inside `cmd_admin_cert_renew` in
+`commands.py`): nowhere to write →
 no session → no passphrase → too-short passphrase → only then the ceremony and the mint. A
 key touch is never spent on a request this workstation was not allowed to store.
 
-Flags (`cli.py:536-572`):
+Flags (the `admin_cert_renew_parser` block in `cli.py`):
 
 - `--cert-path` / `--key-path` — **output** paths (defaults `$VENYA_ADMIN_CERT` /
   `$VENYA_ADMIN_KEY`). `renew` never reads a certificate from them.
@@ -132,34 +137,34 @@ Flags (`cli.py:536-572`):
 - `--user-id` — authenticate as a named user for the login session (default from config).
 
 There is no stdout escape for the pair on purpose: the certificate and its key are a matched
-pair and the key never crosses the CLI boundary (`cli.py:561-566`, stated in the shipped
-comment). Name both output paths if you do not want the configured pair overwritten.
+pair and the key never crosses the CLI boundary (stated in the shipped comment on
+`admin_cert_renew_parser` in `cli.py`). Name both output paths if you do not want the configured
+pair overwritten.
 
 ## 4. The Windows limitation, in the product's own words
 
 Two shipped surfaces say this, and this page quotes rather than rephrases them.
 
-`packages/cli/src/venya_cli/cli.py:489-491` — `create_parser`, the `admin cert` group
-description:
+`create_parser` in `packages/cli/src/venya_cli/cli.py` — the `admin cert` group description:
 
 > on Windows that ceremony opens only from an interactive desktop session, not from a remote
 > or scheduled shell.
 
-`packages/cli/src/venya_cli/commands.py:1733-1734` — `admin_cert_expiry_refusal`, the text
-printed on every expired-certificate refusal:
+`admin_cert_expiry_refusal` in `packages/cli/src/venya_cli/commands.py` — the text printed on
+every expired-certificate refusal:
 
 > Repair: run `venya admin cert renew`, then re-run this command. On Windows that ceremony
 > opens only from an interactive desktop session, not from a remote or scheduled shell.
 
 The installer prints the same rule before you ever need it
-(`install-venya-cli.ps1:339-341`):
+(`install-venya-cli.ps1`, the "INTERACTIVE DESKTOP" rule it prints):
 
 > FIDO2 ceremonies require an INTERACTIVE DESKTOP session: `venya init` / `venya login` /
 > `venya credential add` — They cannot run over SSH or WinRM (the platform API needs a
 > foreground window).
 
-The mechanism behind it is in the CLI's own client factory (`_make_webauthn_client`,
-`packages/cli/src/venya_cli/fido2_client.py:137-167`): on Windows the ceremony routes to the
+The mechanism behind it is in the CLI's own client factory (`_make_webauthn_client` in
+`packages/cli/src/venya_cli/fido2_client.py`): on Windows the ceremony routes to the
 platform WebAuthn API (`WindowsClient`), the OS owns device enumeration, the PIN dialog and
 the presence prompt, and there is deliberately **no fallback** to the raw HID path — the raw
 path is admin-only since Windows 10 1903 and would fail silently instead of telling you
@@ -168,15 +173,15 @@ anything. A machine without the platform API gets an explicit refusal naming the
 Two consequences that are not limitations, stated because they are often mistaken for ones:
 
 - **The ceremony does not need elevation.** Install is elevated, use is not
-  (`install-venya-cli.ps1:18` — "REQUIRES ADMINISTRATOR RIGHTS", and `:25` — "Standard users
+  (`install-venya-cli.ps1` — "REQUIRES ADMINISTRATOR RIGHTS", and "Standard users
   need no rights to USE the CLI"; same rule in [installation.md](installation.md) under the
   Windows workstation entry). Run every `venya` command, ceremonies included, from a standard
   terminal, and the OS dialog owns the PIN and the touch — the terminal never asks for a PIN
-  in text (`_win_ceremony_hint` docstring, `commands.py:300-309` on the platform dialogs, and
-  the shipped hint wording at `commands.py:312-317`).
+  in text (`_win_ceremony_hint` docstring in `commands.py` on the platform dialogs, and
+  the shipped hint wording that function returns).
 - **Per-user state is per-profile.** `%APPDATA%\venya\config.json` and the core CA that
   `venya setup` installs beside it belong to the account that runs them
-  (`default_config_dir`, `packages/cli/src/venya_cli/api_client.py:35-47`, win32 branch).
+  (`default_config_dir` in `packages/cli/src/venya_cli/api_client.py`, win32 branch).
   Anything fixed under one account does nothing for another.
 
 ## 5. What to do, in order
@@ -191,11 +196,11 @@ Using only surfaces that exist at this tip:
    physical (or VM-console) desktop session, not SSH, not WinRM, not a scheduled task.
 3. **Open a standard, non-elevated terminal there, in the same account that will use the
    credential.** A new terminal, so the machine PATH the installer wrote is in scope
-   (`install-venya-cli.ps1:352-354`: "open a NEW terminal so the machine PATH refreshes").
+   (`install-venya-cli.ps1`: "open a NEW terminal so the machine PATH refreshes").
 4. **Bootstrap once per account, if that account has no profile yet:**
    `venya setup <core-host>` — saves the server URL and installs the core's CA as `ca.crt`
    beside `config.json`, and prints the certificate fingerprint for out-of-band confirmation
-   (`cli.py:875-882`; `cmd_setup`). Use the product command, never a hand-copied CA file.
+   (`cli.py`'s `setup_parser` block; `cmd_setup`). Use the product command, never a hand-copied CA file.
    Pin it when you can: `--ca-sha256`.
 5. **Make sure the passphrase is in that environment before you start:**
    `VENYA_ADMIN_CA_KEY_PASSPHRASE` set to a value of at least 15 characters. `renew` refuses
@@ -205,8 +210,8 @@ Using only surfaces that exist at this tip:
    Windows security dialog opens and owns the PIN and the touch; when the terminal prints its
    `Windows:` line, follow it — the renewal's elevation is an assertion, and the shipped hint
    for that kind tells you to use your REGISTERED key and to plug it in if the dialog asks
-   (`_win_ceremony_hint`, `packages/cli/src/venya_cli/commands.py:312-317`; printed by the
-   elevation step at `commands.py:1979-1981`).
+   (`_win_ceremony_hint` in `packages/cli/src/venya_cli/commands.py`; printed by the
+   elevation step inside `cmd_admin_cert_renew`).
 7. **Confirm, then continue remotely:** `venya admin cert status` again. The renewed pair's
    limit in §1 applies — the core's own machine-plane pair is what carries admin commands
    that need certificate auth today.
@@ -214,7 +219,7 @@ Using only surfaces that exist at this tip:
 If you cannot reach a console and the job must run now: the machine-plane pair on the core
 itself is the headless path, and it stays on that host — see
 [installation.md](installation.md) §3, and the shipped refusal that stops the wrong move
-(`packages/cli/src/venya_cli/api_client.py:453-458`, `APIClient.__init__`):
+(the refusal text in `APIClient.__init__`, `packages/cli/src/venya_cli/api_client.py`):
 
 > `VENYA_ADMIN_CERT` points at …, which does not exist. **Do not copy the core's admin pair
 > here — it names the core, not a person.** Run `venya setup <core>` and `venya login
@@ -224,7 +229,7 @@ That refusal is the answer to "can I just bring the core's credential to my lapt
 and the route forward is the ceremony above.
 
 Authenticator reset and PIN set/change are not CLI operations on Windows; the vendor tool
-owns them (`install-venya-cli.ps1:342-343`).
+owns them (`install-venya-cli.ps1`, the authenticator-reset guidance it prints).
 
 ## 6. Physical cells — status as run
 
@@ -331,7 +336,7 @@ is an operator act at the desk and it is held there, not here. The `PROTECTED=0`
 evidence about DACLs, and are named as corroboration — they are not that read. The guest preflight
 and the #628 history follow.
 
-> the shipped installer aborts at `install-venya-cli.ps1:163` (`uv.exe missing after
+> the shipped installer aborts in `install-venya-cli.ps1` (`uv.exe missing after
 > extraction`) when `VENYA_INSTALL_DIR` contains PowerShell wildcard characters, because that
 > check uses `-Path` semantics while #493's fix covered only the ACL-gate enumeration; filed
 > as #628, whose fix merged at `664f267`; the sentence above is history — the gate messages have
@@ -365,7 +370,7 @@ and the #628 history follow.
   elevated, use = unelevated, and that is by design" (the Windows venue law 4, `f08a61a`; the
   same split is in [installation.md](installation.md): "Elevated **install**, unelevated
   **use**"). The installer says so itself — it refuses an unelevated run outright at
-  `install-venya-cli.ps1:83-91` ("Administrator rights are REQUIRED to install the Venya CLI
+  `install-venya-cli.ps1` ("Administrator rights are REQUIRED to install the Venya CLI
   on Windows", the same junction reason). The standard-user half of this cell is therefore its
   paired assertion: it is proven **after** the install, at `venyastd`'s own console in a
   non-elevated terminal, that the installed files are readable there.
@@ -400,14 +405,14 @@ and the #628 history follow.
   1. a run that enumerates zero files under an existing `$Base` must print
      `ACL check could not verify any file: 0 file(s) enumerated … Refusing to report a pass`
      and exit 1 — a gate that read nothing must never read as a pass
-     (`install-venya-cli.ps1:275-277`; **observed printing this line, in a harness, exit 1**);
+     (`install-venya-cli.ps1:275-277` at that same commit; **observed printing this line, in a harness, exit 1**);
   2. any file whose ACL reports `AreAccessRulesProtected` must fail the install with the
      shipped message naming `--link-mode copy` as the likely cause
-     (`install-venya-cli.ps1:270-271`; **not yet observed** — the scenario that reached this arm
+     (`install-venya-cli.ps1:270-271` at that same commit; **not yet observed** — the scenario that reached this arm
      never applied a protected DACL);
   3. an item that errors during enumeration or ACL-read must be disclosed as
      `ACL check INCOMPLETE: N item(s) … NOT checked`, not counted as verified
-     (`install-venya-cli.ps1:279-280`; **not yet observed** — same reason, and a deny-on-read
+     (`install-venya-cli.ps1:279-280` at that same commit; **not yet observed** — same reason, and a deny-on-read
      file does not fail an elevated `Get-Acl`, so the scenario needs to break enumeration).
 - **Why this cell is not optional:** the `--link-mode copy` posture is what keeps hardlinked
   files from inheriting the installing administrator's security descriptor, and this gate is
@@ -447,8 +452,9 @@ re-image or a new core index puts them back on the list.
   as the CLI's own error text, never as a silent hang or a "No FIDO2 devices found" that
   points at the wrong cause.
 - **Record the server-side half, not just the client-side claim:** the login is proven by the
-  core's own `WebAuthnCredential` row (`packages/core/src/core/iam/models.py:583`, table
-  `webauthn_credentials`) — `last_used_at` fresh (`:608`), `sign_count` advanced (`:595`) —
+  core's own `WebAuthnCredential` row (`WebAuthnCredential` in
+  `packages/core/src/core/iam/models.py`, table
+  `webauthn_credentials`) — `last_used_at` fresh, `sign_count` advanced —
   beside the matching login-completion request, with the baseline re-read immediately before
   the attempt. `sign_count` is an authenticator counter, so read it as "the key signed and the
   server verified", never as a login count.
@@ -466,7 +472,8 @@ carry (parser error quoted under Cell 2). It runs on the current installed CLI.
   session, renew refuses and sends nothing; with `VENYA_ADMIN_CA_KEY_PASSPHRASE` unset or
   shorter than 15 characters, renew refuses BEFORE any key touch.
 - **Paired rejection:** an EXPIRED certificate must still be renewable (the mint is bound to
-  the session, so the old leaf is not presented — `cli.py:530-532`), while an expired
+  the session, so the old leaf is not presented — the `admin_cert_renew_parser` help in
+  `cli.py`), while an expired
   certificate presented to an ordinary admin command must be refused locally with the ONE
   expiry wording and no dial at all.
 
