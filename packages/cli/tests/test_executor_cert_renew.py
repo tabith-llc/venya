@@ -121,6 +121,19 @@ def _venya_config_ca(tmp_path, monkeypatch):
     return cfg_dir
 
 
+def _public_key_bytes(private_key) -> bytes:
+    """The SPKI DER of a key's public half — the instrument for "is this the same key?".
+
+    The renew writer emits the private key passphrase-encrypted (#565), so the bytes sitting at the
+    key path differ between two renewals even when the key material is one and the same key.
+    Comparing files therefore cannot answer the question the renewal guard asks; comparing public
+    material can, and needs no passphrase to state.
+    """
+    return private_key.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+
+
 def _make_renew_response():
     """Create a mock server response for certificate renewal."""
     now = datetime.now(UTC)
@@ -179,9 +192,12 @@ def _make_mock_httpx_client(post_response=None, post_error=None, get_response=No
 class TestRenewSuccess:
     """Tests for successful certificate renewal."""
 
-    def test_renew_success(self, tmp_path, capsys):
+    def test_renew_success(self, tmp_path, capsys, executor_key_passphrase):
         """Renewal succeeds: new key+CSR, mTLS auth, files saved, correct output."""
-        cert_path, key_path, _ = _setup_cert_files(tmp_path)
+        cert_path, key_path, incumbent_key = _setup_cert_files(tmp_path)
+        # Held for the guard below: a renewal that re-wrote the incumbent key would satisfy
+        # "non-empty" and satisfy nothing else.
+        original_public = _public_key_bytes(incumbent_key)
 
         args = MagicMock()
         args.cert_path = str(cert_path)
@@ -207,6 +223,13 @@ class TestRenewSuccess:
         new_key_data = key_path.read_bytes()
         assert new_key_data != b""
         assert b"PRIVATE KEY" in new_key_data
+        # refs leg 2422 — the comment above has always asked for this comparison; the code now
+        # makes it, on KEY MATERIAL rather than on the file: the writer emits the key encrypted
+        # (#565), so two renewals of the SAME key still write different bytes. A guard that
+        # compared files would call a re-mint of the incumbent key a rotation, which is the one
+        # outcome a renewal must never report as success.
+        renewed_key = serialization.load_pem_private_key(new_key_data, password=executor_key_passphrase.encode("utf-8"))
+        assert _public_key_bytes(renewed_key) != original_public, "the renewal wrote the incumbent key back"
 
         # Verify new cert was written
         new_cert_data = cert_path.read_bytes()
@@ -215,6 +238,46 @@ class TestRenewSuccess:
         # Verify CA cert was saved
         ca_cert_path = tmp_path / "ca.crt"
         assert ca_cert_path.exists()
+
+    def test_a_renewal_that_hands_back_the_incumbent_key_is_caught_by_the_guard(
+        self, tmp_path, monkeypatch, executor_key_passphrase
+    ):
+        """The guard's teeth, planted (refs leg 2422).
+
+        The comment above has always asked for a comparison with the original key; the code checked
+        only that the file was non-empty, which a renewal that re-wrote the incumbent key satisfies
+        just as well as a real rotation. This cell makes that outcome happen on purpose — the key
+        generator hands the incumbent key back — and pins all three halves of the claim: the old
+        check passes, a FILE comparison also passes (the envelope is re-encrypted, so its bytes
+        differ), and the key-material comparison the comment asked for is the one that fires.
+        """
+        cert_path, key_path, incumbent_key = _setup_cert_files(tmp_path)
+        original_key_pem = key_path.read_bytes()
+        original_public = _public_key_bytes(incumbent_key)
+
+        args = MagicMock()
+        args.cert_path = str(cert_path)
+        args.key_path = None
+        args.core_url = "https://venya-core"
+
+        with (
+            patch("venya_cli.commands.httpx2.Client", return_value=_make_mock_httpx_client()),
+            patch(
+                "cryptography.hazmat.primitives.asymmetric.ec.generate_private_key",
+                lambda _curve: incumbent_key,
+            ),
+        ):
+            from venya_cli.commands import executor_cert_renew
+
+            assert executor_cert_renew(args) == 0
+
+        new_key_data = key_path.read_bytes()
+        assert new_key_data != b"" and b"PRIVATE KEY" in new_key_data, "the old check no longer discriminates"
+        assert new_key_data != original_key_pem, "the re-encryption no longer changes the file's bytes"
+        renewed_key = serialization.load_pem_private_key(new_key_data, password=executor_key_passphrase.encode("utf-8"))
+        assert _public_key_bytes(renewed_key) == original_public, "the planted keygen did not take effect"
+        with pytest.raises(AssertionError, match="the renewal wrote the incumbent key back"):
+            assert _public_key_bytes(renewed_key) != original_public, "the renewal wrote the incumbent key back"
 
     def test_renew_env_server_url_honored(self, tmp_path, capsys):
         """Per-command env cell (ticket cli-core-url-server-url-naming-split):
