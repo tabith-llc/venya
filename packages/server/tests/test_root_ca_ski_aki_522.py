@@ -79,6 +79,26 @@ def _make_csr(executor_id: str) -> tuple[x509.CertificateSigningRequest, ec.Elli
     return csr, key
 
 
+def _flake594_capture(extra, tmp_path, proc) -> str:
+    """#594 AC1 capture: the env words a FAILING run must carry — openssl version, resolved
+    binary path, OPENSSL_CONF, the tmp_path, which `([], ["-x509_strict"])` iteration failed,
+    and the full streams. Built ONLY on failure (the assert message is lazy), so the success
+    path reads nothing new and asserts exactly what it always asserted. Capture-only: this
+    helper changes no pass/fail behavior and names no fix — the lead rules on the words."""
+    import os
+    import shutil
+    import subprocess
+
+    version = subprocess.run(["openssl", "version"], capture_output=True, text=True, check=False)
+    return (
+        f"\n#594-AC1-capture: openssl_version={version.stdout.strip()!r}"
+        f" openssl_path={shutil.which('openssl')!r}"
+        f" OPENSSL_CONF={os.environ.get('OPENSSL_CONF')!r}"
+        f" tmp_path={str(tmp_path)!r} failed_iteration={extra!r}"
+        f" stdout={proc.stdout!r} stderr={proc.stderr!r}"
+    )
+
+
 class TestRootCaSkiAki522:
     def test_ac1_minted_root_carries_ski_and_self_aki(self, root):
         """AC1 (RED at HEAD): SKI is the digest of the root's own public key
@@ -201,4 +221,6 @@ class TestRootCaSkiAki522:
                 text=True,
                 check=False,
             )
-            assert proc.returncode == 0, f"openssl verify {extra} failed: {proc.stdout}{proc.stderr}"
+            assert (
+                proc.returncode == 0
+            ), f"openssl verify {extra} failed: {proc.stdout}{proc.stderr}" + _flake594_capture(extra, tmp_path, proc)
