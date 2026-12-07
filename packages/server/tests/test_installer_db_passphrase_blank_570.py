@@ -155,7 +155,7 @@ def _run_block(
         f"INSTALL_DIR={str(install_dir)!r}\n"
         f". {str(block_path)!r}\n"
         'echo "CELL-AFTER-LADDER"\n'
-        'printf \'VENYA_DB__PASSPHRASE=%s\\n\' "$DB_PASSPHRASE" >> "$INSTALL_DIR/env-standin"\n'
+        'printf "VENYA_DB__PASSPHRASE=\'%s\'\\n" "$DB_PASSPHRASE" >> "$INSTALL_DIR/env-standin"\n'
         'echo "CELL-VALUE=[${DB_PASSPHRASE}]"\n',
         encoding="utf-8",
     )
@@ -231,8 +231,10 @@ def test_source_pin_the_gate_asks_materiality_not_emptiness():
     ), "the supplied? half of the rotation test must ask materiality too (same path as unset)"
     assert 'DB_PASSPHRASE_SUPPLIED="${DB_PASSPHRASE//[[:space:]]/}"' in _core_source()
     # What TRAVELS is the operator's bytes. A trimmed write is the failure mode.
-    write_line = _core_source().split("printf 'VENYA_DB__PASSPHRASE=")[1].splitlines()[0]
-    assert write_line.startswith('%s\\n\' "$DB_PASSPHRASE"'), write_line
+    # #860: the writer single-quotes the value (shell-sourceable, dotenv-identical);
+    # the pin follows the shipped shape and still asks the raw $DB_PASSPHRASE.
+    write_line = _core_source().split('printf "VENYA_DB__PASSPHRASE=')[1].splitlines()[0]
+    assert write_line.startswith('\'%s\'\\n" "$DB_PASSPHRASE"'), write_line
     assert "DB_PASSPHRASE_SUPPLIED" not in write_line
 
 
@@ -283,7 +285,7 @@ class TestBlankRefuses:
         assert "Enter server encryption passphrase" in out, f"no prompt on the TTY path: {out!r}"
         assert rc == 0, out
         assert f"CELL-VALUE=[{TYPED}]" in out, out
-        assert _written_lines(install_dir) == [f"VENYA_DB__PASSPHRASE={TYPED}"], _written_lines(install_dir)
+        assert _written_lines(install_dir) == [f"VENYA_DB__PASSPHRASE='{TYPED}'"], _written_lines(install_dir)
 
     def test_n3_blank_explicit_env_over_a_stored_value_takes_the_reuse_path(self, tmp_path):
         """ "Same path as unset", literally — the half the ruling names and the ship missed.
@@ -299,7 +301,7 @@ class TestBlankRefuses:
         assert REUSE_INFO_MARK in out, out
         assert ROTATION_ABORT not in out, "the wrong rotation alarm fired again"
         assert _stored_lines(install_dir) == [f"VENYA_DB__PASSPHRASE={REAL}"], _stored_lines(install_dir)
-        assert _written_lines(install_dir) == [f"VENYA_DB__PASSPHRASE={REAL}"], _written_lines(install_dir)
+        assert _written_lines(install_dir) == [f"VENYA_DB__PASSPHRASE='{REAL}'"], _written_lines(install_dir)
 
 
 class TestStoredBlankIsPreservedNotRotated:
@@ -320,7 +322,7 @@ class TestStoredBlankIsPreservedNotRotated:
         assert rc == 0, out
         assert REUSE_INFO_MARK in out, out
         assert _stored_lines(install_dir) == ["VENYA_DB__PASSPHRASE= "], "the re-run rewrote the stored blank"
-        assert _written_lines(install_dir) == ["VENYA_DB__PASSPHRASE= "], _written_lines(install_dir)
+        assert _written_lines(install_dir) == ["VENYA_DB__PASSPHRASE=' '"], _written_lines(install_dir)
 
     def test_n5_a_real_disagreement_still_aborts_byte_for_byte(self, tmp_path):
         """The paired negative of N3: the right half of that test is still a REAL compare.
@@ -356,7 +358,7 @@ class TestRealPassphrasesAreUntouched:
         """
         rc, out, install_dir = _run_block(tmp_path, env_value=REAL, stored_line=None)
         assert rc == 0, out
-        assert _written_lines(install_dir) == [f"VENYA_DB__PASSPHRASE={REAL}"], _written_lines(install_dir)
+        assert _written_lines(install_dir) == [f"VENYA_DB__PASSPHRASE='{REAL}'"], _written_lines(install_dir)
         assert f"CELL-VALUE=[{REAL}]" in out, out
 
     def test_p2_stored_real_value_reused_when_it_matches(self, tmp_path):
@@ -365,7 +367,7 @@ class TestRealPassphrasesAreUntouched:
         rc, out, install_dir = _run_block(tmp_path, env_value=REAL, stored_line=stored)
         assert rc == 0, out
         assert REUSE_INFO_MARK in out, out
-        assert _written_lines(install_dir) == [f"VENYA_DB__PASSPHRASE={REAL}"], _written_lines(install_dir)
+        assert _written_lines(install_dir) == [f"VENYA_DB__PASSPHRASE='{REAL}'"], _written_lines(install_dir)
 
 
 class TestTheRecordStaysHonest:

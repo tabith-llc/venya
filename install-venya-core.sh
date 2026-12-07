@@ -178,6 +178,11 @@ STORED_ENV_FILE="$INSTALL_DIR/.env"
 STORED_DB_PASSPHRASE=""
 if [ -f "$STORED_ENV_FILE" ]; then
     STORED_DB_PASSPHRASE=$(sed -n 's/^VENYA_DB__PASSPHRASE=//p' "$STORED_ENV_FILE" | head -n1)
+    # #860: the writer single-quotes values; strip that one layer here so the reuse
+    # path reads the operator's bytes. Legacy unquoted lines pass through unchanged.
+    case "$STORED_DB_PASSPHRASE" in
+        "'"*"'") STORED_DB_PASSPHRASE="${STORED_DB_PASSPHRASE#\'}"; STORED_DB_PASSPHRASE="${STORED_DB_PASSPHRASE%\'}" ;;
+    esac
 fi
 if [ -n "$STORED_DB_PASSPHRASE" ]; then
     # #570: the LEFT half of this test asks the SUPPLIED copy, because the ruling is that a
@@ -270,6 +275,10 @@ RECOVERY_PEPPER="${VENYA_RECOVERY_PEPPER:-}"
 STORED_RECOVERY_PEPPER=""
 if [ -f "$STORED_ENV_FILE" ]; then
     STORED_RECOVERY_PEPPER=$(sed -n 's/^VENYA_RECOVERY_CODE_PEPPER=//p' "$STORED_ENV_FILE" | head -n1)
+    # #860: strip the writer's quote layer, as above; legacy lines pass through.
+    case "$STORED_RECOVERY_PEPPER" in
+        "'"*"'") STORED_RECOVERY_PEPPER="${STORED_RECOVERY_PEPPER#\'}"; STORED_RECOVERY_PEPPER="${STORED_RECOVERY_PEPPER%\'}" ;;
+    esac
 fi
 if [ -n "$STORED_RECOVERY_PEPPER" ]; then
     if [ -n "$RECOVERY_PEPPER" ] && [ "$RECOVERY_PEPPER" != "$STORED_RECOVERY_PEPPER" ]; then
@@ -307,7 +316,9 @@ fi
 # still prompt / require the env. An explicitly-passed value must still
 # MATCH the stored one (the unchanged elif below) — no silent rotation.
 if [ -z "${VENYA_DB_PASSWORD:-}" ] && [ -f "$STORED_ENV_FILE" ]; then
-    VENYA_DB_PASSWORD=$(sed -n 's|^VENYA_DB_URL=postgresql://venya:\(.*\)@localhost/venya$|\1|p' "$STORED_ENV_FILE" | head -n1)
+    # #860: the optional leading/trailing quote keeps this reading BOTH the quoted
+    # writer shape and the legacy unquoted line (verified against both).
+    VENYA_DB_PASSWORD=$(sed -nE "s|^VENYA_DB_URL='?postgresql://venya:(.*)@localhost/venya'?$|\1|p" "$STORED_ENV_FILE" | head -n1)
     if [ -n "$VENYA_DB_PASSWORD" ]; then
         info "Existing install: reusing stored PostgreSQL password from $STORED_ENV_FILE (VENYA_DB_URL)."
     else
@@ -322,7 +333,8 @@ if [ -z "${VENYA_DB_PASSWORD:-}" ]; then
         exit 1
     fi
 elif [ -f "$STORED_ENV_FILE" ]; then
-    STORED_DB_PASSWORD=$(sed -n 's|^VENYA_DB_URL=postgresql://venya:\(.*\)@localhost/venya$|\1|p' "$STORED_ENV_FILE" | head -n1)
+    # #860: quote-optional, as at the reuse site above — both shapes read.
+    STORED_DB_PASSWORD=$(sed -nE "s|^VENYA_DB_URL='?postgresql://venya:(.*)@localhost/venya'?$|\1|p" "$STORED_ENV_FILE" | head -n1)
     if [ -n "$STORED_DB_PASSWORD" ] && [ "$VENYA_DB_PASSWORD" != "$STORED_DB_PASSWORD" ]; then
         error "VENYA_DB_PASSWORD does not match the password stored in $STORED_ENV_FILE (VENYA_DB_URL)."
         error "The PostgreSQL role keeps its original password on re-run; proceeding would"
@@ -1096,16 +1108,25 @@ if [ -f "$STORED_ENV_FILE" ]; then
 fi
 # #381: delete-then-create — a truncating > over an incumbent .env keeps its
 # stale mode; the chmod 600 below remains the final-state pin.
+#
+# #860: every value is single-quoted, and this comment states the rule ONCE for both
+# readers of this file: a POSIX shell sources it (set -a; . .env) and gets each value
+# verbatim — single quotes expand nothing, so spaces, $, backticks and inner double
+# quotes all arrive; pydantic's dotenv reader strips the surrounding single quotes and
+# reads the SAME value, JSON arrays intact. A value added to this block takes single
+# quotes. A value containing a single-quote character cannot be spelled for both
+# readers in this file format — reject or re-shape it at the prompt; never write it
+# unquoted (the pre-#860 RP_NAME line is the defect).
 rm -f "$INSTALL_DIR/.env"
 {
-    printf 'VENYA_HOST=127.0.0.1\n'
-    printf 'VENYA_DB_URL=postgresql://venya:%s@localhost/venya\n' "$VENYA_DB_PASSWORD"  # pragma: allowlist secret
-    printf 'VENYA_DB__DATABASE_URL=postgresql://venya_audit@/venya?host=/var/run/postgresql\n'
-    printf 'VENYA_DB__PASSPHRASE=%s\n' "$DB_PASSPHRASE"
-    printf 'VENYA_FIDO2__RP_ID=%s\n' "$CORE_HOSTNAME"
-    printf 'VENYA_FIDO2__RP_NAME=Venya Core\n'
-    printf 'VENYA_CORS__ORIGINS=["https://%s"]\n' "$CORE_HOSTNAME"
-    printf 'VENYA_RECOVERY_CODE_PEPPER=%s\n' "$RECOVERY_PEPPER"
+    printf "VENYA_HOST='127.0.0.1'\n"
+    printf "VENYA_DB_URL='postgresql://venya:%s@localhost/venya'\n" "$VENYA_DB_PASSWORD"  # pragma: allowlist secret
+    printf "VENYA_DB__DATABASE_URL='postgresql://venya_audit@/venya?host=/var/run/postgresql'\n"
+    printf "VENYA_DB__PASSPHRASE='%s'\n" "$DB_PASSPHRASE"
+    printf "VENYA_FIDO2__RP_ID='%s'\n" "$CORE_HOSTNAME"
+    printf "VENYA_FIDO2__RP_NAME='Venya Core'\n"
+    printf "VENYA_CORS__ORIGINS='[\"https://%s\"]'\n" "$CORE_HOSTNAME"
+    printf "VENYA_RECOVERY_CODE_PEPPER='%s'\n" "$RECOVERY_PEPPER"
 } > "$INSTALL_DIR/.env"
 
 if [ "$ADMIN_MTLS_ENABLED" = "true" ]; then
@@ -1120,9 +1141,9 @@ if [ "$ADMIN_MTLS_ENABLED" = "true" ]; then
     # (middleware/auth.py). Seeding it from $ADMIN_IDENTITY stays: dropping it
     # fails the machine plane closed (auth.py refuses 403 on an empty list).
     {
-        printf 'VENYA_ADMIN_MTLS__ENABLED=true\n'
-        printf 'VENYA_ADMIN_MTLS__CA_CERT="%s/admin-ca.crt"\n' "$ADMIN_CA_DIR"
-        printf 'VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS=["%s"]\n' "$ADMIN_IDENTITY"
+        printf "VENYA_ADMIN_MTLS__ENABLED='true'\n"
+        printf "VENYA_ADMIN_MTLS__CA_CERT='%s/admin-ca.crt'\n" "$ADMIN_CA_DIR"
+        printf "VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS='[\"%s\"]'\n" "$ADMIN_IDENTITY"
     } >> "$INSTALL_DIR/.env"
 fi
 
