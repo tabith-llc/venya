@@ -149,6 +149,19 @@ _spec.loader.exec_module(gen)
 #: `commands.py` keys did NOT move — 2428 touches neither file — and no key outside
 #: `install-venya-core.sh` moved. `--check` read `would change: True` before that run and
 #: `would change: False` after it (107 cites; manifest keys src/run: (93, 93)).
+#: The strike at `804c75d6` (leg 2473, the #670 branch replayed onto dev `9bcbcc6b`): the
+#: generator read `107 cites already correct at 804c75d6…; nothing written` — the auto-merged
+#: manifest carried BOTH this branch's five re-keys (two `iam/models.py` keys +7, the
+#: supersede-count column block; three `venya_cli/commands.py` keys +15, the init lock branch —
+#: struck at the cut commit `3e44d492`, which the replay orphaned) and dev's own `routes/admin.py`
+#: re-key, and the live tree resolved all 107 cites to the page's numbers. `--check` read
+#: `would change: False` before and after (107 cites; manifest keys src/run: (93, 93)).
+#: The strike at `3e44d492` (leg 2463, #670 the init step-1 supersede cap, at the cut commit) reported
+#: `re-pinned 107 cites and re-keyed 5 manifest keys at 3e44d492…`: two `iam/models.py`
+#: keys moved +7 (the supersede-count column block landing above them) and three
+#: `venya_cli/commands.py` keys moved +15 (the init lock branch), and no key outside
+#: those two files moved. `--check` read `would change: True` before that run and
+#: `would change: False` after it (107 cites; manifest keys src/run: (93, 93)).
 #: The strike at `087ef66d` (leg 2454, the #703 bounded-read branch rebased onto dev `c2bb5b01` —
 #: #665+#677 and #680+#681 landed since the branch was cut) reported `re-pinned 107 cites and
 #: re-keyed 1 manifest keys at 087ef66d…`: the one `routes/admin.py` key moved +1, the height of
@@ -174,7 +187,7 @@ _spec.loader.exec_module(gen)
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
 PINNED_AT: str | None = (
-    "bd006b6cebad6318a504655fd4d1ecd5571eb926"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "c0a467138a6f2e4ccf966444cc26440fcbb9dc15"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.

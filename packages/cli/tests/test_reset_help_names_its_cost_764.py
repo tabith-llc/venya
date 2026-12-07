@@ -153,9 +153,11 @@ class TestNothingElseMoved:
     def _commands_source(self) -> str:
         return (_ROOT / "packages/cli/src/venya_cli/commands.py").read_text(encoding="utf-8")
 
-    def test_all_three_http_arms_use_the_shared_finality_constant(self):
+    def test_all_four_http_arms_use_the_shared_finality_constant(self):
         src = self._init_source()
-        assert src.count("{RESET_WIPE_FINALITY}") == 3, "a reset refusal names the sets without naming the cost"
+        # Four since #670: the initialized-core arm, the stale-gate re-check, the
+        # bootstrap arm, and the supersede-churn lock — each names the sets AND the cost.
+        assert src.count("{RESET_WIPE_FINALITY}") == 4, "a reset refusal names the sets without naming the cost"
         assert 'RESET_WIPE_FINALITY = "with no undo short of restoring a backup"' in src
 
     def test_the_cli_prints_state_it_too(self):
@@ -167,7 +169,11 @@ class TestNothingElseMoved:
             chunk = src[src.index(anchor) :][:700]
             return " ".join(re.sub(r'"\s*\n\s*"', " ", chunk).split())
 
-        for anchor in ("Resetting core to pre-initialization state", "A pending enrollment already exists"):
+        for anchor in (
+            "Resetting core to pre-initialization state",
+            "A pending enrollment already exists",
+            "The pending-admin slot is locked",
+        ):
             body = _literal(anchor)
             assert "no undo short of restoring a backup" in body, body[:300]
 

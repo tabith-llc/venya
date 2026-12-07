@@ -36,6 +36,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import MagicMock
 
 from fastapi import FastAPI
@@ -108,7 +109,17 @@ class TestTheDeleteSetIsTheCode:
 
 
 class TestTheFortyNineNamesItsCost:
-    """AC1 — the two `409`s that point at the flag also say what taking the advice costs."""
+    """AC1 — the `409`s that point at the flag also say what taking the advice costs. Three point at it
+    since #670: the initialized-core arm, the stale-gate re-check, and the supersede-churn lock."""
+
+    #: Module-level string constants the route file may bind a detail to (#670's lock sentence is
+    #: one). The scan reads the SENTENCE, not the name that carries it — a detail behind an
+    #: indirection is the blind spot this class of cell exists to close.
+    _MODULE_SENTENCES: ClassVar[dict[str, str]] = {
+        name: value
+        for name, value in ((n, getattr(init_routes, n)) for n in dir(init_routes))
+        if isinstance(value, str) and name.isupper()
+    }
 
     def _details(self) -> list[str]:
         fns = [
@@ -125,7 +136,8 @@ class TestTheFortyNineNamesItsCost:
                     and any(k.arg == "status_code" and "409" in ast.dump(k.value) for k in node.keywords)
                 ):
                     detail = next((k.value for k in node.keywords if k.arg == "detail"), None)
-                    out.append(ast.unparse(detail) if detail is not None else "")
+                    untyped = ast.unparse(detail) if detail is not None else ""
+                    out.append(self._MODULE_SENTENCES.get(untyped, untyped))
         return out
 
     def test_the_re_check_refusal_names_the_wipe_too(self):
@@ -151,15 +163,24 @@ class TestTheFortyNineNamesItsCost:
 
     def test_every_reset_hint_names_a_delete(self):
         hints = [d for d in self._details() if "installation-reset" in d]
-        assert len(hints) == 2, f"expected the two shipped reset hints, found {len(hints)}"
+        # Three since #670: the initialized-core arm, the stale-gate re-check, and the
+        # supersede-churn lock — each names the reset, and each must name what it costs.
+        assert len(hints) == 3, f"expected the three shipped reset hints, found {len(hints)}"
         for detail in hints:
             assert "RESET_WIPE_SCOPE" in detail or "credential" in detail, detail
 
     def test_the_word_the_cli_matches_on_survives(self):
-        """`commands.py` maps the refusal by substring; renaming the sentence out from under it would turn a
-        refusal into a generic FIDO2 failure."""
+        """`commands.py` maps each refusal by substring; renaming a sentence out from under its map
+        would turn a refusal into a generic FIDO2 failure. Two maps ship (#670 added the lock's): a
+        409 detail must carry one of the mapped phrases, and the CLI source must carry the map."""
+        commands_src = (Path(__file__).resolve().parents[2] / "cli" / "src" / "venya_cli" / "commands.py").read_text(
+            encoding="utf-8"
+        )
+        mapped = ("already initialized", "step 1 locked")
+        for phrase in mapped:
+            assert phrase.lower() in commands_src.lower(), f"commands.py no longer maps on {phrase!r}"
         for detail in self._details():
-            assert "already initialized" in detail.lower(), detail
+            assert any(phrase in detail.lower() for phrase in mapped), detail
 
     def test_an_admin_is_named_as_the_caller_on_an_initialized_core(self):
         assert "signed-in admin" in _sentence() or "signed-in admin" in " ".join(self._details())
