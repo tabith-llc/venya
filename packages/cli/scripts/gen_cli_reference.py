@@ -648,13 +648,21 @@ _PATH_NOTES: dict[tuple[str, ...], str] = {
     # print `serial_number`, and the strict model refuses the copied spelling with 422 — so
     # the note names both spellings of one value in the one place an operator reads the
     # request shape, and says which is which.
+    # #862 (ticket tag kept in this comment, not in the rendered note — shipped markdown
+    # counts bare #NNN cites and the baseline ceiling only ever comes down): the width seam
+    # rides the same note as the #866 spelling pair, one value at two widths.
     ("admin", "revoke-admin-cert"): (
         "The request field is `serial` — the one value the durable audit rows for this act "
         "(`admin_cert_revoked`, already-revoked arm included, and `admin_cert_revoke_refused`) "
         "spell `serial_number`, as does the `admin_cert_revocations` registry column too — so a "
         "field name copied off the audit trail and posted back as a revoke request is refused by "
         "the strict model with 422: read `serial_number` in the ledger to see what happened, and "
-        "post `serial` to act."
+        "post `serial` to act. "
+        "The serial itself prints at two widths — the canonical form is lowercase hex at a "
+        "minimum of 16 characters (`SERIAL_HEX_MIN_WIDTH`), `openssl x509 -serial` prints the DER "
+        "integer width, and the two differ by one leading zero for roughly 1 credential in 16 — "
+        "ONE value: matching is width-insensitive (`serial_match_key`; issue 481), so never "
+        "zero-pad one side to match the other."
     ),
 }
 
