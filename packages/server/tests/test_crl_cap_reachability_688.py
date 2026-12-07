@@ -58,7 +58,7 @@ from server.ca import (
 )
 from server.config import CRLConfig, ServerConfig
 from server.routes import executors as executors_routes
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.testclient import TestClient
@@ -75,6 +75,15 @@ def _engine(*tables):
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+
+    # #634 interlock shape (test_secret_delete_fk.py): a test engine asks SQLite to enforce FKs,
+    # so a declared-but-inactive constraint never rides along in this file's fixtures.
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
     Base.metadata.create_all(engine, tables=[t for t in Base.metadata.sorted_tables if t in tables])
     return engine
 
