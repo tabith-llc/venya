@@ -589,9 +589,11 @@ class ServerConfig(BaseSettings):
     # itself — a bare host name with no scheme or port, a CA file that must exist (`R-2941`), an
     # `https://` webhook or nothing (`R-3040` Q2), classes drawn from the enumeration in
     # docs/siem-audit-stream-schema.md (`R-2943`). The section spellings are accepted names
-    # (`O1507`, `R-3098`): VENYA_SIEM__COLLECTOR_HOST, VENYA_SIEM__CA_CERT_PATH, VENYA_SIEM__CLIENT_CERT_PATH,
-    # VENYA_SIEM__CLIENT_KEY_PATH, listed beside their defaults on the configuration reference and held in
-    # one block in `siem_stream_runtime.DESTINATION_ENV_NAMES`.
+    # (`O1507`, `R-3098`): VENYA_SIEM__COLLECTOR_HOST, VENYA_SIEM__CA_CERT_PATH, listed beside
+    # their defaults on the configuration reference and held in one block in
+    # `siem_stream_runtime.DESTINATION_ENV_NAMES`. The sender certificate pair `iid 842` removed is
+    # recorded beside the block as `REMOVED_SENDER_ENV_NAMES`, not in it: the model refuses those
+    # spellings as unknown keys, and an armed stream self-mints its leaf instead.
     siem: SiemStreamConfig | None = Field(
         default=None,
         description="SIEM audit stream; absent means the stream is never built",

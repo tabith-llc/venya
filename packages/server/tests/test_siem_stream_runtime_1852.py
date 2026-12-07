@@ -608,10 +608,28 @@ class TestDestinationNamesAreTheAcceptedSpellings:
             assert tail.lower() in fields, f"{name} names no field on SiemStreamConfig: {sorted(fields)}"
 
     def test_the_reference_page_lists_the_accepted_names(self):
-        """The acceptance let these names into documentation, so the page has to carry all four."""
+        """The acceptance let these names into documentation, so the page has to carry every accepted name."""
         page = (REPO / "docs" / "deployment-config.md").read_text(encoding="utf-8")
         missing = sorted(n for n in RT.DESTINATION_ENV_NAMES if n not in page)
         assert missing == [], f"accepted names missing from the configuration reference: {missing}"
+
+    def test_the_config_comment_names_exactly_the_accepted_spellings(self):
+        """#880: the comment beside the `siem` field in `config.py` once listed the removed sender pair
+        as accepted names "held in one block in `DESTINATION_ENV_NAMES`". The block is the authority and
+        the prose must not contradict it: the accepted-names sentence names exactly `DESTINATION_ENV_NAMES`,
+        no more, no fewer — a spelling the model refuses cannot be listed as one an operator writes."""
+        import re
+
+        src = (REPO / "packages" / "server" / "src" / "server" / "config.py").read_text(encoding="utf-8")
+        prose = " ".join(line.strip().lstrip("#").strip() for line in src.splitlines() if line.strip().startswith("#"))
+        start = prose.find("accepted names")
+        assert start != -1, "the config.py comment no longer carries an accepted-names sentence"
+        sentence = prose[start : prose.find(".", start)]
+        named = set(re.findall(r"VENYA_SIEM__[A-Z_]+", sentence))
+        assert named == set(RT.DESTINATION_ENV_NAMES), (
+            f"the config comment names {sorted(named)} as accepted while the block holds "
+            f"{sorted(RT.DESTINATION_ENV_NAMES)}"
+        )
 
     def test_the_page_lists_no_section_name_the_acceptance_does_not_cover(self):
         """The paired negative, and it is the reason the webhook fields are spelled as fields on the page.
