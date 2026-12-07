@@ -597,7 +597,7 @@ _MOVED_TOKEN = "install-venya-executor.sh:558"
 _MOVED_PATH = "install-venya-executor.sh"
 _MOVED_SYMBOL = "printf 'relay_client_ids = "
 _LIVE_PAGE_LINE = 247
-_RECORD_PAGE_LINE = 1209
+_RECORD_PAGE_LINE = 1380
 _SYMBOL_LINE_IN_FAKE_TREE = 609
 
 
@@ -644,7 +644,7 @@ def _files_with_symbol_at(line: int) -> dict[str, list[str]]:
 
 def _one_token_two_roles_page() -> str:
     """A page carrying the SAME coordinate once as a live entry and once inside the record."""
-    lines = ["plain prose"] * 1300
+    lines = ["plain prose"] * 1439
     lines[_LIVE_PAGE_LINE - 1] = f"- the installer rewrites this key on every run (`{_MOVED_TOKEN}`)"
     lines[_RECORD_PAGE_LINE - 1] = f"- the cites that were re-read and did not move: … and `{_MOVED_TOKEN}`"
     return "\n".join(lines)

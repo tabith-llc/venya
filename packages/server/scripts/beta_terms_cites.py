@@ -263,7 +263,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
 #: heading and added 28 lines, so the boundary re-derived from the page reads 1092. The leg-2183
 #: entries (the CRL ceiling row in `Revocation`, and the two bring-up/boot-refusal rows in `Installing and
 #: upgrading`) are live entries above the heading and added 94 lines, so it re-derives to 1191.
-DATED_BLOCK_FIRST_PAGE_LINE = 1191
+DATED_BLOCK_FIRST_PAGE_LINE = 1222
 
 #: Tokens deliberately outside the pin set, with the reason. Anything else that is neither
 #: manifest nor dated makes the guard RED rather than being quietly skipped.
