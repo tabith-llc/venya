@@ -67,7 +67,6 @@ from server import revocation_record
 from server.ca import PLANE_MACHINE
 from server.config import ServerConfig
 from server.dependencies import get_backend, get_current_user, require_admin
-from server.middleware.auth import ADMIN_403_CHAIN_UNVERIFIED_DETAIL
 from server.relay_registry import RelayCredentialFacts, register_relay_credential
 from server.revocation_read import REVOCATION_UNAVAILABLE_DETAIL, RevocationReadUnavailable
 from server.revocation_snapshot import relay_revocation_populations
@@ -641,10 +640,7 @@ def test_a_chain_fault_never_borrows_the_revocation_sentence_and_vice_versa(
     app = _create_admin_mtls_app(admin_ca_dir, cert_prefix=prefix)
     resp = _admit(app, prefix, foreign)
     assert resp.status_code == 403
-    # #790 gave the chain arm its own sentence, so "the chain sentence" is now a constant. The
-    # cell's claim is unchanged: a foreign chain is refused by the CHAIN arm, and the revocation
-    # detail stays reserved for a certificate this core actually trusts.
-    assert resp.json()["detail"] == ADMIN_403_CHAIN_UNVERIFIED_DETAIL, resp.json()
+    assert resp.json()["detail"] == "Admin access requires valid client certificate", resp.json()
 
 
 def test_the_allowlist_arm_keeps_its_own_sentence_over_a_record_hit(admin_ca_dir, admin_ca_security, tmp_path, record):

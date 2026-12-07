@@ -156,16 +156,7 @@ class TestTheGateStays:
     def test_the_admission_refusal_is_its_own_sentence(self):
         """This leg changed no door: the revocation refusal is a distinct string, not the shared 403 the
         admin middleware answers for a certificate it cannot verify — so the page can name one sentence and
-        an operator can tell the two conditions apart.
-
-        #790 split that shared 403 into five arms under one stem. The cell's claim is the same and is
-        now measured against the stem: the admission refusal is distinct from every arm of the
-        certificate family, and the family still answers from this middleware.
-        """
+        an operator can tell the two conditions apart."""
         middleware = (_REPO / "packages/server/src/server/middleware/auth.py").read_text(encoding="utf-8")
         assert '"Admin certificate revoked"' in middleware
-        # The admission refusal is its own string, and the certificate family answers from this
-        # same middleware under one stem — which is what keeps the two conditions tellable apart.
-        assert (
-            'ADMIN_403_STEM = "Admin access was refused by the admin certificate check"' in middleware
-        ), "the certificate family no longer answers from this middleware under one stem"
+        assert '"Admin access requires valid client certificate"' in middleware

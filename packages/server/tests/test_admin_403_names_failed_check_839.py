@@ -20,22 +20,15 @@ The gate now answers with the arm it took:
 
 | arm | status | detail |
 |---|---|---|
-| no certificate presented | ``403`` | the certificate family's own arm — **#790 reworded it** |
-| a certificate that does not verify | ``403`` | the certificate family's own arm — **#790 reworded it** |
-| verified, no SAN and no CN | ``403`` | the certificate family's own arm — **#790 reworded it** |
+| no certificate presented | ``403`` | the certificate sentence — unchanged (AC3) |
+| a certificate that does not verify | ``403`` | the certificate sentence — unchanged (AC3) |
+| verified, no SAN and no CN | ``403`` | the certificate sentence — unchanged |
 | verified, identity not on the allow-list | ``403`` | **the allow-list sentence — this row** |
 | verified, allow-list slot EMPTY | ``403`` | **the same allow-list sentence (AC2)** |
 | verified, identity listed | ``200`` | admitted — unchanged; the control below |
 | revoked / stale list / gone source / other fault | ``403``/``503`` | untouched here, pinned by #658, #836 |
 
 Same status code on both arms: this is wording, not semantics, and nothing became a pass-through.
-
-**What #790 moved under this row.** The three certificate arms above shared one sentence with each
-other and with two arms that have since moved; #790 gave each of them a sentence of its own. That
-does not undo AC3's point, which was that *this* row must not widen what an anonymous caller
-learns — the cells below still hold that bound, stated against the arm each caller now reads. The
-retired shared sentence is measured as gone by
-``test_admin_403_arms_are_distinguishable_790.py``, which owns the five-arm census.
 
 AC4 is the half that keeps this from being a widening. The new body names the SLOT and never its
 CONTENTS: no identity appears in it, including the caller's own. The journal still names the
@@ -68,18 +61,13 @@ except ImportError:  # pytest rootdir/tests-path import mode
         admin_ca_security,
     )
 
-from server.middleware.auth import (
-    ADMIN_403_CHAIN_UNVERIFIED_DETAIL,
-    ADMIN_403_NO_CERTIFICATE_DETAIL,
-    ADMIN_ALLOWLIST_403_DETAIL,
-)
+from server.middleware.auth import ADMIN_ALLOWLIST_403_DETAIL
 
 AUTH_FILE = Path(__file__).resolve().parents[1] / "src" / "server" / "middleware" / "auth.py"
 
-#: The sentence this row's certificate arms used to share, retired by #790, which gave each arm a
-#: sentence of its own. Kept here as the string that must NOT come back: a cell asserting a body is
-#: not it is still a real bound, and it is the one that survives the rewording untouched.
-RETIRED_SHARED_403 = "Admin access requires valid client certificate"
+#: The shipped certificate sentence, verbatim. Byte-identity anchor: #839 moves it at NEITHER of the
+#: two certificate arms.
+SHIPPED_CERT_403 = "Admin access requires valid client certificate"
 
 #: A slot list with two names in it. The cells below assert NEITHER string ever reaches the wire.
 _CONFIGURED_IDS = ["admin@example.com", "second-admin@example.com"]
@@ -109,10 +97,8 @@ class TestArmsToldApart839:
     """The two allow-list arms answer differently from the certificate arms, which answer EXACTLY as
     they did before this leg."""
 
-    def test_no_certificate_still_answers_the_certificate_arm(self, admin_ca_dir, tmp_path):
-        """AC3, first half: this leg is not a licence to widen what an anonymous caller learns.
-        #790 reworded this arm; what the bound still holds is that the new wording names the cause
-        and nothing about the server, and that the caller is told nothing it could not see locally."""
+    def test_no_certificate_still_answers_the_certificate_sentence(self, admin_ca_dir, tmp_path):
+        """AC3, first half: this leg is not a licence to widen what an anonymous caller learns."""
         prefix = make_cert_prefix(tmp_path)
         app = _create_admin_mtls_app(admin_ca_dir, known_admin_ids=list(_CONFIGURED_IDS), cert_prefix=prefix)
         client = TestClient(app, raise_server_exceptions=False)
@@ -120,14 +106,11 @@ class TestArmsToldApart839:
         resp = client.get("/api/v1/admin/test")
 
         assert resp.status_code == 403, resp.text
-        assert resp.json()["detail"] == ADMIN_403_NO_CERTIFICATE_DETAIL, resp.json()
-        assert resp.json()["detail"] != RETIRED_SHARED_403, "the shared sentence is back (#790)"
-        assert "@" not in resp.json()["detail"], "an identity-shaped string reached an anonymous caller"
+        assert resp.json()["detail"] == SHIPPED_CERT_403, resp.json()
 
-    def test_a_certificate_that_does_not_verify_still_answers_the_certificate_arm(self, admin_ca_dir, tmp_path):
-        """AC3, second half: a chain failure answers the chain arm. #790 split the shared `if` this
-        row documented, so the cell now pins the arm the chain failure actually takes — and that the
-        absent-pair wording is NOT what a caller holding a certificate reads."""
+    def test_a_certificate_that_does_not_verify_still_answers_the_certificate_sentence(self, admin_ca_dir, tmp_path):
+        """AC3, second half: a chain failure keeps the shipped sentence byte-for-byte, so the new
+        arm cannot become the answer to "this caller's certificate is not ours"."""
         prefix = make_cert_prefix(tmp_path)
         app = _create_admin_mtls_app(admin_ca_dir, known_admin_ids=list(_CONFIGURED_IDS), cert_prefix=prefix)
         client = TestClient(app, raise_server_exceptions=False)
@@ -135,10 +118,7 @@ class TestArmsToldApart839:
         resp = client.get("/api/v1/admin/test", headers=forwarded_headers(prefix, _forged_leaf()))
 
         assert resp.status_code == 403, resp.text
-        assert resp.json()["detail"] == ADMIN_403_CHAIN_UNVERIFIED_DETAIL, resp.json()
-        assert (
-            ADMIN_403_NO_CERTIFICATE_DETAIL != resp.json()["detail"]
-        ), "a caller holding a certificate was told none was presented (#790 AC1)"
+        assert resp.json()["detail"] == SHIPPED_CERT_403, resp.json()
 
     def test_verified_identity_off_the_list_is_answered_with_the_allowlist_sentence(
         self, admin_ca_dir, admin_ca_security, tmp_path
@@ -155,7 +135,7 @@ class TestArmsToldApart839:
         assert resp.status_code == 403, resp.text
         detail = resp.json()["detail"]
         assert detail == ADMIN_ALLOWLIST_403_DETAIL, resp.json()
-        assert detail != RETIRED_SHARED_403, "the two arms are back to one sentence (#839 AC1)"
+        assert detail != SHIPPED_CERT_403, "the two arms are back to one sentence (#839 AC1)"
         assert "VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS" in detail, "AC1 wants the slot named on the wire"
         assert "VENYA_ADMIN_IDENTITY" in detail, "the installer-side fix belongs on the wire too"
 
@@ -220,15 +200,11 @@ class TestDisclosureBound839:
 
 
 class TestCensusHeld839:
-    """AC5: the certificate arms stay ONE measurement, and a new collision cannot hide.
+    """AC5: the four certificate sites stay ONE measurement, and a fifth collision cannot hide.
 
     Read from the tracked text rather than carried in prose, so the count moves the moment a site is
     added, removed, or re-worded — which is exactly how #790's figure and this row's figure were
-    drifting apart as two numbers. #790 split one shared `if` and gave every certificate arm its own
-    sentence, so the count this row used to hold (four copies of one string) is now five arms each
-    answering once, measured by ``test_admin_403_arms_are_distinguishable_790.py``. What stays here
-    is the half this row owns: the retired string answers nothing, and the two allow-list sites are
-    still exactly two.
+    drifting apart as two numbers.
     """
 
     def _block(self) -> str:
@@ -236,11 +212,11 @@ class TestCensusHeld839:
         start = text.index("async def _validate_admin_mtls")
         return text[start : text.index("async def dispatch", start)]
 
-    def test_the_retired_shared_sentence_answers_no_arm(self):
-        """Five arms, five sentences. A sixth collision would have to reintroduce this string."""
-        assert (
-            RETIRED_SHARED_403 not in self._block()
-        ), "the shared sentence is answering an arm again — the collision #790 removed"
+    def test_the_certificate_sentence_sits_at_four_sites(self):
+        """Four arms keep the certificate sentence: nothing presented or the chain failed (shared
+        `if`), a verified cert with no SAN and no CN, no backend, and a revocation lookup fault that
+        is not a gone source. Six before this leg, minus the two allow-list arms."""
+        assert self._block().count(f'"{SHIPPED_CERT_403}"') == 4
 
     def test_the_allowlist_sentence_sits_at_the_two_allowlist_sites(self):
         assert self._block().count('content={"detail": ADMIN_ALLOWLIST_403_DETAIL}') == 2

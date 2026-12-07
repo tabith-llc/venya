@@ -23,7 +23,7 @@ from unittest.mock import MagicMock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from server.middleware.auth import ADMIN_403_NO_CERTIFICATE_DETAIL, SessionMiddleware
+from server.middleware.auth import SessionMiddleware
 from server.routes import roles as roles_routes
 
 # Explicit identities, one per cell — never a fixture default.
@@ -131,9 +131,7 @@ class TestRealMiddlewareDenials:
         client = TestClient(_middleware_app(marker), raise_server_exceptions=False)
         resp = client.post("/api/v1/admin/roles", json={"name": "ops", "permissions": "read"})
         assert resp.status_code == 403, resp.text
-        # #790 gave the absent-pair arm its own sentence; the claim here is unchanged — no
-        # certificate was presented, so the route body was never reached.
-        assert resp.json()["detail"] == ADMIN_403_NO_CERTIFICATE_DETAIL
+        assert resp.json()["detail"] == "Admin access requires valid client certificate"
         assert marker.get("entered_route_dependency") is None  # refused BEFORE the router
 
     def test_writer_with_bearer_token_still_refused_at_cert_gate(self):
@@ -153,9 +151,7 @@ class TestRealMiddlewareDenials:
             headers={"Authorization": "Bearer session-cannot-mint-a-cert"},
         )
         assert resp.status_code == 403, resp.text
-        # #790: still the absent-pair arm — a bearer token is not a certificate, so the gate reads
-        # the same "nothing was presented" it always did.
-        assert resp.json()["detail"] == ADMIN_403_NO_CERTIFICATE_DETAIL
+        assert resp.json()["detail"] == "Admin access requires valid client certificate"
         assert marker.get("entered_route_dependency") is None
 
     def test_reader_past_the_same_cert_gate_pair_negative(self):

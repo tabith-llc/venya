@@ -220,8 +220,8 @@ and it is named here as a trade rather than as a task.
 the page should not let the peer-revocation gap hide them. First, the core's own application gate
 refuses a revoked EXECUTOR serial per request, on the inbound plane, in
 `_validate_executor_mtls` → `executor_revocation_state` with the presented serial
-(`packages/server/src/server/middleware/auth.py:1067`, lookup at
-`packages/server/src/server/middleware/auth.py:1182`). Second, the executor daemon stops
+(`packages/server/src/server/middleware/auth.py:1000`, lookup at
+`packages/server/src/server/middleware/auth.py:1115`). Second, the executor daemon stops
 cooperatively on a bounded outage rather than serving on an unanswered question —
 `max_revocation_failures`, default 3
 (`packages/executor/src/executor/config.py`, `CertificateRotationConfig.max_revocation_failures`), fed at
@@ -402,7 +402,7 @@ missing list is answered as a refusal with 503 that asserts no revocation
 — of the three handshake codes, only `CERT_REVOKED` (23) is ever reported as revoked; "unable to
 get CRL" (3) and "CRL expired" (12) are staleness, deliberately never relabelled revocations);
 and on the administrator plane, revocation is a per-request serial lookup at the front door
-(`_validate_admin_mtls`, `packages/server/src/server/middleware/auth.py:670`: "nginx has no
+(`_validate_admin_mtls`, `packages/server/src/server/middleware/auth.py:606`: "nginx has no
 `ssl_crl`, so this lookup is the enforcement point"). Immediate, both directions.
 
 **Mentioned once, so it is not mistaken for the mechanism: the `next_update` stamp.** The

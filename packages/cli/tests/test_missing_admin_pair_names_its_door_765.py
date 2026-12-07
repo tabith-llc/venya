@@ -37,11 +37,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from venya_cli import api_client as api_client_module
 from venya_cli.api_client import APIClient, APIClientError
 
-#: The admin middleware's certificate-gate stem (#790) and the sentence its absent-pair arm adds.
-#: #790 replaced the one string these cells used to share with five arms under this stem; the
-#: cells' claims are unchanged, so they now key on an arm the gate answers today.
-CERT_DOOR_STEM = "Admin access was refused by the admin certificate check"
-CERT_DOOR_DETAIL = f"{CERT_DOOR_STEM}: no client certificate was presented at all."
+#: The admin middleware's shared 403 detail — one string, four sites (see the constructor's own comment).
+CERT_DOOR_DETAIL = "Admin access requires valid client certificate"
 #: The pair-unset / pair-missing causes are NOT this string, and this leg must not merge them.
 OTHER_403_DETAIL = "Admin access requires a listed admin identity"
 
@@ -160,7 +157,7 @@ class TestNoCapabilityWasSmuggled:
 
 
 class TestTheOtherCausesStillBehave:
-    """Paired negatives on the arms behind the gate's stem, and on the exempt caller."""
+    """Paired negatives on the four sites that share one server string, and on the exempt caller."""
 
     def test_a_present_pair_still_dials_and_relays_the_server_detail_with_the_hint(self, tmp_path, monkeypatch):
         cert_path, key_path = _pair(tmp_path)
@@ -189,8 +186,7 @@ class TestTheOtherCausesStillBehave:
         assert f"HTTP 403: {CERT_DOOR_DETAIL}" in str(excinfo.value)
 
     def test_a_different_403_gets_no_read_local_hint(self, tmp_path, monkeypatch):
-        """The enumeration door stays shut: the hint is keyed to the gate's stem, not to the status
-        code, and an arm outside the family gets nothing."""
+        """The enumeration door stays shut: the hint is keyed to one exact detail, not to the status code."""
         cert_path, key_path = _pair(tmp_path)
         client = _client(tmp_path, monkeypatch, cert=str(cert_path), key=str(key_path))
         client._http = _stub_transport(OTHER_403_DETAIL)

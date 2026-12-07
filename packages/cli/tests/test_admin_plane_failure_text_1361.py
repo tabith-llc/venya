@@ -126,16 +126,11 @@ class Test1ALoginFailureSentenceNamesTheId:
 
 
 class Test1B403GuidanceIsClientSide:
-    """`venya admin list` relays the server's 403 and points at the read-local check.
+    """`venya admin list` answers HTTP 403 with ONE string for FOUR server outcomes.
+    Two of them — pair unset, pair expired — the operator's own machine can already
+    answer. The client points at the read-local check; the server says nothing new."""
 
-    #790 gave the gate's arms their own sentences under one shared stem, so the pointer is keyed
-    on that stem rather than on one arm's whole text. Two of the arms — pair unset, pair expired —
-    are ones the operator's own machine can already answer, and the client says so.
-    """
-
-    #: An arm the gate answers today, verbatim. #790 retired the single string this used to mock.
-    ADMIN_403 = "Admin access was refused by the admin certificate check: no client certificate was presented at all."
-    ADMIN_403_STEM = "Admin access was refused by the admin certificate check"
+    ADMIN_403 = "Admin access requires valid client certificate"
 
     def _client_and_mock(self, status_code, detail):
         with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as f:
@@ -173,58 +168,12 @@ class Test1B403GuidanceIsClientSide:
                 client.get("/api/v1/something")
             msg = str(excinfo.value)
             assert "venya admin cert status" not in msg, (
-                "guidance is keyed to the gate's stem only — a hint that fired on any 403 would "
-                "name a door the caller has no business being told about, which is the "
-                "enumeration door 1A keeps shut"
+                "guidance is keyed to the admin-pair string only — a server that leaks "
+                "which of its four sites fired is the enumeration door 1A keeps shut"
             )
         finally:
             client.close()
             config_file.unlink()
-
-    def test_paired_negative_the_allowlist_arm_gets_no_read_local_hint(self):
-        """#790's other half of the same door. The allow-list arm keeps its own sentence and does
-        NOT carry the gate's stem, so the client must not point an operator with a verified but
-        unlisted credential at a certificate check that already passed."""
-        allowlist = (
-            "Admin access requires a listed admin identity — this certificate verified against "
-            "the admin CA, but its identity is not on this core's admin allow-list"
-        )
-        client, config_file = self._client_and_mock(403, allowlist)
-        try:
-            with pytest.raises(APIClientError) as excinfo:
-                client.get("/api/v1/admin/list")
-            msg = str(excinfo.value)
-            assert allowlist in msg, "the server's own answer must still be relayed"
-            assert (
-                "venya admin cert status" not in msg
-            ), "the read-local hint fired on an arm whose certificate already verified"
-        finally:
-            client.close()
-            config_file.unlink()
-
-    def test_every_arm_of_the_gate_still_reaches_the_pointer(self):
-        """The coupling from the other side: #790 moved the arms, so a key left on one arm's whole
-        text would silently drop the pointer for the other four. Each arm carries the stem."""
-        arms = [
-            (
-                f"{self.ADMIN_403_STEM}: a client certificate was presented, but it did not verify "
-                "against this core's admin CA."
-            ),
-            f"{self.ADMIN_403_STEM}: the certificate verified, but it names no identity.",
-            f"{self.ADMIN_403_STEM}: this server has no backend attached.",
-            f"{self.ADMIN_403_STEM}: the revocation lookup faulted.",
-        ]
-        for detail in arms:
-            client, config_file = self._client_and_mock(403, detail)
-            try:
-                with pytest.raises(APIClientError) as excinfo:
-                    client.get("/api/v1/admin/list")
-                msg = str(excinfo.value)
-                assert detail in msg, "the server's own answer must be relayed first"
-                assert "venya admin cert status" in msg, f"the pointer dropped for: {detail[:60]!r}"
-            finally:
-                client.close()
-                config_file.unlink()
 
     def test_renew_confirmation_states_the_lifetime_surprise(self):
         """Where an operator FIRST meets the sixty-minute plane is the renewal
