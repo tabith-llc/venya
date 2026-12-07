@@ -48,15 +48,15 @@ consults a certificate revocation list at the TLS handshake —
 `ssl_ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF`
 (`packages/server/src/server/routes/executors.py:693-694`). The list is minted fresh for
 every dial by `_ensure_dial_crl_store` (`packages/server/src/server/routes/executors.py:719`), which the relay path calls
-at `packages/server/src/server/routes/executors.py:2115`, and the context carrying it is built at
-`packages/server/src/server/routes/executors.py:2130`. In operator language: when the core is about to send a command to
+at `packages/server/src/server/routes/executors.py:2120`, and the context carrying it is built at
+`packages/server/src/server/routes/executors.py:2135`. In operator language: when the core is about to send a command to
 an executor, it will not complete that handshake against a credential the list says is
 revoked, and it will not complete it against a list it cannot refresh either. The three
 answers are distinct and deliberately named apart — a revoked leaf is refused with 403 and
 says so (`packages/server/src/server/routes/executors.py:841`); a stale or unavailable list is refused with 503 whose text
 says **"no revocation asserted"** (`packages/server/src/server/routes/executors.py:716`) and never claims a revocation that
 did not happen; a missing CA anchor keeps the pre-existing TLS-misconfiguration wording
-(`packages/server/src/server/routes/executors.py:2123`, and the same wording again at `:1997` for a context that cannot be
+(`packages/server/src/server/routes/executors.py:2128`, and the same wording again at `:1997` for a context that cannot be
 built) rather than being relabelled as a revocation event.
 
 **What is NOT enforced.** The other door — the LISTENER, the executor's `:8443` side that
@@ -167,7 +167,7 @@ can present as a client.
 **One boundary is settled and is not on the plan: work already in flight is NOT terminated by a
 revocation.** That boundary is recorded in the shipped source
 (`packages/server/src/server/routes/executors.py:723-728` and the scope note at
-`packages/server/src/server/routes/executors.py:2104-2106`); fail-closed on a stale list applies
+`packages/server/src/server/routes/executors.py:2109-2111`); fail-closed on a stale list applies
 at the dial, and killing live sessions is ruled AGAINST, not deferred. The accept point already
 matches that boundary: a refusal happens after the handshake and before any request byte
 (`packages/executor/src/executor/relay_listener.py:373-395`), and the RF-3 admission permit is
@@ -261,7 +261,7 @@ assumption is not:
   executor restricted to your core host(s).
 - **Retire everything derived from the CA** by rotating the certificate authority —
   [cert-rotation-runbook.md](cert-rotation-runbook.md), whose custody path
-  (`venya admin split-ca-key`, `packages/cli/src/venya_cli/cli.py:537`) is the break-glass
+  (`venya admin split-ca-key`, `packages/cli/src/venya_cli/cli.py:544`) is the break-glass
   half. This is the heavy, fleet-wide answer, not the routine one.
 
 **A revoked core relay-client credential is refused at this door, and do not read short-lived
@@ -421,9 +421,9 @@ beat every 30 seconds: `ExecutorDaemon._main_loop`,
 revocation poll on the same tick); the core's heartbeat route states the same cadence ("Executors
 POST to this endpoint every 30s", `packages/server/src/server/routes/executors.py`, `heartbeat`),
 and server-side changes reach each executor "on each executor's next heartbeat (~30 s)"
-(`packages/server/src/server/routes/admin.py:1080`). The core's fleet view marks a credential
+(`packages/server/src/server/routes/admin.py:1105`). The core's fleet view marks a credential
 no-longer-online once 60 seconds pass without a beat (`list_executors`,
-`packages/server/src/server/routes/executors.py:1700`), so about a minute is the outer edge of
+`packages/server/src/server/routes/executors.py:1705`), so about a minute is the outer edge of
 what an operator waits to SEE the stop. These figures are better than the "roughly five minutes"
 this bound was described as while this page was being drafted — the shipped number is the one
 above, and nothing here is a regression against it. They remain properties of the reporting
@@ -625,8 +625,8 @@ key-custody paths, not day-to-day use. The stored files are `0600` and root- or
 different reasons. The count is live call sites, not grep hits —
 `git grep -n 'NoEncryption()' <ref> -- 'packages/*/src/*'` returns **six lines** at this anchor,
 and four of them are comments, not calls: three sit inside writers that now encrypt
-(`cmd_admin_cert_renew`, `packages/cli/src/venya_cli/commands.py:2397`; `executor_register`,
-`packages/cli/src/venya_cli/commands.py:3760`; `executor_cert_renew`, `packages/cli/src/venya_cli/commands.py:4197`, each describing the shape the
+(`cmd_admin_cert_renew`, `packages/cli/src/venya_cli/commands.py:2430`; `executor_register`,
+`packages/cli/src/venya_cli/commands.py:3793`; `executor_cert_renew`, `packages/cli/src/venya_cli/commands.py:4230`, each describing the shape the
 writer replaced) and one is the `key_passphrase` module docstring
 (`packages/executor/src/executor/key_passphrase.py:10`), which says outright that the executor leaf
 key *used to* be serialized that way. The two that remain are the pair below. Re-derive it that

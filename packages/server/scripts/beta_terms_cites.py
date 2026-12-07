@@ -66,13 +66,13 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     f"{E}:699": (E, "_STALE_LIST_DETAIL = REVOCATION_UNAVAILABLE_DETAIL", 1, "pin"),
     f"{E}:1987": (E, "Server TLS misconfiguration", 1, "pin"),
     # ---- the `.../executors.py:N` short forms the #586 entry prints
-    "packages/server/src/server/routes/executors.py:2115": (
+    "packages/server/src/server/routes/executors.py:2120": (
         E,
         "crl_capath = await _dial_crl_store_offloaded(request, db)",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2130": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:2135": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
     "packages/server/src/server/routes/executors.py:841": (E, "Executor certificate revoked", 1, "pin"),
     "packages/server/src/server/routes/executors.py:716": (
         E,
@@ -80,7 +80,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2123": (E, "Server TLS misconfiguration", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:2128": (E, "Server TLS misconfiguration", 1, "pin"),
     ":1997": (E, "Server TLS misconfiguration", 2, "pin"),
     "packages/server/src/server/routes/executors.py:674": (E, "VERIFY_X509_STRICT", 1, "pin"),
     "packages/server/src/server/routes/executors.py:723-728": (
@@ -89,8 +89,8 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2104-2106": (E, "Scope note (ruled boundary)", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:1700": (
+    "packages/server/src/server/routes/executors.py:2109-2111": (E, "Scope note (ruled boundary)", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:1705": (
         E,
         "is_online = 0.0 <= delta.total_seconds() < 60",
         1,
@@ -187,22 +187,22 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         "pin",
     ),
     f"{A}:203-206": (A, "dropped expired certs at the outer TLS layer", 1, "exempt"),
-    "packages/cli/src/venya_cli/cli.py:537": (L, '"split-ca-key"', 1, "pin"),
+    "packages/cli/src/venya_cli/cli.py:544": (L, '"split-ca-key"', 1, "pin"),
     "packages/executor/src/executor/config.py:422": (CFG, "relay_client_ids: list[str] = Field(", 1, "pin"),
     # ---- the two live NoEncryption() writers and the four comments
-    "packages/cli/src/venya_cli/commands.py:2397": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
+    "packages/cli/src/venya_cli/commands.py:2430": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
     f"{CM}:3241": (CM, "NoEncryption(), an executor private key in the clear beside the cert", 1, "pin"),
     "packages/core/src/core/iam/models.py:751": (M, "class CoreRelayCredential", 1, "pin"),
     f"{CM}:3678": (CM, "the renew path wrote NoEncryption(): an executor private key", 1, "pin"),
     # the page prints these two as BARE `commands.py:N` on the continuation line — same file, so
     # keyed here; the guard still demands the page say a full path (see the ambiguity cell)
-    "packages/cli/src/venya_cli/commands.py:3760": (
+    "packages/cli/src/venya_cli/commands.py:3793": (
         CM,
         "NoEncryption(), an executor private key in the clear beside the cert",
         1,
         "pin",
     ),
-    "packages/cli/src/venya_cli/commands.py:4197": (
+    "packages/cli/src/venya_cli/commands.py:4230": (
         CM,
         "the renew path wrote NoEncryption(): an executor private key",
         1,
@@ -228,7 +228,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         "pin",
     ),
     f"{TCF}:55": (TCF, "assert ADMIN_SHORT_CERT_LIFETIME_SECONDS == 3600", 1, "pin"),
-    "packages/server/src/server/routes/admin.py:1080": (AD, "executor's next heartbeat (~30 s)", 1, "pin"),
+    "packages/server/src/server/routes/admin.py:1105": (AD, "executor's next heartbeat (~30 s)", 1, "pin"),
     f"{HL}:78": (HL, "def _check_ca", 1, "pin"),
     "packages/server/src/server/routes/executors.py:827": (E, "def _dial_crl_verdict_for", 1, "pin"),
     "executors.py:702": (E, "def _ensure_dial_crl_store", 1, "pin"),

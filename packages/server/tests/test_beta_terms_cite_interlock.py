@@ -196,8 +196,15 @@ _spec.loader.exec_module(gen)
 #: one +24). No key outside `ca.py` moved, which is the sign dev moved no symbol this page cites.
 #: `--check` read `would change: True` before the run and `would change: False` after it
 #: (107 cites; manifest keys src/run: (93, 93) — the same totals as the face before it).
+#: The #753 cap-enforcement re-strike (leg 2541): the executor mint now revokes the id's active
+#: previous tokens and a new admin read route answers occupancy, so the cited symbols in
+#: `routes/admin.py` and `routes/executors.py` moved with the branch's own insertions; the
+#: generator re-pinned 107 cites and re-keyed the 10 manifest keys at e7ad9ac2 (the functional
+#: commit, this commit's parent per the rule). The ten sit in the four files commit A touched —
+#: routes/admin.py 1, routes/executors.py 5, venva_cli/cli.py 1, venva_cli/commands.py 3 — the
+#: branch's own insertions above each cited symbol; no key elsewhere moved.
 PINNED_AT: str | None = (
-    "c39a691a2624671bdb739683e1d4d22f1c6181aa"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "e7ad9ac2563d2a168a30e3119539a760cb050cfe"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.
