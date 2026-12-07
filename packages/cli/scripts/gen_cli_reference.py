@@ -644,6 +644,18 @@ _PATH_NOTES: dict[tuple[str, ...], str] = {
         "default puts it at `/opt/venya/.venv/bin/venya`, and a custom `VENYA_INSTALL_DIR` "
         "moves that path."
     ),
+    # #866: the revoke request takes `serial` while the durable audit rows for the same act
+    # print `serial_number`, and the strict model refuses the copied spelling with 422 — so
+    # the note names both spellings of one value in the one place an operator reads the
+    # request shape, and says which is which.
+    ("admin", "revoke-admin-cert"): (
+        "The request field is `serial` — the one value the durable audit rows for this act "
+        "(`admin_cert_revoked`, already-revoked arm included, and `admin_cert_revoke_refused`) "
+        "spell `serial_number`, as does the `admin_cert_revocations` registry column too — so a "
+        "field name copied off the audit trail and posted back as a revoke request is refused by "
+        "the strict model with 422: read `serial_number` in the ledger to see what happened, and "
+        "post `serial` to act."
+    ),
 }
 
 
