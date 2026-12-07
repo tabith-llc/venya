@@ -83,6 +83,52 @@ ADMIN_ALLOWLIST_403_DETAIL = (
 )
 
 
+#: #790 — the stem every arm of this gate carries, so an operator's own client can tell this
+#: family of refusals from any other 403 without the server having to enumerate which site
+#: answered. The stem states what happened and claims nothing about WHY: the cause and the next
+#: act live in the arm below it. Keep the stem stable — packages/cli/src/venya_cli/api_client.py
+#: keys its read-local pointer on it, and that key is measured against this file by
+#: tests/test_admin_403_arms_are_distinguishable_790.py.
+ADMIN_403_STEM = "Admin access was refused by the admin certificate check"
+
+#: #790 — the five arms, each naming the cause it actually saw and the act that repairs it. The
+#: first two are answered by something on the operator's own workstation; the last three are only
+#: reachable once a certificate has verified AND its identity is on the allow-list, so what they
+#: say about the server is said to a caller that already holds an admitted credential.
+ADMIN_403_NO_CERTIFICATE_DETAIL = (
+    f"{ADMIN_403_STEM}: no client certificate was presented at all. The admin pair travels in "
+    "VENYA_ADMIN_CERT and VENYA_ADMIN_KEY, so when either is unset in the shell that ran this "
+    "command nothing is sent. Repair (this workstation): set both and re-run. `venya admin cert "
+    "status` reads the pair on this host and answers without contacting the core."
+)
+ADMIN_403_CHAIN_UNVERIFIED_DETAIL = (
+    f"{ADMIN_403_STEM}: a client certificate was presented, but it did not verify against this "
+    "core's admin CA. Admin certificates are short-lived by design, so an expired or replaced "
+    "pair is the common case. Repair (this workstation): `venya admin cert status` reads the "
+    "expiry and the path, and `venya admin cert renew` mints a current pair."
+)
+ADMIN_403_CERT_NAMES_NO_IDENTITY_DETAIL = (
+    f"{ADMIN_403_STEM}: the certificate verified, but it names no identity — it carries neither a "
+    "SAN email address nor a common name — so there is nothing to compare against this core's "
+    "admin allow-list. Repair: re-issue the pair so the certificate names the identity that "
+    "should be admitted."
+)
+ADMIN_403_NO_BACKEND_DETAIL = (
+    f"{ADMIN_403_STEM}: the certificate verified and its identity is on this core's admin "
+    "allow-list, but this server has no backend attached, so the revocation check could not run. "
+    "The request is refused rather than admitted on an unchecked credential. This part is "
+    "server-side: ask whoever operates this core to look at the service. Nothing here is a "
+    "statement about your certificate."
+)
+ADMIN_403_REVOCATION_LOOKUP_FAULTED_DETAIL = (
+    f"{ADMIN_403_STEM}: the certificate verified and its identity is on this core's admin "
+    "allow-list, but the revocation lookup faulted, so the check could not be completed. The "
+    "request is refused rather than admitted on an unchecked credential. This part is server-side: "
+    "ask whoever operates this core to read its journal for this request. Nothing here is a "
+    "statement about your certificate."
+)
+
+
 def _extract_identity_from_cert(cert: x509.Certificate) -> str:
     """Extract admin identity from a client certificate.
 
@@ -513,9 +559,20 @@ class SessionMiddleware(BaseHTTPMiddleware):
             # verification below and fails closed.
             logger.debug("Bootstrap path %s: no client certificate presented", path)
             return None
-        if cert is None or admin_cas is None or not _verify_forwarded_cert(request, cert, admin_cas):
+        # #790: "nothing presented" and "presented but not verified" were one `if` and one
+        # sentence, so an operator whose shell had no pair read the same words as one holding a
+        # certificate this core does not recognise. The two causes have different repairs and
+        # different owners, so they answer differently now. Same 403 either way: wording, not
+        # semantics, and nothing became a pass-through.
+        if cert is None:
+            logger.warning("Admin route %s: no client certificate presented — failing closed.", path)
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"detail": ADMIN_403_NO_CERTIFICATE_DETAIL},
+            )
+        if admin_cas is None or not _verify_forwarded_cert(request, cert, admin_cas):
             logger.warning(
-                "Admin route %s: no crypto-verified client certificate — failing closed. "
+                "Admin route %s: the presented certificate did not verify — failing closed. "
                 "Recovery: ensure the installer regenerated the nginx site (inner mTLS channel "
                 "forwards the client cert file) and both nginx and venya-core restarted in the "
                 "SAME maintenance window.",
@@ -523,7 +580,7 @@ class SessionMiddleware(BaseHTTPMiddleware):
             )
             return JSONResponse(
                 status_code=status.HTTP_403_FORBIDDEN,
-                content={"detail": "Admin access requires valid client certificate"},
+                content={"detail": ADMIN_403_CHAIN_UNVERIFIED_DETAIL},
             )
 
         # Step 2: identity = SAN (RFC822 → DNS) or CN of the VERIFIED cert
@@ -533,7 +590,7 @@ class SessionMiddleware(BaseHTTPMiddleware):
             logger.warning("Admin route %s: verified certificate has neither SAN nor CN", path)
             return JSONResponse(
                 status_code=status.HTTP_403_FORBIDDEN,
-                content={"detail": "Admin access requires valid client certificate"},
+                content={"detail": ADMIN_403_CERT_NAMES_NO_IDENTITY_DETAIL},
             )
 
         # Step 2.5 — the credential PLANE, read from the CA's own marker
@@ -620,7 +677,7 @@ class SessionMiddleware(BaseHTTPMiddleware):
             logger.warning("Admin route %s: backend unavailable — failing closed", path)
             return JSONResponse(
                 status_code=status.HTTP_403_FORBIDDEN,
-                content={"detail": "Admin access requires valid client certificate"},
+                content={"detail": ADMIN_403_NO_BACKEND_DETAIL},
             )
 
         db = backend.get_session()
@@ -762,10 +819,13 @@ class SessionMiddleware(BaseHTTPMiddleware):
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     content={"detail": REVOCATION_UNAVAILABLE_DETAIL},
                 )
+            # #790: the fault itself stays in the journal. The wire says the lookup faulted and
+            # who to ask, and carries nothing of the exception — no SQL state, no relation name,
+            # no repr — because the cause is the core's to read, not the caller's to act on.
             logger.exception("Admin route %s: revocation lookup failed — failing closed", path)
             return JSONResponse(
                 status_code=status.HTTP_403_FORBIDDEN,
-                content={"detail": "Admin access requires valid client certificate"},
+                content={"detail": ADMIN_403_REVOCATION_LOOKUP_FAULTED_DETAIL},
             )
         finally:
             db.close()

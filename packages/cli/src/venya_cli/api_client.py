@@ -70,6 +70,13 @@ DEFAULT_CONFIG_FILE = DEFAULT_CONFIG_DIR / "config.json"
 # (#247 — it must never print, or dial, in the voice of configuration).
 DEFAULT_SERVER_URL = "http://localhost:8000"
 
+# The stem the server's admin certificate gate carries on every arm it answers (#790). Held here
+# as a literal because the CLI does not import the server package; the copy is measured against
+# the middleware that emits it by
+# packages/server/tests/test_admin_403_arms_are_distinguishable_790.py, so the two cannot drift
+# silently and drop this pointer.
+ADMIN_403_STEM = "Admin access was refused by the admin certificate check"
+
 
 def unreadable_config_tell(config_file: Path, preserved: Path | None) -> str:
     """The one sentence a save prints when it could not read what it is replacing (#810).
@@ -1143,20 +1150,22 @@ class APIClient:
             # the 401 refresh path below is unchanged.
             error_msg = f"HTTP {e.response.status_code}: {error_msg}"
 
-            # Leg 1361 (1B): the admin middleware answers FOUR outcomes with this ONE
-            # string. Two of them — the pair unset in this shell, and an expired pair —
-            # the operator's own machine can already answer without asking the core, so
-            # the client points at the read-local check. Deliberately keyed to this
-            # exact detail: a client hint that fired on any 403 would leak which of the
-            # four sites answered, the same enumeration door login/start keeps shut.
-            if e.response.status_code == 403 and error_msg.endswith("Admin access requires valid client certificate"):
+            # Leg 1361 (1B): the admin middleware answers several outcomes from this gate. Two
+            # of them — the pair unset in this shell, and an expired pair — the operator's own
+            # machine can already answer without asking the core, so the client points at the
+            # read-local check. Deliberately keyed to the gate's stem and not to any 403: a hint
+            # that fired on any 403 would name a door the caller has no business being told
+            # about, the same enumeration door login/start keeps shut. #790 moved the arms off one
+            # shared sentence onto five, each naming its own cause, so the key is the stem they
+            # all carry now rather than one arm's whole text.
+            if e.response.status_code == 403 and ADMIN_403_STEM in error_msg:
                 error_msg += (
-                    "\nTwo of the causes are answerable on this workstation without contacting "
-                    "the core: run `venya admin cert status` (read-local) — admin certificates "
-                    "are short-lived by design, so an expired pair is the common case; and check "
-                    "that VENYA_ADMIN_CERT / VENYA_ADMIN_KEY are set in THIS shell, because unset "
-                    "means no certificate was presented at all. Renewing takes one ceremony: "
-                    "`venya admin cert renew`."
+                    "\nThe sentence above names which check refused. Two of the causes are "
+                    "answerable on this workstation without contacting the core: run `venya admin "
+                    "cert status` (read-local) — admin certificates are short-lived by design, so "
+                    "an expired pair is the common case; and check that VENYA_ADMIN_CERT / "
+                    "VENYA_ADMIN_KEY are set in THIS shell, because unset means no certificate "
+                    "was presented at all. Renewing takes one ceremony: `venya admin cert renew`."
                 )
 
             if e.response.status_code == 401:
