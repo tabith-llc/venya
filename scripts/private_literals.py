@@ -30,6 +30,11 @@ code, must be completely site-agnostic."* These classes answer it:
 * ``dev-hostname`` — a development or estate HOST NAME. The IP regex was structurally
   blind to this class, and that blindness is why a sweep "cleaned the guard" while
   shipping the hostnames.
+* ``fleet-hostname`` — the dev-fleet GUEST shape ``venya-<role>-<N>`` (#716): a SHAPE,
+  not a list, because ``dev-hostname`` enumerates names and cannot see a guest that did
+  not exist when the list was written. The two documented example identities the product
+  carries as contract values (``venya-exec-1``, ``venya-core-1``) are sanctioned in
+  ``SANCTIONED_EXAMPLES``; every other guest of the shape matches.
 * ``serve-origin`` — the address a service answers on, in the two shapes the hostname and
   address classes cannot see together: a wildcard-DNS name (``*.xip.io`` and its two
   siblings — a resolver that turns the NAME into an address, so it is an address wearing a
@@ -88,6 +93,25 @@ RFC1918 = re.compile(rf"(?<![\d.])(?:{RFC1918_SRC})(?![\d.])")
 
 #: Development / estate host names. See BOUNDARY LAW in the module docstring.
 DEV_HOSTNAME = re.compile(r"(?<![\w-])(?:montana|idaho|wyoming|colorado|utah|texas|venya-test-workstation)(?![\w])")
+
+#: The dev-fleet GUEST shape ``venya-<role>-<N>`` — a SHAPE, not a list (#716).
+#: ``DEV_HOSTNAME`` enumerates estate names, so the next guest (``venya-exec-6``) was
+#: invisible again; a shape matches any digit-suffixed guest, named or not yet built.
+#:
+#: The AC2 disposition, stated: the two documented EXAMPLE identities the product itself
+#: carries stay green — ``venya-exec-1`` is the installer's contract default for
+#: ``VENYA_EXECUTOR_ID``, and ``venya-core-1`` is the example identity the shipped help
+#: text and the sanctioned ``ssh bot@venya-core-1`` form carry. Both live in
+#: ``SANCTIONED_EXAMPLES``, and the ``(?!1\b)`` arms below ARE the exclusion: they hold
+#: the sanctioned ``-1`` names out of the shape and nothing else, so every other guest of
+#: the shape matches — including multi-digit runs (``venya-core-10``) and guests that do
+#: not exist yet. A guard that reddens the product's own vocabulary is a guard that gets
+#: switched off.
+#:
+#: Boundary law as ``DEV_HOSTNAME``: the relay CN suffix keeps matching through the guest
+#: name (``venya-exec-2-relay`` reddens), and a name inside a longer word does not
+#: (``xvenya-core-3`` stays green — pinned in ``LOOKALIKE_EXAMPLES``).
+FLEET_HOSTNAME = re.compile(r"(?<![\w-])venya-(?:core-(?!1\b)\d+|exec-(?!1\b)\d+|target-\d+)(?![\w])")
 
 #: The wildcard-DNS suffixes that turn a hostname into an address at the resolver. A name
 #: of this shape is not a name: the resolver answers with whatever address the label spells,
@@ -408,6 +432,7 @@ OWNER_ATTRIBUTION = re.compile(
 PRIVATE_CLASSES: dict[str, re.Pattern[str]] = {
     "rfc1918-address": RFC1918,
     "dev-hostname": DEV_HOSTNAME,
+    "fleet-hostname": FLEET_HOSTNAME,
     "serve-origin": SERVE_ORIGIN,
     "overlay-network": OVERLAY_NETWORK,
     "operator-identity": OPERATOR_IDENTITY,
@@ -434,7 +459,15 @@ PRIVATE_CLASSES: dict[str, re.Pattern[str]] = {
 #: 4.0s. Withholding them at pre-commit is what clears it; withholding them anywhere an
 #: artifact is judged would be the coverage loss this module exists to prevent, so the stage
 #: list is the whole mechanism and there is no second copy of it in either consumer.
-RELEASE_ONLY_CLASSES: frozenset[str] = frozenset({"serve-origin", "overlay-network"})
+#:
+#: ``fleet-hostname`` joins this set for a different reason than the two above, and the
+#: reason is measured rather than assumed: at ``da2e7176`` the shipped surface carries 107
+#: files in the guest shape, and what happens to that text is a separate staffed act
+#: (#716 AC6). Judging the class at the per-commit face would refuse every commit on the
+#: tree until that act lands, and a guard that blocks the tree is a guard that gets
+#: switched off. At the artifact faces the class runs in full — pre-tag, scan and bundle
+#: all judge it — which is where the release recipe and the #716 after-face live.
+RELEASE_ONLY_CLASSES: frozenset[str] = frozenset({"serve-origin", "overlay-network", "fleet-hostname"})
 
 #: The stages that judge an artifact, and therefore the whole table. ``bundle`` names the
 #: ``--bundle`` face of ``scripts/pre_tag_scrub.py``, which replaces a stage's tree walk with
@@ -594,6 +627,11 @@ SERVE_ORIGIN_ARMS: tuple[str, ...] = (
 DETECTION_FIXTURES: dict[str, str] = {
     "rfc1918-address": "seeded 10.27.28.0/24 in the allowlist",
     "dev-hostname": "read over SSH as win on montana (rc=0)",
+    # The fleet-guest fixture carries a guest that does not exist yet on purpose: the
+    # class is a shape, and a fixture of a current name would not prove the shape sees
+    # the next guest (#716). The sanctioned example identities stay green in
+    # SANCTIONED_EXAMPLES — both halves of the pair, proven by the interlock's cells.
+    "fleet-hostname": "guests venya-exec-3 and venya-exec-6 both answer on the relay",
     "serve-origin": SERVE_ORIGIN_ARMS[0],
     "overlay-network": "the guest joins venya-net at boot",
     "operator-identity": f"identity: {OPERATOR_LOCAL_PARTS[0]}@montana",
@@ -679,6 +717,12 @@ SANCTIONED_EXAMPLES: tuple[str, ...] = (
     "admin-bot@workstation",
     "core-1-relay",
     "ssh bot@venya-core-1",
+    # The two documented example identities the product carries as contract values
+    # (#716 AC2): the installer's default VENYA_EXECUTOR_ID, and the example core guest
+    # the shipped help text and the ssh form above use. Sanctioned by name —
+    # FLEET_HOSTNAME excludes exactly these, and every other guest of the shape reddens.
+    "venya-exec-1",
+    "venya-core-1",
     "/tmp/tabichat/leg306/report.md",
     'dns_resolver = "<your resolver IP>"',
     # The four senses `owner-attribution` must never touch. Each is a boundary choice in
@@ -724,6 +768,9 @@ LOOKALIKE_EXAMPLES: tuple[str, ...] = (
     # that class doing its job, and it is pinned against THIS class in NUMERIC_POSSESSIVE_READS_GREEN.
     "the owner's 12:30 deadline stands",
     "the owner's 50% cache target is the default",
+    # The fleet-guest shape's boundary, both directions (#716): a guest name inside a
+    # longer word, and a number that runs past the sanctioned example guest.
+    "xvenya-core-3 is a longer word, and venya-core-1x is a lookalike",
 )
 
 #: The digits-branch boundary, both directions, judged by this class alone (F-1713-a).
