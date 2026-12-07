@@ -71,6 +71,89 @@ DEFAULT_CONFIG_FILE = DEFAULT_CONFIG_DIR / "config.json"
 DEFAULT_SERVER_URL = "http://localhost:8000"
 
 
+def _admin_403_local_guidance(pair_configured: bool, cert_path: str | None = None) -> str:
+    """The read-local half of the admin 403: name the cause THIS machine proved, or claim none.
+
+    #790 AC2 wants the operator pointed at the two locally-knowable causes, and AC3 wants the
+    opposite held as a bound: when the pair is present, readable and inside its window and the
+    core still answers 403, the output must NOT claim a local cause. Listing both possibilities
+    and letting the operator try them is what the ticket measured costing a repair attempt, so
+    this reads the two facts the client already owns and answers with one of them.
+
+    The expiry read is the same helper `venya admin cert status` uses, imported here rather than
+    reimplemented: a second window reading is a second thing to drift, and `commands` imports this
+    module, so the import stays inside the function. Nothing here dials, writes, or mutates — it
+    reads a certificate this workstation already holds and a variable its own shell set.
+    """
+    if not pair_configured:
+        return (
+            "\nChecked on this workstation: no admin pair is configured in this shell, so no "
+            "client certificate was presented. That is the whole cause — set VENYA_ADMIN_CERT and "
+            "VENYA_ADMIN_KEY for this shell and re-run. Admin certificates are short-lived by "
+            "design, so `venya admin cert status` is the read-local check that answers this "
+            "without a round trip; renewing takes one ceremony, `venya admin cert renew`."
+        )
+    path = cert_path or os.environ.get("VENYA_ADMIN_CERT")
+    if path and not os.path.isfile(path):
+        return (
+            f"\nChecked on this workstation: VENYA_ADMIN_CERT points at {path!r}, which is not on "
+            "this host, so nothing was presented. Point it at the pair this workstation holds, then "
+            "re-run. `venya admin cert status` reads whatever is at the configured path and is the "
+            "read-local check for this."
+        )
+    info = _read_local_admin_cert(path)
+    if info is None:
+        # The certificate could not be read here. That is a state this workstation did NOT
+        # measure, so it is neither an expiry nor an all-clear: saying "it reads and is inside its
+        # window" about a file that never parsed would be a claim this check cannot support.
+        return (
+            f"\nChecked on this workstation: the admin pair is configured, but the certificate at "
+            f"{path} could not be read here, so its validity window is unknown and no local cause "
+            "is claimed. Run `venya admin cert status` to read it, then re-run."
+        )
+    if info.get("expired"):
+        return (
+            f"\nChecked on this workstation: the certificate at {path} EXPIRED at "
+            f"{info['not_after'].isoformat()} ({info['minutes_expired']} minutes ago by this "
+            "workstation's clock), so the core refused a credential it no longer trusts. Renewing "
+            "takes one ceremony: `venya admin cert renew`, then re-run."
+        )
+    if info.get("not_yet_valid"):
+        return (
+            f"\nChecked on this workstation: the certificate at {path} is not yet valid on this "
+            "clock, which is usually clock skew rather than a bad credential. Fix the clock, then "
+            "re-run."
+        )
+    # AC3's bound, and the only place this function may say it. Reaching here means the pair was
+    # configured, the certificate parsed, and it was inside its window — so the refusal came from
+    # the core's side, and this says so instead of sending the operator back to check a
+    # credential that was fine.
+    return (
+        "\nChecked on this workstation first: the admin pair is configured, the certificate reads, "
+        "and it is inside its validity window on this clock — so the cause is not a local "
+        "credential and no local repair is claimed. The core answered this refusal for a reason "
+        "only it can name; ask whoever operates it. `venya admin cert status` repeats this read."
+    )
+
+
+def _read_local_admin_cert(cert_path: str | None) -> dict[str, Any] | None:
+    """The lifetime metadata for the local admin certificate, or None if it cannot be read.
+
+    None covers a missing, unreadable or non-PEM file. That is deliberately NOT read as "expired"
+    and never as "fine": the caller claims a local cause only for a state it actually measured.
+    """
+    if not cert_path:
+        return None
+    try:
+        from .commands import _parse_admin_cert
+    except Exception:
+        return None
+    try:
+        return _parse_admin_cert(cert_path)
+    except Exception:
+        return None
+
+
 def unreadable_config_tell(config_file: Path, preserved: Path | None) -> str:
     """The one sentence a save prints when it could not read what it is replacing (#810).
 
@@ -1143,21 +1226,16 @@ class APIClient:
             # the 401 refresh path below is unchanged.
             error_msg = f"HTTP {e.response.status_code}: {error_msg}"
 
-            # Leg 1361 (1B): the admin middleware answers FOUR outcomes with this ONE
-            # string. Two of them — the pair unset in this shell, and an expired pair —
-            # the operator's own machine can already answer without asking the core, so
-            # the client points at the read-local check. Deliberately keyed to this
-            # exact detail: a client hint that fired on any 403 would leak which of the
-            # four sites answered, the same enumeration door login/start keeps shut.
+            # Leg 1361 (1B), reworked by #790: the admin middleware answers several outcomes
+            # with this ONE string, and two of those causes — the pair unset in this shell, and a
+            # pair that has expired or moved — are ones this workstation can answer on its own.
+            # The old text listed both possibilities and left the operator to try them. This one
+            # CHECKS first and names the cause it actually found, or says plainly that the cause
+            # is not here (#790 AC3). Deliberately keyed to this exact detail: a client hint that
+            # fired on any 403 would leak which site answered, the same enumeration door
+            # login/start keeps shut.
             if e.response.status_code == 403 and error_msg.endswith("Admin access requires valid client certificate"):
-                error_msg += (
-                    "\nTwo of the causes are answerable on this workstation without contacting "
-                    "the core: run `venya admin cert status` (read-local) — admin certificates "
-                    "are short-lived by design, so an expired pair is the common case; and check "
-                    "that VENYA_ADMIN_CERT / VENYA_ADMIN_KEY are set in THIS shell, because unset "
-                    "means no certificate was presented at all. Renewing takes one ceremony: "
-                    "`venya admin cert renew`."
-                )
+                error_msg += _admin_403_local_guidance(getattr(self, "has_admin_mtls", False))
 
             if e.response.status_code == 401:
                 if self.config.access_token:
