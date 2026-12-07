@@ -433,6 +433,8 @@ def _verdict(
             "    rfc1918-address    -> an RFC 5737 documentation range (192.0.2/198.51.100/203.0.113)\n"
             "    dev-hostname       -> a role word ('the dev box', 'the admin workstation') or a\n"
             "                        `<core-host>` placeholder; the shipped relay CN shape is <host>-relay\n"
+            "    fleet-hostname     -> the role word ('the core guest') or a `<core-host>`\n"
+            "                        placeholder: a numbered dev-fleet guest names the estate\n"
             "    serve-origin       -> `<core-host>:<port>`, or an RFC 5737 documentation range\n"
             "                        (192.0.2/198.51.100/203.0.113); a wildcard-DNS name is an\n"
             "                        address wearing a label\n"

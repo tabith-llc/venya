@@ -13,6 +13,11 @@ every seat, and the two together catch five lines tree-wide. Measured best-of-3 
 4.0 s. So they run where an artifact is gated — ``pre-tag``, ``--stage scan``, ``--bundle`` —
 and the hook keeps its budget.
 
+``fleet-hostname`` (#716) joins the set for its own measured reason — the carriers its
+class would refuse are text remediation reserved to a separate staffed act — and the cells
+below extend to it unchanged: the deferral is the same scheduling mechanism and the proof
+shape is the same.
+
 A deferral is only safe if it is provably a scheduling change, and that is what this file is
 for. Every cell runs BOTH halves: the fixture is silent at the deferring stage and refuses at
 the artifact faces, and the classes that were always there refuse everywhere. A gate that lost
@@ -41,9 +46,10 @@ import private_literals
 
 from tests.test_release_artifact_bundle_scan_2300 import ARCHIVE_NAME, _bundle, _clean_files, _src_tree
 
-#: The three fixtures this leg's cells run, by class.
+#: The fixtures this file's cells run, by class.
 WILDCARD_FIXTURE = private_literals.DETECTION_FIXTURES["serve-origin"] + "\n"
 NETWORK_FIXTURE = private_literals.DETECTION_FIXTURES["overlay-network"] + "\n"
+FLEET_FIXTURE = private_literals.DETECTION_FIXTURES["fleet-hostname"] + "\n"
 ADDRESS_FIXTURE = private_literals.DETECTION_FIXTURES["rfc1918-address"] + "\n"
 
 
@@ -122,15 +128,21 @@ class TestTheStageTableIsOneTable:
 
 
 class TestTheDeferralIsSchedulingNotCoverage:
-    """Each fixture runs at every face. The two deferred classes are silent ONLY at the hook;
+    """Each fixture runs at every face. The deferred classes are silent ONLY at the hook;
     the pre-existing address class is the control and refuses everywhere."""
 
-    @pytest.mark.parametrize("fixture,name", ((WILDCARD_FIXTURE, "serve-origin"), (NETWORK_FIXTURE, "overlay-network")))
+    @pytest.mark.parametrize(
+        "fixture,name",
+        ((WILDCARD_FIXTURE, "serve-origin"), (NETWORK_FIXTURE, "overlay-network"), (FLEET_FIXTURE, "fleet-hostname")),
+    )
     def test_the_two_faces_refuse_what_the_hook_defers(self, tmp_path, fixture, name):
         clean = _clean_files()
         planted = {**clean, "packages/core/serve.py": fixture}
 
-        _rc, hook = pre_tag_scrub.run("pre-commit", _src_tree(tmp_path / "hook", clean))
+        # The hook face is fed the PLANTED tree, not the clean one: a clean tree cannot
+        # prove a deferral, because nothing in it could redden. The control below feeds
+        # planted too, and the assertion says so: "the deferral did not take".
+        _rc, hook = pre_tag_scrub.run("pre-commit", _src_tree(tmp_path / "hook", planted))
         assert hook.count("OK:") == 1, f"{name} reddened the hook — the deferral did not take: {hook[:300]!r}"
 
         repo = _fixture_repo(tmp_path / "tag", planted)
@@ -170,7 +182,11 @@ class TestTheDeferralIsSchedulingNotCoverage:
     def test_the_deferred_classes_still_redden_the_vocabulary_itself(self):
         """The pytest interlock judges the WHOLE rule, so a class the hook defers is still a
         class the suite enforces: one table, two views, and neither view is a second rule."""
-        for fixture, name in ((WILDCARD_FIXTURE, "serve-origin"), (NETWORK_FIXTURE, "overlay-network")):
+        for fixture, name in (
+            (WILDCARD_FIXTURE, "serve-origin"),
+            (NETWORK_FIXTURE, "overlay-network"),
+            (FLEET_FIXTURE, "fleet-hostname"),
+        ):
             classes = [
                 cls for cls, _n, _l in private_literals.offending_lines(fixture, private_literals.MD_SCOPE_PROBE)
             ]
