@@ -50,7 +50,7 @@ def _make_client(server_url="https://test-core.example"):
     return APIClient(config_file=config_file), config_file
 
 
-def _args(tmp_path, executor_id="venya-exec-9"):
+def _args(tmp_path, executor_id="<executor-host>"):
     args = MagicMock()
     args.executor_id = executor_id
     args.output_dir = str(tmp_path / "bundle")
@@ -88,14 +88,14 @@ class TestEnrollTokenBundle:
                 200, {"enrollment_token": "enrl_exec_TEST", "expires_in_seconds": 1800}
             )
 
-            rc = cmd_admin_executor_enroll(client, _args(tmp_path, executor_id="venya-exec-9"))
+            rc = cmd_admin_executor_enroll(client, _args(tmp_path, executor_id="<executor-host>"))
 
             out = capsys.readouterr().out
             assert rc == 0
             # #752: the account is no longer hard-coded to one fleet's provisioning, so
             # this cell asserts the id it exists to prove is interpolated, on the id.
-            assert "<executor-ssh-user>@venya-exec-9" in out
-            assert "venya-exec-9:.venya-enroll/" in out
+            assert "<executor-ssh-user>@<executor-host>" in out
+            assert "<executor-host>:.venya-enroll/" in out
             assert 'VENYA_SERVER_URL="https://test-core.example"' in out
             assert "venya-exec-1" not in out
             assert "venya-core-1" not in out

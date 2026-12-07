@@ -1233,7 +1233,7 @@ class TestSite2PollFallback:
         db = sessionmaker(bind=engine)()
         now = _utcnow()
         db.add(Executor(id="venya-exec-1", hostname="e1.test", enrolled_at=now, revoked_at=now))
-        db.add(ExecutorCertRevocation(serial_number="00aa", executor_id="venya-exec-2", reason="manual"))
+        db.add(ExecutorCertRevocation(serial_number="00aa", executor_id="<executor-host>", reason="manual"))
         db.commit()
         revocation_snapshot.disarm_publisher()
         serials, identities = revocation_snapshot.read_populations(db)

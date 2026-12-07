@@ -61,7 +61,7 @@ BASE_HOSTS = (
     "127.0.0.1 localhost\n"
     "::1 localhost ip6-localhost\n"
     "# a comment line naming venya-core-1 must survive\n"
-    f"{ALIAS_IP} venya-core-10\n"
+    f"{ALIAS_IP} xvenya-core-10\n"
     f"{INCUMBENT_IP} venya-core-1\n"
 )
 
@@ -72,7 +72,7 @@ HOSTILE_IPS = [
     "1.2.3.4;rm",  # shell metacharacter
     "1.2.3.4$(id)",
     "1.2.3.4`id`",
-    "1.2.3.4\n5.6.7.8 venya-core-9",  # newline — an EXTRA host mapping
+    "1.2.3.4\n5.6.7.8 xvenya-core-9",  # newline — an EXTRA host mapping
     "1.2.3.4\r",
     "1.2.3.*/",
     "not-an-ip",
@@ -404,12 +404,12 @@ class TestPositiveCells:
     def test_differing_entry_replaced_everything_else_byte_identical(self, tmp_path: Path) -> None:
         """R2 byte-preservation, asserted on the WHOLE file: the incumbent row is
         replaced in place, and the comments, the localhost rows and the
-        ``venya-core-10`` alias line are byte-identical."""
+        ``xvenya-core-10`` alias line are byte-identical."""
         proc = _run_block(tmp_path, hosts_text=BASE_HOSTS, core_ip=CORE_IP)
         assert proc.returncode == 0, proc.stdout + proc.stderr
         expected = BASE_HOSTS.replace(f"{INCUMBENT_IP} venya-core-1\n", f"{CORE_IP} venya-core-1\n")
         assert _hosts(proc) == expected
-        assert "venya-core-10" in _hosts(proc), "the alias row was deleted — substring matching is back"
+        assert "xvenya-core-10" in _hosts(proc), "the alias row was deleted — substring matching is back"
         assert "# a comment line naming venya-core-1 must survive" in _hosts(proc)
 
     def test_no_entry_appends(self, tmp_path: Path) -> None:
@@ -520,7 +520,7 @@ class TestPatternUnsafeHostnames:
             "127.0.0.1 localhost\n"
             "# venya-core-1 in a comment\n"
             "203.0.113.8 other venya-core-1\n"
-            "203.0.113.9 venya-core-10\n"
+            "203.0.113.9 xvenya-core-10\n"
             "203.0.113.10 xvenya-core-1\n"
             f"{INCUMBENT_IP} {host}\n"
         )
@@ -529,7 +529,7 @@ class TestPatternUnsafeHostnames:
         expected = hosts_text.replace(f"{INCUMBENT_IP} {host}\n", f"{CORE_IP} {host}\n")
         assert _hosts(proc) == expected
         kept = _hosts(proc)
-        for survivor in ("203.0.113.8 other venya-core-1", "203.0.113.9 venya-core-10", "203.0.113.10 xvenya-core-1"):
+        for survivor in ("203.0.113.8 other venya-core-1", "203.0.113.9 xvenya-core-10", "203.0.113.10 xvenya-core-1"):
             assert survivor in kept, f"{survivor} was deleted — the filter is not field-2 equality"
 
     def test_duplicate_primary_rows_all_removed(self, tmp_path: Path) -> None:

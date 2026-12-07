@@ -263,7 +263,7 @@ def test_key_added_by_another_writer_survives_the_refresh(tmp_path: Path) -> Non
     path.write_text(
         json.dumps(
             {
-                "server_url": "https://venya-core-2",
+                "server_url": "https://<core-host>",
                 "access_token": "cli-token",
                 "user_id": "u-42",
             }
@@ -273,7 +273,7 @@ def test_key_added_by_another_writer_survives_the_refresh(tmp_path: Path) -> Non
     config.update_token("renewed-token")
 
     data = json.loads(path.read_text())
-    assert data["server_url"] == "https://venya-core-2", "the core the client dials is not this writer's to revert"
+    assert data["server_url"] == "https://<core-host>", "the core the client dials is not this writer's to revert"
     assert data["user_id"] == "u-42", "an unknown key is preserved, not resurrected over"
     assert data["access_token"] == "renewed-token", "and the refresh itself still lands"
     # Deliberate half: only the file follows the other writer. This process keeps dialing the

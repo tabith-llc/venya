@@ -96,7 +96,7 @@ SANDBOX_MEMORY_MIN_MB = 512
 SANDBOX_MEMORY_VENDOR_MAX_FRACTION = 3 / 4
 
 # #589: the shipped per-sandbox cap. 1024 MiB, measured on the live 5 GiB
-# executor shape (venya-exec-5, 2026-10-13): guest MemTotal 4898 MiB (the base
+# executor shape (the executor guest, 2026-10-13): guest MemTotal 4898 MiB (the base
 # host_total_memory_mib() reads — NOT the declared 5120, which sits 222 MiB
 # above what the guest reports), so the VENDOR default would claim 2449 MiB each
 # and two of them are 100.0% of the machine, three are 2449 MiB OVER — the

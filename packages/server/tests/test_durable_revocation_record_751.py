@@ -332,7 +332,7 @@ def test_the_settings_resolvers_do_not_invent_a_record_for_a_mock(record):
 # ======================================================================================
 
 
-def _leaf(cn="venya-core-3", serial=None):
+def _leaf(cn="<core-host>", serial=None):
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name(
         [
@@ -373,7 +373,7 @@ def env(tmp_path):
     Base.metadata.create_all(engine)
     SessionLocal = sessionmaker(bind=engine)
 
-    caller = {"user_id": "venya-core-3", "caller": "admin", "plane": "machine"}
+    caller = {"user_id": "<core-host>", "caller": "admin", "plane": "machine"}
     app = FastAPI()
     backend = MagicMock()
     backend.get_session.side_effect = lambda: SessionLocal()
@@ -412,7 +412,7 @@ def test_admin_cert_revoke_writes_the_record_and_survives_the_dropped_table(env,
     s = SessionLocal()
     s.add(
         AdminCredential(
-            serial_number=serial, common_name="venya-core-3", source="issue-route", not_after=cert.not_valid_after_utc
+            serial_number=serial, common_name="<core-host>", source="issue-route", not_after=cert.not_valid_after_utc
         )
     )
     s.commit()
@@ -437,7 +437,7 @@ def test_a_record_write_failure_fails_the_verb_and_commits_no_row(env, tmp_path)
     cert, _key = _leaf()
     serial = canonical_serial(cert.serial_number)
     s = SessionLocal()
-    s.add(AdminCredential(serial_number=serial, common_name="venya-core-3", source="issue-route"))
+    s.add(AdminCredential(serial_number=serial, common_name="<core-host>", source="issue-route"))
     s.commit()
     s.close()
 
@@ -460,7 +460,7 @@ def test_a_repeat_revoke_reseeds_a_lost_record(env):
     cert, _key = _leaf()
     serial = canonical_serial(cert.serial_number)
     s = SessionLocal()
-    s.add(AdminCredential(serial_number=serial, common_name="venya-core-3", source="issue-route"))
+    s.add(AdminCredential(serial_number=serial, common_name="<core-host>", source="issue-route"))
     s.commit()
     s.close()
     assert client.post("/api/v1/admin/certs/revoke", json={"serial": serial}).status_code == 200

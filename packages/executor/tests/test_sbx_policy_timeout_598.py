@@ -32,7 +32,7 @@ resolved to nothing, and on an exemption list that outgrew its ceiling.
 
 WHAT IS NOT PINNABLE ON THIS VENUE, stated rather than smoothed over: ``sbx`` is a guest binary, so
 the wall-clock figure in ``SBX_POLICY_TIMEOUT``'s comment is a physical capture on
-``venya-exec-3``, not a cell. These cells fake ONE boundary — ``subprocess.run`` inside the strategy
+the executor guest, not a cell. These cells fake ONE boundary — ``subprocess.run`` inside the strategy
 — exactly as ``test_sbx_create_outcome_639.py`` does, and the shipped code (argv build, timeout
 resolution, the caller's lane, the teardown ``finally``) runs for real against that fake.
 """

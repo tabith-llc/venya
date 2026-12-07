@@ -95,7 +95,7 @@ def row(event_id: int, event_type: str = "credential_revoked", fields: dict | No
         "id": event_id,
         "event_type": event_type,
         "user_id": "u-7f3a",
-        "fields": fields if fields is not None else {"credential_id": "c-9f2a", "executor": "venya-exec-2"},
+        "fields": fields if fields is not None else {"credential_id": "c-9f2a", "executor": "<executor-host>"},
         "timestamp": TS,
     }
 

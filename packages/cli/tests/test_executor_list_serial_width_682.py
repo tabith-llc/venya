@@ -141,7 +141,7 @@ def test_executor_list_prints_the_whole_canonical_serial(capsys, quiet_version) 
     rc = _render(
         [
             {
-                "executor_id": "venya-exec-4",
+                "executor_id": "<executor-host>",
                 "serial_number": SPECIMEN_CANONICAL,
                 "not_after": "2026-11-19T20:18:00+00:00",
                 "version": "0.1.0beta1",
@@ -162,14 +162,14 @@ def test_executor_list_printed_value_is_a_value_revoke_accepts(quiet_version, ca
     _render(
         [
             {
-                "executor_id": "venya-exec-4",
+                "executor_id": "<executor-host>",
                 "serial_number": SPECIMEN_CANONICAL,
                 "not_after": "x",
                 "version": "0.1.0beta1",
             }
         ]
     )
-    line = next(ln for ln in capsys.readouterr().out.splitlines() if "venya-exec-4" in ln)
+    line = next(ln for ln in capsys.readouterr().out.splitlines() if "<executor-host>" in ln)
     shown = line.split()[1]
     assert int(shown, 16) == SPECIMEN_INT
     assert len(shown) == 40  # the width the certificate carries, not the legacy row's 39
@@ -183,7 +183,7 @@ def test_executor_list_old_slice_render_is_caught(capsys, quiet_version, monkeyp
     _render(
         [
             {
-                "executor_id": "venya-exec-4",
+                "executor_id": "<executor-host>",
                 "serial_number": SPECIMEN_CANONICAL,
                 "not_after": "x",
                 "version": "0.1.0beta1",
@@ -203,7 +203,7 @@ def test_executor_list_bare_verbatim_print_is_caught(capsys, quiet_version, monk
     _render(
         [
             {
-                "executor_id": "venya-exec-9",
+                "executor_id": "<executor-host>",
                 "serial_number": "0000000000ABC123",
                 "not_after": "x",
                 "version": "0.1.0beta1",
@@ -227,17 +227,24 @@ def test_executor_list_keeps_the_other_columns_unchanged(capsys, quiet_version) 
                 "not_after": "2026-11-01T00:00:00+00:00",
                 "version": "0.1.0beta1",
             },
-            {"executor_id": "venya-exec-2", "serial_number": "aabbccddee112233", "not_after": None, "version": None},
+            {
+                "executor_id": "<executor-host-2>",
+                "serial_number": "aabbccddee112233",
+                "not_after": None,
+                "version": None,
+            },
         ]
     )
     out = capsys.readouterr().out
     assert "EXECUTOR_ID" in out and "SERIAL" in out and "NOT_AFTER" in out and "VERSION" in out
-    assert "venya-exec-1" in out and "venya-exec-2" in out
+    assert "venya-exec-1" in out and "<executor-host-2>" in out
     assert "2026-11-01T00:00:00+00:00" in out
     assert "unknown (pre-B daemon)" in out
     assert "aabbccddee112233" in out  # a 16-wide serial is unchanged by the floor: padded, not masked
     table = [ln for ln in out.splitlines() if ln.strip()]
-    assert len([ln for ln in table if "venya-exec-" in ln]) == 2  # one row per executor, no doubling
+    assert (
+        len([ln for ln in table if "venya-exec-1" in ln or "<executor-host-2>" in ln]) == 2
+    )  # one row per executor, no doubling
 
 
 def test_executor_list_empty_and_json_faces_still_short_circuit(capsys, quiet_version) -> None:

@@ -49,7 +49,10 @@ from venya_cli.name_resolution import (
     name_resolution_text,
 )
 
-HOST = "venya-core-3"
+# URL-safe placeholder form: this file's wrapped-request cell builds a real httpx2
+# Request, and httpx2 percent-encodes angle brackets in a URL — a placeholder must
+# survive normalization unchanged for that proof to name it.
+HOST = "core-host"
 URL = f"https://{HOST}"
 
 
@@ -163,7 +166,7 @@ class TestHostExtraction:
     @pytest.mark.parametrize(
         ("value", "expected"),
         [
-            ("https://venya-core-3", "venya-core-3"),
+            ("https://core-host", "core-host"),
             (f"https://{HOST}/.well-known/venya-ca.crt", HOST),
             ("venya-core-1", "venya-core-1"),
             ("http://localhost:8000", "localhost"),

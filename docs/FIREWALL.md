@@ -54,8 +54,8 @@ other hosts.
 
 Commands run inside sbx microVMs, and what they may reach is decided by an **in-daemon
 user-mode egress proxy**, not by your host firewall. We measured that on a running beta3
-deployment — the core `venya-core-5`, the executor registered to it `venya-exec-5`, and the
-target `venya-target-1`: an `iptables -A OUTPUT -d <target> -j DROP` on the executor made
+deployment — the core guest, the executor registered to it, and the
+target guest: an `iptables -A OUTPUT -d <target> -j DROP` on the executor made
 that host's *own* connection to the target time out while a sandbox command to the same
 destination still completed, and a `FORWARD` DROP saw no sandbox packets at all. The
 sandbox's traffic is not hidden from the host either: `tcpdump -ni any` on the executor

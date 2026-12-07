@@ -73,7 +73,7 @@ from tests.test_durable_revocation_record_751 import (  # noqa: F401 — an auto
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 NAME = "admin@venya-core-1"
-OTHER_NAME = "admin@venya-core-9"
+OTHER_NAME = "admin@<core-host>"
 PASSPHRASE_ENV = "VENYA_ADMIN_CA_KEY_PASSPHRASE"
 _PAST = (datetime.now(UTC) - timedelta(days=1)).isoformat()
 
@@ -130,7 +130,7 @@ def _revoke_app(tmp_path):
     Base.metadata.create_all(engine)
     SessionLocal = sessionmaker(bind=engine)
 
-    caller = {"user_id": "venya-core-3", "caller": "admin", "plane": "machine"}
+    caller = {"user_id": "<core-host>", "caller": "admin", "plane": "machine"}
     app = FastAPI()
     backend = MagicMock()
     backend.get_session.side_effect = lambda: SessionLocal()
@@ -185,7 +185,7 @@ def test_admin_revoke_records_the_identity_beside_the_serial(tmp_path):
     s.add(
         AdminCredential(
             serial_number=serial,
-            common_name="venya-core-3",
+            common_name="<core-host>",
             source="issue-route",
             not_after=cert.not_valid_after_utc,
         )
@@ -196,7 +196,7 @@ def test_admin_revoke_records_the_identity_beside_the_serial(tmp_path):
     r = client.post("/api/v1/admin/certs/revoke", json={"serial": serial, "reason": "compromised"})
     assert r.status_code == 200, r.text
     entry = _entry(Path(str(record_dir)))
-    assert entry["identity"] == "venya-core-3", entry
+    assert entry["identity"] == "<core-host>", entry
     assert entry["plane"] == "admin", entry
     # The key is still the serial: the name describes the entry and decides nothing about it.
     assert canonical_serial(entry["serial"]) == serial

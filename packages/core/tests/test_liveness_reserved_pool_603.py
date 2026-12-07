@@ -28,7 +28,7 @@ SHARED_MAX_OVERFLOW = 10
 # ``user:pass@`` form here reads to a secret scanner (correctly, on shape) as a
 # credential. Keeping it credential-free means the gate needs no allowlist entry
 # and no check is weakened.
-URL = "postgresql+psycopg2://liveness-pool-shape-test/venya?host=venya-core-9&port=5432"
+URL = "postgresql+psycopg2://liveness-pool-shape-test/venya?host=<core-host>&port=5432"
 
 
 def _backend() -> Backend:

@@ -401,7 +401,7 @@ class TestHeartbeatNetworkErrors:
         args = MagicMock()
         args.cert_path = str(cert_path)
         args.key_path = None
-        args.core_url = "https://venya-core-3"
+        args.core_url = "https://<core-host>"
 
         bottom = socket.gaierror(-2, "Name or service not known")
         middle = httpx2.NetworkError(str(bottom))
@@ -418,7 +418,7 @@ class TestHeartbeatNetworkErrors:
 
         assert result == 1
         captured = capsys.readouterr()
-        assert "venya-core-3" in captured.err
+        assert "<core-host>" in captured.err
         assert "did not resolve" in captured.err
         assert "Connection failed" not in captured.err
 

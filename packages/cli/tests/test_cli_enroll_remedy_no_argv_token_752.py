@@ -57,7 +57,7 @@ from test_cli_enroll_token_bundle import _args, _make_client, _make_response
 from venya_cli.commands import cmd_admin_executor_enroll
 
 PROBE = "PROBE-not-a-credential-752"
-EXECUTOR_ID = "venya-exec-9"
+EXECUTOR_ID = "<executor-host>"
 STAGE_PREFIX = "/home/<executor-ssh-user>/.venya-enroll/"
 
 _INSTALLER_STUB = """#!/bin/bash

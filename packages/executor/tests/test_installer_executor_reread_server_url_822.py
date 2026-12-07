@@ -102,7 +102,7 @@ def _run(
 class TestRerunReuse:
     def test_stored_value_is_read_back_when_env_unset(self, tmp_path):
         """AC1 — the re-run that used to stop now proceeds off the machine's own value."""
-        proc = _run(tmp_path, 'server_url = "https://tvc"\nexecutor_id = "venya-exec-9"\n')
+        proc = _run(tmp_path, 'server_url = "https://tvc"\nexecutor_id = "<executor-host>"\n')
         assert proc.returncode == 0, proc.stdout
         assert "REACHED_END=1" in proc.stdout
         assert "SERVER_URL=[https://tvc]" in proc.stdout, proc.stdout
@@ -185,7 +185,7 @@ class TestFreshInstallStillFailsLoud:
 
     def test_toml_without_the_key_aborts(self, tmp_path):
         """An existing file is not an existing answer."""
-        proc = _run(tmp_path, 'executor_id = "venya-exec-9"\n')
+        proc = _run(tmp_path, 'executor_id = "<executor-host>"\n')
         assert proc.returncode == 1, proc.stdout
         assert "VENYA_SERVER_URL is required" in proc.stdout, proc.stdout
 

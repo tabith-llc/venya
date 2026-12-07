@@ -49,10 +49,10 @@ from server.routes import admin as admin_routes
 #: Same-slot machine-plane caller as test_admin_cert_membership_684.py: the credential
 #: under test is registered with this CN, so no cross-slot ceremony is in the way and the
 #: cells exercise the FIELD NAMES and nothing else.
-ADMIN = {"user_id": "venya-core-3", "caller": "admin", "plane": "machine"}
+ADMIN = {"user_id": "<core-host>", "caller": "admin", "plane": "machine"}
 
 
-def _mint_admin_credential(cn="venya-core-3"):
+def _mint_admin_credential(cn="<core-host>"):
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name(
         [

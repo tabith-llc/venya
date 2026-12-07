@@ -427,14 +427,14 @@ class TestTruthTablePositiveHalf:
         db = sessionmaker(bind=engine)()
         db.add(
             Executor(
-                id="venya-exec-9",
+                id="<executor-host>",
                 hostname="exec-9.test",
                 enrolled_at=datetime.now(UTC),
                 revoked_at=datetime.now(UTC),
             )
         )
         db.commit()
-        state = executor_revocation_state(db, "venya-exec-9")
+        state = executor_revocation_state(db, "<executor-host>")
         assert (state.revoked, state.reason) == (True, "identity")
 
     def test_positive_half_runs_with_the_seam_active_on_sqlite(self):
