@@ -142,6 +142,65 @@ is no evidence that the relay arm is receiving. The boot read is `systemctl is-e
 arm you did not choose has to be disabled, not stopped, or it re-arms at boot and races the other one for
 the socket.
 
+## The two-arm stream: both named destinations of one armed stream
+
+Every file above configures one destination — the syslog collector. The same armed stream can name a
+second: a webhook endpoint you run. The runtime arms one transport or two from the one section — the
+syslog transport is always built, and the webhook transport is built only when `webhook_url` is set
+(`build_siem_stream` in `packages/server/src/server/siem_stream_runtime.py`, whose own docstring says
+"one section arms one or two"). One sender credential serves both arms (`R-3040` Q1=A: one sender, two
+transports), and both read one buffer with one cleared decision per row, so at-least-once means the same
+thing on both arms and one destination being down does not silence the other.
+
+The section is the `[siem]` block in the core's environment file. The collector arm — the receiving end
+of the files in this directory — is named by the two accepted section spellings the configuration
+reference lists (`docs/deployment-config.md`, "SIEM Audit Stream"):
+
+```bash
+VENYA_SIEM__COLLECTOR_HOST=siem-collector.example.com
+VENYA_SIEM__CA_CERT_PATH=/etc/venya/sender-ca.pem
+```
+
+The webhook arm is the same section's `webhook_url` field — an `https://` endpoint or nothing; a
+plaintext URL refuses to load (`R-3040` Q2) — and its optional `webhook_ca_cert_path` trust anchor,
+unset meaning `ca_cert_path`. The reference page carries those two as field spellings and states why
+they are not environment names there: the destination acceptance (`R-3098`) covers the two section
+names above and no others, so the webhook environment spelling is not a listed knob until it lands.
+The mount parses that spelling mechanically today — the two-arm bed of leg 2517 armed both arms from
+it and its webhook stand-in answered a delivered batch with a 202 — but an example here does not turn
+a pending name into an accepted one; until the word lands, the field spellings are the ones a shipped
+page carries.
+
+**What arrives at each destination.** The collector arm receives the octet-counted RFC 5424 frames of
+"The frame, byte-shaped" above, over TLS 6514 — this directory's files are that face. The webhook arm
+receives the same events as newline-delimited JSON: an HTTPS POST of `application/x-ndjson` objects,
+mutually authenticated — the sender presents its own `siem-sender-g<N>` leaf, so an endpoint that
+verifies client certificates anchors on the sender CA's public half, the same export the checklist's
+step 2 already walks. A response below 400 is accepted; 400 and above is refused and the sender claims
+no delivery for those rows (`SiemDeliveryRefused`). The returned count is what the transport saw, not
+proof the endpoint persisted the rows — the same at-least-once vocabulary the collector arm carries
+(`R-2958` cl.1).
+
+**Why this is the lapse case, and the one the single-arm files never show.** The stream also sends
+statements about its own destinations — `audit_delivery_handshake_failure`,
+`audit_delivery_connection_failure`, `audit_delivery_gave_up`, and `audit_gap` — and a statement about
+one arm is carried by the other (`_carry_statements`, ticket 824). On a stream with only one destination
+there is no other arm to carry it: the only arm that could take the row is the arm that wrote it, which
+is the self-feeding road the seam ruling closed (`R-3114` cl.3), so the carry refuses — the lapse row
+never reaches the wire. One named exception: an arm's own `resumed` row is carried even on a
+single-arm stream, because that row exists only in a cycle whose send returned. Arm both destinations
+and the news stops being silent: when the collector lapses, your webhook endpoint receives the row
+that says so, and the closure row follows when it resumes. That is the wire-visible lapse case ticket
+875 files — not a defect in the single-arm shape, whose refusal is load-bearing loop protection, but
+the shape a deployment must choose if it wants delivery news on the wire at all.
+
+The port arithmetic above is unchanged by the webhook arm: it is an outbound HTTPS POST to an endpoint
+you run, not a fourth listener on your collector hosts, so the one-collector-per-host rule and the
+6514/6515 collisions are about the syslog arms alone. The webhook endpoint's port is yours to choose;
+the sender dials the URL's host and its port, 443 when the URL names none
+(`SiemWebhookTransport.dial_target`). No webhook receiver ships in this directory: the endpoint is
+yours, and what it owes is the paragraph above.
+
 ## Who signs the sender, and what that admission covers
 
 Read this before widening any anchor here, because what an anchor admits follows from how the sender
