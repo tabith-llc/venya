@@ -190,8 +190,14 @@ _spec.loader.exec_module(gen)
 #: and the four stored-reuse read-back sites moved with it, re-keying 6 manifest keys; the
 #: generator re-pinned 107 cites at 634aa478 (the fix commit, this commit's parent per the rule)
 #: and `--check` read `would change: False` after.
+#: The #892 wiring re-strike (leg 2507): the CA acceptance path reads the policy's named curve set,
+#: and the fifteen `packages/server/src/server/ca.py` keys moved by +1 to +24 — the height of that
+#: branch's own insertions above each cited symbol (three constants +1, two +6, one +12, eight +18,
+#: one +24). No key outside `ca.py` moved, which is the sign dev moved no symbol this page cites.
+#: `--check` read `would change: True` before the run and `would change: False` after it
+#: (107 cites; manifest keys src/run: (93, 93) — the same totals as the face before it).
 PINNED_AT: str | None = (
-    "634aa47891783ab1b0d101be56fefc1559ae47ee"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "c39a691a2624671bdb739683e1d4d22f1c6181aa"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.

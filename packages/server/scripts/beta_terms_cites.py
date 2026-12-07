@@ -134,7 +134,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # #835 (R-3159): the installer's own sign call and the marker line the CLI mint now
     # mirrors — both cited by the corrected beta-terms workaround, both live coordinates.
     "install-venya-core.sh:818": (HC, "cert, key_pem, cert_pem = cm.sign_admin_cert(sys.argv[1])", 1, "pin"),
-    "packages/server/src/server/ca.py:1749": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
+    "packages/server/src/server/ca.py:1767": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
     "install-venya-core.sh:1533": (HC, '-CAcreateserial -out "$RELAY_DIR/relay-client.crt" -days 365', 1, "pin"),
     "install-venya-core.sh:1524": (HC, '-subj "/O=Venya/CN=${CORE_HOSTNAME}-relay"', 1, "pin"),
     "install-venya-core.sh:1516": (HC, '-out "$RELAY_DIR/relay-client.key"', 1, "pin"),
@@ -144,35 +144,35 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     ":1063": (HC, '-out "$INNER_DIR/inner.key"', 1, "pin"),
     ":1065": (HC, 'chmod 600 "$INNER_DIR/inner.key"', 1, "pin"),
     "install-venya-executor.sh:731": (HE, "printf 'relay_client_ids = ", 1, "pin"),
-    "packages/server/src/server/ca.py:489": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
-    "packages/server/src/server/ca.py:892": (
+    "packages/server/src/server/ca.py:495": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
+    "packages/server/src/server/ca.py:904": (
         C,
         "not_valid_after(now + timedelta(days=EXECUTOR_VALIDITY_DAYS))",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1124": (
+    "packages/server/src/server/ca.py:1142": (
         C,
         "def generate_crl(self, db_session, max_entries: int = MAX_CRL_ENTRIES, revocations=None)",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1170": (C, "db_session.query(ExecutorCertRevocation)", 1, "pin"),
-    "packages/server/src/server/ca.py:1179": (C, "builder = builder.next_update(now + timedelta(hours=1))", 1, "pin"),
-    "packages/server/src/server/ca.py:1980": (C, "builder = builder.next_update(now + timedelta(hours=1))", 2, "pin"),
-    "packages/server/src/server/ca.py:55": (C, "EXECUTOR_VALIDITY_DAYS = 30", 1, "pin"),
-    "packages/server/src/server/ca.py:60": (C, "EXECUTOR_LEAF_EKU", 1, "pin"),
-    "packages/server/src/server/ca.py:1213": (C, "ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600", 1, "pin"),
-    "packages/server/src/server/ca.py:54": (C, "CA_VALIDITY_DAYS = 3650", 1, "pin"),
-    "packages/server/src/server/ca.py:582": (C, "not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))", 1, "pin"),
-    "packages/server/src/server/ca.py:1206": (C, "ADMIN_CA_VALIDITY_DAYS = 3650", 1, "pin"),
-    "packages/server/src/server/ca.py:1569": (
+    "packages/server/src/server/ca.py:1188": (C, "db_session.query(ExecutorCertRevocation)", 1, "pin"),
+    "packages/server/src/server/ca.py:1197": (C, "builder = builder.next_update(now + timedelta(hours=1))", 1, "pin"),
+    "packages/server/src/server/ca.py:2004": (C, "builder = builder.next_update(now + timedelta(hours=1))", 2, "pin"),
+    "packages/server/src/server/ca.py:56": (C, "EXECUTOR_VALIDITY_DAYS = 30", 1, "pin"),
+    "packages/server/src/server/ca.py:61": (C, "EXECUTOR_LEAF_EKU", 1, "pin"),
+    "packages/server/src/server/ca.py:1231": (C, "ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600", 1, "pin"),
+    "packages/server/src/server/ca.py:55": (C, "CA_VALIDITY_DAYS = 3650", 1, "pin"),
+    "packages/server/src/server/ca.py:588": (C, "not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))", 1, "pin"),
+    "packages/server/src/server/ca.py:1224": (C, "ADMIN_CA_VALIDITY_DAYS = 3650", 1, "pin"),
+    "packages/server/src/server/ca.py:1587": (
         C,
         "not_valid_after(now + timedelta(days=ADMIN_CA_VALIDITY_DAYS))",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1639": (C, "def sign_admin_cert", 1, "pin"),
+    "packages/server/src/server/ca.py:1657": (C, "def sign_admin_cert", 1, "pin"),
     ":1244-1247": (C, "encryption_algorithm=serialization.NoEncryption()", 1, "pin"),
     # ---- models, middleware, cli
     "packages/core/src/core/iam/models.py:389": (M, "Revoked executor certificate serial numbers", 1, "pin"),
