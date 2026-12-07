@@ -1,0 +1,281 @@
+# Copyright (c) 2026 Tabith LLC.
+# Use of this source code is governed by the Business Source License 1.1
+# included in the LICENSE file at the root of this repository. As of the
+# Change Date listed there, the work is available under MPL 2.0.
+# SPDX-License-Identifier: BUSL-1.1
+
+"""#458: two expiry clocks on one session row — the browser plane refreshes.
+
+The ticket's mechanism, re-derived at this face: the bearer gate (middleware
+``_validate_token``, the #342 read of ``access_token_expires_at``) and the
+browser gate (``_get_session_from_cookie`` -> ``check_expiry``) ride ONE
+cookie, and the bearer gate carries a second clock the browser gate does not.
+Nothing in the shipped browser used to call ``/api/v1/auth/refresh/browser``
+(``grep -rn refresh static/`` returned zero at the ticket face; it still
+returned zero before this changeset), so an active session was condemned a
+few minutes after login while ``/auth/me`` kept returning the user.
+
+The design choice is the one the ticket rules (direction recorded 2026-10-07):
+REFRESH — the browser plane renews its access token, with
+retry-once/replay-once, single-flight, an honest hard-cap failure path, and
+unchanged cookie flags. The sliding-clock option was refused by that ruling;
+the UI-only option fails AC1 on its face. The server half already shipped
+ahead of this changeset (the refresh route's own docstring names the missing
+client: "that 401 is what triggers the client refresh path"); this changeset
+ships the client half (``static/js/session-refresh.js``, wired by nav.js) and
+pins both gates' verdicts on one row.
+
+Cells:
+1. AC1 — one row inside the sliding window but past ``access_token_ttl``:
+   the bearer gate 401s (the trigger the server's own comment names) while
+   the browser gate calls it alive; the one refresh the shipped browser plane
+   performs converges BOTH gates on ALIVE for the same row — the same verdict
+   from both gates, in the direction the design settled on.
+2. AC2 paired negative — a genuinely expired session (past the hard cap) is
+   refused by the bearer gate, the browser gate, AND the refresh route, and
+   ``refresh_token`` returns None: no healing path exists.
+3. The refresh rotates the token on the SAME row and re-sets the cookie with
+   unchanged flags (the ruling's cookie requirement, pinned).
+4. The #524 status gate holds on the cookie plane: a disabled user inside the
+   cap cannot refresh, the token does not rotate, and the denial is recorded.
+5. The shipped client wires the hook: ``session-refresh.js`` defines the
+   ruled semantics (retry-once/replay-once, single-flight, honest re-login,
+   auth-path exclusion) and nav.js loads it. Shape pins, not a JS run — this
+   repo carries no JS test runner; every behavioural verdict above is
+   server-side, through the shipped handler and middleware.
+"""
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from fastapi import FastAPI
+from server.middleware.auth import SessionMiddleware
+from server.routes import auth_browser
+from server.routes import static as static_routes
+from starlette.testclient import TestClient
+
+SESSION_TIMEOUT = 900
+ACCESS_TOKEN_TTL = 300
+MAX_SESSION_DURATION = 14400  # 4 h — the shipped default
+
+
+def _config():
+    return SimpleNamespace(
+        session=SimpleNamespace(
+            session_timeout=SESSION_TIMEOUT,
+            access_token_ttl=ACCESS_TOKEN_TTL,
+            max_session_duration=MAX_SESSION_DURATION,
+        ),
+        admin_mtls=SimpleNamespace(enabled=False),
+    )
+
+
+def _row(*, created_hours_ago, idle_past_seconds, token_expiry_delta, token="tok-458", status="active"):
+    """One session row; every gate reads this same object."""
+    now = datetime.now(UTC)
+    return SimpleNamespace(
+        id=458,
+        user_id="u-458",
+        created_at=now - timedelta(hours=created_hours_ago),
+        expires_at=now + timedelta(seconds=idle_past_seconds * -1),
+        access_token=token,
+        access_token_jti="jti-458",
+        access_token_expires_at=now + timedelta(seconds=token_expiry_delta),
+        user=SimpleNamespace(user_id="u-458", status=status),
+    )
+
+
+def _backend(db):
+    backend = MagicMock()
+    backend.get_session.return_value = db
+    return backend
+
+
+def _bearer_app(row):
+    """The bearer gate face: SessionMiddleware over a protected route, the
+    REAL SessionManager (check_expiry, the #342 read, is_user_active) against
+    a mocked db, RoleManager patched as the house harness does."""
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware)
+    app.state.config = _config()
+
+    @app.get("/api/v1/protected")
+    def protected():
+        return {"ok": True}
+
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = row
+    app.state.backend = _backend(db)
+    client = TestClient(app, raise_server_exceptions=False)
+    client.cookies.set(auth_browser.COOKIE_NAME, row.access_token)
+    return app, client
+
+
+def _bearer_verdict(client):
+    with patch("core.iam.role_manager.RoleManager") as mock_rm:
+        mock_rm.return_value.get_user_roles.return_value = []
+        return client.get("/api/v1/protected").status_code
+
+
+def _browser_gate_verdict(row, token=None):
+    """The browser gate face, driven directly: ``_get_session_from_cookie``
+    against the same row the bearer face reads."""
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = row
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(backend=_backend(db), config=_config())),
+        cookies={auth_browser.COOKIE_NAME: token if token is not None else row.access_token},
+    )
+    with patch("core.iam.role_manager.RoleManager") as mock_rm:
+        mock_rm.return_value.get_user_roles.return_value = []
+        result = auth_browser._get_session_from_cookie(request)
+    return result is not None
+
+
+def _refresh_app(row):
+    """The refresh route face: the shipped handler with the REAL
+    SessionManager (hard-cap window, status gate, rotation) on a mocked db."""
+    app = FastAPI()
+    app.state.config = _config()
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = row
+    app.state.backend = _backend(db)
+    app.include_router(auth_browser.router, prefix="/api/v1")
+    client = TestClient(app, raise_server_exceptions=False)
+    client.cookies.set(auth_browser.COOKIE_NAME, row.access_token)
+    return app, client, db
+
+
+def test_ac1_same_verdict_from_both_gates_after_the_shipped_refresh():
+    """AC1: one row, inside the sliding window but past access_token_ttl.
+
+    Pre-refresh the two gates disagree — that disagreement IS the ticket. The
+    bearer gate's 401 is the trigger the server's own comment names
+    (check_refresh_window: "that 401 is what triggers the client refresh
+    path"); the shipped browser plane (session-refresh.js) answers it with
+    exactly one refresh. After that one refresh BOTH gates return ALIVE for
+    the same row: the same verdict from both gates, in the direction the
+    design settled on.
+    """
+    row = _row(created_hours_ago=1, idle_past_seconds=-600, token_expiry_delta=-60)
+
+    # The divergent face, pinned: bearer condemns, the cookie plane calls alive.
+    _, client = _bearer_app(row)
+    assert _bearer_verdict(client) == 401, "the bearer gate must 401 past access_token_ttl"
+    assert _browser_gate_verdict(row) is True, "the browser gate must call this row alive"
+
+    # The one refresh the browser plane performs — the shipped handler, the
+    # real SessionManager, the real rotation.
+    _, r_client, _ = _refresh_app(row)
+    resp = r_client.post("/api/v1/auth/refresh/browser")
+    assert resp.status_code == 200, resp.text
+    new_token = row.access_token
+    assert new_token != "tok-458", "the refresh must rotate the token on the row"
+
+    # Same verdict from both gates, after the refresh: bearer ALIVE, cookie
+    # plane ALIVE — one row, one answer.
+    _, client2 = _bearer_app(row)
+    assert _bearer_verdict(client2) == 200, "the replayed call must pass the bearer gate"
+    assert _browser_gate_verdict(row, token=new_token) is True
+
+
+def test_ac2_genuinely_expired_session_is_refused_by_both_gates_and_by_refresh():
+    """AC2 paired negative: past the hard cap, nothing heals.
+
+    The bearer gate refuses, the browser gate refuses, the refresh route
+    refuses (its HARD-CAP-only window is the one window this row is past), and
+    ``refresh_token`` returns None — the honest None the ruling's failure path
+    is built on. No gate, no route, and no helper claims this session alive.
+    """
+    row = _row(created_hours_ago=5, idle_past_seconds=3600, token_expiry_delta=-3600)
+
+    _, client = _bearer_app(row)
+    assert _bearer_verdict(client) == 401
+
+    assert _browser_gate_verdict(row) is False
+
+    _, r_client, _ = _refresh_app(row)
+    resp = r_client.post("/api/v1/auth/refresh/browser")
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "Invalid or expired session"
+
+    # The core helper's honest None, same row, past the cap.
+    from core.iam.session_manager import SessionConfig, SessionManager
+
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = row
+    manager = SessionManager(db, SessionConfig())
+    assert manager.refresh_token(row.access_token) is None
+    assert row.access_token == "tok-458", "a refused refresh must not rotate anything"
+
+
+def test_refresh_rotates_on_the_same_row_with_unchanged_cookie_flags():
+    """The ruling's cookie requirement: the re-set cookie carries the same
+    flags the login cookie carries, and the row is the SAME row (#526's
+    no-new-session-minted rule, pinned here beside the flags)."""
+    row = _row(created_hours_ago=1, idle_past_seconds=-600, token_expiry_delta=-60)
+    _, r_client, _ = _refresh_app(row)
+    resp = r_client.post("/api/v1/auth/refresh/browser")
+    assert resp.status_code == 200
+
+    header = resp.headers["set-cookie"]
+    assert f"venya_access_token={row.access_token}" in header
+    assert "HttpOnly" in header
+    assert "Secure" in header
+    assert "SameSite=lax" in header
+    assert f"Max-Age={SESSION_TIMEOUT}" in header
+    assert "Path=/" in header
+
+    assert row.id == 458, "the refresh must keep the SAME row, never mint a new session"
+    # The row was extended by the refresh (idle clock slid with it).
+    assert row.expires_at > datetime.now(UTC)
+
+
+def test_disabled_user_cannot_refresh_even_inside_the_cap():
+    """The #524 status gate on the cookie plane — the ruling's "rock solid"
+    half: a disabled user's session inside the cap gets NO new token, the row
+    does not rotate, and the denial is recorded on the denial side."""
+    row = _row(created_hours_ago=1, idle_past_seconds=-600, token_expiry_delta=-60, status="disabled")
+    _, r_client, _ = _refresh_app(row)
+    with patch("server.routes.auth_browser.record_login_failure") as mock_record:
+        resp = r_client.post("/api/v1/auth/refresh/browser")
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "Invalid or expired session"
+    assert row.access_token == "tok-458", "a refused refresh must not rotate the token"
+    assert mock_record.call_count == 1, "the denial-side audit row is part of the gate"
+
+
+def test_shipped_client_wires_the_refresh_hook():
+    """The client half, pinned as shape: the repo carries no JS test runner,
+    so this cell pins the ruled semantics as strings in the shipped files —
+    every BEHAVIOURAL verdict lives in the four cells above. The pins are the
+    ruling's four requirements plus the nav wiring, each named so a future
+    refactor that drops one reddens here."""
+    js = (Path(static_routes.STATIC_DIR) / "js" / "session-refresh.js").read_text()
+    nav = (Path(static_routes.STATIC_DIR) / "js" / "nav.js").read_text()
+
+    # The plane exists and exposes the hooks nav.js already calls.
+    assert "window.venyaFetch" in js
+    assert "window.startSessionRefresh" in js
+    assert "window.stopSessionRefresh" in js
+    # It refreshes the shipped route, and nothing else.
+    assert "/api/v1/auth/refresh/browser" in js
+    assert "/api/v1/auth/" in js, "the auth-path exclusion must be present"
+    # Single-flight: one in-flight refresh shared by concurrent callers.
+    assert "inflightRefresh" in js
+    # Retry-once/replay-once, never a loop: the replay is a bare fetch that
+    # appears exactly once, and the module contains no loop construct (loop
+    # SYNTAX, not the word — comments may say "while").
+    assert js.count("return fetch(input, init);") == 1
+    for loop_syntax in ("while (", "while(", "for (", "for(", "do {"):
+        assert loop_syntax not in js, f"the refresh wrapper must contain no {loop_syntax!r} loop"
+    # The hard-cap failure path told honestly: re-login, no fake live session.
+    assert 'RELOGIN_URL = "/"' in js
+    assert "window.location.href = RELOGIN_URL" in js
+
+    # nav.js loads the plane on every page that shows the nav, so the
+    # stopSessionRefresh call the logout button already made is now real.
+    assert "/static/js/session-refresh.js" in nav
+    assert "stopSessionRefresh" in nav

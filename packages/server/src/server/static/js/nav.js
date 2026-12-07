@@ -40,6 +40,15 @@
     var container = document.getElementById("nav-container");
     if (container) {
         container.innerHTML = NAV_HTML;
+        // The browser plane's refresh hook (#458): every page that shows the
+        // nav loads the session-refresh plane, so a bearer-gate 401 on an
+        // active session is healed by one refresh and one replay instead of
+        // condemning the session the cookie plane still calls alive. The
+        // logout button below calls stopSessionRefresh(), which this script
+        // defines.
+        var refreshScript = document.createElement("script");
+        refreshScript.src = "/static/js/session-refresh.js";
+        document.head.appendChild(refreshScript);
         initNav();
     }
 
