@@ -29,6 +29,13 @@ Three witnesses, beside the CLI file ``packages/cli/tests/test_admin_cert_plane_
    revocation, never 200 (R-3155's enforcement point, ``auth.py:554`` onward, holds after
    this change); an identity outside ``known_admin_ids`` → refused at the allowlist; and
    the no-revocation control answers 200, so the 403 above measures the row, not the harness.
+4. **M6, the REGISTRY row itself (#835's own complaint, leg 2525).** Witnesses 1-3 prove the
+   credential is admitted; the ticket's load-bearing sentence is that a refused credential never
+   ENTERS THE POPULATION, because the registry write sits past every check. So M6 reads the table
+   and the ledger after a real presentation: an admitted CLI leaf writes one
+   ``observed-admission`` row stated once as ``admin_cert_registered``; a second presentation of
+   the same leaf writes neither a second row nor a second statement (the emit site's guard, on
+   both faces); and a leaf the gate refuses writes nothing at all.
 
 Door state for the leg's §3: this diff touches no ``revocation_read.py`` line and no
 ``bounded_read`` call site — it only PRESENTS a credential through the shipped lookup — so
@@ -47,13 +54,19 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from core.iam.models import AdminCertRevocation, Base
+from core.iam.models import AdminCertRevocation, AdminCredential, AuditEvent, Base
 from core.utils.cert_serial import canonical_serial
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from fastapi import Depends, FastAPI
+from server.admin_registry import (
+    SOURCE_OBSERVED_ADMISSION,
+    facts_from_certificate,
+    register_admin_credential,
+)
+from server.audit_lifecycle import ADMIN_CERT_REGISTERED
 from server.ca import PLANE_MACHINE, VENYA_PLANE_MARKER_OID, _plane_marker_extension, parse_plane_marker
 from server.config import AdminMTLSConfig, InnerTLSConfig, ServerConfig
 from server.dependencies import get_db, require_admin
@@ -378,6 +391,125 @@ class TestM5MachineRulesUntouched:
             )
             assert resp.status_code == 403, (resp.status_code, resp.text)
             assert "two-plane" in resp.json()["detail"], resp.json()
+        finally:
+            db.close()
+            engine.dispose()
+
+
+class TestM6RegistryRowForTheCliMint:
+    """#835's own complaint, read at the TABLE instead of at the door (leg 2525).
+
+    Witnesses 1-3 prove a flagged credential is ADMITTED. The ticket's load-bearing sentence is
+    the other half: a credential the gate refuses never ENTERS THE POPULATION, because
+    ``_register_observed_admin_credential`` sits past the plane step, the allowlist and the
+    revocation read — so on a headless core the only credential that could ever be revoked was
+    the one the installer minted for itself. These cells drive the real presentation and then
+    read what landed: one row, stated once, and nothing at all when the gate says no. The
+    unflagged-mint half is already witnessed above
+    (``TestM2M3RealCliMint::test_unflagged_mint_produces_no_artifact_at_all``): the command
+    writes no file, so there is no credential for this table to name.
+    """
+
+    def test_an_admitted_cli_leaf_writes_one_observed_admission_row(self, tmp_path):
+        leaf, ca_path, _rcs = _cli_mint(tmp_path, machine_plane=True)
+        facts = facts_from_certificate(leaf)
+        serial = canonical_serial(leaf.serial_number)
+        db, engine = _session()
+        try:
+            resp = _client(ca_path, db, known_ids=[_ADMIN_IDENTITY]).get(
+                "/api/v1/admin/probe", headers=_cert_headers(leaf)
+            )
+            assert resp.status_code == 200, (resp.status_code, resp.text)
+
+            rows = db.query(AdminCredential).all()
+            assert len(rows) == 1, f"the admission wrote {len(rows)} population rows, not one"
+            row = rows[0]
+            assert row.source == SOURCE_OBSERVED_ADMISSION, row.source
+            assert row.serial_number == serial, (row.serial_number, serial)
+            assert row.common_name == _ADMIN_IDENTITY, row.common_name
+            assert row.cert_fingerprint == facts.cert_fingerprint, "the row does not describe this certificate"
+            assert row.public_key_hash == facts.public_key_hash, "the row does not describe this key"
+
+            stated = db.query(AuditEvent).filter_by(event_type=ADMIN_CERT_REGISTERED).all()
+            assert len(stated) == 1, f"the admission stated itself {len(stated)} times, not once"
+            assert stated[0].user_id == _ADMIN_IDENTITY, (
+                "the statement names no principal: the presenting identity is the actor on an "
+                f"admission row, got {stated[0].user_id!r}"
+            )
+            assert serial in stated[0].fields, stated[0].fields
+            assert '"created": true' in stated[0].fields, stated[0].fields
+            assert '"enrolled": false' in stated[0].fields, stated[0].fields
+        finally:
+            db.close()
+            engine.dispose()
+
+    def test_a_second_presentation_of_the_same_leaf_lands_nothing_new(self, tmp_path):
+        """The schema page's rule at the door: ``admin_cert_registered`` is stated once per
+        credential, not once per presentation. Both faces are asserted here — the table keeps one
+        row, and the single emit site adds no second statement — because a cell that read only
+        the table would stay green if the ledger grew a row per dial."""
+        leaf, ca_path, _rcs = _cli_mint(tmp_path, machine_plane=True)
+        serial = canonical_serial(leaf.serial_number)
+        db, engine = _session()
+        try:
+            client = _client(ca_path, db, known_ids=[_ADMIN_IDENTITY])
+            first = client.get("/api/v1/admin/probe", headers=_cert_headers(leaf))
+            second = client.get("/api/v1/admin/probe", headers=_cert_headers(leaf))
+            assert (first.status_code, second.status_code) == (200, 200), (first.text, second.text)
+
+            rows = db.query(AdminCredential).all()
+            assert len(rows) == 1, f"the second presentation added a population row: {len(rows)}"
+            assert rows[0].serial_number == serial
+
+            stated = db.query(AuditEvent).filter_by(event_type=ADMIN_CERT_REGISTERED).all()
+            assert len(stated) == 1, (
+                f"the second presentation stated the credential again: {len(stated)} statements "
+                "for one credential — count rows, not log lines (ticket 852)"
+            )
+            assert serial in stated[0].fields, stated[0].fields
+        finally:
+            db.close()
+            engine.dispose()
+
+    def test_the_emit_site_guard_holds_at_the_writer_itself(self, tmp_path):
+        """The guard face of the cell above, one level down: the writer returns on its
+        ``present`` arm BEFORE its single emit site, so the second call is a no-op on both.
+        Asserted at the writer so a future caller cannot re-open the door by re-ordering the
+        middleware alone."""
+        leaf, _ca, _rcs = _cli_mint(tmp_path, machine_plane=True)
+        facts = facts_from_certificate(leaf)
+        db, engine = _session()
+        try:
+            assert register_admin_credential(db, facts, SOURCE_OBSERVED_ADMISSION, _ADMIN_IDENTITY) == "created"
+            db.commit()
+            assert register_admin_credential(db, facts, SOURCE_OBSERVED_ADMISSION, _ADMIN_IDENTITY) == "present"
+            db.commit()
+
+            assert len(db.query(AdminCredential).all()) == 1, "the present arm wrote a second row"
+            stated = db.query(AuditEvent).filter_by(event_type=ADMIN_CERT_REGISTERED).all()
+            assert len(stated) == 1, f"the present arm stated the credential again: {len(stated)} statements"
+        finally:
+            db.close()
+            engine.dispose()
+
+    def test_a_leaf_the_gate_refuses_enters_the_population_nowhere(self, tmp_path):
+        """The paired negative, on the refused leaf: the plane step answers 403 and the silent
+        arms must not fire behind it — no population row, no statement. A registry write that
+        ran past a refusal would put a credential the core will not admit into the population the
+        revoke verb reads."""
+        leaf, ca_path = _planted_unmarked_leaf(tmp_path)
+        db, engine = _session()
+        try:
+            resp = _client(ca_path, db, known_ids=[_ADMIN_IDENTITY]).get(
+                "/api/v1/admin/probe", headers=_cert_headers(leaf)
+            )
+            assert resp.status_code == 403, (resp.status_code, resp.text)
+            assert "two-plane" in resp.json()["detail"], resp.json()
+
+            assert db.query(AdminCredential).count() == 0, "a refused credential entered the population"
+            assert (
+                db.query(AuditEvent).filter_by(event_type=ADMIN_CERT_REGISTERED).count() == 0
+            ), "a refused credential was stated as registered"
         finally:
             db.close()
             engine.dispose()
