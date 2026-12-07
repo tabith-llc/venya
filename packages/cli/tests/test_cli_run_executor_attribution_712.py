@@ -143,18 +143,18 @@ class TestConfiguredIdStillPrints:
         """'Configured' means the file the rest of the executor plane already reads:
         executor.toml. A host with a real id there must not be refused."""
         toml = tmp_path / "executor.toml"
-        toml.write_text("executor_id = 'venya-exec-9'\n", encoding="utf-8")
+        toml.write_text("executor_id = '<executor-host>'\n", encoding="utf-8")
         client = _client()
         with patch("venya_cli.commands.EXECUTOR_TOML_PATH", str(toml)):
             rc = cmd_run(client, _args())
         assert rc == 0
-        assert "(executor=venya-exec-9)" in capsys.readouterr().out
+        assert "(executor=<executor-host>)" in capsys.readouterr().out
 
     def test_flag_beats_toml_id(self, tmp_path):
         """Resolution order stays flag > toml: the operator's explicit word wins over
         the file on the host, which is what the register path already does (#508)."""
         toml = tmp_path / "executor.toml"
-        toml.write_text("executor_id = 'venya-exec-9'\n", encoding="utf-8")
+        toml.write_text("executor_id = '<executor-host>'\n", encoding="utf-8")
         client = _client()
         with patch("venya_cli.commands.EXECUTOR_TOML_PATH", str(toml)):
             rc = cmd_run(client, _args(executor_id="exec-1"))

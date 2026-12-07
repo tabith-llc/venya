@@ -53,7 +53,7 @@ def _make_client():
 
 def _make_args(output_dir):
     args = MagicMock()
-    args.executor_id = "venya-exec-9"
+    args.executor_id = "<executor-host>"
     args.output_dir = str(output_dir)
     return args
 

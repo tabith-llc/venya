@@ -72,7 +72,7 @@ def _client():
 
 def _args(output_dir=None):
     args = MagicMock()
-    args.executor_id = "venya-exec-9"
+    args.executor_id = "<executor-host>"
     args.output_dir = str(output_dir) if output_dir is not None else None
     return args
 
@@ -149,7 +149,7 @@ class TestTokenlessResponseRefuses:
 
             assert rc != 0, f"a tokenless response returned success ({rc}) for {payload!r}"
             assert REFUSAL in captured.err, f"no named refusal on stderr for {payload!r}: {captured.err!r}"
-            assert "venya-exec-9" in captured.err, "the refusal must carry the executor id"
+            assert "<executor-host>" in captured.err, "the refusal must carry the executor id"
             assert str(bundle) in captured.err, "the refusal must carry the path"
             assert BUNDLE_SENTINEL not in captured.out, f"a success block printed on {payload!r}"
             assert "SHA256" not in captured.out, f"a fingerprint printed for a bundle with no token: {payload!r}"

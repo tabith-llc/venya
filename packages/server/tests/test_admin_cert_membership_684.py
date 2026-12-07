@@ -65,14 +65,14 @@ from server.routes import admin_certs as admin_certs_routes
 #: so a caller naming a different slot now reads 403 REFUSE_CROSS_SLOT_ADMIN_CERT — and every cell in
 #: this file is about MEMBERSHIP, not about scope. The cross-slot arms, and the human-session
 #: elevation arms beside them, live in test_admin_cert_revoke_slot_scope_2013.py.
-ADMIN = {"user_id": "venya-core-3", "caller": "admin", "plane": "machine"}
+ADMIN = {"user_id": "<core-host>", "caller": "admin", "plane": "machine"}
 
 #: A serial the population does NOT name. This is the exact shape #684 accepted: valid hex,
 #: valid width, canonicalizable — and belonging to no certificate that ever existed.
 UNKNOWN_SERIAL = "00000000deadbeef"
 
 
-def _mint_admin_credential(cn="venya-core-3", serial=None):
+def _mint_admin_credential(cn="<core-host>", serial=None):
     """A real, self-consistent admin leaf: the facts the registry must read OFF the cert."""
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name(
@@ -330,7 +330,7 @@ def test_operator_bootstrap_credential_is_revocable_after_boot_ingest(env, tmp_p
     from server.admin_registry import SOURCE_BOOT_DISK, ingest_admin_credential
 
     client, SessionLocal = env
-    cert, _key = _mint_admin_credential(cn="venya-core-3")
+    cert, _key = _mint_admin_credential(cn="<core-host>")
     leaf = tmp_path / "admin.crt"
     leaf.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     serial = canonical_serial(cert.serial_number)
@@ -339,7 +339,7 @@ def test_operator_bootstrap_credential_is_revocable_after_boot_ingest(env, tmp_p
     facts = ingest_admin_credential(SimpleNamespace(), backend, cert_path=str(leaf))
     assert facts is not None, "a credential on disk must be registered by the boot"
     assert facts.serial_number == serial
-    assert facts.common_name == "venya-core-3"
+    assert facts.common_name == "<core-host>"
 
     s = SessionLocal()
     row = s.query(AdminCredential).filter_by(serial_number=serial).one()
@@ -416,7 +416,7 @@ def test_register_route_enrolls_from_the_certificate_then_allows_revoke(env):
     """AC2's remedy path: a pre-existing credential is enrolled by PRESENTING it, and only
     then becomes revocable. Facts come off the PEM, never from the request body."""
     client, _SessionLocal = env
-    cert, _key = _mint_admin_credential(cn="venya-core-3")
+    cert, _key = _mint_admin_credential(cn="<core-host>")
     serial = canonical_serial(cert.serial_number)
 
     assert _revoke(client, serial).status_code == 403, "unknown before register"
@@ -565,7 +565,7 @@ def test_observed_admission_registers_a_verified_credential(env):
     from server.middleware.auth import _register_observed_admin_credential
 
     client, SessionLocal = env
-    cert, _key = _mint_admin_credential(cn="venya-core-3")
+    cert, _key = _mint_admin_credential(cn="<core-host>")
     serial = canonical_serial(cert.serial_number)
     backend = SimpleNamespace(get_session=SessionLocal)
 
@@ -574,7 +574,7 @@ def test_observed_admission_registers_a_verified_credential(env):
     s = SessionLocal()
     row = s.query(AdminCredential).filter_by(serial_number=serial).one()
     assert row.source == SOURCE_OBSERVED_ADMISSION, row.source
-    assert row.common_name == "venya-core-3"
+    assert row.common_name == "<core-host>"
     s.close()
 
     # and the whole point of the writer: that credential is now revocable
@@ -671,7 +671,7 @@ def test_boot_ingest_states_the_credential_it_added(env, tmp_path):
     from server.admin_registry import ingest_admin_credential
 
     _client, SessionLocal = env
-    cert, _key = _mint_admin_credential(cn="venya-core-3")
+    cert, _key = _mint_admin_credential(cn="<core-host>")
     leaf = tmp_path / "admin.crt"
     leaf.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     serial = canonical_serial(cert.serial_number)
@@ -685,7 +685,7 @@ def test_boot_ingest_states_the_credential_it_added(env, tmp_path):
         assert rows[0].user_id is None, "a boot step has no principal to name"
         assert json.loads(rows[0].fields) == {
             "serial_number": serial,
-            "common_name": "venya-core-3",
+            "common_name": "<core-host>",
             "created": True,
             "enrolled": False,
         }, rows[0].fields
@@ -729,7 +729,7 @@ def test_observed_admission_states_the_credential_it_admitted(env):
     from server.middleware.auth import _register_observed_admin_credential
 
     _client, SessionLocal = env
-    cert, _key = _mint_admin_credential(cn="venya-core-3")
+    cert, _key = _mint_admin_credential(cn="<core-host>")
     serial = canonical_serial(cert.serial_number)
     backend = SimpleNamespace(get_session=SessionLocal)
 
@@ -742,7 +742,7 @@ def test_observed_admission_states_the_credential_it_admitted(env):
         assert rows[0].user_id == "admin@example.com", "the admitted principal, verbatim"
         assert json.loads(rows[0].fields) == {
             "serial_number": serial,
-            "common_name": "venya-core-3",
+            "common_name": "<core-host>",
             "created": True,
             "enrolled": False,
         }, rows[0].fields

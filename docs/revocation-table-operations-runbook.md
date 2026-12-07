@@ -3,7 +3,7 @@
 > **Provenance:** written 2026-10-17 against the working tree at `6044b0a` on the
 > `bug/603-heartbeat-revocation-read-s130` branch, as acceptance criterion 4 of the #603 AC1
 > shape-A ruling. Every lock-behavior claim below is a MEASUREMENT taken on a live core
-> (PostgreSQL 16.15, `venya-core-3`)
+> (PostgreSQL 16.15, the core guest)
 > at the anchor face `81bf43692a1fe493858090cfa1b455c033d5aa7c2eac7adc4034db165c2fb601`, not a
 > quotation from documentation. The measurement commands and their raw output are held in the
 > vendor's internal test record for this release.
@@ -284,7 +284,7 @@ the anchor's own record is what stopped them" — the second one means the datab
 parted company, which is a maintenance fact about the host, not about the certificate.
 
 Why `admin_cert_revocations` is not in §2's measured table: those numbers were taken against
-`executor_cert_revocations` on `venya-core-3`, and this seat did not re-run a lock cell on the admin
+`executor_cert_revocations` on the core guest, and this seat did not re-run a lock cell on the admin
 table. The lock classes are the same for any PostgreSQL table (§2 facts 1–3 are about `ACCESS
 EXCLUSIVE` and the queue, not about that one relation), so treat §3–§5 as applying here too —
 including fact 3, that merely **asking** for the exclusive lock is the hazard.

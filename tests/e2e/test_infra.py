@@ -57,7 +57,7 @@ WORKSTATION_REMOVE_KNOWN_HOSTS = _require_env("VENYA_TEST_REMOVE_KNOWN_HOSTS_SCR
 # VM access (fleet naming convention: venya-core-<n>, venya-exec-<n>, venya-target-<n>)
 CORE = os.environ.get("VENYA_TEST_CORE_SSH", "bot@venya-core-1")
 EXEC = os.environ.get("VENYA_TEST_EXEC_SSH", "bot@venya-exec-1")
-TARGET = os.environ.get("VENYA_TEST_TARGET_SSH", "bot@venya-target-1")
+TARGET = os.environ.get("VENYA_TEST_TARGET_SSH", "bot@<target-host>")
 
 # Build-mirror server serving the tag-built tarballs + its sidecar directory
 TARBALL_SERVER = _require_env("VENYA_TEST_TARBALL_SERVER", "http://<build-host>:8080")
@@ -113,7 +113,7 @@ class TestInfrastructure:
         assert result.returncode == 0, f"Provision failed: {result.stderr}"
         assert "venya-core-1" in result.stdout
         assert "venya-exec-1" in result.stdout
-        assert "venya-target-1" in result.stdout
+        assert TARGET.rsplit("@", 1)[-1] in result.stdout
 
     def test_phase1_power_on_and_ssh(self):
         """Phase 1: Power on fleet and verify SSH."""

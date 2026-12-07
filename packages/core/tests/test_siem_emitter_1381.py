@@ -54,7 +54,7 @@ def row(event_id=4821, event_type="command_executed", user_id="u-7f3a", fields=N
         "id": event_id,
         "event_type": event_type,
         "user_id": user_id,
-        "fields": {"executor": "venya-exec-2"} if fields is None else fields,
+        "fields": {"executor": "<executor-host>"} if fields is None else fields,
         "timestamp": ts,
     }
 
@@ -67,7 +67,7 @@ def test_envelope_is_rfc5424_with_json_in_msg_and_no_sd_fields():
         event_id=4821,
         event_type="command_executed",
         user_id="u-7f3a",
-        fields={"executor": "venya-exec-2", "rotation": "ca-2026-11"},
+        fields={"executor": "<executor-host>", "rotation": "ca-2026-11"},
         timestamp=TS,
         source_host="core-a",
     )

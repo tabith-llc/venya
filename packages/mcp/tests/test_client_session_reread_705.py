@@ -52,7 +52,7 @@ from venya_mcp.config import RENEW_CLAUSE, MCPConfig
 
 STARTUP_TOKEN = "startup-token"
 DISK_TOKEN = "login-landed-after-startup-token"
-OTHER_CORE = "https://venya-core-2"
+OTHER_CORE = "https://<core-host>"
 STEM = "Venya session expired and could not be renewed"
 NEVER_HELD = "This process never held a token"
 DECLINED = "did not obtain"

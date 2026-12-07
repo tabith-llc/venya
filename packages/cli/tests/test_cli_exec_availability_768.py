@@ -41,7 +41,7 @@ ROWS = {
             "version": "0.2.0",
         },
         {
-            "id": "venya-exec-2",
+            "id": "<executor-host>",
             "hostname": "exec-two.example",
             "online": False,
             # #549 site 2 shape: a stamp AHEAD of the reading. The server refused it and
@@ -65,7 +65,7 @@ class TestAvailabilityRenders:
         out = capsys.readouterr().out
         assert "ONLINE" in out
         assert "online" in out and "offline" in out
-        assert "venya-exec-1" in out and "venya-exec-2" in out
+        assert "venya-exec-1" in out and "<executor-host>" in out
         # version NULL renders with the same explicit label as exec list (condition 3)
         assert "unknown (pre-B daemon)" in out
 
@@ -87,14 +87,14 @@ class TestAvailabilityRenders:
         rc = executor_availability(client, SimpleNamespace(json=False))
         assert rc == 0
         lines = capsys.readouterr().out.splitlines()
-        exec2 = next(line for line in lines if "venya-exec-2" in line)
+        exec2 = next(line for line in lines if "<executor-host>" in line)
         assert "offline" in exec2
         # ...and the mirror: online=True is rendered online even against an impossibly OLD
         # stamp — proof the renderer reads the boolean and nothing else.
         stale_live = {
             "executors": [
                 {
-                    "id": "venya-exec-3",
+                    "id": "<executor-host>",
                     "hostname": "h",
                     "online": True,
                     "last_heartbeat": "2000-01-01T00:00:00Z",
@@ -107,7 +107,7 @@ class TestAvailabilityRenders:
         client2 = MagicMock()
         client2.get.return_value = stale_live
         executor_availability(client2, SimpleNamespace(json=False))
-        exec3 = next(line for line in capsys.readouterr().out.splitlines() if "venya-exec-3" in line)
+        exec3 = next(line for line in capsys.readouterr().out.splitlines() if "<executor-host>" in line)
         assert "online" in exec3 and "offline" not in exec3
 
     def test_json_mode_passes_through_envelope(self, capsys):

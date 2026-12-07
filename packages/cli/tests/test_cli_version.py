@@ -133,7 +133,7 @@ class TestExecListRendering:
                     "version": "0.2.0",
                 },
                 {
-                    "executor_id": "venya-exec-9",
+                    "executor_id": "<executor-host>",
                     "serial_number": "1122334455667788",
                     "fingerprint": "ee" * 32,
                     "not_before": "2026-09-01T00:00:00Z",

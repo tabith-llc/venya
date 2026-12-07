@@ -100,7 +100,7 @@ class TestExecRegisterCoreUrlAlias387:
 
     def test_core_url_flag_reaches_client(self):
         """THE FIX: --core-url (dest=core_url) becomes the client base URL."""
-        assert _resolve_exec(core_flag="https://venya-core-3") == "https://venya-core-3"
+        assert _resolve_exec(core_flag="https://<core-host>") == "https://<core-host>"
 
     def test_core_url_beats_env(self):
         """Paired negative: the explicit flag outranks VENYA_SERVER_URL."""

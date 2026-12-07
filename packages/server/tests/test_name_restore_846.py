@@ -63,7 +63,7 @@ from tests.test_durable_revocation_record_751 import (  # noqa: F401 — an auto
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_DOC = REPO_ROOT / "docs" / "siem-audit-stream-schema.md"
 NAME = "admin@venya-core-1"
-OTHER_NAME = "admin@venya-core-9"
+OTHER_NAME = "admin@<core-host>"
 CALLER = "alice@example.com"
 PASSPHRASE_ENV = "VENYA_ADMIN_CA_KEY_PASSPHRASE"
 elev_counter = iter(range(1000, 9999))

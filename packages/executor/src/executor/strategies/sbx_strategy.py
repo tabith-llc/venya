@@ -146,7 +146,7 @@ SBX_CREATE_TIMEOUT = 240
 # DNS resolver, so a deployment's worst case is this number times its entry count.
 #
 # Default 30 s, chosen from a physical capture rather than a guess. Measured on
-# `venya-exec-3` as `bot` against the live `venya-sandboxd` unit, with each predicate
+# the executor guest as `bot` against the live `venya-sandboxd` unit, with each predicate
 # named because the two shapes below are not one number:
 #   * 19 SUCCESSFUL registrations (`sbx policy allow network <host>`, global scope):
 #     406-1059 ms, median 446 ms.

@@ -175,7 +175,7 @@ class TestTheRulingStillHolds:
             'info()  { echo "[INFO] $*"; }\n'
             'warn()  { echo "[WARN] $*"; }\n'
             'error() { echo "[ERROR] $*"; }\n'
-            f'EXECUTOR_ID="venya-exec-9"\n'
+            f'EXECUTOR_ID="<executor-host>"\n'
             f"{_dial_block()}\n"
             'echo "REACHED_END=1"\n'
         )
@@ -196,7 +196,7 @@ class TestTheRulingStillHolds:
             'info()  { echo "[INFO] $*"; }\n'
             'warn()  { echo "[WARN] $*"; }\n'
             'error() { echo "[ERROR] $*"; }\n'
-            'EXECUTOR_ID="venya-exec-9"\n'
+            'EXECUTOR_ID="<executor-host>"\n'
             f"{_dial_block()}\n"
         )
         bin_dir = _getent_stub(tmp_path, resolves=True)

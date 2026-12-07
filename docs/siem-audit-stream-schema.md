@@ -31,7 +31,7 @@ collector. `docs/controls.md` states the shipping side.
 One worked example (values illustrative; the field set is normative):
 
 ```
-<14>1 2026-11-15T09:31:49.123456+00:00 core-1 venya-core - - - {"id":4821,"event_type":"command_executed","user_id":"u-7f3a","fields":{"secret":"db/prod/password","executor":"venya-exec-2"},"timestamp":"2026-11-15T09:31:49.123456+00:00"}
+<14>1 2026-11-15T09:31:49.123456+00:00 core-1 venya-core - - - {"id":4821,"event_type":"command_executed","user_id":"u-7f3a","fields":{"secret":"db/prod/password","executor":"<executor>"},"timestamp":"2026-11-15T09:31:49.123456+00:00"}
 ```
 
 Header fields follow RFC 5424: PRI, VERSION (`1`), TIMESTAMP, HOSTNAME, APP-NAME, PROCID, MSGID,

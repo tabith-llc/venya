@@ -106,8 +106,8 @@ not a value written into the installer's toml — see the precedence note below.
 This is the cap handed to `sbx create --memory` for every sandbox the executor
 makes, and it is the number that decides how many sandboxes a guest can hold.
 
-**Why 1024, measured on the shipped shape** (`venya-exec-5`, 2026-10-13 — a
-2 vCPU / 5 GB executor guest as delivered):
+**Why 1024, measured on the shipped shape** (the executor guest, 2026-10-13 — a
+2 vCPU / 5 GB guest as delivered):
 
 | figure | value | note |
 |---|---|---|

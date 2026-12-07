@@ -603,7 +603,7 @@ class TestPostErrorDetailPropagation:
 
     @staticmethod
     def _response(status: int, body: bytes, content_type: str):
-        request = httpx2.Request("POST", "https://venya-core-2/api/v1/init")
+        request = httpx2.Request("POST", "https://<core-host>/api/v1/init")
         return httpx2.Response(status, content=body, headers={"content-type": content_type}, request=request)
 
     def _post_and_catch(self, resp, tmp_path):
@@ -611,7 +611,7 @@ class TestPostErrorDetailPropagation:
         # transport-parse cell hands it one (a real CA PEM). The anchor law
         # itself is test_cli_fido2_ceremony_anchor_533.py's job.
         with patch("httpx2.Client.post", return_value=resp):
-            auth = Fido2Auth(server_url="https://venya-core-2", ca_path=_ca_file(tmp_path))
+            auth = Fido2Auth(server_url="https://<core-host>", ca_path=_ca_file(tmp_path))
             with pytest.raises(Fido2ClientError) as ei:
                 auth._post("/api/v1/init", {})
         return str(ei.value)
