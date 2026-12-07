@@ -304,18 +304,35 @@ def capture_export_revocations(
     actually signed, so the number the manifest states and the list the pack carries are the same
     reading, which is the #337 law kept for the artifact instead of borrowed from the endpoint.
 
-    `cap + 1` is the discriminant: a list that long proves history exists past the ceiling, and absence
-    from a truncation is not absence of revocation, so the pack is refused and nothing is embedded.
-    A lock-deadline refusal propagates as `RevocationReadUnavailable` — no pack, no partial claim.
+    `cap + 1` is the pack's discriminant: a list that long proves history exists past the ceiling, and
+    absence from a truncation is not absence of revocation, so the pack is refused and nothing is embedded.
+    Since #688 the mint adds its own discriminant one row further — a population past `cap + 1` makes
+    `generate_crl` RAISE instead of signing — and this road catches that refusal and answers in its own
+    words, so the pack's voice at the ceiling is unchanged. A lock-deadline refusal propagates as
+    `RevocationReadUnavailable` — no pack, no partial claim.
     """
+    from .ca import CRLPopulationExceedsCeiling
     from .routes.executors import MAX_CRL_ENTRIES
 
     cap = MAX_CRL_ENTRIES if max_entries is None else max_entries
     window = (settings or SiemExportSignSettings.from_env()).capture_window_seconds
     # The label is set here rather than passed down, because `generate_crl` opens the seam itself and
     # reads the surrounding scope: this is the one caller of it on the pack road (F-1826-e).
-    with for_site(SIEM_EXPORT_PACK_MINT_SITE):
-        der = ca.generate_crl(db_session, max_entries=cap + 1)
+    try:
+        with for_site(SIEM_EXPORT_PACK_MINT_SITE):
+            der = ca.generate_crl(db_session, max_entries=cap + 1)
+    except CRLPopulationExceedsCeiling as e:
+        # #688: the mint itself refuses a population larger than its ceiling — past `cap + 1` there is
+        # no signed list to count, so the pack's refusal speaks FOR the mint's refusal and keeps this
+        # road's own words (R-2943 cl.1: the caller receives the close's refusal verbatim, in the pack's
+        # voice, with the ruled sentence intact).
+        raise ValueError(
+            f"export pack refused: the revocation population is larger than the {cap}-entry ceiling the "
+            "CA signs by, so no CRL was signed and none would be a truncation — and absence from a "
+            "truncation is not absence of revocation (leg 1822 §1.1; #688: the mint refuses past its "
+            "ceiling). This is a ceiling on the artifact, not a knob: the pack either states the whole "
+            "population or states nothing."
+        ) from e
     crl = load_der_x509_crl(der)
     if len(crl) > cap:
         raise ValueError(

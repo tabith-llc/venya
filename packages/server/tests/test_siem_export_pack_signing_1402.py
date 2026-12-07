@@ -418,14 +418,18 @@ class TestRevocationCapture:
         not the relation this row is about. This one passes nothing: `cap` is read from `MAX_CRL_ENTRIES`,
         the same name the CRL route limits its fetch with, and the fake session records the limit the CA
         actually asked for. So `cap + 1` is proven at the shipped number rather than at a patched one.
+        #688 amended the recorded number: the pack still asks ONE PAST the served ceiling, and the mint's
+        own discriminant reads ONE ROW PAST that ask — `cap + 2` rows requested, a whole population at
+        the ceiling still signed and shipped.
         """
         from server.routes.executors import MAX_CRL_ENTRIES
 
         session = _FakeSession([_Rev(i) for i in range(1, MAX_CRL_ENTRIES + 1)])
         capture = S.capture_export_revocations(ca, session)
-        assert session._n == MAX_CRL_ENTRIES + 1, (
-            f"the pack road asked for {session._n} rows, not one past the served ceiling: the truncation "
-            "signal would then be measuring a number the route does not use"
+        assert session._n == MAX_CRL_ENTRIES + 2, (
+            f"the pack road asked for {session._n} rows, not the pack's one-past-the-ceiling ask plus the "
+            "mint's #688 discriminant row: the truncation signal would then be measuring a number the "
+            "route does not use"
         )
         assert capture.population_count == MAX_CRL_ENTRIES, "a whole population was counted short of itself"
 
@@ -435,13 +439,18 @@ class TestRevocationCapture:
         The refusal names the ceiling it read, which is the sentence a SIEM operator receives — so it has
         to be the number the deployment's CRL endpoint is capping by. A store past the ceiling ships no
         pack at all: absence from a truncation is not absence of revocation (leg 1822 §1.1).
+        #688 shape: at a cap+1 population the mint still SIGNS (its discriminant row is simply absent) and
+        the pack's own completeness check refuses in the pack's original words; the recorded read is the
+        pack's cap+1 ask plus the mint's discriminant row.
         """
         from server.routes.executors import MAX_CRL_ENTRIES
 
         session = _FakeSession([_Rev(i) for i in range(1, MAX_CRL_ENTRIES + 2)])
         with pytest.raises(ValueError, match=f"{MAX_CRL_ENTRIES}-entry \n?ceiling"):
             S.capture_export_revocations(ca, session)
-        assert session._n == MAX_CRL_ENTRIES + 1, "the read stopped going one past the ceiling it refuses on"
+        assert (
+            session._n == MAX_CRL_ENTRIES + 2
+        ), "the read stopped going one past the pack's ask plus the mint's discriminant"
 
     def test_a_capture_older_than_the_window_refuses_rather_than_defaults(self, tmp_path, ca):
         with pytest.raises(ValueError, match="past the"):

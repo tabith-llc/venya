@@ -138,8 +138,11 @@ def test_the_route_reexports_the_ceiling_it_limits_by_instead_of_defining_it() -
 
     limits = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "limit"]
     assert any(
-        any(isinstance(a, ast.Name) and a.id == CEILING for a in n.args) for n in limits
+        any(isinstance(x, ast.Name) and x.id == CEILING for x in ast.walk(n)) for n in limits
     ), "no fetch limits itself by the ceiling name any more, so the cap and the disclosure can drift apart"
+    # #688: the route's fetch limits by `MAX_CRL_ENTRIES + 1` — the discriminant is arithmetic ON the
+    # name, so the walk reads the whole call's subtree, not just a bare first argument. A literal cap
+    # still fails this cell: the name must be the thing being limited.
 
     # Paired negative: the same reading of a copy where the route stops importing the name. The drop is
     # written against the name, not the line, because the order inside the import is the formatter's.

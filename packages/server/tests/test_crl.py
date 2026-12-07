@@ -23,7 +23,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtensionOID, NameOID
 from fastapi import FastAPI
-from server.ca import CAManager
+from server.ca import CRL_CEILING_EXCEEDED_DETAIL, CAManager
 from server.config import CRLConfig, ServerConfig
 from server.routes import executors as executors_routes
 from starlette.testclient import TestClient
@@ -512,9 +512,12 @@ def _revocation_rows(n: int, start: int = 1):
 
 
 def _crl_app(ca_manager, total: int, capped_rows):
-    """Endpoint app whose DB mock mirrors BOTH route shapes: the ordered+limited
-    query yields the SERVED rows, an unqualified .all() yields the FULL history
-    (what the pre-#337 ETag hashed), and .count() yields the full count."""
+    """Endpoint app whose DB mock mirrors the route's ONE fetch shape: the
+    ordered+limited query yields the rows the fetch returned — which, past the
+    ceiling, is cap+1 (the #688 discriminant), and the route decides on THAT
+    length. `total` documents the population the mock stands in for; the route
+    no longer reads a count (#688 retired the count-vs-cap branch), so the count
+    mock below is permissive scaffolding, not a claim."""
     all_rows = list(capped_rows)
     extra = total - len(capped_rows)
     if extra > 0:
@@ -547,42 +550,52 @@ def _expected_capped_etag(rows) -> str:
 
 
 class TestCrlCapEtagDivergence337:
-    """RED at base: the ETag hashed the UNBOUNDED serial history while the body
-    carried only the newest-1000 — two different populations behind one cache
-    key. Fix (ruled A+B): ETag over the served capped set + loud ceiling signal."""
+    """#337's LAW survived; its loud-truncation SHAPE did not — #688 replaced
+    "serve the newest-1000 with headers that say so" with "refuse past the
+    ceiling". RED at base: the ETag hashed the UNBOUNDED serial history while
+    the body carried only the newest-1000. The #337 fix (ruled A+B) paired body
+    and ETag on the served set; #688 then removed the over-cap served set
+    entirely: below the ceiling the served set IS the whole population, and past
+    it the route answers the ceiling sentence instead of a truncation."""
 
-    def test_etag_describes_served_capped_population(self, ca_manager):
-        """1005 revocations: the served population is the newest 1000; the ETag
-        must hash THAT set, not the 1005-entry history."""
-        capped = _revocation_rows(1000)  # newest-first slice the route serves
-        app = _crl_app(ca_manager, total=1005, capped_rows=capped)
+    def test_over_cap_history_is_refused_not_served(self, ca_manager):
+        """The fetch reads one row past the ceiling; a 1005 population makes
+        that row come back, and the route refuses with the ceiling sentence —
+        the served set is never the truncated newest-1000."""
+        fetched = _revocation_rows(1001)  # what a limit(cap+1) fetch returns past a 1005 population
+        app = _crl_app(ca_manager, total=1005, capped_rows=fetched)
         client = TestClient(app)
 
         response = client.get("/api/v1/executors/certs/crl")
-        assert response.status_code == 200
-        assert response.headers["etag"] == _expected_capped_etag(capped)
+        assert response.status_code == 503
+        assert response.json()["detail"] == CRL_CEILING_EXCEEDED_DETAIL
+        assert "etag" not in response.headers, "the refusal precedes the ETag path"
 
-    def test_ceiling_signal_is_loud(self, ca_manager):
-        """count > max_entries must surface: X-CRL-Truncated header + totals."""
-        capped = _revocation_rows(1000)
-        app = _crl_app(ca_manager, total=1001, capped_rows=capped)
+    def test_ceiling_signal_is_the_refusal_itself(self, ca_manager):
+        """#337's loud signal (headers + metric) is retired with the truncation:
+        the signal an over-cap population gets IS the 503 + sentence, and the
+        truncation headers no longer exist on any path."""
+        fetched = _revocation_rows(1001)
+        app = _crl_app(ca_manager, total=1001, capped_rows=fetched)
         client = TestClient(app)
 
         response = client.get("/api/v1/executors/certs/crl")
-        assert response.headers["x-crl-truncated"] == "true"
-        assert response.headers["x-crl-revocations-total"] == "1001"
-        assert response.headers["x-crl-revocations-served"] == "1000"
+        assert response.status_code == 503
+        assert response.json()["detail"] == CRL_CEILING_EXCEEDED_DETAIL
+        assert "x-crl-truncated" not in response.headers
+        assert "x-crl-revocations-total" not in response.headers
+        assert "x-crl-revocations-served" not in response.headers
 
-    def test_ceiling_signal_survives_conditional_get(self, ca_manager):
-        """The truncation warning must not disappear on the 304 path."""
-        capped = _revocation_rows(1000)
-        app = _crl_app(ca_manager, total=1001, capped_rows=capped)
+    def test_ceiling_refusal_precedes_the_conditional_get_path(self, ca_manager):
+        """An If-None-Match must not turn an over-cap population into a 304:
+        the refusal is unconditional — there is no served body to cache."""
+        fetched = _revocation_rows(1001)
+        app = _crl_app(ca_manager, total=1001, capped_rows=fetched)
         client = TestClient(app)
 
-        etag = client.get("/api/v1/executors/certs/crl").headers["etag"]
-        response = client.get("/api/v1/executors/certs/crl", headers={"If-None-Match": etag})
-        assert response.status_code == 304
-        assert response.headers["x-crl-truncated"] == "true"
+        response = client.get("/api/v1/executors/certs/crl", headers={"If-None-Match": '"stale-etag"'})
+        assert response.status_code == 503
+        assert response.json()["detail"] == CRL_CEILING_EXCEEDED_DETAIL
 
     # paired negatives — what must NOT change
     def test_below_cap_etag_equals_population_and_stays_silent(self, ca_manager):
@@ -597,13 +610,15 @@ class TestCrlCapEtagDivergence337:
         assert response.headers["etag"] == _expected_capped_etag(rows)
         assert "x-crl-truncated" not in response.headers
 
-    def test_history_trim_beyond_cap_does_not_move_etag(self, ca_manager):
-        """Two histories sharing the newest-1000 must yield the SAME ETag
-        (base hashes the full history, so trimming old rows churned the cache)."""
-        capped = _revocation_rows(1000)
-        app_a = _crl_app(ca_manager, total=1005, capped_rows=capped)
-        app_b = _crl_app(ca_manager, total=1000, capped_rows=capped)
+    def test_over_cap_histories_refuse_with_one_sentence(self, ca_manager):
+        """Two populations past the ceiling — 1005 and 1001 — refuse with the
+        SAME sentence; #337's ETag-stability question is dead at over-cap because
+        there is no served body to cache."""
+        fetched = _revocation_rows(1001)
+        app_a = _crl_app(ca_manager, total=1005, capped_rows=fetched)
+        app_b = _crl_app(ca_manager, total=1001, capped_rows=fetched)
 
-        etag_a = TestClient(app_a).get("/api/v1/executors/certs/crl").headers["etag"]
-        etag_b = TestClient(app_b).get("/api/v1/executors/certs/crl").headers["etag"]
-        assert etag_a == etag_b
+        resp_a = TestClient(app_a).get("/api/v1/executors/certs/crl")
+        resp_b = TestClient(app_b).get("/api/v1/executors/certs/crl")
+        assert resp_a.status_code == resp_b.status_code == 503
+        assert resp_a.json()["detail"] == resp_b.json()["detail"] == CRL_CEILING_EXCEEDED_DETAIL

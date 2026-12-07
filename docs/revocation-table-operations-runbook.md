@@ -357,7 +357,11 @@ step. On a single-admin core this is the road that keeps a revoke from becoming 
 **Retention: by expiry, never by count.** An entry leaves the record when the certificate it names
 reaches its `notAfter`, and not before. There is no size cap, no newest-K window and no "prune above
 N": the served CRL's 1000-entry limit (`MAX_CRL_ENTRIES`) is a presentation cap on a different
-artifact and reading it as a record cap is the defect iid 688 is open for. The prune happens on the
+artifact, and reading it as a record cap is the defect iid 688 filed — a fix that shape made moot in
+the other direction: the served, dialed and admin CRL faces now read ONE ROW PAST the cap and REFUSE
+when the population is larger than the artifact can state truthfully, so nothing is dropped from a
+served list any more, and the record never carried a cap at all (R-3189's tripwire holds that
+boundary). The prune happens on the
 read, so the file cannot grow past the population of credentials that are both revoked and still
 alive.
 

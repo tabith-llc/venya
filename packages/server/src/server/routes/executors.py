@@ -40,7 +40,14 @@ from venya_contract import ASKPASS_HELPER_PATH, RelayEnvVar, RelayRequest, Relay
 from venya_contract.relay import bound_secret_paths, render_command
 
 from .. import metrics, revocation_snapshot
-from ..ca import MAX_CRL_ENTRIES, CAManager, accepted_csr_curve_names, csr_curve_hint
+from ..ca import (
+    CRL_CEILING_EXCEEDED_DETAIL,
+    MAX_CRL_ENTRIES,
+    CAManager,
+    CRLPopulationExceedsCeiling,
+    accepted_csr_curve_names,
+    csr_curve_hint,
+)
 from ..dependencies import get_db, require_role, require_user_identity
 from ..middleware.auth import (
     _executor_ca_certs,
@@ -1512,54 +1519,45 @@ async def get_crl(
     ca_manager = _get_ca_manager(request)
 
     # #337 (ruled A+B): ONE fetch defines the served population — the body and
-    # the ETag are computed from these same capped rows, so a cached CRL can
-    # never omit a revocation the ETag claims is present. History beyond the
-    # ceiling is refused SILENTLY no more: count-vs-cap trips a loud warning,
-    # a metric, and response headers on every path (200 and 304).
+    # the ETag are computed from these same rows, so a cached CRL can never
+    # omit a revocation the ETag claims is present. #688 replaced the loud-truncation
+    # shape with the refusal: the fetch reads ONE ROW PAST the ceiling, and a
+    # population larger than the served artifact answers the ceiling sentence (503)
+    # instead of a truncated list an external validator would read as complete.
+    # Below the ceiling the served set IS the whole population, so the #337
+    # body/ETag pairing is untouched.
     # #603 AC1 (the site this ticket did not name): this is a PUBLIC path (PUBLIC_PATHS,
-    # middleware/auth.py:256) and both fetches below read the lockable revocation population
-    # synchronously inside an `async def`. Measured: one unauthenticated GET of this endpoint
-    # during a held ACCESS EXCLUSIVE froze the core loop and took /health and /register down
-    # behind it. Same savepoint-scoped deadline as the matcher, same stale-class refusal; the
-    # rows and the count are read inside ONE bounded scope so the body and the ETag still
-    # describe the SAME population (#337 law preserved).
+    # middleware/auth.py:256) and the fetch below reads the lockable revocation
+    # population synchronously inside an `async def`. Measured: one unauthenticated GET
+    # of this endpoint during a held ACCESS EXCLUSIVE froze the core loop and took
+    # /health and /register down behind it. Same savepoint-scoped deadline as the
+    # matcher, same stale-class refusal for the read itself.
     try:
         with bounded_read(db, site="crl"):
             crl_rows = (
                 db.query(ExecutorCertRevocation)
                 .order_by(desc(ExecutorCertRevocation.revoked_at), asc(ExecutorCertRevocation.serial_number))
-                .limit(MAX_CRL_ENTRIES)
+                .limit(MAX_CRL_ENTRIES + 1)  # #688: the discriminant — one row past the ceiling
                 .all()
             )
-            total_revocations = int(db.query(ExecutorCertRevocation).count())
     except RevocationReadUnavailable as e:
         raise HTTPException(status_code=503, detail=_STALE_LIST_DETAIL) from e
+    if len(crl_rows) > MAX_CRL_ENTRIES:
+        # #688: refuse rather than omit. The SAME capacity state the relay dial refuses
+        # with answers here — one sentence, both surfaces — because a truncated served
+        # list tells an external validator that the oldest revocations do not exist.
+        raise HTTPException(status_code=503, detail=CRL_CEILING_EXCEEDED_DETAIL)
     crl_der = ca_manager.generate_crl(db, revocations=crl_rows)
     metrics.CA_CRL_GENERATED_TOTAL.inc()
 
-    # ETag over the SERVED capped serial set (stable across requests while the
-    # population is; CRL timestamps deliberately excluded).
+    # ETag over the SERVED serial set — below the ceiling that IS the whole population
+    # (stable across requests while it is; CRL timestamps deliberately excluded).
     serials = sorted([r.serial_number for r in crl_rows])
     etag_payload = json.dumps(serials, sort_keys=True).encode()
     etag = f'"{hashlib.sha256(etag_payload).hexdigest()}"'
 
-    truncated_headers: dict[str, str] = {}
-    if total_revocations > MAX_CRL_ENTRIES:
-        logger.warning(
-            "CRL body capped: %d revocations in history exceed the %d-entry ceiling — "
-            "the oldest beyond the cap are NOT in the served CRL (refs #337)",
-            total_revocations,
-            MAX_CRL_ENTRIES,
-        )
-        metrics.CRL_TRUNCATED_TOTAL.inc()
-        truncated_headers = {
-            "X-CRL-Truncated": "true",
-            "X-CRL-Revocations-Total": str(total_revocations),
-            "X-CRL-Revocations-Served": str(len(crl_rows)),
-        }
-
     if request.headers.get("if-none-match") == etag:
-        return Response(status_code=304, headers={"ETag": etag, **truncated_headers})
+        return Response(status_code=304, headers={"ETag": etag})
 
     # Lazy zstd import with Accept-Encoding validation and graceful fallback
     accept_encoding = request.headers.get("Accept-Encoding", "")
@@ -1582,7 +1580,6 @@ async def get_crl(
                 "ETag": etag,
                 "Cache-Control": "max-age=30",
                 "Vary": "Accept-Encoding",
-                **truncated_headers,
             },
         )
     else:
@@ -1593,7 +1590,6 @@ async def get_crl(
                 "ETag": etag,
                 "Cache-Control": "max-age=30",
                 "Vary": "Accept-Encoding",
-                **truncated_headers,
             },
         )
 
@@ -2173,6 +2169,12 @@ async def execute_command_on_executor(
         crl_capath = await _dial_crl_store_offloaded(request, db)
     except HTTPException:
         raise  # _get_ca_manager's own 503 keeps its established wording
+    except CRLPopulationExceedsCeiling:
+        # #688: the population exceeds what the mint can state truthfully — the dial refuses
+        # with the SAME sentence the served GET answers (one capacity state, both surfaces),
+        # never the stale-list row: that names a read that could not be answered, and this
+        # read was answered — the population is simply larger than the artifact.
+        raise HTTPException(status_code=503, detail=CRL_CEILING_EXCEEDED_DETAIL)
     except (OSError, TypeError) as e:
         # Anchor unreadable/missing or config gone — the established #501 failure
         # class and wording, unchanged by this row; the store deliberately does NOT
