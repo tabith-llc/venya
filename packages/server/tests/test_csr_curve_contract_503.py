@@ -28,6 +28,7 @@ This suite pins the ruled contract from both sides:
 from unittest.mock import MagicMock
 
 import pytest
+from core.utils import algorithm_policy
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
@@ -87,7 +88,7 @@ def passphrase_set(monkeypatch):
 
 @pytest.fixture
 def ca_manager(ca_dir):
-    """Create and initialize a CAManager (P-256 CA — the root stays P-256)."""
+    """Create and initialize a CAManager — the CA root rides the policy's mint curve (#891)."""
     manager = CAManager(ca_dir)
     manager.initialize()
     return manager
@@ -231,14 +232,16 @@ class TestSignerAcceptsAdvertisedCurves:
         )
 
     @pytest.mark.parametrize("curve_type", ADVERTISED_CURVES, ids=lambda c: c().name)
-    def test_leaf_chains_to_the_p256_ca(self, ca_manager, curve_type):
-        """The CA key (P-256, SHA-256) signs the leaf, so the signing hash does
+    def test_leaf_chains_to_the_mint_curve_ca(self, ca_manager, curve_type):
+        """The CA key (the policy's mint curve, SHA-256) signs the leaf, so the signing hash does
         NOT follow the CSR curve — a P-521 leaf is still CA-signed with SHA-256."""
         ca_cert, ca_key = ca_manager.load_ca()
         cert = ca_manager.sign_csr(_ec_csr(curve_type), "chain-exec")
 
         assert isinstance(cert.public_key().curve, curve_type)
-        assert isinstance(ca_key.curve, ec.SECP256R1), "the CA root stays P-256 (#503 does not re-root)"
+        assert (
+            ca_key.curve.name == algorithm_policy.MINT_CURVE_NAME
+        ), "the CA root is the policy's mint curve — #503 still does not re-root, #891 moved the default"
         assert cert.signature_hash_algorithm.name == "sha256"
         # Raises on a bad signature; the leaf must verify under the CA's key.
         ca_cert.public_key().verify(cert.signature, cert.tbs_certificate_bytes, ec.ECDSA(hashes.SHA256()))

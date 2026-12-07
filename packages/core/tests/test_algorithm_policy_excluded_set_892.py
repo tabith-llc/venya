@@ -46,10 +46,13 @@ class TestCurveOutsideTheSetIsUntouched:
         assert "secp384r1" in policy.ALLOWED_CSR_CURVE_NAMES
         assert "secp521r1" in policy.ALLOWED_CSR_CURVE_NAMES
 
-    def test_mint_default_is_not_moved_by_the_naming(self):
-        """R-3263: no algorithm chosen by a seat — the mint default stands as it stood."""
-        assert policy.MINT_CURVE_NAME == "secp256r1"
+    def test_mint_default_is_the_named_floor_curve(self):
+        """The naming step (R-3263) left the default alone; the flip is #891's step (R-3283 D1):
+        the default moved onto the named base-size floor — P-384, INTERIM — with the endpoint
+        ML-DSA-87/ML-KEM-1024 named in the refusal sentence, never presented as a destination."""
+        assert policy.MINT_CURVE_NAME == "secp384r1"
         assert policy.MINT_CURVE_NAME in policy.ALLOWED_CSR_CURVE_NAMES
+        assert policy.curve_meets_anchor_floor(policy.MINT_CURVE_NAME)
         assert policy.mint_curve() is not None
 
 

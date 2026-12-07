@@ -111,28 +111,30 @@ def test_the_five_in_slice_mints_move_with_the_one_constant(tmp_path, monkeypatc
     """Flip ``MINT_CURVE_NAME`` and all five mints follow it — a re-hardcoded site stays behind and fails.
 
     This is the cell the leg exists for. It runs the real minting code, so a site that names a curve
-    literal itself keeps producing P-256 while the constant says P-384, and this asserts P-384.
+    literal itself stays behind while the constant moves, and this asserts where the constant moved.
+    #891 moved the SHIPPED default to secp384r1 (P-384, interim — R-3283 D1); this cell moves the
+    constant again, to secp521r1, so the proof survives the flip: five mints follow ONE constant.
     """
     from executor.daemon import _generate_ecdsa_p256_keypair
 
-    monkeypatch.setattr(algorithm_policy, "MINT_CURVE_NAME", "secp384r1")
-    assert algorithm_policy.mint_curve().name == "secp384r1", "the flip did not reach the policy home"
+    monkeypatch.setattr(algorithm_policy, "MINT_CURVE_NAME", "secp521r1")
+    assert algorithm_policy.mint_curve().name == "secp521r1", "the flip did not reach the policy home"
 
     core_ca = CAManager(str(tmp_path / "ca"))
     core_ca.initialize()
-    assert load_pem_x509_certificate(core_ca.get_ca_cert_pem()).public_key().curve.name == "secp384r1"
+    assert load_pem_x509_certificate(core_ca.get_ca_cert_pem()).public_key().curve.name == "secp521r1"
 
     sender_pem = core_ca.get_sender_ca_cert_pem()
-    assert load_pem_x509_certificate(sender_pem).public_key().curve.name == "secp384r1"
+    assert load_pem_x509_certificate(sender_pem).public_key().curve.name == "secp521r1"
 
     admin_ca = ca_module.AdminCAManager(tmp_path / "admin-ca")
     admin_ca.initialize()
-    assert load_pem_x509_certificate(admin_ca.ca_cert_path.read_bytes()).public_key().curve.name == "secp384r1"
+    assert load_pem_x509_certificate(admin_ca.ca_cert_path.read_bytes()).public_key().curve.name == "secp521r1"
 
     admin_cert, _, _ = admin_ca.sign_admin_cert("venya-core@algorithm-ssot")
-    assert admin_cert.public_key().curve.name == "secp384r1"
+    assert admin_cert.public_key().curve.name == "secp521r1"
 
-    assert _generate_ecdsa_p256_keypair().curve.name == "secp384r1"
+    assert _generate_ecdsa_p256_keypair().curve.name == "secp521r1"
 
 
 def test_no_in_slice_site_names_a_curve_literal():

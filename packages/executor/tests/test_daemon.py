@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import httpx2
 import pytest
+from core.utils import algorithm_policy
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -855,11 +856,13 @@ class TestCheckRevocation:
 class TestHelperFunctions:
     """Tests for CertificateManager helper functions."""
 
-    def test_generate_ecdsa_p256_keypair(self):
-        """Generates an ECDSA P-256 private key."""
+    def test_generate_ecdsa_keypair_on_the_mint_curve(self):
+        """Generates an ECDSA key on the policy's mint curve — #891 moved the default to P-384
+        (interim); the cell rides the constant, not a literal. The function's historical name
+        keeps its p256 spelling; the curve it produces is the policy's."""
         key = _generate_ecdsa_p256_keypair()
         assert isinstance(key, ec.EllipticCurvePrivateKey)
-        assert isinstance(key.curve, ec.SECP256R1)
+        assert key.curve.name == algorithm_policy.MINT_CURVE_NAME
 
     def test_create_csr(self):
         """Creates a valid CSR with the given executor_id as CN."""

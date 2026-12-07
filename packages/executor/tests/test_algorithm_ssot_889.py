@@ -39,9 +39,10 @@ def _self_signed_cert(private_key, common_name: str) -> x509.Certificate:
 
 
 def test_the_daemon_keypair_moves_with_the_one_constant(monkeypatch):
-    """A re-hardcoded curve in the daemon would stay on P-256 while the constant moved, and fail here."""
-    monkeypatch.setattr(algorithm_policy, "MINT_CURVE_NAME", "secp384r1")
-    assert _generate_ecdsa_p256_keypair().curve.name == "secp384r1"
+    """A re-hardcoded curve in the daemon would stay behind while the constant moved, and fail here.
+    #891 moved the shipped default to secp384r1; this cell moves the constant again, to secp521r1."""
+    monkeypatch.setattr(algorithm_policy, "MINT_CURVE_NAME", "secp521r1")
+    assert _generate_ecdsa_p256_keypair().curve.name == "secp521r1"
 
 
 def test_the_ca_key_guard_still_refuses_an_unaccepted_family():

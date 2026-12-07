@@ -30,11 +30,14 @@ A) — so a reader on the server side finds the algorithm and the promise next t
 holds ``MINT_CURVE_NAME`` to be one of the names the CA accepts, so the two can never point at
 different curves.
 
-Nothing here chooses a new algorithm. ``MINT_CURVE_NAME`` names the curve the product has always
-minted on; the named sets below NAME the advisory's excluded set as data (refs #892) — the sets the
-CA's acceptance path will READ are moved together with the mint default only once the wiring step
-lands, and that sequencing is the owner's (R-3283), not a seat's. Naming a set here changes no
-behaviour today: the accepted set below is exactly the set the gate accepted before the naming.
+Nothing here chooses an algorithm outside the ruling's sequence. #891 (R-3283 D1) moved the mint
+default to P-384 — INTERIM, never a destination; the committed endpoint is ML-DSA-87 with
+ML-KEM-1024 (CNSA 2.0) — after the ordering condition the ruling set: the bypass routing (#892's
+named sets, #893's policy read at the mint sites) landed first, so the flip moves real mints.
+The named base-size floor below is the policy; ``MINT_CURVE_NAME`` is one consumer of it, and the
+sets the CA's acceptance path READ stay the shipped ones until their wiring step lands — that
+sequencing is the owner's (R-3283), not a seat's. Naming a set here changes no behaviour today:
+the accepted set below is exactly the set the gate accepted before the naming.
 """
 
 from __future__ import annotations
@@ -47,7 +50,13 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 #: CA, the SIEM pack leaf and the executor's own identity key. ONE line to change the algorithm, and
 #: the accepted list in ``server.ca.ACCEPTED_CSR_CURVE_LABELS`` moves with it (a cell holds the two
 #: together). Read at call time through ``mint_curve()``, never snapshotted into a caller.
-MINT_CURVE_NAME: str = "secp256r1"
+#:
+#: #891 (R-3283 D1) moved this default from secp256r1 to secp384r1 — the named base-size floor
+#: below — and the ordering condition the ruling set: the bypass routing (#892's named sets, #893's
+#: policy read at the mint sites) landed FIRST, so the flip moves real mints, not a decorative
+#: default. P-384 is INTERIM, never a destination; the committed endpoint is ML-DSA-87 with
+#: ML-KEM-1024 (CNSA 2.0), with AES-256 and SHA-384/512 — top parameter sets.
+MINT_CURVE_NAME: str = "secp384r1"
 
 #: Curve name → curve object, keyed by the shipped acceptance list in ``server.ca``. This is the only
 #: name→curve map in the product: ``server.siem_export_sign._LEAF_CURVES`` and
@@ -92,17 +101,59 @@ ANCHOR_KEY_FAMILIES: tuple[type, ...] = (ec.EllipticCurvePublicKey, rsa.RSAPubli
 #: (a cell holds that too), so the named list can never promise a curve the product cannot build.
 ALLOWED_CSR_CURVE_NAMES: tuple[str, ...] = ("secp256r1", "secp384r1", "secp521r1")
 
-#: Named refused-for-new-anchors per R-3283 (iid 891). The ENFORCED refusal of these names arrives
-#: with the mint-default flip: until then the names stay in ``ALLOWED_CSR_CURVE_NAMES`` and the
-#: gate accepts them, so no path that legitimately renews an existing P-256 anchor is refused by
-#: this mechanism. When 891 lands it moves this content and the allowed set together — the
-#: mechanism does not move with it.
+#: Named refused-for-new-anchors per R-3283 (iid 891). The enforcement arrived with the
+#: mint-default flip (#891): ``require_anchor_floor()`` below is the anchor/mint gate, and it
+#: refuses these names for a NEW root/anchor key by the sentence ``curve_refusal_sentence``
+#: builds. The name stays in ``ALLOWED_CSR_CURVE_NAMES`` on purpose: the floor gates NEW mints
+#: and anchors, NOT verification — an install holding a P-256 anchor or leaf keeps working and
+#: keeps renewing on its own curve.
 REFUSED_FOR_NEW_ANCHOR_CURVE_NAMES: tuple[str, ...] = ("secp256r1",)
 
 #: The key-family names the policy names as EXCLUDED outright: EdDSA, which the advisory's
 #: not-approved set names. The product has never minted or signed one; the naming exists so a
 #: family refusal can say WHICH decision excluded it, not merely that a check missed.
 EXCLUDED_KEY_FAMILY_NAMES: tuple[str, ...] = ("Ed25519PublicKey", "Ed448PublicKey")
+
+# --- the named base-size floor for new root/anchor keys (R-3283 D1, refs #891) -------------------
+#
+# The floor is NAMED POLICY, not an incident of ``MINT_CURVE_NAME`` (AC2): the constant below is
+# the decision, and the mint default is one consumer of it. R-3283 D1: what the product mints is
+# P-384, INTERIM ONLY, never a destination — the committed endpoint is ML-DSA-87 with ML-KEM-1024
+# (CNSA 2.0), with AES-256 and SHA-384/512, top parameter sets. The floor gates NEW mints and
+# anchors; verification is NOT gated — existing P-256 anchors keep reading, and the re-anchor
+# procedure and the supported horizon for those installs are defined in the workspace carrier
+# ``features/root-ca-base-size-floor-891-reanchor-and-horizon.md``.
+
+#: The base-size floor a NEW root/anchor key must meet, in bits: P-384.
+ANCHOR_BASE_SIZE_FLOOR_BITS: int = 384
+
+#: The policy's own measurement of each named curve's base size — the floor is checked against
+#: this, not against a caller's literal. A name outside the map is below the floor: an unnamed
+#: curve is refused, never assumed.
+CURVE_BASE_SIZE_BITS: dict[str, int] = {"secp256r1": 256, "secp384r1": 384, "secp521r1": 521}
+
+
+def curve_meets_anchor_floor(curve_name: str) -> bool:
+    """Does ``curve_name`` sit at or above the named base-size floor?"""
+    return CURVE_BASE_SIZE_BITS.get(curve_name, 0) >= ANCHOR_BASE_SIZE_FLOOR_BITS
+
+
+def require_anchor_floor(curve_name: str | None = None) -> None:
+    """The anchor/mint gate: refuse a NEW root/anchor key below the named floor.
+
+    With no argument the gate reads ``MINT_CURVE_NAME`` at CALL TIME through this module — the
+    same rule ``mint_curve()`` follows, and the reason a caller must not pass its own imported
+    copy of the name: a snapshot binding would let a policy move pass a gate unnoticed. An
+    explicit argument names a specific curve (the cells use it to fire the gate on demand).
+
+    The refusal names the curve and the policy set that excluded it (``curve_refusal_sentence``)
+    and carries the ruling's endpoint — P-384 is interim, never presented as terminal. Existing
+    anchors are NOT read through this gate: the floor gates new mints and anchors, and a P-256
+    anchor already on disk keeps verifying.
+    """
+    name = MINT_CURVE_NAME if curve_name is None else curve_name
+    if not curve_meets_anchor_floor(name):
+        raise ValueError(curve_refusal_sentence(name))
 
 
 def curve_refusal_sentence(curve_name: str) -> str:

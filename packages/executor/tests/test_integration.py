@@ -23,6 +23,7 @@ from unittest.mock import MagicMock, patch
 
 import httpx2
 import pytest
+from core.utils import algorithm_policy
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -505,9 +506,9 @@ class TestCertificateRotation:
             password=executor_key_passphrase.encode("utf-8"),
         )
 
-        # Verify key is ECDSA P-256
+        # Verify key is ECDSA on the policy's mint curve (#891 moved the default to P-384)
         assert isinstance(saved_key, ec.EllipticCurvePrivateKey)
-        assert isinstance(saved_key.curve, ec.SECP256R1)
+        assert saved_key.curve.name == algorithm_policy.MINT_CURVE_NAME
 
         # Verify cert has correct subject CN
         cn = saved_cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
