@@ -537,6 +537,59 @@ def _record_relay_timeout_audit(
         db.close()
 
 
+def _record_relay_transport_audit(
+    request: Request,
+    session_id: str,
+    executor_id: str,
+    display_command: str,
+    user_id: str | None,
+    transport_error_class: str,
+) -> None:
+    """Best-effort fail-honest command_executed row when the relay dial failed inside the
+    httpx2 TransportError family OUTSIDE the three named arms (#702 AC5a).
+
+    The family arm answers the same classified 503 as its connection-lost sibling, so
+    without this row the operator would see the label on the wire and NOTHING on the
+    ledger: the criterion this fold carries is that the arm journals what it names.
+    Same honest-unknown posture as ``_record_relay_timeout_audit`` (#407): no response
+    ever arrived, so exit_code/masked_count — response-body-only values — are NULL and
+    fields carry ``outcome: "relay_transport_failure"`` plus the exception's CLASS NAME.
+    Value-free by construction: ids, the display command, and the class name only — never
+    the exception text, which can carry URL fragments (the #702 redaction bound).
+
+    Own standalone best-effort transaction (the record_login_failure idiom — commit in
+    its own session, swallow+log any failure): the request's get_db session ROLLS BACK
+    when the 503 unwinds, and an audit-write failure must never mask the 503.
+    """
+    backend = getattr(request.app.state, "backend", None)
+    if backend is None:
+        return
+    db = backend.get_session()
+    try:
+        db.add(
+            AuditEvent(
+                event_type="command_executed",
+                user_id=user_id,
+                fields={
+                    "session_id": session_id,
+                    "executor_id": executor_id,
+                    "command": display_command,
+                    "outcome": "relay_transport_failure",
+                    "transport_error": transport_error_class,
+                    "exit_code": None,
+                    "masked_count": None,
+                },
+                timestamp=datetime.now(UTC),
+            )
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Relay-transport audit write failed for session %s on executor %s", session_id, executor_id)
+    finally:
+        db.close()
+
+
 def _record_relay_refusal_audit(
     request: Request,
     session_id: str,
@@ -2183,6 +2236,10 @@ async def execute_command_on_executor(
         # were classified. Every class under TransportError is a transport failure
         # (the MRO carries nothing else), so this arm answers the SAME 503
         # unreachable class as the connection-lost sibling: no new response shape.
+        # #702 AC5a: the arm also journals the class it names — the sibling arms keep
+        # their own ruled shapes (timeout has its own row; the other two record
+        # nothing), so only this arm writes here, and it writes the class NAME only.
+        _record_relay_transport_audit(request, session.id, id, display_command, auth_user["user_id"], type(e).__name__)
         logger.warning("Executor transport failure for session %s (%s): %s", session.id, type(e).__name__, e)
         raise HTTPException(status_code=503, detail="Executor unreachable (connection lost mid-response)")
     except httpx2.HTTPStatusError as e:

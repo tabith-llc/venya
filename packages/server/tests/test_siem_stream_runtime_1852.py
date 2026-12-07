@@ -323,15 +323,29 @@ class TestUnconfiguredCoreConstructsNothing:
 
 
 class TestOneFeedPointAndNoSelfFeeding:
-    def test_the_writer_count_the_ruling_rests_on_is_21_at_this_face(self):
+    def test_the_writer_count_tracks_the_named_base_plus_the_documented_additions(self):
         """Re-derived, not inherited: the seam is single-point BECAUSE there is no shared writer.
 
-        If a 22nd site appears, or a shared writer function is introduced and the count collapses,
-        this cell says so and the premise in `wren-answer-1852-seam-decision-20261124.md` decision 1
-        clause 2 is restated rather than assumed forever. `rc 0` is checked beside the total, because a
-        failed grep also reads zero and would pass an assertion written against the sum.
+        If a further site appears beyond the documented additions, or a shared writer function is
+        introduced and the count collapses, this cell says so and the premise in
+        ``wren-answer-1852-seam-decision-20261124.md`` decision 1 clause 2 is restated rather than
+        assumed forever. ``rc 0`` is checked beside the total, because a failed grep also reads zero
+        and would pass an assertion written against the sum.
+
+        Restatement (leg 2540, #702 AC5a): the transport-family relay arm journals what it names,
+        so ``executors.py`` carries ONE MORE AuditEvent writer than the base face — the same
+        standalone best-effort posture as the three relay recorders already counted there. The
+        addition is named in ``DOCUMENTED_WRITER_ADDITIONS`` below; every OTHER movement still
+        reddens, which is what keeps the single feed honest.
         """
         import subprocess
+
+        #: Writers added since the base face, each named with its warrant. An entry here is a
+        #: restatement on the record, not slack: removing the warrant must redden this cell.
+        DOCUMENTED_WRITER_ADDITIONS = {
+            # #702 AC5a (leg 2540): _record_relay_transport_audit — the family arm's ledger row.
+            "executors.py": 1,
+        }
 
         def sites_at(ref):
             out = subprocess.run(
@@ -359,8 +373,15 @@ class TestOneFeedPointAndNoSelfFeeding:
         assert (
             tip.get("siem_stream_runtime.py") == 1
         ), f"the seam should add only its write-back site, read {tip.get('siem_stream_runtime.py')}"
-        # every pre-existing writer is untouched, which is what keeps the single feed honest
-        assert {k: v for k, v in tip.items() if k != "siem_stream_runtime.py"} == base, f"a writer moved: {tip}"
+        # every pre-existing writer is untouched except where a documented addition names one:
+        # that is what keeps the single feed honest, and the additions stay on the record.
+        expected = {
+            key: base.get(key, 0) + DOCUMENTED_WRITER_ADDITIONS.get(key, 0)
+            for key in set(base) | set(DOCUMENTED_WRITER_ADDITIONS)
+        }
+        assert {
+            k: v for k, v in tip.items() if k != "siem_stream_runtime.py"
+        } == expected, f"a writer moved beyond the documented additions: {tip}"
 
     def test_two_unrelated_writers_reach_one_cycle_through_one_listener(self, tmp_path):
         """`audit_lifecycle` and a route-level insert share no function and share one feed."""

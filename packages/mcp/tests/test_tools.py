@@ -790,3 +790,105 @@ async def test_sdk_wrapper_passes_clean_call_to_handler() -> None:
     assert not result.isError
     assert "exited with code 0" in result.content[0].text
     mock.run_command.assert_awaited_once()
+
+
+# --- #719: one schema-legal NULL in `fields` must not take the page down ---------------------
+
+#: The shapes `audit_events.fields` can legally hold after the route's `json.loads`
+#: (`routes/audit.py` parses the Text column and returns None for a falsy value, so a NULL
+#: column and a column holding the four characters `null` land on the same Python value).
+#: A list and a string are legal too: the column is Text and the writer is anyone with SQL.
+_NON_MAPPING_FIELDS = [
+    pytest.param(None, id="null-column"),
+    pytest.param("null", id="json-null-text"),
+    pytest.param("x", id="json-string"),
+    pytest.param([1, 2], id="json-list"),
+]
+
+
+def _audit_row(fields: object, *, event_type: str = "executor_registered") -> dict:
+    return {
+        "timestamp": "2026-01-01T12:00:00Z",
+        "event_type": event_type,
+        "user_id": "alice",
+        "fields": fields,
+    }
+
+
+async def _render_audit_rows(rows: list[dict]) -> str:
+    """One page through the shipped handler, header line included."""
+    mock = _make_mock_client()
+    mock.get_audit = AsyncMock(return_value=rows)
+    with patch("venya_mcp.server.get_client", return_value=mock):
+        result = await call_tool("get_audit", {})
+    return result[0].text
+
+
+_WELL_FORMED_ROW = {
+    "timestamp": "2026-01-01T12:00:00Z",
+    "event_type": "command_executed",
+    "user_id": "alice",
+    "fields": {"executor_id": "exec-1"},
+}
+
+
+async def test_a_null_fields_row_does_not_take_the_page_down() -> None:
+    """#719 AC1: the served shape carries `fields: null` for a NULL column, and a dict default
+    answers a MISSING key while doing nothing for a key present with value None — so the row's
+    first read raised, the exception escaped the loop, and the agent lost every row in the page
+    with no row id and no partial output.
+
+    Rejects: a renderer where one bad row costs the whole page.
+    """
+    text = await _render_audit_rows([dict(_WELL_FORMED_ROW), _audit_row(None)])
+
+    assert "Recent audit records:" in text, text
+    assert "executor=exec-1" in text, f"the well-formed row was lost with the bad one:\n{text}"
+    assert text.count("\n") >= 2, f"the bad row cost its own line as well:\n{text}"
+
+
+@pytest.mark.parametrize("fields", _NON_MAPPING_FIELDS)
+async def test_every_non_mapping_fields_shape_renders_and_never_raises(fields: object) -> None:
+    """#719 AC2: the guard asks "is a mapping", not "is not None".
+
+    A Text column holds whatever a writer put there, so a JSON string and a JSON list reach this
+    loop as those types and raise the same AttributeError the NULL does. Each shape renders its
+    own line with the placeholder, and none of them leaks a detail key: the command arm reads the
+    same guarded local, so a non-mapping never reaches it.
+    """
+    text = await _render_audit_rows([_audit_row(fields)])
+
+    assert "Recent audit records:" in text, text
+    assert "executor=N/A" in text, text
+    assert "command=" not in text and "exit_code=" not in text, text
+
+
+async def test_a_well_formed_row_renders_exactly_as_it_did_before_the_guard() -> None:
+    """#719 AC4: this is a crash guard, not a render change. The line below is the shipped
+    renderer's own output for a command-carrying row, captured before the guard went in; a
+    renderer that started or stopped printing a field here would be #709's decision smuggled in.
+    """
+    text = await _render_audit(dict(_P1_FIELDS))
+
+    assert text == (
+        "Recent audit records:\n"
+        "  [2026-01-01T12:00:00Z] command_executed user=alice executor=exec-1 "
+        "command='ssh bot@web-server-3 uptime' exit_code=0 duration_ms=812.5 "
+        "session_id='11111111-1111-4111-8111-111111111111'"
+    ), text
+
+
+def test_the_null_this_guard_survives_is_still_the_declared_shape() -> None:
+    """#719 AC5: the fix is a guard on the READER. The column stays nullable and the response
+    model keeps declaring `dict[str, Any] | None` — the API's shape is the input contract this
+    renderer defends against, and neither moves without a row of its own. Making the column
+    non-nullable would reject the out-of-band write `PB-597T2` exists to observe.
+    """
+    from typing import Any
+
+    from core.iam.models import AuditEvent
+    from server.routes.audit import AuditEventResponse
+
+    assert AuditEvent.__table__.c.fields.nullable is True, "audit_events.fields became non-nullable (#719 AC5)"
+    annotation = AuditEventResponse.model_fields["fields"].annotation
+    assert annotation == dict[str, Any] | None, f"AuditEventResponse.fields changed shape: {annotation!r}"
