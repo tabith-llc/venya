@@ -1188,6 +1188,37 @@ person can touch the key; the refusal itself still reaches the operator, in the 
 
 ---
 
+### A revoke of an unregistered serial is refused 403 and writes no audit row, by design
+
+Status: documented non-event, ruled — not a gap awaiting a fix · Target: none; the silence **is** the
+default-deny · Tracked as: ticket 684 (vocabulary amended at ticket 871)
+
+**Who is affected:** anyone who asks "did anyone try to revoke my admin credential?" and reads the
+audit ledger, or a Governance Export Pack, as complete over revoke refusals.
+
+**What the limitation is:** the revoke endpoint has three refusal arms. Two write the
+`admin_cert_revoke_refused` row (a cross-slot machine certificate; a person reaching across a slot
+without spending the ceremony). The third — a serial the admin-credential population does not name —
+is refused 403 with the named sentence `REFUSE_UNREGISTERED_ADMIN_CERT`, and writes NOTHING: no
+revocation row, no audit row. The code pins it by symbol, not line: ``REFUSE_UNREGISTERED_ADMIN_CERT``
+and the route truth table's "nothing written, nothing audited" cell in
+`packages/server/src/server/routes/admin.py`. Measured by leg 2123 on a fleet core guest: the
+refused arm produced zero audit rows and zero revocation rows — the drive left no trace of having
+been attempted.
+
+**What is NOT at issue:** the two scope-refusal arms ARE recorded, and the vocabulary row in
+`docs/siem-audit-stream-schema.md` names this arm beside them, so no reader counts less than
+happened. The refusal also reaches the operator where it matters: the 403 body carries the remedy —
+register the serial first.
+
+**Why it stays this way:** a row for a serial the core does not vouch for would make an untrusted
+string authoritative inside the store — the false-statement class the default-deny exists to stop,
+in the code's own words: "revoking the unknown is how a store becomes an allowlist." The attempt
+reaches the caller at the call and nowhere else, by design; a ledger that heard of every unknown
+serial would be a ledger of noise in which a real attempt could hide.
+
+---
+
 ## How to read an entry, and how this list is maintained
 
 Each entry gives: what you will hit, whether it is fixed-targeted or open, the issue that

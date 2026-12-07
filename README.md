@@ -217,7 +217,7 @@ an admin; the seeded `admin` role holds read-write).
   and executors (metadata) plus full audit-log access, with an affirmative
   deny on secret **values**. An auditor-only caller gets a 403 on any value
   read — even with a valid elevation token, refused before the token is
-  consumed, and every refusal is audit-logged. Elevation is not issued to
+  consumed, and every refusal on this road is audit-logged — the product's deliberate no-row refusals are named as documented non-events in ``docs/beta-known-limitations.md``. Elevation is not issued to
   auditor-only callers at all, so they cannot self-add FIDO2 credentials
   (an admin provisions them).
 
