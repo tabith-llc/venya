@@ -506,7 +506,8 @@ class SiemStream:
             logger.warning(
                 "SIEM stream: %d event(s) left the stream unsent because its buffer was full with a send "
                 "in flight (%d this process). The ledger holds every one of them; the wire does not. "
-                "Raise siem.max_buffer_size, or read this as the collector slower than the core.",
+                "Raise siem.max_buffer_size, or read this as the collector slower than the core. "
+                "(docs/siem-audit-stream-schema.md §7)",
                 overflow,
                 self._overflow_total,
             )
@@ -1040,7 +1041,7 @@ def announce_arm(
                 "SIEM stream armed: %s to %s is armed and currently unreachable (%s). Classes: %s. The "
                 "core starts and serves as normal, the audit ledger holds every row, and this destination "
                 "is dialed again as soon as the stream has rows to send. Read the collector as incomplete "
-                "until it answers.",
+                "until it answers. (docs/siem-audit-stream-schema.md §7)",
                 name,
                 address,
                 why,
