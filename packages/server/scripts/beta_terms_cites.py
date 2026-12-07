@@ -66,27 +66,27 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # The `f"{E}:699"` entry that stood here was an ORPHAN: it pinned
     # "_STALE_LIST_DETAIL = REVOCATION_UNAVAILABLE_DETAIL" at a coordinate the page never printed
     # (the only `:699` on the page is a bare dated-record digit below the boundary), while the
-    # symbol's LIVE pin is the `:769` entry below — same symbol, same occurrence. A one-sided
+    # symbol's LIVE pin is the `:776` entry below — same symbol, same occurrence. A one-sided
     # re-key of the `:692` entry landed ON the orphan's coordinate and the re-key audit (correctly)
     # refused the clobber (leg 2550, #688): the orphan is removed, no live pin is lost, and the
     # duplicate-key audit still reads 92/92 with no conflicting pair.
     f"{E}:1987": (E, "Server TLS misconfiguration", 1, "pin"),
     # ---- the `.../executors.py:N` short forms the #586 entry prints
-    "packages/server/src/server/routes/executors.py:2173": (
+    "packages/server/src/server/routes/executors.py:2169": (
         E,
         "crl_capath = await _dial_crl_store_offloaded(request, db)",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2188": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:894": (E, "Executor certificate revoked", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:769": (
+    "packages/server/src/server/routes/executors.py:2190": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:901": (E, "Executor certificate revoked", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:776": (
         E,
         "_STALE_LIST_DETAIL = REVOCATION_UNAVAILABLE_DETAIL",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2181": (E, "Server TLS misconfiguration", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:2183": (E, "Server TLS misconfiguration", 1, "pin"),
     ":1997": (E, "Server TLS misconfiguration", 2, "pin"),
     "packages/server/src/server/routes/executors.py:734": (E, "VERIFY_X509_STRICT", 1, "pin"),
     "packages/server/src/server/routes/executors.py:783-788": (
@@ -95,8 +95,8 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2162-2164": (E, "Scope note (ruled boundary)", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:1758": (
+    "packages/server/src/server/routes/executors.py:2158-2160": (E, "Scope note (ruled boundary)", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:1754": (
         E,
         "is_online = 0.0 <= delta.total_seconds() < 60",
         1,
@@ -196,19 +196,19 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/cli/src/venya_cli/cli.py:544": (L, '"split-ca-key"', 1, "pin"),
     "packages/executor/src/executor/config.py:422": (CFG, "relay_client_ids: list[str] = Field(", 1, "pin"),
     # ---- the two live NoEncryption() writers and the four comments
-    "packages/cli/src/venya_cli/commands.py:2430": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
+    "packages/cli/src/venya_cli/commands.py:2447": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
     f"{CM}:3241": (CM, "NoEncryption(), an executor private key in the clear beside the cert", 1, "pin"),
     "packages/core/src/core/iam/models.py:751": (M, "class CoreRelayCredential", 1, "pin"),
     f"{CM}:3678": (CM, "the renew path wrote NoEncryption(): an executor private key", 1, "pin"),
     # the page prints these two as BARE `commands.py:N` on the continuation line — same file, so
     # keyed here; the guard still demands the page say a full path (see the ambiguity cell)
-    "packages/cli/src/venya_cli/commands.py:3793": (
+    "packages/cli/src/venya_cli/commands.py:3810": (
         CM,
         "NoEncryption(), an executor private key in the clear beside the cert",
         1,
         "pin",
     ),
-    "packages/cli/src/venya_cli/commands.py:4230": (
+    "packages/cli/src/venya_cli/commands.py:4247": (
         CM,
         "the renew path wrote NoEncryption(): an executor private key",
         1,
