@@ -96,10 +96,10 @@ ADMIN_403_STEM = "Admin access was refused by the admin certificate check"
 #: reachable once a certificate has verified AND its identity is on the allow-list, so what they
 #: say about the server is said to a caller that already holds an admitted credential.
 ADMIN_403_NO_CERTIFICATE_DETAIL = (
-    f"{ADMIN_403_STEM}: no client certificate was presented at all. The admin pair travels in "
-    "VENYA_ADMIN_CERT and VENYA_ADMIN_KEY, so when either is unset in the shell that ran this "
-    "command nothing is sent. Repair (this workstation): set both and re-run. `venya admin cert "
-    "status` reads the pair on this host and answers without contacting the core."
+    f"{ADMIN_403_STEM}: no client certificate was presented at all. An admin command sends the "
+    "certificate pair from the shell that runs it, so a pair unset in that shell means nothing "
+    "was sent. Repair (this workstation): `venya admin cert status` reads the pair on this host "
+    "and answers without contacting the core, and it names the settings that command reads."
 )
 ADMIN_403_CHAIN_UNVERIFIED_DETAIL = (
     f"{ADMIN_403_STEM}: a client certificate was presented, but it did not verify against this "
