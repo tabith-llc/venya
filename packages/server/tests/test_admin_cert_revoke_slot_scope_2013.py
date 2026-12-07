@@ -81,9 +81,9 @@ REVOKE_PATH = "/api/v1/admin/certs/revoke"
 #: Two machine slots under ONE admin CA — the estate shape, where every core holds its own credential and
 #: each of them used to be able to silence the others.
 SLOT_A = "admin@venya-core-1"
-SLOT_B = "admin@<core-host>"
+SLOT_B = "admin@core-host"
 #: A third slot, so a probe can arrive from an identity that owns neither end of the pair it reached for.
-SLOT_C = "admin@<core-host-2>"
+SLOT_C = "admin@core-host-2"
 #: The person: holds the admin role, has a live session, and can pass a ceremony.
 HUMAN = "revoke-slot-2013"
 
