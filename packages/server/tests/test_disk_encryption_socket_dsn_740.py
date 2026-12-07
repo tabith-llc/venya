@@ -36,6 +36,7 @@ No live host, guest, or database: ``pg_lsclusters`` and ``psql`` are PATH stubs
 """
 
 import logging
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -191,16 +192,18 @@ class TestInstallerAndServerAgreeOnOneShape:
     def _installer_dsn_lines() -> list[tuple[str, str]]:
         """(variable, value) for every runtime DSN the installer writes.
 
-        The values come out of ``printf`` single-quoted arguments, so a trailing
-        ``\\n`` in the source text is part of the format string, not of the DSN.
+        #860: the writer's values sit inside single quotes WITHIN a double-quoted
+        printf format, and the trailing ``\\n`` is outside the value's quotes — so
+        the extractor reads the quoted value directly instead of splitting the line
+        on single quotes (the pre-#860 spelling, whose docstring said "values come
+        out of printf single-quoted arguments").
         """
         text = CORE_INSTALLER.read_text(encoding="utf-8")
         found: list[tuple[str, str]] = []
         for line in text.splitlines():
-            for token in line.split("'"):
-                for prefix in ("VENYA_DB__DATABASE_URL=", "VENYA_DB_URL="):
-                    if token.startswith(prefix):
-                        found.append((prefix.rstrip("="), token[len(prefix) :].removesuffix("\\n")))
+            m = re.search(r"""printf "(VENYA_DB_URL|VENYA_DB__DATABASE_URL)='([^']*)'""", line)
+            if m:
+                found.append((m.group(1), m.group(2)))
         return found
 
     def test_the_socket_line_this_file_pastes_is_the_shipped_one(self):

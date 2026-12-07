@@ -138,7 +138,7 @@ class TestThePageAndTheInstallerAgree:
         # The names are appended first and the mode is set after them, which is what "the re-run does
         # both" claims; the anchors are strings, because a line number here rots on the next installer edit.
         assert installer.index(mode_line) > installer.index(
-            "VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS=["
+            "VENYA_ADMIN_MTLS__KNOWN_ADMIN_IDS='["  # #860: the writer quotes the value; the anchor follows the shipped shape
         ), "the mode is now set before the names are written — the page's ordering claim is wrong"
 
     def test_all_three_names_are_installer_managed(self):
