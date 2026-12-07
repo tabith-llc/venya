@@ -75,7 +75,14 @@ _spec.loader.exec_module(gen)
 
 #: The sha the coordinates were last RE-PINNED by the generator, or ``None`` when they never have
 #: been. Set by running the generator at the cut commit (`--write`) and filling this in from ITS
-#: OWN stdout, in the same changeset. The newest strike is this one: at `bc1b1247` (leg 2249, the
+#: OWN stdout, in the same changeset. The newest strike: at `1205a38b` (leg 2540, the #702
+#: transport-family arm journals what it names) `--write` reported `re-pinned 107 cites and
+#: re-keyed 13 manifest keys at 1205a38b…` — the thirteen keys are all
+#: `packages/server/src/server/routes/executors.py`, shifted by this branch's own +57-line
+#: recorder insertion ahead of every cited symbol below it; no cite left the page and no key
+#: outside that file moved. `--check` read `would change: True` before the run and
+#: `would change: False` after it (107 cites; manifest keys src/run: (93, 93)).
+#: The strike before it, at `bc1b1247` (leg 2249, the
 #: `siem reconcile` verb) `--write` reported `re-pinned 107 cites and re-keyed 4 manifest keys` — two
 #: files on this page's roots grew ahead of their cited symbols, `packages/cli/src/venya_cli/cli.py`
 #: by +33 (the `siem` parser block, so `477 -> 510`) and `packages/cli/src/venya_cli/commands.py` by
@@ -197,7 +204,7 @@ _spec.loader.exec_module(gen)
 #: `--check` read `would change: True` before the run and `would change: False` after it
 #: (107 cites; manifest keys src/run: (93, 93) — the same totals as the face before it).
 PINNED_AT: str | None = (
-    "c39a691a2624671bdb739683e1d4d22f1c6181aa"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "1205a38b0454368cc0b0a087b85118945614b5ff"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.
