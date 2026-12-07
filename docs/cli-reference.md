@@ -1004,7 +1004,7 @@ venya admin revoke-admin-cert --serial SERIAL [OPTIONS]
 venya admin revoke-admin-cert --serial 1A2B3C  # revoke by hex serial; mTLS bundle then rejects it
 ```
 
-The request field is `serial` — the one value the durable audit rows for this act (`admin_cert_revoked`, already-revoked arm included, and `admin_cert_revoke_refused`) spell `serial_number`, as does the `admin_cert_revocations` registry column too — so a field name copied off the audit trail and posted back as a revoke request is refused by the strict model with 422: read `serial_number` in the ledger to see what happened, and post `serial` to act.
+The request field is `serial` — the one value the durable audit rows for this act (`admin_cert_revoked`, already-revoked arm included, and `admin_cert_revoke_refused`) spell `serial_number`, as does the `admin_cert_revocations` registry column too — so a field name copied off the audit trail and posted back as a revoke request is refused by the strict model with 422: read `serial_number` in the ledger to see what happened, and post `serial` to act. The serial itself prints at two widths — the canonical form is lowercase hex at a minimum of 16 characters (`SERIAL_HEX_MIN_WIDTH`), `openssl x509 -serial` prints the DER integer width, and the two differ by one leading zero for roughly 1 credential in 16 — ONE value: matching is width-insensitive (`serial_match_key`; issue 481), so never zero-pad one side to match the other.
 
 ### `venya admin reissue-recovery-code`
 

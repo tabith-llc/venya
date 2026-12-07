@@ -150,6 +150,15 @@ executor door.
    -serial` off a disk file and assume it is registered — if the core has not booted since
    the file changed, it will not be.
 
+   One value, two widths: the product's canonical form is lowercase hex at a MINIMUM of 16
+   characters (`SERIAL_HEX_MIN_WIDTH` in `packages/core/src/core/utils/cert_serial.py` — a
+   natural 39-digit value stays 39), while `openssl x509 -serial` prints the DER integer
+   width, so the same credential whose high nibble is zero — roughly 1 credential in 16 —
+   prints 40 hex digits there. The two spellings are ONE serial: matching is
+   width-insensitive (`serial_match_key` trims leading zeros on both sides — the ruling
+   that made it so is issue 481), so the two compare equal — never zero-pad one to match
+   the other, and never read the leading-zero difference as a different credential.
+
 2. **Revoke it, by serial or straight off the file:**
 
    ```
@@ -692,6 +701,11 @@ preserving it, and rotate the KEK (§6) if secret ciphertext exposure is in scop
 | Executor registered/ONLINE | `venya admin list` / `venya exec status` | executor ONLINE |
 | CA keypair pairing after restore | §5 openssl diff | `PAIRING OK` |
 | Rotation not failing silently | `journalctl -u venya-executor \| grep -i "rotation failed"` | no hits (on pre-fix units, hits near expiry mean the RO-mount bug — upgrade the unit, §1) |
+
+When a check compares a serial printed by the product against `openssl x509 -serial`, the two
+spellings are ONE value: the canonical form is a minimum-16 rendering, openssl prints the DER
+width, and they differ by exactly one leading zero for roughly 1 credential in 16. Matching is
+width-insensitive (`serial_match_key`; issue 481) — never zero-pad one side to match the other.
 
 **If `venya admin list` answers `403 Admin access requires valid client certificate`.** That one
 sentence covers more than one outcome: it is what the core's admin gate returns for anything from an

@@ -1056,6 +1056,14 @@ revive. If you want to close a specific door before a wipe anyway, the verbs are
 - `venya admin re-enroll <USER-ID>` — stops a person's credential and issues a fresh
   enrollment token.
 
+The serials these verbs take are one value at two widths: the product's canonical form is
+lowercase hex at a minimum of 16 characters (`SERIAL_HEX_MIN_WIDTH` in
+`packages/core/src/core/utils/cert_serial.py`), `openssl x509 -serial` prints the DER integer
+width, and the two differ by exactly one leading zero for roughly 1 credential in 16 (whenever
+the high nibble is zero). The two spellings are the SAME serial — matching is
+width-insensitive (`serial_match_key`; issue 481) — so never zero-pad one to match the other, and never read the
+difference as a different credential.
+
 Two things are worth knowing before you choose. Nothing in the product lists the admin
 client certificates that stay valid while the registry no longer knows them, so after a
 wipe and reinstall those credentials are only as visible as your own records.
