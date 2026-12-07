@@ -186,8 +186,12 @@ _spec.loader.exec_module(gen)
 #: over `CITED_ROOTS`, `packages/` is one of those roots, so this very file counts as moved and the
 #: cell RE-RESOLVES all 105 cites against the live tree and asserts agreement. A merge that moves a
 #: cited symbol from here forward reddens the suite instead of quietly publishing a stale line.
+#: #860 re-strike (leg 2485): the installer's .env writer took single quotes around every value
+#: and the four stored-reuse read-back sites moved with it, re-keying 6 manifest keys; the
+#: generator re-pinned 107 cites at 634aa478 (the fix commit, this commit's parent per the rule)
+#: and `--check` read `would change: False` after.
 PINNED_AT: str | None = (
-    "c0a467138a6f2e4ccf966444cc26440fcbb9dc15"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
+    "634aa47891783ab1b0d101be56fefc1559ae47ee"  # pragma: allowlist secret — a git commit sha at the house form used by test_serial_cap_64_676.py:34 and test_admin_revoke_already_revoked_262.py:30; not a credential
 )
 
 #: Files whose churn invalidates the pins — the tree the cites point into.
