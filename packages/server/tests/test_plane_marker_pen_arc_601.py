@@ -76,7 +76,7 @@ from server.ca import (
 )
 from server.config import AdminMTLSConfig, InnerTLSConfig, ServerConfig
 from server.dependencies import get_db, require_admin
-from server.middleware.auth import SessionMiddleware
+from server.middleware.auth import ADMIN_403_CHAIN_UNVERIFIED_DETAIL, SessionMiddleware
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -369,7 +369,9 @@ class TestForeignLeafNeverAccepted:
         resp = client.get("/api/v1/admin/probe", headers=_cert_headers(forged))
         assert resp.status_code == 403
         detail = resp.json()["detail"]
-        assert detail == "Admin access requires valid client certificate"
+        # #790 gave the chain arm its own sentence; the claim here is unchanged — a forged leaf is
+        # refused at the chain leg, before the plane marker is ever read.
+        assert detail == ADMIN_403_CHAIN_UNVERIFIED_DETAIL
         assert "two-plane" not in detail  # refused at the chain leg, not the marker leg
 
     def test_pre_change_shape_leaf_now_refuses_naming_the_reissue(self, admin_ca, session, tmp_path):

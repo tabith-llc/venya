@@ -44,7 +44,12 @@ import re
 from types import SimpleNamespace
 
 import pytest
-from server.middleware.auth import ADMIN_MTLS_REVOCATION_SITE
+from server.middleware.auth import (
+    ADMIN_403_CHAIN_UNVERIFIED_DETAIL,
+    ADMIN_403_REVOCATION_LOOKUP_FAULTED_DETAIL,
+    ADMIN_403_STEM,
+    ADMIN_MTLS_REVOCATION_SITE,
+)
 from sqlalchemy.exc import DBAPIError
 from starlette.testclient import TestClient
 
@@ -85,7 +90,12 @@ from server.revocation_read import (
 
 # The shipped sentences, verbatim. Byte-identity anchors: #836 changes WHICH fault reaches the
 # credential pair, never the pair itself.
-SHIPPED_FAULT_403 = "Admin access requires valid client certificate"
+#: #790 gave this arm its own sentence. The name stays because the cell's claim does not change:
+#: an unrelated fault still refuses with a credential-family 403 and moves no revocation counter.
+SHIPPED_FAULT_403 = ADMIN_403_REVOCATION_LOOKUP_FAULTED_DETAIL
+#: Every arm of the certificate gate carries this stem, so a cell that asserts "not this" against
+#: the stem is asserting against all five at once — strictly more than the one string it replaces.
+CERT_FAMILY_STEM = ADMIN_403_STEM
 SHIPPED_REVOKED_403 = "Admin certificate revoked"
 
 
@@ -158,7 +168,10 @@ class TestGoneSourceRefusesAsUnavailable836:
 
         assert resp.status_code == 503, resp.text
         assert resp.json()["detail"] == REVOCATION_UNAVAILABLE_DETAIL, resp.json()
-        assert resp.json()["detail"] != SHIPPED_FAULT_403, "the misdirection row is back"
+        assert resp.json()["detail"] != CERT_FAMILY_STEM, (
+            "the misdirection row is back — an availability fault answered from the certificate "
+            "family, which would send an operator to rotate a good certificate"
+        )
 
     def test_gone_source_is_counted_on_the_refusals_series(self, admin_ca_dir, admin_ca_security, tmp_path, counter):
         """The alerting half of AC: the permanent fault moves the SAME series the lock arm moves.
@@ -292,7 +305,9 @@ class TestUntouchedArms836:
         resp = client.get("/api/v1/admin/test", headers=forwarded_headers(prefix, rogue_cert))
 
         assert resp.status_code == 403, resp.text
-        assert resp.json()["detail"] == SHIPPED_FAULT_403, resp.json()
+        # #790 gave the chain arm its own sentence, so the cell names the arm a rogue chain
+        # actually takes. The claim is unchanged: a chain failure refuses and moves no counter.
+        assert resp.json()["detail"] == ADMIN_403_CHAIN_UNVERIFIED_DETAIL, resp.json()
         assert counter(ADMIN_MTLS_REVOCATION_SITE) == before, (
             "a chain failure was counted as a revocation-plane refusal — the counter would then "
             "report list outages that never happened"

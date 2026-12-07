@@ -565,7 +565,14 @@ class SessionMiddleware(BaseHTTPMiddleware):
         # different owners, so they answer differently now. Same 403 either way: wording, not
         # semantics, and nothing became a pass-through.
         if cert is None:
-            logger.warning("Admin route %s: no client certificate presented — failing closed.", path)
+            logger.warning(
+                "Admin route %s: no client certificate presented — failing closed. "
+                "Either the caller holds no pair, or the inner mTLS channel is not forwarding "
+                "one. Recovery: ensure the installer regenerated the nginx site (inner mTLS "
+                "channel forwards the client cert file) and both nginx and venya-core restarted "
+                "in the SAME maintenance window.",
+                path,
+            )
             return JSONResponse(
                 status_code=status.HTTP_403_FORBIDDEN,
                 content={"detail": ADMIN_403_NO_CERTIFICATE_DETAIL},

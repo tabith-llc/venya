@@ -56,7 +56,10 @@ import re
 from pathlib import Path
 
 import pytest
-from server.middleware.auth import ADMIN_MTLS_REVOCATION_SITE
+from server.middleware.auth import (
+    ADMIN_403_REVOCATION_LOOKUP_FAULTED_DETAIL,
+    ADMIN_MTLS_REVOCATION_SITE,
+)
 from starlette.testclient import TestClient
 
 try:
@@ -87,7 +90,9 @@ except ImportError:  # pytest rootdir/tests-path import mode
 # The shipped sentences, verbatim at this tip. Byte-identity anchors: a leg that "improves" one of
 # these strings has changed what an operator reads, not what the server decides.
 SHIPPED_REVOKED_403 = "Admin certificate revoked"
-SHIPPED_FAULT_403 = "Admin access requires valid client certificate"
+#: #790 gave this arm its own sentence. The name stays because the cell's claim does not change:
+#: an unrelated fault still refuses with a credential-family 403 and moves no revocation counter.
+SHIPPED_FAULT_403 = ADMIN_403_REVOCATION_LOOKUP_FAULTED_DETAIL
 
 AUTH_FILE = Path(__file__).resolve().parents[1] / "src" / "server" / "middleware" / "auth.py"
 
@@ -299,7 +304,9 @@ class TestAdminRevocationReadTruthTable658:
         # relation is the same availability fault. The pin is taken at the shared prefix so it keeps
         # naming the same branch instead of freezing one spelling of its condition.
         branch = block.index("if is_missing_source(exc)", arm)
-        shipped = block.index('"Admin access requires valid client certificate"', arm)
+        # #790 re-pointed this anchor: the arm it used to find by the retired shared sentence now
+        # answers its own constant. Same ordering claim, new string to order against.
+        shipped = block.index("ADMIN_403_REVOCATION_LOOKUP_FAULTED_DETAIL", arm)
         assert branch < shipped, (
             "the gone-source branch moved BELOW the shipped credential pair, so a renamed or "
             "dropped revocation table answers the credential 403 again (#836)"
