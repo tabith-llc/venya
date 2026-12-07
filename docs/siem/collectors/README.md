@@ -5,6 +5,14 @@ contract in [`../../siem-audit-stream-schema.md`](../../siem-audit-stream-schema
 this set as a deliverable — Logstash, Fluentd and Splunk, each carrying its paired negative — because a
 template nobody has watched fail is a support ticket waiting for an incident.
 
+## What ships, and what is your act
+
+Venya ships the wire contract and the worked examples in this directory. The installer deliberately
+places no collector config — no install script writes, generates or edits one — so placing and running
+the collector is your responsibility. Copy one example from below, edit its certificate paths, anchor
+it on your core's sender CA, and start the daemon yourself; the deploy-time checklist walks that same
+ground step by step.
+
 **One collector per host.** These examples are alternatives, not a stack, and the ports do not move.
 Fluentd listens on 6514 by itself; Logstash and Splunk each listen on 6515 and each need the relay in
 front of them, and the relay listens on 6514. So every pair of these arms collides on one of those two

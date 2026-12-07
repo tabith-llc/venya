@@ -58,7 +58,9 @@ the doc that governs it, and you can hold the code to it.
   reports — the wire contract is
   [docs/siem-audit-stream-schema.md](docs/siem-audit-stream-schema.md), and worked
   collector examples (Fluentd, Logstash, Splunk, rsyslog relay) live in
-  [docs/siem/collectors/](docs/siem/collectors/README.md).
+  [docs/siem/collectors/](docs/siem/collectors/README.md). The installer deliberately places
+  no collector config: Venya ships the documentation and the examples, and copying one into
+  place and running it is your act.
 - **Change and recovery governance.** Deployed bytes trace to committed source,
   and backup is validated by a restore drill
   rather than by a file existing ([docs/BACKUPS.md](docs/BACKUPS.md)).
