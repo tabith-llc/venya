@@ -201,6 +201,35 @@ MAX_PASSPHRASE_CODE_POINTS = 64  # stated in the refusal text; never a refusal d
 # `revocation_record.py` and R-3189 cl.3 (iid 688) hold that boundary, and this line does not move it.
 MAX_CRL_ENTRIES = 1000
 
+# --- #688: what happens AT the ceiling — refuse rather than omit ------------------------------------
+#
+# The ceiling above is a memory-and-latency bound on a PUBLIC, unauthenticated artifact; raising it
+# would be "a later date on the same curve" (iid 688's own words against a number fix), and a served
+# CRL must never hand a consumer a list that silently lacks the oldest revocations: absence from a
+# truncation is not absence of revocation. So every CRL fetch surface obeys ONE rule — read one row
+# PAST the ceiling, and if that row comes back the population is larger than the artifact can state
+# truthfully and the surface REFUSES with the sentence below instead of serving a truncation. The
+# export-pack face has carried this law since leg 1822 ("the pack either states the whole population
+# or states nothing"); this extends the same rule to the served and dialed CRL, where a mixed shape
+# across sites would be the defect class returning.
+CRL_CEILING_EXCEEDED_DETAIL = (
+    "CRL refused: the revocation population is larger than this artifact's ceiling, and a CRL "
+    "either states the whole population or states nothing — absence from a refused list is not "
+    "absence of revocation. The core's own membership gate still reads the whole population; what "
+    "is refused here is a partial list."
+)
+
+
+class CRLPopulationExceedsCeiling(ValueError):
+    """The revocation population is larger than the CRL can state truthfully (#688).
+
+    A ValueError subclass on purpose: the export-pack road's refusal idiom is ValueError, so a mint
+    that refuses past its ceiling keeps that class and every ``except ValueError`` arm keeps
+    answering. Surfaces map it to their own refusal face — the served GET answers 503 with
+    CRL_CEILING_EXCEEDED_DETAIL, the relay dial's established arm answers the same sentence, and a
+    pack build carries the pack's own wording.
+    """
+
 
 def _configured_passphrase(env_var: str) -> str | None:
     """The configured CA passphrase as a DECODED string, or None when there is no real one.
@@ -1149,16 +1178,25 @@ class CAManager:
             db_session: SQLAlchemy session for querying revocations.
             max_entries: Maximum number of revocations to include; the shipped ceiling
                 `MAX_CRL_ENTRIES` is the default, so a caller that passes nothing is capped by the same
-                number the CRL route limits with (iid 876).
+                number the CRL route limits with (iid 876). A population LARGER than the ceiling is
+                not served as a truncation: the self-queried read fetches one row past the ceiling and,
+                if that row comes back, this raises `CRLPopulationExceedsCeiling` (#688 — refuse rather
+                than omit). A pre-fetched `revocations=` hand-off below the ceiling signs every row it
+                is given; its own fetch surface owns the over-ceiling refusal.
             revocations: Pre-fetched revocation rows to embed (ticket
                 crl-cap-etag-divergence #337, ruled A). The CRL endpoint fetches
-                the capped rows ONCE and passes them here so the served body and
+                the served rows ONCE and passes them here so the served body and
                 the conditional-GET ETag describe the SAME population — a second
                 internal query would re-open the snapshot gap the cap fix closes.
-                None keeps the historical self-queried behavior.
+                None keeps the self-queried behavior, with the #688 discriminant.
 
         Returns:
             DER-encoded CRL bytes.
+
+        Raises:
+            CRLPopulationExceedsCeiling: the self-queried population is larger than `max_entries`
+                (#688). The mint refuses rather than signing a list an external validator would read
+                as complete.
         """
         from core.iam.models import ExecutorCertRevocation
         from sqlalchemy import asc, desc
@@ -1183,13 +1221,20 @@ class CAManager:
             # one: same savepoint, same two deadlines, same shared refusal sentence, same site
             # label carried in by the caller's `for_site` scope. The mint below it stays OUTSIDE the
             # bound on purpose — `statement_timeout` bounds SQL, never the cryptography.
+            #
+            # #688: the fetch reads ONE ROW PAST the ceiling — the discriminant. If that row comes
+            # back, the population is larger than this artifact can state truthfully and the mint
+            # REFUSES rather than signing a truncation; the dial's established arm answers the
+            # refusal, and the served GET refuses before it ever calls in here.
             with bounded_read(db_session):
                 revocations = (
                     db_session.query(ExecutorCertRevocation)
                     .order_by(desc(ExecutorCertRevocation.revoked_at), asc(ExecutorCertRevocation.serial_number))
-                    .limit(max_entries)
+                    .limit(max_entries + 1)
                     .all()
                 )
+                if len(revocations) > max_entries:
+                    raise CRLPopulationExceedsCeiling(CRL_CEILING_EXCEEDED_DETAIL)
 
         builder = x509.CertificateRevocationListBuilder()
         builder = builder.issuer_name(ca_cert.subject)
@@ -1977,10 +2022,15 @@ class AdminCAManager:
         Args:
             db_session: SQLAlchemy session for querying revocations.
             max_entries: Maximum number of revocations to include; the default is the one shipped
-                ceiling `MAX_CRL_ENTRIES`, shared with the executor face above (iid 876).
+                ceiling `MAX_CRL_ENTRIES`, shared with the executor face above (iid 876). The admin
+                plane answers an over-ceiling population the same way the executor face does (#688:
+                refuse rather than omit — the same rule, so the two planes never diverge in shape).
 
         Returns:
             DER-encoded CRL bytes.
+
+        Raises:
+            CRLPopulationExceedsCeiling: the population is larger than `max_entries` (#688).
         """
         from core.iam.models import AdminCertRevocation
         from sqlalchemy import asc, desc
@@ -1991,12 +2041,16 @@ class AdminCAManager:
         # #463: same non-unique revoked_at class as the executor CRL above — the
         # admin family gets the identical tiebreaker, mirroring the executors.py
         # precedent so both CRL populations are determined by a total order.
+        # #688: one row past the ceiling — the same discriminant as the executor face, so a
+        # population larger than the artifact is refused here too, not served as a truncation.
         revocations = (
             db_session.query(AdminCertRevocation)
             .order_by(desc(AdminCertRevocation.revoked_at), asc(AdminCertRevocation.serial_number))
-            .limit(max_entries)
+            .limit(max_entries + 1)
             .all()
         )
+        if len(revocations) > max_entries:
+            raise CRLPopulationExceedsCeiling(CRL_CEILING_EXCEEDED_DETAIL)
 
         builder = x509.CertificateRevocationListBuilder()
         builder = builder.issuer_name(ca_cert.subject)

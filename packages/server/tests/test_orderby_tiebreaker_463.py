@@ -44,7 +44,7 @@ from unittest.mock import patch
 
 import pytest
 from fastapi import FastAPI
-from server.ca import AdminCAManager, CAManager
+from server.ca import AdminCAManager, CAManager, CRLPopulationExceedsCeiling
 from server.dependencies import get_current_user
 from server.routes import audit as audit_routes
 from starlette.testclient import TestClient
@@ -273,25 +273,31 @@ class TestExecutorCrlTiebreaker:
         s.close()
 
     def test_tie_at_cap_lists_the_ruled_serials_and_is_stable(self, ca_manager):
-        """AC3 (executor family): three rows share ONE revoked_at, cap is 2, and
-        they are INSERTED in an order that disagrees with serial ASC — the
-        single-key order follows the engine (rowid), the ruled order follows the
-        serial. Asserts the listed set equals the RULED set on two consecutive
-        generations."""
+        """AC3 (executor family) under #688's refusal shape: three rows share ONE
+        revoked_at and are INSERTED in an order that disagrees with serial ASC.
+        PAST the ceiling the site REFUSES — the capped-population question is
+        dead, nothing is signed that the total order did not put there. AT the
+        ceiling every serial is listed, and the listing is stable across two
+        consecutive generations."""
         from core.iam.models import ExecutorCertRevocation
 
         _engine, sm = _sqlite_engine([ExecutorCertRevocation.__table__])
         serials = ["00AA0003", "00AA0001", "00AA0002"]
         self._seed(sm, serials)
 
-        ruled = sorted(serials)[:2]  # revoked_at DESC tie -> serial ASC wins
-        gen1 = ca_manager.generate_crl(sm(), max_entries=2)
-        gen2 = ca_manager.generate_crl(sm(), max_entries=2)
+        # over the ceiling: the discriminant row comes back, the mint refuses.
+        with pytest.raises(CRLPopulationExceedsCeiling):
+            ca_manager.generate_crl(sm(), max_entries=2)
+
+        # at the ceiling: the whole population, nothing excluded by the tie.
+        ruled = sorted(serials)  # revoked_at DESC tie -> serial ASC wins
+        gen1 = ca_manager.generate_crl(sm(), max_entries=3)
+        gen2 = ca_manager.generate_crl(sm(), max_entries=3)
 
         listed1 = _loaded(gen1, serials)
         listed2 = _loaded(gen2, serials)
-        assert listed1 == ruled, f"listed {listed1}, ruled total order says {ruled}"
-        assert listed2 == ruled
+        assert sorted(listed1) == ruled, f"listed {listed1}, ruled total order says {ruled}"
+        assert sorted(listed2) == ruled
         assert listed1 == listed2, "CRL population flipped between generations"
 
     def test_ac4_negative_under_cap_lists_every_serial(self, ca_manager):
@@ -328,21 +334,26 @@ class TestAdminCrlTiebreaker:
 
     def test_tie_at_cap_lists_the_ruled_serials_and_is_stable(self, admin_ca):
         """AC3 (admin family): same shape as the executor cell against the
-        admin table — tie at the cap, ruled order decides who is signed in."""
+        admin table — and the same #688 rule: past the ceiling the admin face
+        REFUSES with the same exception, at the ceiling it lists the whole
+        population."""
         from core.iam.models import AdminCertRevocation
 
         _engine, sm = _sqlite_engine([AdminCertRevocation.__table__])
         serials = ["00CC0003", "00CC0001", "00CC0002"]
         self._seed(sm, serials)
 
-        ruled = sorted(serials)[:2]
-        gen1 = admin_ca.generate_crl(sm(), max_entries=2)
-        gen2 = admin_ca.generate_crl(sm(), max_entries=2)
+        with pytest.raises(CRLPopulationExceedsCeiling):
+            admin_ca.generate_crl(sm(), max_entries=2)
+
+        ruled = sorted(serials)
+        gen1 = admin_ca.generate_crl(sm(), max_entries=3)
+        gen2 = admin_ca.generate_crl(sm(), max_entries=3)
 
         listed1 = _loaded(gen1, serials)
         listed2 = _loaded(gen2, serials)
-        assert listed1 == ruled, f"listed {listed1}, ruled total order says {ruled}"
-        assert listed2 == ruled
+        assert sorted(listed1) == ruled, f"listed {listed1}, ruled total order says {ruled}"
+        assert sorted(listed2) == ruled
         assert listed1 == listed2
 
     def test_ac4_negative_under_cap_lists_every_serial(self, admin_ca):
