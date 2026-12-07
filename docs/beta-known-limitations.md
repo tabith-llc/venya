@@ -42,21 +42,21 @@ and this entry does not claim it was)
 
 **What is enforced today.** One door: the DIAL, which is the core connecting OUT to an
 executor. The relay context is built by `_build_relay_ssl_context`
-(`packages/server/src/server/routes/executors.py:692`) and, since `54457a6`, that builder
+(`packages/server/src/server/routes/executors.py:699`) and, since `54457a6`, that builder
 consults a certificate revocation list at the TLS handshake —
 `ssl_ctx.load_verify_locations(capath=crl_capath)` then
 `ssl_ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF`
-(`packages/server/src/server/routes/executors.py:746-747`). The list is minted fresh for
-every dial by `_ensure_dial_crl_store` (`packages/server/src/server/routes/executors.py:772`), which the relay path calls
-at `packages/server/src/server/routes/executors.py:2168`, and the context carrying it is built at
-`packages/server/src/server/routes/executors.py:2183`. In operator language: when the core is about to send a command to
+(`packages/server/src/server/routes/executors.py:753-754`). The list is minted fresh for
+every dial by `_ensure_dial_crl_store` (`packages/server/src/server/routes/executors.py:779`), which the relay path calls
+at `packages/server/src/server/routes/executors.py:2164`, and the context carrying it is built at
+`packages/server/src/server/routes/executors.py:2185`. In operator language: when the core is about to send a command to
 an executor, it will not complete that handshake against a credential the list says is
 revoked, and it will not complete it against a list it cannot refresh either. The three
 answers are distinct and deliberately named apart — a revoked leaf is refused with 403 and
-says so (`packages/server/src/server/routes/executors.py:894`); a stale or unavailable list is refused with 503 whose text
-says **"no revocation asserted"** (`packages/server/src/server/routes/executors.py:769`) and never claims a revocation that
+says so (`packages/server/src/server/routes/executors.py:901`); a stale or unavailable list is refused with 503 whose text
+says **"no revocation asserted"** (`packages/server/src/server/routes/executors.py:776`) and never claims a revocation that
 did not happen; a missing CA anchor keeps the pre-existing TLS-misconfiguration wording
-(`packages/server/src/server/routes/executors.py:2176`, and the same wording again at `:1997` for a context that cannot be
+(`packages/server/src/server/routes/executors.py:2178`, and the same wording again at `:1997` for a context that cannot be
 built) rather than being relabelled as a revocation event.
 
 **What is NOT enforced.** The other door — the LISTENER, the executor's `:8443` side that
@@ -76,7 +76,7 @@ tip, while `git grep -i crl -- packages/executor/src` now returns the #586 Gap A
 The two relay surfaces are also **not symmetric in any verify
 flag**: the file sets no `verify_flags` line at all, so it lacks the
 `VERIFY_X509_STRICT | VERIFY_X509_PARTIAL_CHAIN` the dial sets deliberately
-(`packages/server/src/server/routes/executors.py:727`). Chain handling differs between the two
+(`packages/server/src/server/routes/executors.py:734`). Chain handling differs between the two
 doors, not just list handling. **Since #597 and #586 Gap A this door is not blind — it refuses a
 revoked core-relay peer by registry match and a revoked executor-class peer by revocation-list match,
 both after the handshake and before any request byte: `peer_revocation_refusal` and
@@ -114,10 +114,10 @@ And the stronger thing, which the page has to say rather than imply: **at this s
 can name a revoked peer today, from two populations and from no CRL at all.** The service CA that signs the core's
 relay-client credential
 (`-CA /var/lib/venya/ca/ca.crt`, `install-venya-core.sh:1531`) is the same CA that signs executor
-leaves (`CAManager.ca_cert_path`, `packages/server/src/server/ca.py:495`, leaf mint at
-`packages/server/src/server/ca.py:904`), and the CRL that CA mints is populated from
+leaves (`CAManager.ca_cert_path`, `packages/server/src/server/ca.py:524`, leaf mint at
+`packages/server/src/server/ca.py:933`), and the CRL that CA mints is populated from
 `ExecutorCertRevocation` alone (`CAManager.generate_crl`,
-`packages/server/src/server/ca.py:1142`, query at `packages/server/src/server/ca.py:1188`; the model
+`packages/server/src/server/ca.py:1171`, query at `packages/server/src/server/ca.py:1231`; the model
 is titled "Revoked executor certificate serial numbers",
 `packages/core/src/core/iam/models.py:389`). The consequence for a **core relay** credential is that
 this list can never name it — and that is no longer a hole in the door, because #597 gave that class
@@ -166,8 +166,8 @@ can present as a client.
 
 **One boundary is settled and is not on the plan: work already in flight is NOT terminated by a
 revocation.** That boundary is recorded in the shipped source
-(`packages/server/src/server/routes/executors.py:776-781` and the scope note at
-`packages/server/src/server/routes/executors.py:2157-2159`); fail-closed on a stale list applies
+(`packages/server/src/server/routes/executors.py:783-788` and the scope note at
+`packages/server/src/server/routes/executors.py:2153-2155`); fail-closed on a stale list applies
 at the dial, and killing live sessions is ruled AGAINST, not deferred. The accept point already
 matches that boundary: a refusal happens after the handshake and before any request byte
 (`packages/executor/src/executor/relay_listener.py:373-395`), and the RF-3 admission permit is
@@ -206,8 +206,8 @@ One alternative exists and is **not this page's plan, and not a scheduled
 item**: build the transport consult anyway. It would buy the wording "a CRL is consulted at every
 relay handshake" while delivering, as its only real effect, a **stop clock** — a list lapse makes
 the listener refuse new connections. The clock is an hour, not an abstraction: the minted list
-carries `next_update = now + 1 hour` (`packages/server/src/server/ca.py:1197`, and the same stamp
-on the admin sibling at `packages/server/src/server/ca.py:2004`), while the listener's published
+carries `next_update = now + 1 hour` (`packages/server/src/server/ca.py:1242`, and the same stamp
+on the admin sibling at `packages/server/src/server/ca.py:2058`), while the listener's published
 context is rebuilt only by `RelayListener.reload_ssl_context`
 (`packages/executor/src/executor/relay_listener.py:783`) whose one production caller is the
 daemon's rotation arm (`packages/executor/src/executor/daemon.py:2212`) — a 30-day cadence
@@ -379,7 +379,7 @@ else lands, not about a capability that is missing.
 
 **The committed hour is a theft window, and it is enforced by expiry.** Every short-lived
 administrator credential this product issues is minted with a lifetime of one hour — the single
-value `ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600` (`packages/server/src/server/ca.py:1231`),
+value `ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600` (`packages/server/src/server/ca.py:1276`),
 consumed at signing time as `lifetime_seconds` by the admin-cert route
 (`packages/server/src/server/routes/admin_certs.py:322`) and pinned by an interlock test so the
 number cannot drift unremembered (`packages/server/tests/test_clock_skew_fraction_rf7.py:55`,
@@ -395,10 +395,10 @@ on a list.
 plane, because it is not true.** Three shipped mechanisms, all tighter than the theft window:
 the core re-mints the revocation list fresh at every relay connection and refuses outright if a
 current list cannot be produced (`_ensure_dial_crl_store`,
-`packages/server/src/server/routes/executors.py:772` — its docstring carries the ruled
+`packages/server/src/server/routes/executors.py:779` — its docstring carries the ruled
 posture, "refuse everything until a properly refreshed list arrives"); a stale or
 missing list is answered as a refusal with 503 that asserts no revocation
-(`_STALE_LIST_DETAIL`, `packages/server/src/server/routes/executors.py:769`, routed by `_dial_crl_verdict_for`, `packages/server/src/server/routes/executors.py:880`
+(`_STALE_LIST_DETAIL`, `packages/server/src/server/routes/executors.py:776`, routed by `_dial_crl_verdict_for`, `packages/server/src/server/routes/executors.py:887`
 — of the three handshake codes, only `CERT_REVOKED` (23) is ever reported as revoked; "unable to
 get CRL" (3) and "CRL expired" (12) are staleness, deliberately never relabelled revocations);
 and on the administrator plane, revocation is a per-request serial lookup at the front door
@@ -408,7 +408,7 @@ and on the administrator plane, revocation is a per-request serial lookup at the
 **Mentioned once, so it is not mistaken for the mechanism: the `next_update` stamp.** The
 revocation lists this product signs carry a stated validity of one hour
 (`builder = builder.next_update(now + timedelta(hours=1))`, `CAManager.generate_crl`,
-`packages/server/src/server/ca.py:1197`, and `AdminCAManager.generate_crl`, `packages/server/src/server/ca.py:2004`). That
+`packages/server/src/server/ca.py:1242`, and `AdminCAManager.generate_crl`, `packages/server/src/server/ca.py:2058`). That
 field is a signature-horizon on the published artifact for whatever consumes it off-box. **No
 shipped verifier reads it as a trust tolerance** — the code above re-mints per dial and refuses
 at staleness — so its one-hour number is a coincidence with the theft window's one hour, not the
@@ -423,7 +423,7 @@ POST to this endpoint every 30s", `packages/server/src/server/routes/executors.p
 and server-side changes reach each executor "on each executor's next heartbeat (~30 s)"
 (`packages/server/src/server/routes/admin.py:1080`). The core's fleet view marks a credential
 no-longer-online once 60 seconds pass without a beat (`list_executors`,
-`packages/server/src/server/routes/executors.py:1753`), so about a minute is the outer edge of
+`packages/server/src/server/routes/executors.py:1749`), so about a minute is the outer edge of
 what an operator waits to SEE the stop. These figures are better than the "roughly five minutes"
 this bound was described as while this page was being drafted — the shipped number is the one
 above, and nothing here is a regression against it. They remain properties of the reporting
@@ -444,47 +444,53 @@ event — and the list-freshness sentences retire with their #586 follow-on, not
 
 ---
 
-### The served revocation list is a capped list, so a consumer that reads it can disagree with the core
+### The served revocation list states the whole population or refuses — past the ceiling there is no partial list to disagree with
 
 Status: known limitation in beta · Target: no date set · Tracked as: ticket 877 (this entry is its documented
 half — the page described the dial's revocation check and did not say what bounds it) and ticket 688
-(open: the ceiling itself, whose fix shape is still to be ruled between paginated issuance, refusing
-rather than truncating, and signal parity on the dial path).
+(fixed in shape: the served, dialed and admin CRL faces now REFUSE past the ceiling rather than serve a
+truncation — see "What you see" below).
 
 **What the limit is.** One constant, `MAX_CRL_ENTRIES`, defined once in
 `packages/server/src/server/ca.py` and read by every CRL face: the public GET on
-`packages/server/src/server/routes/executors.py`, and the list the core mints per dial in
-`_ensure_dial_crl_store` (same file). A revocation past that ceiling is not advertised on the served
-face, and the entries that leave are the oldest ones — the cap selects newest-first by `revoked_at`,
-with `serial_number` as the tie-break so the chosen population is determined rather than a coin flip.
+`packages/server/src/server/routes/executors.py`, the list the core mints per dial in
+`_ensure_dial_crl_store` (same file), and both `generate_crl` mints in the CA module. Each fetch reads
+ONE ROW PAST the ceiling — the discriminant — and a population that makes that row come back is larger
+than the artifact can state truthfully, so the face refuses instead of serving a truncation. The oldest
+revocations are the ones a capped list used to age out; they are now the reason the ceiling refuses.
 This entry names the constant and prints no number: one home is what keeps the sentence true when the
 number moves.
 
-**What still holds.** The product's own enforcement never consults the capped list — the database
+**What still holds.** The product's own enforcement never consults the served list — the database
 membership gate in `executor_revocation_state` (`packages/server/src/server/revocation.py`) reads the
-whole revocation population — so no shipped door admits a revoked credential. The dial path does the
-same before it routes anything: its gate re-reads that shared state, not the list. The divergence is
-with consumers that validate a peer credential against the published list instead of asking the core,
-which is the ordinary way to read a CRL.
+whole revocation population — so no shipped door admits a revoked credential, before or after this
+shape. The dial path does the same before it routes anything: its gate re-reads that shared state, not
+the list. A CRL past its ceiling is refused at the mint too: the CA will not sign a list it cannot
+state whole.
 
-**What you see, and what to do.** On the served GET the shortfall is loud, not silent: the response
-carries `X-CRL-Truncated`, `X-CRL-Revocations-Total` and `X-CRL-Revocations-Served`, and
-`venya_crl_truncated_total` moves with it. If you need a statement about every revoked credential, ask
-the core or read the record (`revocation-table-operations-runbook.md`) rather than the published list.
-If you run an external validator against the published bytes, treat a serial missing from the list as
-"not advertised here" and not as "not revoked".
+**What you see, and what to do.** Past the ceiling the served GET answers 503 with one sentence naming
+the state — the revocation population is larger than the served ceiling, a CRL either states the whole
+population or states nothing, and absence from a refused list is not absence of revocation. The dial
+refuses with the SAME sentence (one capacity state, both surfaces), and the relay dial fails closed —
+never a CRL-less context. The export-pack road refuses in its own words with the same law. The old
+truncation signal (`X-CRL-Truncated` and siblings, `venya_crl_truncated_total`) is retired with the
+shape; the metric stays registered and reads a truthful permanent zero. If you need a statement about
+every revoked credential, ask the core or read the record
+(`revocation-table-operations-runbook.md`) rather than the published list.
 
 **What is NOT claimed here.** Not that any shipped door lets a revoked credential through — none does,
-and saying otherwise would be the opposite of what this page is for. Not that a CRL consumer is covered:
-a third-party validator that trusts the published list alone can accept a credential the core refuses.
-Not that the dial path carries the GET path's headers — the truncation signal lives on the served GET,
-and that asymmetry is part of what ticket 688 has to rule on.
+and saying otherwise would be the opposite of what this page is for. Not that a refusal is a loss: the
+revocations are all still in the record, and the core's gates still read them. What IS claimed is the
+availability cost: past the ceiling, a consumer that wants the published list gets a refusal — a loud
+stop rather than a quiet hole, and a stop that a growing population cannot un-trigger, since ticket
+685's ruling makes the record permanent. That is the deliberate trade: a truncated list tells an external
+validator that the oldest revocations do not exist, and that lie is worse than the stop.
 
-**What changes at beta+:** the entry comes out when ticket 688's fix makes every revoked serial reachable from
-the CRL surface, or when that surface refuses rather than omitting. Raising the ceiling is a disclosure
-act and not a tuning knob: the constant's single home, its consumers, and the shipped value are pinned
-together in `packages/server/tests/test_crl_ceiling_relation_876.py`, so a move is one commit that says
-so out loud.
+**What changes at beta+:** the entry comes out if the ceiling becomes a disclosure act and not a
+refusal — raising `MAX_CRL_ENTRIES` is pinned to its consumers and this page in
+`packages/server/tests/test_crl_ceiling_relation_876.py`, so a move is one commit that says so out
+loud. Paginated or delta issuance (ticket 688's option (a)) would retire the refusal; nothing is
+scheduled here.
 
 ---
 
@@ -513,7 +519,7 @@ invalid — the fix is in how the marker is carried, and old bytes keep the old 
 installer: a re-run preserves the certificate authority and issues that pair again
 unconditionally, so the new leaf carries the marker the accepted way. The installer's call is
 `AdminCAManager.sign_admin_cert` in a child process (`install-venya-core.sh:818` →
-`packages/server/src/server/ca.py:1657`), which writes the marker at `packages/server/src/server/ca.py:1767`. To mint one
+`packages/server/src/server/ca.py:1702`), which writes the marker at `packages/server/src/server/ca.py:1812`. To mint one
 directly, the CLI verb produces the same credential **when the operator names the plane** —
 under ticket 835 (`venya admin generate-admin-cert` marks the machine plane only on an explicit
 `--machine-plane` and refuses without it, rather than writing a certificate the admin gate
@@ -570,9 +576,9 @@ one limit on this page whose date an operator can and should write in a calendar
 **What you get today:** the root CA is minted with a **3,650-day** validity
 (`CA_VALIDITY_DAYS = 3650  # 10 years`, `packages/server/src/server/ca.py:55`, applied at the
 signing call `.not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))`,
-`packages/server/src/server/ca.py:588`), and the Admin CA carries the same span
-(`ADMIN_CA_VALIDITY_DAYS = 3650`, `packages/server/src/server/ca.py:1224`, applied at
-`packages/server/src/server/ca.py:1587`). So the expiry day is your install day plus 3,650: a root
+`packages/server/src/server/ca.py:617`), and the Admin CA carries the same span
+(`ADMIN_CA_VALIDITY_DAYS = 3650`, `packages/server/src/server/ca.py:1269`, applied at
+`packages/server/src/server/ca.py:1632`). So the expiry day is your install day plus 3,650: a root
 minted on 2026-10-03 00:48:37 GMT reads `notAfter=Sep 30 00:48:37 2036 GMT`, which is the shipped
 constant rather than a rounded decade. Read your own with
 `openssl x509 -in /var/lib/venya/ca/ca.crt -noout -startdate -enddate`.
@@ -636,7 +642,7 @@ and rc 1 on a tree that plainly has hits, which is how a count of "no sites" get
 tree full of them.
 
 - the core's own machine-plane admin key, returned unencrypted by
-  `AdminCAManager.sign_admin_cert` (`packages/server/src/server/ca.py:1657`, the call at
+  `AdminCAManager.sign_admin_cert` (`packages/server/src/server/ca.py:1702`, the call at
   `:1244-1247`) — this one is
   **a ruled exemption, not an oversight**: the file mode is the control, the key stays on
   the core, and the exemption is retired only by the certificate-signing-request or

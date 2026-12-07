@@ -502,7 +502,13 @@ The CRL table (`executor_cert_revocations`) is append-only serial history + advi
 broadcast, and since #685 it is EXEMPT from time-based purge:
 the maintenance-loop pass that used to delete rows older than `crl_retention_days` is
 removed, so a revoked serial stays listed. Purge-dropped serial rows are no longer
-"expected" — if a row disappears, that is an incident, not aging. (`crl_retention_days`
+"expected" — if a row disappears, that is an incident, not aging. The served CRL carries
+its own presentation ceiling (`MAX_CRL_ENTRIES`, one home in
+`packages/server/src/server/ca.py`): past it the CRL faces REFUSE rather than serve a
+truncated list — the served GET, the per-dial mint and the admin mint all answer the same
+one-sentence refusal, and the core's membership gate, which reads the whole population,
+is unchanged — a revoked serial is never dropped from the record; it means the published
+list cannot state everything until the population is retired. (`crl_retention_days`
 is still declared and is still startup-validated: the core refuses to boot on a value
 below `EXECUTOR_VALIDITY_DAYS`, so no config value can age out a credential that could
 still be valid even if the exemption is ever reverted. See

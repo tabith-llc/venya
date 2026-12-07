@@ -57,40 +57,46 @@ HE = "install-venya-executor.sh"
 #: containing that literal. Kinds: pin | dated | exempt.
 MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # ---- #586 entry: the dial door
-    "packages/server/src/server/routes/executors.py:692": (E, "def _build_relay_ssl_context", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:746-747": (E, "VERIFY_CRL_CHECK_LEAF", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:772": (E, "def _ensure_dial_crl_store", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:699": (E, "def _build_relay_ssl_context", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:753-754": (E, "VERIFY_CRL_CHECK_LEAF", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:779": (E, "def _ensure_dial_crl_store", 1, "pin"),
     f"{E}:1979": (E, "crl_capath = _ensure_dial_crl_store(request, db)", 1, "pin"),
     f"{E}:1994": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
     f"{E}:789": (E, "Executor certificate revoked", 1, "pin"),
-    f"{E}:699": (E, "_STALE_LIST_DETAIL = REVOCATION_UNAVAILABLE_DETAIL", 1, "pin"),
+    # The `f"{E}:699"` entry that stood here was an ORPHAN: it pinned
+    # "_STALE_LIST_DETAIL = REVOCATION_UNAVAILABLE_DETAIL" at a coordinate the page never printed
+    # (the only `:699` on the page is a bare dated-record digit below the boundary), while the
+    # symbol's LIVE pin is the `:769` entry below — same symbol, same occurrence. A one-sided
+    # re-key of the `:692` entry landed ON the orphan's coordinate and the re-key audit (correctly)
+    # refused the clobber (leg 2550, #688): the orphan is removed, no live pin is lost, and the
+    # duplicate-key audit still reads 92/92 with no conflicting pair.
     f"{E}:1987": (E, "Server TLS misconfiguration", 1, "pin"),
     # ---- the `.../executors.py:N` short forms the #586 entry prints
-    "packages/server/src/server/routes/executors.py:2168": (
+    "packages/server/src/server/routes/executors.py:2164": (
         E,
         "crl_capath = await _dial_crl_store_offloaded(request, db)",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2183": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:894": (E, "Executor certificate revoked", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:769": (
+    "packages/server/src/server/routes/executors.py:2185": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:901": (E, "Executor certificate revoked", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:776": (
         E,
         "_STALE_LIST_DETAIL = REVOCATION_UNAVAILABLE_DETAIL",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2176": (E, "Server TLS misconfiguration", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:2178": (E, "Server TLS misconfiguration", 1, "pin"),
     ":1997": (E, "Server TLS misconfiguration", 2, "pin"),
-    "packages/server/src/server/routes/executors.py:727": (E, "VERIFY_X509_STRICT", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:776-781": (
+    "packages/server/src/server/routes/executors.py:734": (E, "VERIFY_X509_STRICT", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:783-788": (
         E,
         "refuse everything until a properly refreshed list arrives",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2157-2159": (E, "Scope note (ruled boundary)", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:1753": (
+    "packages/server/src/server/routes/executors.py:2153-2155": (E, "Scope note (ruled boundary)", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:1749": (
         E,
         "is_online = 0.0 <= delta.total_seconds() < 60",
         1,
@@ -134,7 +140,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # #835 (R-3159): the installer's own sign call and the marker line the CLI mint now
     # mirrors — both cited by the corrected beta-terms workaround, both live coordinates.
     "install-venya-core.sh:818": (HC, "cert, key_pem, cert_pem = cm.sign_admin_cert(sys.argv[1])", 1, "pin"),
-    "packages/server/src/server/ca.py:1767": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
+    "packages/server/src/server/ca.py:1812": (C, "_plane_marker_extension(PLANE_MACHINE)", 1, "pin"),
     "install-venya-core.sh:1533": (HC, '-CAcreateserial -out "$RELAY_DIR/relay-client.crt" -days 365', 1, "pin"),
     "install-venya-core.sh:1524": (HC, '-subj "/O=Venya/CN=${CORE_HOSTNAME}-relay"', 1, "pin"),
     "install-venya-core.sh:1516": (HC, '-out "$RELAY_DIR/relay-client.key"', 1, "pin"),
@@ -144,35 +150,35 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     ":1063": (HC, '-out "$INNER_DIR/inner.key"', 1, "pin"),
     ":1065": (HC, 'chmod 600 "$INNER_DIR/inner.key"', 1, "pin"),
     "install-venya-executor.sh:731": (HE, "printf 'relay_client_ids = ", 1, "pin"),
-    "packages/server/src/server/ca.py:495": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
-    "packages/server/src/server/ca.py:904": (
+    "packages/server/src/server/ca.py:524": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
+    "packages/server/src/server/ca.py:933": (
         C,
         "not_valid_after(now + timedelta(days=EXECUTOR_VALIDITY_DAYS))",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1142": (
+    "packages/server/src/server/ca.py:1171": (
         C,
         "def generate_crl(self, db_session, max_entries: int = MAX_CRL_ENTRIES, revocations=None)",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1188": (C, "db_session.query(ExecutorCertRevocation)", 1, "pin"),
-    "packages/server/src/server/ca.py:1197": (C, "builder = builder.next_update(now + timedelta(hours=1))", 1, "pin"),
-    "packages/server/src/server/ca.py:2004": (C, "builder = builder.next_update(now + timedelta(hours=1))", 2, "pin"),
+    "packages/server/src/server/ca.py:1231": (C, "db_session.query(ExecutorCertRevocation)", 1, "pin"),
+    "packages/server/src/server/ca.py:1242": (C, "builder = builder.next_update(now + timedelta(hours=1))", 1, "pin"),
+    "packages/server/src/server/ca.py:2058": (C, "builder = builder.next_update(now + timedelta(hours=1))", 2, "pin"),
     "packages/server/src/server/ca.py:56": (C, "EXECUTOR_VALIDITY_DAYS = 30", 1, "pin"),
     "packages/server/src/server/ca.py:61": (C, "EXECUTOR_LEAF_EKU", 1, "pin"),
-    "packages/server/src/server/ca.py:1231": (C, "ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600", 1, "pin"),
+    "packages/server/src/server/ca.py:1276": (C, "ADMIN_SHORT_CERT_LIFETIME_SECONDS = 3600", 1, "pin"),
     "packages/server/src/server/ca.py:55": (C, "CA_VALIDITY_DAYS = 3650", 1, "pin"),
-    "packages/server/src/server/ca.py:588": (C, "not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))", 1, "pin"),
-    "packages/server/src/server/ca.py:1224": (C, "ADMIN_CA_VALIDITY_DAYS = 3650", 1, "pin"),
-    "packages/server/src/server/ca.py:1587": (
+    "packages/server/src/server/ca.py:617": (C, "not_valid_after(now + timedelta(days=CA_VALIDITY_DAYS))", 1, "pin"),
+    "packages/server/src/server/ca.py:1269": (C, "ADMIN_CA_VALIDITY_DAYS = 3650", 1, "pin"),
+    "packages/server/src/server/ca.py:1632": (
         C,
         "not_valid_after(now + timedelta(days=ADMIN_CA_VALIDITY_DAYS))",
         1,
         "pin",
     ),
-    "packages/server/src/server/ca.py:1657": (C, "def sign_admin_cert", 1, "pin"),
+    "packages/server/src/server/ca.py:1702": (C, "def sign_admin_cert", 1, "pin"),
     ":1244-1247": (C, "encryption_algorithm=serialization.NoEncryption()", 1, "pin"),
     # ---- models, middleware, cli
     "packages/core/src/core/iam/models.py:389": (M, "Revoked executor certificate serial numbers", 1, "pin"),
@@ -230,7 +236,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     f"{TCF}:55": (TCF, "assert ADMIN_SHORT_CERT_LIFETIME_SECONDS == 3600", 1, "pin"),
     "packages/server/src/server/routes/admin.py:1080": (AD, "executor's next heartbeat (~30 s)", 1, "pin"),
     f"{HL}:78": (HL, "def _check_ca", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:880": (E, "def _dial_crl_verdict_for", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:887": (E, "def _dial_crl_verdict_for", 1, "pin"),
     "executors.py:702": (E, "def _ensure_dial_crl_store", 1, "pin"),
     "executors.py:628": (E, "def _build_relay_ssl_context", 1, "pin"),
     "executors.py:1571": (E, "is_online = 0.0 <= delta.total_seconds() < 60", 1, "pin"),
@@ -262,8 +268,10 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
 #: leg-1915 non-event entry (a client-local `--unmask` refusal, ticket 602) is a live entry above the
 #: heading and added 28 lines, so the boundary re-derived from the page reads 1092. The leg-2183
 #: entries (the CRL ceiling row in `Revocation`, and the two bring-up/boot-refusal rows in `Installing and
-#: upgrading`) are live entries above the heading and added 94 lines, so it re-derives to 1191.
-DATED_BLOCK_FIRST_PAGE_LINE = 1191
+#: upgrading`) are live entries above the heading and added 94 lines, so it re-derives to 1191. The
+#: leg-2550 CRL-ceiling entry (#688's refusal shape) is a live entry above the heading and added 6
+#: lines, so it re-derives to 1197 — read from the page, the heading's own line, never from a message.
+DATED_BLOCK_FIRST_PAGE_LINE = 1197
 
 #: Tokens deliberately outside the pin set, with the reason. Anything else that is neither
 #: manifest nor dated makes the guard RED rather than being quietly skipped.
