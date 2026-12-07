@@ -693,6 +693,15 @@ preserving it, and rotate the KEK (§6) if secret ciphertext exposure is in scop
 | CA keypair pairing after restore | §5 openssl diff | `PAIRING OK` |
 | Rotation not failing silently | `journalctl -u venya-executor \| grep -i "rotation failed"` | no hits (on pre-fix units, hits near expiry mean the RO-mount bug — upgrade the unit, §1) |
 
+**If `venya admin list` answers `403 Admin access requires valid client certificate`.** That one
+sentence covers more than one outcome: it is what the core's admin gate returns for anything from an
+absent client certificate to a core-side fault that has nothing to do with your credential. So run
+the read-local check FIRST — `venya admin cert status` reads the certificate at the configured path
+and reports its expiry without contacting the core. Admin certificates are short-lived by design, so
+an expired pair is the common case, and `venya admin cert renew` mints a current one. Only when that
+check comes back clean is the cause on the core's side, and it is worth asking whoever operates it
+rather than rotating a certificate that was never the problem.
+
 ## 9. The credential-plane marker: what rotation re-issues and what it does not (#601)
 
 Every administrator leaf the core mints carries a plane marker — an X.509

@@ -218,6 +218,24 @@ class TestCensusHeld839:
         is not a gone source. Six before this leg, minus the two allow-list arms."""
         assert self._block().count(f'"{SHIPPED_CERT_403}"') == 4
 
+    def test_the_count_names_the_face_it_was_read_on(self):
+        """#790 AC1, the half the count above cannot carry on its own: a figure with no face
+        answers nothing.
+
+        This tree reads FOUR. The shipped main line reads SIX, because merge 527 moved the two
+        allow-list arms off the shared sentence and main has not taken that merge. Both numbers are
+        correct of their own face, and the trap the ticket §2 names is quoting one for the other —
+        so the failure message carries both rather than leaving a reader on main to conclude the
+        instrument is broken.
+        """
+        count = self._block().count(f'"{SHIPPED_CERT_403}"')
+        assert count == 4, (
+            f"this face carries {count} sites, not the four recorded for the development face. "
+            "Name the face before quoting the number: the shipped main line carries six, because "
+            "merge 527 has not landed there. A count without its face cannot answer the cell "
+            "(#790 AC1)."
+        )
+
     def test_the_allowlist_sentence_sits_at_the_two_allowlist_sites(self):
         assert self._block().count('content={"detail": ADMIN_ALLOWLIST_403_DETAIL}') == 2
 
