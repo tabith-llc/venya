@@ -43,6 +43,14 @@ Cells:
 4. `TestACopyThatArrivesAfterItsTwinWasLost::test_the_loss_was_named_before_the_copy_existed` — the same
    drive's witness that cell 3 did not pass by accident: the `audit_gap` row and its counter are on the
    ledger and on the arm while the copy is still parked, so the release is not what named the hole.
+
+The span clause of #831's fix (owner's grade, 2026-12-07) adds a fifth cell:
+
+5. `TestConsecutiveWindowsExtendTheSpan::test_a_second_window_extends_the_hole_instead_of_replacing_it` —
+   the paired negative for the pending slot's accumulator: two consecutive overflow windows in ONE
+   stall, and the row that travels names the hole's full extent (earliest start, latest end) while the
+   ledger keeps each window's own row. Cell 1 is its positive control: the single-window shape is
+   unchanged by the accumulator.
 """
 
 from __future__ import annotations
@@ -403,5 +411,99 @@ class TestACopyThatArrivesAfterItsTwinWasLost:
             assert core not in taken, "the lost row arrived after it was named lost: the account is double"
             assert _counter(_face(), BUFFER) == stream.emitter.dropped_total, "the face disagrees with the process"
             assert _counter(_face(), OVERFLOW) == stream.overflow_total, "the face disagrees with the process"
+        finally:
+            _cleanup(stream, engine)
+
+
+# -------------------------------------------------------------------------------------------
+# cell 5 — the #831 span clause: consecutive windows EXTEND the pending slot's extent
+# -------------------------------------------------------------------------------------------
+
+
+class TestConsecutiveWindowsExtendTheSpan:
+    def test_a_second_window_extends_the_hole_instead_of_replacing_it(self, tmp_path):
+        """Two overflow windows in one stall: the wire row names the whole hole, not its last fifth.
+
+        The 2508 measurement at `MAX_BUFFER_SIZE=1`: three windows in one stall, and the wire-visible
+        gap row named only the LAST window's span (1529→1530) while the hole ran 1517→1529 — the
+        pending slot superseded. The accumulator widens instead: earliest start, latest end, and the
+        count keeps its measured meaning (process-lifetime).
+
+        Drive, the bed's own shape at bound 1: one row per window, each offer evicting the buffer's
+        only occupant. Window 1 drops A and names A→B; window 2 drops B and names B→C. The ledger
+        keeps BOTH windows' rows (journaling is per-window, unchanged); the pending slot must hold
+        A→C, and that merged row is the one that travels on recovery. The pre-fix face supersedes:
+        its pending row names B→C, so the start-of-hole assertion below is red there and green here.
+        """
+        engine, factory, stream, peer = _arm(tmp_path, 1, "span.db")
+        try:
+            db = factory()
+            a = _commit(db)
+            db.close()
+            stream.run_cycle(factory)  # A buffered, refused: the buffer stands at its bound of 1
+            assert stream.emitter.dropped_total == 0, "the drive evicted before the windows — not the shape"
+
+            db = factory()
+            b = _commit(db)
+            db.close()
+            stream.run_cycle(factory)  # window 1: B's offer evicts A
+            gaps = _gap_rows(factory)
+            assert len(gaps) == 1, f"window 1 owes ONE statement, the ledger holds {gaps}"
+            w1_id, w1 = next(iter(gaps.items()))
+            assert (w1["dropped_count"], w1["last_id_before"], w1["first_id_after"]) == (
+                1,
+                a,
+                b,
+            ), f"window 1 is not the shape {a}→{b}: {w1}"
+
+            db = factory()
+            c = _commit(db)
+            db.close()
+            stream.run_cycle(factory)  # window 2: C's offer evicts B
+            gaps = _gap_rows(factory)
+            assert len(gaps) == 2, f"the ledger keeps each window's own row, it holds {gaps}"
+            w2_id = max(gaps)
+            w2 = gaps[w2_id]
+            assert (w2["dropped_count"], w2["last_id_before"], w2["first_id_after"]) == (
+                2,
+                b,
+                c,
+            ), f"window 2 is not the shape {b}→{c}: {w2}"
+            assert w2["last_id_before"] > w1["last_id_before"], (
+                "the second window is not later in id space — the drive is not the ordered shape "
+                "the accumulator's extent assertions need"
+            )
+
+            with stream._gate:
+                pending = stream._pending_gap
+            assert pending is not None, "the pending slot emptied while the buffer still stands full"
+            fields = pending["fields"]
+            if isinstance(fields, str):  # the ledger's JSON-text shape reads the same as the dict
+                fields = json.loads(fields)
+            # THE pair, both halves: start of hole and end of latest window.
+            assert fields["last_id_before"] == w1["last_id_before"] == a, (
+                f"the second window REPLACED the span: the travelling row starts at "
+                f"{fields['last_id_before']}, the hole starts at {a} (ledger rows {w1} / {w2})"
+            )
+            assert (
+                fields["first_id_after"] == w2["first_id_after"] == c
+            ), f"the travelling row ends at {fields['first_id_after']}, the latest window ends at {c}"
+            assert fields["last_id_before"] < fields["first_id_after"], f"the merged span is unordered: {fields}"
+            assert (
+                fields["dropped_count"] == max(w1["dropped_count"], w2["dropped_count"]) == 2
+            ), f"the count lost its measured meaning: {fields}"
+            assert (
+                fields["dropped_count"] == stream.emitter.dropped_total
+            ), "the statement's count disagrees with the process's own total"
+
+            peer.refuse = False
+            for _ in range(3):
+                stream.run_cycle(factory)
+            taken = peer.taken()
+            assert w2_id in taken, f"the row that travels is the LAST journalled one ({w2_id}): {peer.batches}"
+            assert w1_id not in taken, "a superseded window's own row travelled beside the merged one"
+            assert c in taken, f"the survivor never arrived: {peer.batches}"
+            assert a not in taken and b not in taken, "a named-lost row arrived after all"
+            assert _counter(_face(), BUFFER) == stream.emitter.dropped_total == 2.0
         finally:
             _cleanup(stream, engine)

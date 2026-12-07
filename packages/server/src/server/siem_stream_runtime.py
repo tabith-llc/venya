@@ -314,8 +314,9 @@ class SiemStream:
     # leg 1939 repair; F-1945-1, which measured 200 drain passes and 898 rows that said nothing).
     _lost_unnamed: int = 0
     # The one gap statement owed but not yet placeable: a row that would have to displace an audit row
-    # to enter the buffer waits here, and a newer window replaces it (the count only ever grows). This
-    # is what keeps the gap road from feeding the drop it names (`#824`, leg 1939).
+    # to enter the buffer waits here, and a newer window EXTENDS it rather than replacing it, so the
+    # span names the hole's full extent while the count keeps growing (`#824`, leg 1939; `#831`). This
+    # is what keeps the gap road from feeding the drop it names.
     _pending_gap: dict[str, Any] | None = field(default=None, repr=False)
     # Forwarded copies whose twin has not been confirmed yet, `sid -> rows`, waiting for the core line
     # or for their release (`FORWARD_PENDING_MAX_CYCLES`, counted from `_parked_born`).
@@ -747,7 +748,24 @@ class SiemStream:
                 continue
             if row["event_type"] == GAP_EVENT_TYPE:
                 # the gap row names the buffer, not an arm, so it has no carrier question to answer —
-                # it has a displacement one, and `_place_pending_gap` is where that is decided
+                # it has a displacement one, and `_place_pending_gap` is where that is decided. The
+                # slot accumulates the hole's extent instead of superseding it (`#831`): a second
+                # window in the same stall widens the span — earliest start, latest end — while
+                # `dropped_count` keeps its measured meaning (process-lifetime, so the newer row's
+                # count is the accumulated one; max() states that without assuming the order).
+                prev = self._pending_gap
+                if prev is not None:
+                    before = _fields_body(prev.get("fields")) or {}
+                    now = _fields_body(row.get("fields")) or {}
+                    row = {
+                        **row,
+                        "fields": {
+                            **now,
+                            "last_id_before": min(before["last_id_before"], now["last_id_before"]),
+                            "first_id_after": max(before["first_id_after"], now["first_id_after"]),
+                            "dropped_count": max(before["dropped_count"], now["dropped_count"]),
+                        },
+                    }
                 self._pending_gap = row
                 continue
             about = _fields_body(row.get("fields")) or {}
