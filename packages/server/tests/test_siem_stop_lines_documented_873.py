@@ -27,6 +27,12 @@ Paired negatives, both required by the row:
 * `test_the_page_does_not_claim_more_than_the_metric_gives` — the section must keep stating the metric
   finding rather than implying the lapse is now observable on a face where it is not. `iid 873` is a naming
   row, and a doc entry that over-claims is a new defect of the `iid 848` family.
+
+The return path came later (leg 2533): the page has carried the three lines since `b8839dd4`, but the lines
+themselves said nothing about it, so an operator who grepped the journal still had to go and search. Each
+stop sentence now ends with the page and its section, and `test_each_stop_sentence_names_the_page_that_answers_it`
+binds that, with `test_the_naming_predicate_rejects_a_sentence_without_the_pointer` beside it proving the
+predicate discriminates rather than waving at a string it built itself.
 """
 
 from __future__ import annotations
@@ -113,6 +119,41 @@ def test_all_three_stop_lines_are_documented_and_the_instrument_can_fire() -> No
         key: sum(1 for t in _warning_texts(SHIPPED_LINES[key][0]) if needle_of(key) in t) for key in SHIPPED_LINES
     }
     assert all(count == 1 for count in src_hits.values()), f"source control is not one-per-phrase: {src_hits}"
+
+
+#: The pointer every stop sentence carries, in the form the shipped emitter already uses for its
+#: other operator-facing lines (`core.siem_stream`'s class-enumeration warning names §5 the same way).
+STOP_PAGE_POINTER = "(docs/siem-audit-stream-schema.md §7)"
+
+
+def _names_the_page(sentence: str) -> bool:
+    """Does this sentence send the reader to the page that answers it?"""
+    return STOP_PAGE_POINTER in sentence
+
+
+@pytest.mark.parametrize("key", sorted(SHIPPED_LINES))
+def test_each_stop_sentence_names_the_page_that_answers_it(key: str) -> None:
+    """The return path: the journal line says where to read about itself.
+
+    The page documented these three sentences first; the operator met them in the journal, where nothing
+    pointed at the page. Naming it here costs one clause on a line that is already long, and it is the
+    same shape the shipped emitter uses beside the class enumeration.
+    """
+    sentence = shipped_sentence(key)
+    assert _names_the_page(sentence), f"iid 873: the {key} stop sentence names no shipped page: {sentence!r}"
+
+
+def test_the_naming_predicate_rejects_a_sentence_without_the_pointer() -> None:
+    """The paired negative, on the shared predicate rather than on a string this file invented.
+
+    Without it the green reading above could come from a predicate that accepts anything: the same call
+    must refuse the shipped sentence with its pointer removed, and accept it as shipped.
+    """
+    sentence = shipped_sentence("gave-up")
+    assert STOP_PAGE_POINTER in sentence, "the shipped sentence lost its pointer, so this cell proves nothing"
+    assert not _names_the_page(
+        sentence.replace(STOP_PAGE_POINTER, "")
+    ), "the naming predicate accepts a sentence that carries no page"
 
 
 def _module_set() -> set[str]:

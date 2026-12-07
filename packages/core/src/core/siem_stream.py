@@ -2002,7 +2002,8 @@ class SiemDrain:
                     )
                     logger.warning(
                         "SIEM drain: destination %r gave up after %d attempt(s) and is lapsed — it no "
-                        "longer holds the buffer, and the span it misses is announced when it resumes.",
+                        "longer holds the buffer, and the span it misses is announced when it resumes. "
+                        "(docs/siem-audit-stream-schema.md §7)",
                         name,
                         state.attempts,
                     )
