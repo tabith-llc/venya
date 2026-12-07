@@ -20,9 +20,11 @@ This suite pins the ruled contract from both sides:
 * RED    — an off-list curve, an RSA key and a broken self-signature are 400s,
            never 500s; unusable CA material is STILL a 503 (the RuntimeError path
            was not loosened).
-* DRIFT  — the advertised list and the enforced list are one object: retargeting
-           `ca.ACCEPTED_CSR_CURVE_LABELS` moves the validator and the signer
-           together. If either side keeps its own literal list, that cell fails.
+* DRIFT  — the advertised list and the enforced list are one object: retargeting the policy's
+           named set `algorithm_policy.ALLOWED_CSR_CURVE_NAMES` (refs #892 moved the list's home
+           out of `ca.ACCEPTED_CSR_CURVE_LABELS`, which now carries labels only) moves the
+           validator, the signer and the hint text together. If any side keeps its own literal
+           list, that cell fails.
 """
 
 from unittest.mock import MagicMock
@@ -355,13 +357,14 @@ class TestAdvertisedAndEnforcedListsAgree:
         assert "secp192r1" not in hint
 
     def test_single_list_moves_both_readers_together(self, ca_manager, monkeypatch):
-        """AC5 drift cell. Dropping P-521 from the ONE shared dict must make BOTH
-        the validator and the signer refuse a P-521 CSR; if either side kept its
-        own literal curve list, that side would still accept it and this fails."""
+        """AC5 drift cell. Dropping P-521 from the ONE named list (the policy's
+        ``ALLOWED_CSR_CURVE_NAMES``, refs #892) must make BOTH the validator and the
+        signer refuse a P-521 CSR; if either side kept its own literal curve list,
+        that side would still accept it and this fails."""
         monkeypatch.setattr(
-            ca_module,
-            "ACCEPTED_CSR_CURVE_LABELS",
-            {"secp256r1": "P-256", "secp384r1": "P-384"},
+            algorithm_policy,
+            "ALLOWED_CSR_CURVE_NAMES",
+            ("secp256r1", "secp384r1"),
         )
         csr_521 = _ec_csr(ec.SECP521R1)
 

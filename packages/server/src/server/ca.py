@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from core.utils import algorithm_policy
 from core.utils.algorithm_policy import (
     MINT_CURVE_NAME,  # noqa: F401 — re-exported here beside the accepted list below; readers ask `server.ca`
     is_accepted_key_family,
@@ -106,13 +107,14 @@ SIEM_SENDER_CA_CN = "Venya SIEM Sender CA"
 #: is a copy-once thing, not a re-copy every month.
 SIEM_SENDER_CA_VALIDITY_DAYS = 3650
 
-# Accepted CSR public-key curves. SINGLE SOURCE OF TRUTH (refs #503 option A):
-# both CAManager.sign_csr (the vault) and
+# Accepted CSR public-key curves. The NAMED curve set the gate enforces lives in
+# ``core.utils.algorithm_policy.ALLOWED_CSR_CURVE_NAMES`` (refs #892): acceptance reads that list,
+# never the presence of a name in a map. This dict carries the human LABELS the hint text uses, and
+# its keys are pinned to the policy's named set by the SSOT cell, so the two cannot drift apart.
+# Both CAManager.sign_csr (the vault) and
 # routes/executors.validate_csr_key_strength (the promise the registration
 # endpoint makes in its 400 text) read accepted_csr_curve_names(), so the two
-# cannot drift apart. The mapping carries the human label used in the hint text.
-# Read at CALL time (not snapshot into a tuple at import) so the dict below is
-# the only place the list exists.
+# cannot drift apart either.
 ACCEPTED_CSR_CURVE_LABELS: dict[str, str] = {
     "secp256r1": "P-256",
     "secp384r1": "P-384",
@@ -127,8 +129,12 @@ ACCEPTED_CSR_CURVE_LABELS: dict[str, str] = {
 
 
 def accepted_csr_curve_names() -> tuple[str, ...]:
-    """Return the curve names a CSR public key may use."""
-    return tuple(ACCEPTED_CSR_CURVE_LABELS)
+    """Return the curve names a CSR public key may use — the policy's named allowed set (refs #892).
+
+    Read at CALL time from the policy module, so the named list is the only place the set exists
+    and a cell that moves the list moves every reader with it.
+    """
+    return algorithm_policy.ALLOWED_CSR_CURVE_NAMES
 
 
 def siem_sender_cn(anchor_generation: int) -> str:
@@ -870,9 +876,15 @@ class CAManager:
             # ValueError, not TypeError (#503): this is caller-supplied CSR material, and
             # the registration route maps ValueError to a clean 400. A TypeError here was
             # the defect — it escaped the route's `except RuntimeError` block as a 500.
-            raise ValueError(f"Unsupported CSR key type: {type(pub_key).__name__}. {csr_curve_hint()}")
+            raise ValueError(
+                f"Unsupported CSR key type: {type(pub_key).__name__}. {csr_curve_hint()} "
+                f"{algorithm_policy.family_refusal_sentence(type(pub_key).__name__)}"
+            )
         if pub_key.curve.name not in accepted_csr_curve_names():
-            raise ValueError(f"Unsupported curve: {pub_key.curve.name}. {csr_curve_hint()}")
+            raise ValueError(
+                f"Unsupported curve: {pub_key.curve.name}. {csr_curve_hint()} "
+                f"{algorithm_policy.curve_refusal_sentence(pub_key.curve.name)}"
+            )
 
         # Extract subject from CSR, replacing CN with executor_id
         csr_name = csr.subject
@@ -995,9 +1007,15 @@ class CAManager:
 
         pub_key = csr.public_key()
         if not is_accepted_key_family(pub_key):
-            raise ValueError(f"Unsupported CSR key type: {type(pub_key).__name__}. {csr_curve_hint()}")
+            raise ValueError(
+                f"Unsupported CSR key type: {type(pub_key).__name__}. {csr_curve_hint()} "
+                f"{algorithm_policy.family_refusal_sentence(type(pub_key).__name__)}"
+            )
         if pub_key.curve.name not in accepted_csr_curve_names():
-            raise ValueError(f"Unsupported curve: {pub_key.curve.name}. {csr_curve_hint()}")
+            raise ValueError(
+                f"Unsupported curve: {pub_key.curve.name}. {csr_curve_hint()} "
+                f"{algorithm_policy.curve_refusal_sentence(pub_key.curve.name)}"
+            )
 
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, siem_sender_cn(anchor_generation))])
 
@@ -1825,9 +1843,15 @@ class AdminCAManager:
             # ValueError, not TypeError (#503): this is caller-supplied CSR material,
             # and the caller maps ValueError to a clean 400. A TypeError here would
             # escape the route's error handling as a 500.
-            raise ValueError(f"Unsupported CSR key type: {type(pub_key).__name__}. {csr_curve_hint()}")
+            raise ValueError(
+                f"Unsupported CSR key type: {type(pub_key).__name__}. {csr_curve_hint()} "
+                f"{algorithm_policy.family_refusal_sentence(type(pub_key).__name__)}"
+            )
         if pub_key.curve.name not in accepted_csr_curve_names():
-            raise ValueError(f"Unsupported curve: {pub_key.curve.name}. {csr_curve_hint()}")
+            raise ValueError(
+                f"Unsupported curve: {pub_key.curve.name}. {csr_curve_hint()} "
+                f"{algorithm_policy.curve_refusal_sentence(pub_key.curve.name)}"
+            )
 
         # Server-derived identity and caller-supplied lifetime, both checked here
         # because both are part of what the mint binds (§2.6).

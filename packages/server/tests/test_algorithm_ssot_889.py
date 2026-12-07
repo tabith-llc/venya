@@ -243,3 +243,72 @@ def test_the_crl_verifier_separates_an_unsupported_family_from_a_bad_signature(c
     assert "not a family this check verifies" in family_message
     assert "does not verify" in signature_message
     assert family_message != signature_message
+
+
+# -------------------------------------------------------------------------------------------
+# refs #892 — the gate reads a NAMED curve list, never an absence
+# -------------------------------------------------------------------------------------------
+
+
+def test_the_named_curve_set_is_the_list_the_gate_reads():
+    """AC1: acceptance reads the policy's named list — the CA's label map is pinned to it, and the
+    mint curve is named in the allowed set."""
+    assert accepted_csr_curve_names() == algorithm_policy.ALLOWED_CSR_CURVE_NAMES
+    assert tuple(ca_module.ACCEPTED_CSR_CURVE_LABELS) == algorithm_policy.ALLOWED_CSR_CURVE_NAMES
+    assert algorithm_policy.MINT_CURVE_NAME in algorithm_policy.ALLOWED_CSR_CURVE_NAMES
+
+
+def test_moving_the_named_list_moves_the_signer_and_the_hint(tmp_path, monkeypatch):
+    """AC5: drop P-521 from the ONE named list and the signer refuses it with the named sentence
+    while the hint stops advertising it — a re-hardcoded acceptance site stays behind and fails."""
+    monkeypatch.setattr(algorithm_policy, "ALLOWED_CSR_CURVE_NAMES", ("secp256r1", "secp384r1"))
+    manager = CAManager(str(tmp_path / "ca"))
+    manager.initialize()
+    csr_521 = _csr_for(ec.generate_private_key(ec.SECP521R1()))
+    with pytest.raises(ValueError, match="Unsupported curve: secp521r1") as excinfo:
+        manager.sign_csr(csr_521, "exec-1")
+    assert "not named" in str(excinfo.value)
+    assert "secp521r1" not in ca_module.csr_curve_hint()
+
+
+def test_the_gate_refuses_an_unnamed_curve_with_the_named_sentence(tmp_path):
+    """RED, enforced today: secp224r1 was never in any map — the refusal now names the policy's
+    allowed set, so the list is proven enforced, not decorative."""
+    manager = CAManager(str(tmp_path / "ca"))
+    manager.initialize()
+    csr = _csr_for(ec.generate_private_key(ec.SECP224R1()))
+    with pytest.raises(ValueError, match="Unsupported curve: secp224r1") as excinfo:
+        manager.sign_csr(csr, "exec-1")
+    assert "named allowed set" in str(excinfo.value)
+
+
+def test_the_gate_refuses_eddsa_with_the_named_sentence(tmp_path):
+    """RED, enforced today: EdDSA is named excluded (the advisory's not-approved set); the family
+    guard's refusal says which decision excluded it."""
+    manager = CAManager(str(tmp_path / "ca"))
+    manager.initialize()
+    ed_key = ed25519.Ed25519PrivateKey.generate()
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "algorithm-ssot")]))
+        .sign(ed_key, None)  # an Ed25519 signature carries no separate hash
+    )
+    with pytest.raises(ValueError, match="Unsupported CSR key type: Ed25519PublicKey") as excinfo:
+        manager.sign_csr(csr, "exec-1")
+    assert "EdDSA" in str(excinfo.value)
+
+
+def test_p256_is_named_refused_for_new_anchors_but_accepted_today(tmp_path):
+    """The list CONTENT for P-256 (R-3283): named refused-for-new-anchors, with
+    the enforced refusal riding the mint-default flip (iid 891). Today the gate accepts P-256 and
+    P-384 — no regression on the current default path (AC3)."""
+    assert "secp256r1" in algorithm_policy.ALLOWED_CSR_CURVE_NAMES
+    assert "secp256r1" in algorithm_policy.REFUSED_FOR_NEW_ANCHOR_CURVE_NAMES
+    sentence = algorithm_policy.curve_refusal_sentence("secp256r1")
+    assert "refused for new anchors" in sentence
+    assert "interim" in sentence and "ML-DSA-87" in sentence  # never presented as terminal
+    manager = CAManager(str(tmp_path / "ca"))
+    manager.initialize()
+    for curve in (ec.SECP256R1(), ec.SECP384R1()):
+        cert = manager.sign_csr(_csr_for(ec.generate_private_key(curve)), "exec-1")
+        assert isinstance(cert, x509.Certificate)
