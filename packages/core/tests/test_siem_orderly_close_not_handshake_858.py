@@ -104,13 +104,13 @@ def _point_sender_at(monkeypatch, port: int) -> None:
     monkeypatch.setattr(siem_stream, "SIEM_TLS_PORT", port)
 
 
-def _collector_on_ephemeral_port(monkeypatch, cas, **kwargs):
-    """Bind the shipped collector at port 0, then point its close-wake and the sender at the assigned port."""
-    monkeypatch.setattr(tls1387, "SIEM_TLS_PORT", 0)
+def _collector_on_ephemeral_port(monkeypatch, cas, **kwargs) -> tls1387._Collector:
+    """Build the shipped collector and point the sender at its assigned port; the TLS path and
+    assertions stay unchanged. The collector is ephemeral by the `iid 842` pattern itself now
+    (bind port 0, `getsockname()`, port exposed as `.port`), so this helper no longer carries the
+    port-0 shim leg 858 used to move the 1387 module constant with."""
     collector = tls1387._Collector(cas, **kwargs)
-    port = collector._listener.getsockname()[1]
-    monkeypatch.setattr(tls1387, "SIEM_TLS_PORT", port)
-    _point_sender_at(monkeypatch, port)
+    _point_sender_at(monkeypatch, collector.port)
     return collector
 
 

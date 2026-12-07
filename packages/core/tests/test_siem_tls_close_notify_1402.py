@@ -32,7 +32,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from core.siem_stream import (
-    SIEM_TLS_PORT,
     SiemDeliveryRefused,
     SiemSender,
     SiemSenderIdentity,
@@ -107,7 +106,9 @@ def _walk_c2s(stream):
 
 
 class _TappedCollector:
-    """A TLS-1.2 collector behind a raw relay on `SIEM_TLS_PORT`.
+    """A TLS-1.2 collector behind a raw relay on an EPHEMERAL port — the `iid 842` pattern: bind
+    port 0, read the port from `getsockname()`, and the module's fixture moves the module constant
+    `SIEM_TLS_PORT` to it for the whole module, so no cell here binds the production port.
 
     The relay (`Tap`) exists for one reason: nothing inside Python's ssl tells the SERVER whether
     the client's close was an alert or a bare FIN, and pinning TLS 1.2 lets the record layer answer
@@ -137,18 +138,11 @@ class _TappedCollector:
 
         self.tap = socket.socket()
         self.tap.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        # Bound retry, not a wish: 6514 is one name shared with every other rig on this box (the
-        # 1387 note names the same trap). A transient sibling bind is waited out; a holder that
-        # survives 10 s is a wiring fault and must surface as one rather than as a failed assert.
-        deadline = time.monotonic() + 10
-        while True:
-            try:
-                self.tap.bind(("127.0.0.1", SIEM_TLS_PORT))
-                break
-            except OSError:
-                if time.monotonic() > deadline:
-                    raise
-                time.sleep(0.25)
+        # Ephemeral port per the `iid 842` pattern: bind 0 and read the port back, so this rig
+        # never competes for a named port with any other suite on the box — the bounded retry
+        # this bind used to carry existed only to wait out a sibling on the shared 6514.
+        self.tap.bind(("127.0.0.1", 0))
+        self.tap_port = self.tap.getsockname()[1]
         self.tap.listen(4)
         # BOTH accept loops start last, and both are needed: the hop dials `inner_port`, so the
         # inner loop must be running or every session dies as an EOF inside the sender's handshake
@@ -242,8 +236,8 @@ class _TappedCollector:
                 pass
 
     def close(self):
-        """Release port 6514 and WAIT for the release, or the next file's "nothing listens here"
-        precondition gets this rig as its listener. The 1387 file closes its per-cell listener the
+        """Release the tap port and WAIT for the release, or a later cell of this module finds its
+        listener still held. The 1387 file closes its per-cell listener the
         same way (`assert not thread.is_alive()`); this module holds one listener across cells
         instead of one per cell, and the wake-connect is how a blocked `accept()` is woken to
         observe the close rather than linger on the fd."""
@@ -256,7 +250,7 @@ class _TappedCollector:
         self._live.clear()
         for t in self._threads:
             try:
-                wake = socket.create_connection(("127.0.0.1", SIEM_TLS_PORT), timeout=1)
+                wake = socket.create_connection(("127.0.0.1", self.tap_port), timeout=1)
                 wake.close()
             except OSError:
                 pass  # listener already gone: the answer we wanted
@@ -270,7 +264,7 @@ class _TappedCollector:
             probe = socket.socket()
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
-                probe.bind(("127.0.0.1", SIEM_TLS_PORT))
+                probe.bind(("127.0.0.1", self.tap_port))
                 return True
             except OSError:
                 time.sleep(0.1)
@@ -281,16 +275,19 @@ class _TappedCollector:
 
 @pytest.fixture(scope="module")
 def tapped(pki):
-    """ONE listener for the whole module — the 1387 discipline for sessions, with one addition
-    that file never needed: port 6514 is ALSO the "nothing listens here" precondition of
-    `test_siem_webhook_arm_1402.py`'s refused-transport cell, so this rig must let go VERIFIABLY
-    at module end, not merely intend to. A later file that still finds the port bound gets a named
-    wiring fault here rather than a stranger's mis-classified TLS error there (measured at this
-    pen: the collision read as CERTIFICATE_VERIFY_FAILED inside the webhook cell)."""
+    """ONE listener for the whole module, on an ephemeral port (the `iid 842` pattern): the rig
+    binds port 0 and `core.siem_stream.SIEM_TLS_PORT` is moved to it for the whole module, so no
+    cell here touches the production port. The "nothing listens on 6514" precondition that
+    `test_siem_webhook_arm_1402.py`'s refused-transport cell needs therefore holds by construction,
+    not by this rig's teardown. Release at module end is still verified rather than intended: a
+    leaked listener would hold the tap port for every later cell of this module."""
     collector = _TappedCollector(pki)
+    mp = pytest.MonkeyPatch()
+    mp.setattr("core.siem_stream.SIEM_TLS_PORT", collector.tap_port)
     yield collector
+    mp.undo()
     collector.close()
-    assert collector._port_free, "6514 still claimed after teardown — the next file inherits a listener"
+    assert collector._port_free, "the tap port is still claimed after teardown — the next cell inherits a listener"
 
 
 def _fresh(tapped):
@@ -368,7 +365,7 @@ class TestCloseSendsTheAlert:
         ctx.load_cert_chain(*tapped.pki["client"])
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.maximum_version = ssl.TLSVersion.TLSv1_2
-        with socket.create_connection(("127.0.0.1", SIEM_TLS_PORT), timeout=5) as sock:
+        with socket.create_connection(("127.0.0.1", tapped.tap_port), timeout=5) as sock:
             tls = ctx.wrap_socket(sock, server_hostname="127.0.0.1")
             tls.sendall(line)
             tls.shutdown(socket.SHUT_WR)  # exactly what `_confirm` used to do

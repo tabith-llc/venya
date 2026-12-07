@@ -41,7 +41,6 @@ import pytest
 from core.siem_stream import (
     DEFAULT_SELECTED_CLASSES,
     SIEM_CONFIRM_TIMEOUT_SECONDS,
-    SIEM_TLS_PORT,
     SiemDeliveryRefused,
     SiemEmitter,
     SiemSender,
@@ -158,14 +157,17 @@ def _line(n=1):
 
 
 class _Collector:
-    """One real TLS listener on the pinned port, serving many sessions.
+    """One real TLS listener on an EPHEMERAL port, serving many sessions — the `iid 842`
+    pattern: bind `"127.0.0.1"` port 0, read the port from `getsockname()`, and the cell moves
+    the module constant `SIEM_TLS_PORT` to it with monkeypatch before it builds a sender, so no
+    cell here binds the production port any more.
 
     ONE listener per cell rather than one per repetition, for a reason worth keeping:
     `SIEM_TLS_PORT` is a module constant, so every session in a cell wants the same port, and **a
     failed server-side handshake detaches its socket fd** — the accepted connection survives and
-    keeps local port 6514 occupied, so the next bind dies `EADDRINUSE`. That is a wiring fault that
-    reads exactly like the finding, and leg 1387 spent a run on it. A real collector is one
-    long-lived process answering many sessions, which is also more honest.
+    keeps the port occupied, so a second bind for the same cell would not land on it. That is a
+    wiring fault that reads exactly like the finding, and leg 1387 spent a run on it. A real
+    collector is one long-lived process answering many sessions, which is also more honest.
 
     `arm` decides what a session gets:
 
@@ -185,15 +187,16 @@ class _Collector:
         self._live = []  # every socket this object opened, so close() can truly let go of the port
         self._listener = socket.socket()
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._listener.bind(("127.0.0.1", SIEM_TLS_PORT))
+        self._listener.bind(("127.0.0.1", 0))
         self._listener.listen(8)
+        self.port = self._listener.getsockname()[1]
         self._live.append(self._listener)
         self._t = threading.Thread(target=self._serve, daemon=True)
         self._t.start()
         # bind/listen above already succeeded, so the port is open before this constructor returns
         # and the caller can dial immediately. An earlier shape of this harness waited on a flag the
         # serving thread never set: it timed out as "collector never bound", then the assert died
-        # before close(), and the leaked listener held 6514 for every cell that ran after it.
+        # before close(), and the leaked listener held the port for every cell that ran after it.
 
     def _context(self):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -260,7 +263,7 @@ class _Collector:
         self._live.clear()
         # accept() blocks, so wake it once to let the serving thread observe _stop and exit.
         try:
-            wake = socket.create_connection(("127.0.0.1", SIEM_TLS_PORT), timeout=1)
+            wake = socket.create_connection(("127.0.0.1", self.port), timeout=1)
             wake.close()
         except OSError:
             pass
@@ -272,7 +275,7 @@ class TestRefusedSessionIsNotDelivery:
     """§2.1 and §2.2 — the arm that was a coin flip must now answer the same way every time."""
 
     @pytest.mark.parametrize("version", ["1.3", "1.2"], ids=["tls13", "tls12"])
-    def test_no_run_returns_a_count_when_the_collector_refuses_our_cert(self, mtls, version):
+    def test_no_run_returns_a_count_when_the_collector_refuses_our_cert(self, mtls, version, monkeypatch):
         """Leg 1387 and leg 1867: TLS 1.2 and TLS 1.3 arrive at the refusal face differently.
 
         TLS 1.2: the client's `wrap_socket` itself fails during the handshake (server never validates
@@ -289,6 +292,7 @@ class TestRefusedSessionIsNotDelivery:
         """
         tls_max = ssl.TLSVersion.TLSv1_3 if version == "1.3" else ssl.TLSVersion.TLSv1_2
         collector = _Collector(mtls, tls_max=tls_max, arm="refuse")
+        monkeypatch.setattr("core.siem_stream.SIEM_TLS_PORT", collector.port)
         returned, raised = [], []
         try:
             for _ in range(REFUSED_REPS):
@@ -346,8 +350,9 @@ class TestRefusedSessionIsNotDelivery:
 class TestAcceptedSessionStillDelivers:
     """§2.3 and §2.4 — the fix may not trade a wrong answer for a failure instead."""
 
-    def test_accepted_and_closed_returns_the_true_count_with_framing_intact(self, mtls):
+    def test_accepted_and_closed_returns_the_true_count_with_framing_intact(self, mtls, monkeypatch):
         collector = _Collector(mtls, arm="refuse")  # demands a client cert; ours is the trusted one
+        monkeypatch.setattr("core.siem_stream.SIEM_TLS_PORT", collector.port)
         lines = [_line(1), _line(2), _line(3)]
         want = b"".join(frame_octet_count(l) for l in lines)
         try:
@@ -365,19 +370,21 @@ class TestAcceptedSessionStillDelivers:
         assert got == want  # octet-counted, whole, in order (`R-2955`), no framing drift
         assert all(s["error"] is None for s in collector.sessions), [s["error"] for s in collector.sessions]
 
-    def test_a_clean_read_after_send_is_not_treated_as_a_failure(self, mtls):
+    def test_a_clean_read_after_send_is_not_treated_as_a_failure(self, mtls, monkeypatch):
         """§2.4 — the negative of the new arm. Without this cell the fix could pass by failing
         everything, which would look like safety and be a outage."""
         collector = _Collector(mtls, arm="accept")
+        monkeypatch.setattr("core.siem_stream.SIEM_TLS_PORT", collector.port)
         try:
             assert _sender(mtls, client=mtls["client_accepted"]).send_lines([_line()]) == 1
         finally:
             collector.close()
 
-    def test_an_idle_collector_returns_within_the_bound_not_ever(self, mtls):
+    def test_an_idle_collector_returns_within_the_bound_not_ever(self, mtls, monkeypatch):
         """Spec §3's hazard, measured rather than promised: after `sendall` a read CAN block, and a
         hang in the audit path is worse than the bug being fixed. The bound is the whole design."""
         collector = _Collector(mtls, arm="idle")
+        monkeypatch.setattr("core.siem_stream.SIEM_TLS_PORT", collector.port)
         try:
             t0 = time.monotonic()
             n = _sender(mtls, client=mtls["client_accepted"]).send_lines([_line()])

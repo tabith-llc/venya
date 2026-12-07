@@ -358,7 +358,7 @@ def test_gap_class_is_security_so_the_default_face_ships_it():
     assert classify_event_type(GAP_EVENT_TYPE) == "security"
 
 
-# ---------- TLS 6514 only, verification never disabled (R-2941, root §4) ----------
+# ---------- TLS peers on ephemeral ports, verification never disabled (R-2941, root §4) ----------
 
 # Real TLS peer fixtures: one CA, one good leaf, one expired leaf, one leaf signed by a DIFFERENT
 # CA, one leaf whose SAN does not cover the dial target. Generated with the shipped cryptography
@@ -429,8 +429,10 @@ def tls_fixture(tmp_path_factory):
 
 
 class _FaultPeer:
-    """A REAL TLS listener on 127.0.0.1:SIEM_TLS_PORT presenting `which`'s cert. The cell dials
-    the port the module constant pins — a transport that could be aimed elsewhere fails this."""
+    """A REAL TLS listener on 127.0.0.1 presenting `which`'s cert, on an EPHEMERAL port — the
+    `iid 842` pattern: bind port 0, read the port from `getsockname()`, and the cell moves the
+    module constant `SIEM_TLS_PORT` to it before it builds its sender. The cell still dials the
+    port the module constant names — a transport that could be aimed elsewhere fails this."""
 
     def __init__(self, tls_fixture, which):
         cert, key = tls_fixture[which]
@@ -441,8 +443,9 @@ class _FaultPeer:
         self._done = threading.Event()
         self._listener = socket.socket()
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._listener.bind(("127.0.0.1", SIEM_TLS_PORT))
+        self._listener.bind(("127.0.0.1", 0))
         self._listener.listen(1)
+        self.port = self._listener.getsockname()[1]
         self._t = threading.Thread(target=self._serve, daemon=True)
         self._t.start()
 
@@ -505,8 +508,9 @@ class TestTlsFaultStates:
     refuse each — and refuse with a REAL TLS peer, because a green unit run is not sufficient for
     transport (§3)."""
 
-    def _expect_refusal(self, tls_fixture, which, ca="ca"):
+    def _expect_refusal(self, monkeypatch, tls_fixture, which, ca="ca"):
         peer = _FaultPeer(tls_fixture, which)
+        monkeypatch.setattr("core.siem_stream.SIEM_TLS_PORT", peer.port)
         try:
             with pytest.raises(ssl.SSLError):
                 SiemSender(_config(tls_fixture, ca=ca)).send_lines(
@@ -525,19 +529,20 @@ class TestTlsFaultStates:
         finally:
             peer.close()
 
-    def test_expired_leaf_is_refused(self, tls_fixture):
-        self._expect_refusal(tls_fixture, "expired")
+    def test_expired_leaf_is_refused(self, tls_fixture, monkeypatch):
+        self._expect_refusal(monkeypatch, tls_fixture, "expired")
 
-    def test_wrong_ca_is_refused(self, tls_fixture):
+    def test_wrong_ca_is_refused(self, tls_fixture, monkeypatch):
         # trust the good CA; the peer presents a leaf the good CA never signed
-        self._expect_refusal(tls_fixture, "wrongca")
+        self._expect_refusal(monkeypatch, tls_fixture, "wrongca")
 
-    def test_hostname_mismatch_is_refused(self, tls_fixture):
+    def test_hostname_mismatch_is_refused(self, tls_fixture, monkeypatch):
         # the leaf is CA-valid but its SAN is siem.invalid.example, not the dial target 127.0.0.1
-        self._expect_refusal(tls_fixture, "othername")
+        self._expect_refusal(monkeypatch, tls_fixture, "othername")
 
-    def test_good_leaf_delivers_over_6514(self, tls_fixture):
+    def test_good_leaf_delivers_over_6514(self, tls_fixture, monkeypatch):
         peer = _FaultPeer(tls_fixture, "good")
+        monkeypatch.setattr("core.siem_stream.SIEM_TLS_PORT", peer.port)
         line = serialize_event(
             event_id=5, event_type="credential_revoked", user_id="u", fields=None, timestamp=TS, source_host="core-a"
         )
