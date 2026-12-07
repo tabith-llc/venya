@@ -315,6 +315,31 @@ class AdminEnrollExecutorResponse(BaseModel):
     enrollment_token: str
     expires_in_seconds: int
     expires_at: str
+    #: #753: how many previous ACTIVE tokens this mint replaced (0 when the id had
+    #: none). The printed output says which act was taken, so the count ships beside
+    #: the token rather than living only in the ledger.
+    revoked_previous_tokens: int
+
+
+class AdminExecutorTokenInfo(BaseModel):
+    """One row of an executor's enrollment-token occupancy — #753's read path.
+
+    State and timestamps only: no token material (not the hash, never the plaintext)
+    leaves this endpoint. The field contract's secret-material class (R-3027) is what
+    keeps it that way, and occupancy is the point — an operator asks this instead of
+    opening psql.
+    """
+
+    token_id: int
+    state: str
+    created_at: datetime | None
+    expires_at: datetime
+    created_by: str
+
+
+class AdminExecutorTokenListResponse(BaseModel):
+    executor_id: str
+    tokens: list[AdminExecutorTokenInfo]
 
 
 class AdminExecutorInfo(BaseModel):
@@ -1812,6 +1837,39 @@ async def admin_enroll_executor(
         client_ip = request.client.host if request.client else None
         user_agent = request.headers.get("user-agent")
 
+        # #753: the cap rides the mint's own transaction. The re-mint guidance
+        # (install-venya-executor.sh's recovery text) tells the operator a fresh token
+        # replaces the last one, and the user family's issue-token verb does exactly
+        # that — so this route does the same: count the ACTIVE tokens for this
+        # executor id (state "created", unexpired) under the advisory-lock + FOR
+        # UPDATE shape the user family uses, revoke them, and say how many in the
+        # response. "revoked" is the state the registration path's refusal branches
+        # already read, which is what #672's design note names for a revoke path built
+        # on this plane. The lock is postgresql-only, like enrollment_manager's: the
+        # sqlite harness is single-process.
+        from sqlalchemy import text
+
+        bind = db.get_bind() if hasattr(db, "get_bind") else None
+        if bind is not None and bind.dialect.name == "postgresql":
+            db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+                {"lock_key": f"executor_enrollment:{executor_id}"},
+            )
+        active_previous = (
+            db.query(ExecutorEnrollmentToken)
+            .filter(
+                ExecutorEnrollmentToken.executor_id == executor_id,
+                ExecutorEnrollmentToken.state == "created",
+                ExecutorEnrollmentToken.expires_at > datetime.now(UTC),
+            )
+            .with_for_update()
+            .all()
+        )
+        revoked_previous_ids: list[int] = []
+        for previous in active_previous:
+            previous.state = "revoked"
+            revoked_previous_ids.append(previous.id)
+
         plaintext = "enrl_exec_" + get_secure_token(32)
         pepper = config.recovery_code_pepper if config else ""
         token_hash = hmac.new(
@@ -1871,10 +1929,17 @@ async def admin_enroll_executor(
                 "created_from_ip": client_ip,
                 "created_from_user_agent": user_agent,
                 "token_created_at": now.isoformat(),
+                # #753: what this mint replaced. Ids and counts are the value-free
+                # class the field contract names (R-3027); no material ships.
+                "revoked_previous_count": len(revoked_previous_ids),
+                "revoked_token_ids": revoked_previous_ids,
             },
         )
         db.commit()
         metrics.TOKEN_CREATED.labels(type="executor").inc()
+
+        if revoked_previous_ids:
+            metrics.TOKEN_REVOKED.labels(reason="mint_replaced_previous").inc(len(revoked_previous_ids))
 
         logger.info(
             "Admin created executor enrollment token for %s (by %s, ttl=%ds)",
@@ -1888,6 +1953,7 @@ async def admin_enroll_executor(
             enrollment_token=plaintext,
             expires_in_seconds=ttl_seconds,
             expires_at=expires_at.isoformat(),
+            revoked_previous_tokens=len(revoked_previous_ids),
         )
     except HTTPException:
         raise
@@ -1897,6 +1963,54 @@ async def admin_enroll_executor(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Executor enrollment failed",
         )
+
+
+@router.get(
+    "/admin/executors/{executor_id}/enrollment-tokens",
+    response_model=AdminExecutorTokenListResponse,
+)
+async def admin_list_executor_tokens(
+    executor_id: str,
+    _: dict = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminExecutorTokenListResponse:
+    """Enrollment-token occupancy for one executor id (admin only) — #753.
+
+    The read path the ticket's observability half names: an operator asks this instead
+    of opening psql, and sees each token's state (created / consumed / revoked), its
+    window and its creator. No token material leaves — occupancy, not credentials.
+    An id with no tokens answers an empty list: pending bootstrap is a normal state,
+    not a missing resource.
+    """
+    try:
+        executor_id = validate_executor_id(executor_id)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+
+    from core.iam.models import ExecutorEnrollmentToken
+
+    rows = (
+        db.query(ExecutorEnrollmentToken)
+        .filter(ExecutorEnrollmentToken.executor_id == executor_id)
+        .order_by(ExecutorEnrollmentToken.id)
+        .all()
+    )
+    return AdminExecutorTokenListResponse(
+        executor_id=executor_id,
+        tokens=[
+            AdminExecutorTokenInfo(
+                token_id=row.id,
+                state=row.state,
+                created_at=row.created_at,
+                expires_at=row.expires_at,
+                created_by=row.created_by,
+            )
+            for row in rows
+        ],
+    )
 
 
 # --- Phase 6: Re-enrollment ---

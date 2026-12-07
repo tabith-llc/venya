@@ -213,7 +213,7 @@ address (`R-2963`'s pinned pair).
 | `enrollment_token_revoked` | `security` | a credential path closed: token id and a revoked flag |
 | `execution_session_replay_refused` | `security` | a replayed execution session refused: executor id and session id |
 | `executor_cert_revoked` | `security` | an executor certificate revoked: executor id and serial |
-| `executor_enrollment_token_created` | `security` | an executor enrollment token minted: executor id, token id, expiry, creating session id, and the origin-attribution pair — the minting request's address and user-agent (`R-3027`) |
+| `executor_enrollment_token_created` | `security` | an executor enrollment token minted: executor id, token id, expiry, creating session id, the origin-attribution pair — the minting request's address and user-agent (`R-3027`) — and, when the mint replaced previous active tokens for the same executor id (ticket 753), the count and the ids it revoked |
 | `executor_revoked` | `security` | an executor identity revoked or removed: executor id, form and whether it was already revoked |
 | `export_pack_built` | `security` | a signed Governance Export Pack left the core: destination name, the classes rendered, the id bounds and the row count — never pack bytes |
 | `export_pack_leaf_issued` | `security` | the one signing certificate minted for a pack build: its serial, its `not_after`, the anchor generation, the pack directory, and the id bound the walk took — written at the mint, so a build that refused after minting still names the key it made; an issuance record, never a revocable credential (`R-3137`, `R-3138`) |

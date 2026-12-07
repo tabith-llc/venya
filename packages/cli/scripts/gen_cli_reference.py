@@ -218,6 +218,12 @@ EXAMPLES: dict[tuple[str, ...], list[tuple[list[str], str]]] = {
             "write token + CA certs to a directory for transfer",
         ),
     ],
+    ("admin", "list-executor-tokens"): [
+        (
+            ["admin", "list-executor-tokens", "venya-exec-1"],
+            "enrollment-token occupancy for one executor — states and timestamps, never token material (ticket 753's read path)",
+        ),
+    ],
     ("admin", "list-tokens"): [
         (["admin", "list-tokens", "jsmith"], "all enrollment tokens for a user"),
     ],

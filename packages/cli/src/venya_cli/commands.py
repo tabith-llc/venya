@@ -825,6 +825,8 @@ def cmd_admin(client: APIClient, args: Any) -> int:
         return cmd_admin_executor_enroll(client, args)
     elif admin_command == "list-tokens":
         return cmd_admin_list_tokens(client, args)
+    elif admin_command == "list-executor-tokens":
+        return cmd_admin_list_executor_tokens(client, args)
     elif admin_command == "issue-token":
         return cmd_admin_issue_token(client, args)
     elif admin_command == "revoke-token":
@@ -1265,6 +1267,17 @@ def cmd_admin_executor_enroll(client: APIClient, args: Any) -> int:
             return 1
         expires_in = result.get("expires_in_seconds", 900) if isinstance(result, dict) else 900
 
+        # #753: SAY WHICH — when this mint replaced previous active tokens for the
+        # executor id, the output says so and how many. The installer's recovery text
+        # tells the operator a fresh token replaces the last one; this line is where
+        # the replacement is witnessed at the mint itself.
+        revoked_previous = result.get("revoked_previous_tokens", 0) if isinstance(result, dict) else 0
+        if revoked_previous:
+            print(
+                f"Note: {revoked_previous} previous enrollment token(s) for {args.executor_id} "
+                "were revoked by this mint — the fresh token replaces them."
+            )
+
         if output_path is not None:
             import hashlib as hashlib_mod
 
@@ -1369,6 +1382,26 @@ def cmd_admin_executor_enroll(client: APIClient, args: Any) -> int:
     except Exception as e:
         print(f"Enrollment failed: {e}", file=sys.stderr)
         return 1
+
+
+def cmd_admin_list_executor_tokens(client: APIClient, args: Any) -> int:
+    """List enrollment-token occupancy for one executor — #753's read path, no psql."""
+    try:
+        result = client.get(f"/api/v1/admin/executors/{quote(args.executor_id, safe='')}/enrollment-tokens")
+    except APIClientError as e:
+        print(f"Could not list executor enrollment tokens: {e}", file=sys.stderr)
+        return 1
+    tokens = result.get("tokens", []) if isinstance(result, dict) else []
+    if not tokens:
+        print(f"No enrollment tokens recorded for {args.executor_id}.")
+        return 0
+    print(f"Enrollment tokens for {args.executor_id}:")
+    for t in tokens:
+        print(
+            f"  #{t.get('token_id')}  {t.get('state', '?'):<9}  "
+            f"created {t.get('created_at')}  expires {t.get('expires_at')}  by {t.get('created_by')}"
+        )
+    return 0
 
 
 def cmd_admin_list_tokens(client: APIClient, args: Any) -> int:
