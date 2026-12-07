@@ -596,6 +596,12 @@ def _build_ssl_context(
     anchor, never an implicit host store.
     """
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    # #895: a NAMED floor instead of the library's inherited one — every
+    # served door refuses 1.0/1.1 and the lowest floor any served door
+    # answers is 1.2, so the pin never strands a served core (leg 2561
+    # battery). The bare context's floor is MINIMUM_SUPPORTED: whatever
+    # security level the workstation's OpenSSL happens to carry.
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     if not cafile:
         # Defense in depth: callers resolve the anchor first and name what they
         # searched, so a blank cafile here means no anchor was ever resolved.

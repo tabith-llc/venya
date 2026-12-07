@@ -44,6 +44,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from cryptography.hazmat.primitives import asymmetric
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 #: The curve every keypair this product generates is built on: the core CA, the sender CA, the admin
@@ -218,3 +219,88 @@ def is_accepted_key_family(public_key: Any, families: tuple[type, ...] = ACCEPTE
     refusal text and their own error class — this answers the question, it does not raise.
     """
     return isinstance(public_key, families)
+
+
+# --- the named PQC target parameter sets: a KNOB, not a dated obligation (R-3294 D2, refs #894) ---
+#
+# The ruling wrote the CNSA 2.0 named sets — ML-DSA-87 for signatures, ML-KEM-1024 for key
+# encapsulation — into policy as a KNOB, not a dated obligation: signatures stay classical for now,
+# key exchange goes hybrid only when a door can reach it, and the doors themselves (nginx, mosquitto)
+# are decoupled and out of the knob's reach. The knob changes NO default: ``MINT_CURVE_NAME`` stays
+# secp384r1, and a mint path reads the PQC sets only when a caller explicitly selects them. The
+# explicit classical-only pin is out of this leg too — the ruling did not name one.
+#
+# Reachability is fail-closed and measured, never assumed: the loaded ``cryptography`` either exposes
+# the ``mldsa``/``mlkem`` modules at call time or the selection is refused by a named static sentence
+# (the ``ADMIN_ALLOWLIST_403_DETAIL``-class pattern — name the state, never leak internals). A
+# refusal never falls back to a classical key: a silent downgrade would mint material the CA's
+# endpoint promise does not cover, which is the one outcome the knob exists to prevent.
+
+#: The named PQC target signature set: CNSA 2.0's ML-DSA-87. A KNOB value, read through
+#: ``pqc_target_sets()``; it is not the mint default and carries no date.
+PQC_TARGET_SIGNATURE_ALGORITHM: str = "ML-DSA-87"
+
+#: The named PQC target key-encapsulation set: CNSA 2.0's ML-KEM-1024. Reachable only when a door
+#: can reach hybrid key exchange (R-3294 D2); the knob names it, no transport step in this leg reads
+#: it.
+PQC_TARGET_KEM_ALGORITHM: str = "ML-KEM-1024"
+
+#: Both named sets, in the order the ruling names them (signature, encapsulation). One greppable
+#: tuple for readers that want the policy's PQC horizon in a single line.
+PQC_TARGET_SET_NAMES: tuple[str, ...] = (PQC_TARGET_SIGNATURE_ALGORITHM, PQC_TARGET_KEM_ALGORITHM)
+
+#: The sentence the PQC selection path refuses with when the knob is NOT selected. Static and named:
+#: PQC minting requires an explicit selection, and the refusal says so instead of quietly minting
+#: classical material on a path that asked for post-quantum.
+PQC_KNOB_NOT_SELECTED_REFUSAL: str = (
+    "post-quantum minting requires the PQC knob to be selected explicitly; the mint default stays "
+    "secp384r1, and a PQC selection is refused rather than fulfilled with a classical key"
+)
+
+#: The sentence the PQC selection path refuses with when the loaded ``cryptography`` does not expose
+#: the target sets. Static and named: the state (this install's library) is the fact, not an
+#: internal. Never a downgrade — the selection fails closed here.
+PQC_FACE_UNAVAILABLE_REFUSAL: str = (
+    "this install's cryptography does not expose ML-DSA or ML-KEM, so the PQC target sets cannot "
+    "be minted here; the selection is refused, and no classical key is substituted"
+)
+
+
+def pqc_target_sets() -> tuple[str, str]:
+    """The named PQC target parameter sets — (signature, key encapsulation) — as the knob's reading.
+
+    The accessor the mint path reads when a caller has selected the PQC set. It returns the policy's
+    named constants; it changes no default and picks nothing of its own.
+    """
+    return (PQC_TARGET_SIGNATURE_ALGORITHM, PQC_TARGET_KEM_ALGORITHM)
+
+
+def pqc_face_exposes_mldsa() -> bool:
+    """Does the loaded ``cryptography`` expose ML-DSA and ML-KEM, read at CALL time?
+
+    The presence answer is per face: the same library version can be present at two installs and
+    expose the modules at only one (AC1 of #894 measures the faces, and a number without its
+    command is a guess). Read per call so a face that gains the modules starts passing without a
+    restart of the policy — and so a test controls its own input instead of inheriting the host's.
+    """
+    return hasattr(asymmetric, "mldsa") and hasattr(asymmetric, "mlkem")
+
+
+def require_pqc_mint(knob_selected: bool) -> None:
+    """The fail-closed gate a PQC mint path calls before it produces an ML-DSA-87-signed certificate.
+
+    Two refusals, both by a named static sentence, and no third outcome:
+
+    * the knob is NOT selected → ``PQC_KNOB_NOT_SELECTED_REFUSAL`` — even at a face that exposes the
+      modules, PQC minting is reachable only by an explicit selection, never ambiently;
+    * the knob IS selected but the loaded library does not expose the modules →
+      ``PQC_FACE_UNAVAILABLE_REFUSAL``.
+
+    When both hold the gate returns without raising and the call site mints. It never downgrades: a
+    refused selection raises instead of falling back to a classical key, which would mint material
+    the endpoint promise does not cover.
+    """
+    if not knob_selected:
+        raise ValueError(PQC_KNOB_NOT_SELECTED_REFUSAL)
+    if not pqc_face_exposes_mldsa():
+        raise ValueError(PQC_FACE_UNAVAILABLE_REFUSAL)

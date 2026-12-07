@@ -1,23 +1,30 @@
-"""#672 — the ``revoked`` state on the EXECUTOR token plane is a dead state.
+"""#672 — the ``revoked`` state on the EXECUTOR token plane: dead at filing, made live by #753.
 
 ``routes/executors.py::register_executor`` READS ``ExecutorEnrollmentToken.state == "revoked"`` at
-two sites, but no shipped verb ever WRITES that value on this plane. This module enforces the
-disclosure attached to those reads: the guard cells below fail if a writer is ever introduced, so
-the comment cannot rot into a lie, and they fail if someone deletes the read branches to make the
-claim true by removal (which the ruling forbids).
+two sites. At the tip this module was cut from, no shipped verb WRITES that value on this plane —
+that was the claim, and the guard cells policed it. Leg 2541 (#753, the executor-token cap) built
+the first writer: ``routes/admin.py::admin_enroll_executor`` revokes the id's ACTIVE previous
+tokens at each mint (revoke-previous cap enforcement), writing the very state the two refusal
+branches read — which is what #672's own design note prescribes ("if a revoke path is ever built,
+it must write the state these branches already read"). #672 itself stays OPEN: the feature-scope
+revoke-verb question is unchanged, and nothing here claims to close it.
 
-Scope of the claim (measured at the tip this leg was cut from):
-  - executor-plane writers: ``routes/admin.py::admin_enroll_executor`` mints ``state="created"``
-    (the model default is also ``"created"``) and ``routes/executors.py::register_executor``
-    consumes with a raw ``UPDATE ... SET state = 'consumed'``. That is the complete set.
+The guards now pin the NEW fact, in both directions: the enforcement is the ONLY writer of
+``revoked`` on this plane (a second one reddens them by name), and the enforcement's write cannot
+vanish (its removal reddens them too — #753's paired negative is live again without it). The
+read branches stay (deleting them to make the claim true by removal is still forbidden), and the
+refusal behavior cells are unchanged.
+
+Scope of the writer set, re-measured at the #753 tip:
+  - executor-plane writers: ``routes/admin.py::admin_enroll_executor`` mints ``state="created"``,
+    revokes active previous tokens to ``state="revoked"`` (#753), and
+    ``routes/executors.py::register_executor`` consumes with a raw ``UPDATE ... SET state =
+    'consumed'``. That is the complete set.
   - ``revoked`` IS written for real on the USER plane, by
     ``core/iam/enrollment_manager.py::EnrollmentManager.revoke_token`` and
     ``EnrollmentManager.revoke_all_active_tokens``, both on ``EnrollmentToken``.
   - ``maintenance.py::purge_admin_identity_metadata`` writes no ``state`` at all, and expiry is
     computed (``is_expired``), never stored as ``"expired"``.
-
-Zero behavior change is the acceptance test: the refusal branches are asserted to behave exactly
-as they do today, not improved.
 """
 
 from __future__ import annotations
@@ -142,26 +149,43 @@ def _fmt(rows: list[dict]) -> str:
 # ---------------------------------------------------------------- the guards
 
 
-def test_no_shipped_writer_sets_revoked_on_the_executor_token_plane():
-    """The #672 claim. A writer here turns this red by name instead of making the code comment false."""
-    offenders = [r for r in _plane_writes() if r["plane"] == "executor" and r["value"] == "revoked"]
+def test_the_only_executor_plane_revoked_writer_is_the_753_cap_enforcement():
+    """The #672 claim, re-pointed at the fact #753 changed — and held in BOTH directions.
+
+    At filing this cell failed if ANY writer appeared. #753 built the first one on purpose, so
+    the cell now pins that the enforcement is the ONLY writer (a second one reddens it by name)
+    AND that the enforcement's write is still there (its removal reddens it: without it, #753's
+    paired negative is live again — two mints, two live tokens — and the guard would be blind).
+    """
+    rows = [r for r in _plane_writes() if r["plane"] == "executor" and r["value"] == "revoked"]
+    assert rows, (
+        "the #753 cap enforcement's revoke write vanished from admin_enroll_executor — the mint "
+        "no longer replaces previous tokens, and two mints for one id yield two live tokens again"
+    )
+    offenders = [r for r in rows if r["function"] != "admin_enroll_executor"]
     assert not offenders, (
-        "a shipped verb now writes state='revoked' on the EXECUTOR plane (ExecutorEnrollmentToken).\n"
-        "Either the revoke capability was built (then update the disclosure comments in "
-        "routes/executors.py::register_executor and the two other cells in this file) or this is "
-        "unintended.\nWriters that appeared:\n" + _fmt(offenders)
+        "a writer appeared on the EXECUTOR plane outside the #753 cap enforcement.\n"
+        "A second writer needs its own row and its own disclosure — #672's feature-scope question\n"
+        "(an operator-facing revoke verb) is still unruled, and this cell is where that would show.\n"
+        "Writers that appeared:\n" + _fmt(offenders)
     )
 
 
-def test_executor_plane_writer_value_set_is_exactly_created_and_consumed():
-    """The mint and the consume are the WHOLE state machine on this plane.
+def test_executor_plane_writer_value_set_is_created_consumed_and_the_enforcement_revoked():
+    """The mint, the consume, and the #753 enforcement revocation are the WHOLE state machine.
 
-    Any other value written here — revoked, expired, or a new one — means the plane grew without
-    this row, which is the silent-rot case the disclosure exists to prevent.
+    Any other value written here — expired, or a new one — means the plane grew without
+    this row, which is the silent-rot case the disclosure exists to prevent. And the one
+    revoked write belongs to the enforcement function and nowhere else.
     """
-    values = {r["value"] for r in _plane_writes() if r["plane"] == "executor"}
-    assert values == {"created", "consumed"}, f"executor-plane state writers changed: {sorted(values)!r}"
+    rows = [r for r in _plane_writes() if r["plane"] == "executor"]
+    values = {r["value"] for r in rows}
+    assert values == {"created", "consumed", "revoked"}, f"executor-plane state writers changed: {sorted(values)!r}"
     # expiry is COMPUTED (is_expired), never stored, so "expired" must stay absent from that set.
+    revoked_fns = {r["function"] for r in rows if r["value"] == "revoked"}
+    assert revoked_fns == {"admin_enroll_executor"}, (
+        f"executor-plane revoked writes come from {sorted(revoked_fns)!r}, not the #753 cap " "enforcement alone"
+    )
 
 
 def test_revoked_writers_exist_on_the_user_plane_and_are_named():
@@ -181,22 +205,35 @@ def test_revoked_writers_exist_on_the_user_plane_and_are_named():
     )
 
 
-def test_no_file_that_touches_the_executor_plane_writes_a_revoked_state():
+def test_no_file_that_touches_the_executor_plane_writes_a_revoked_state_except_the_enforcement():
     """Scope-level classification can be dodged by a helper that takes a row; this one cannot.
 
-    Any source file that references the executor token model or table at all is held to writing no
-    ``revoked`` state anywhere in itself. Today that is routes/executors.py, routes/admin.py,
-    maintenance.py and core/iam/models.py, and none of them do.
+    Any source file that references the executor token model or table at all is held to writing
+    no ``revoked`` state anywhere in itself, with ONE named exception: the #753 cap enforcement
+    inside ``routes/admin.py::admin_enroll_executor``. A helper anywhere else — including one
+    whose function segment the plane classifier would tag "unknown" — still reddens this cell.
     """
     offenders = []
     for path in _shipped_sources():
         src, tree = _source_and_tree(path)
         if not EXECUTOR_RE.search(src):
             continue
-        for _lineno, value, kind in _state_writes(tree):
-            if value == "revoked":
-                offenders.append(f"{path.relative_to(REPO_ROOT)} ({kind})")
-    assert not offenders, f"executor-plane-touching file writes state='revoked': {offenders}"
+        for lineno, value, kind in _state_writes(tree):
+            if value != "revoked":
+                continue
+            holder = next(
+                (
+                    n
+                    for n in ast.walk(tree)
+                    if isinstance(n, FUNCTION_NODES) and n.lineno <= lineno <= (n.end_lineno or n.lineno)
+                ),
+                None,
+            )
+            fname = holder.name if holder else "<module>"
+            if path.name == "admin.py" and fname == "admin_enroll_executor":
+                continue  # the one sanctioned writer, #753's cap enforcement
+            offenders.append(f"{path.relative_to(REPO_ROOT)}::{fname} ({kind})")
+    assert not offenders, f"executor-plane-touching file writes state='revoked' outside the enforcement: {offenders}"
 
 
 def test_the_two_read_branches_are_still_there():

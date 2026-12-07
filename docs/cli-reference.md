@@ -56,6 +56,7 @@ the path named, and no built-in server URL is printed in its place.
   - [`venya admin revoke-executor`](#venya-admin-revoke-executor)
   - [`venya admin remove-executor`](#venya-admin-remove-executor)
   - [`venya admin executor-enroll`](#venya-admin-executor-enroll)
+  - [`venya admin list-executor-tokens`](#venya-admin-list-executor-tokens)
   - [`venya admin list-tokens`](#venya-admin-list-tokens)
   - [`venya admin issue-token`](#venya-admin-issue-token)
   - [`venya admin revoke-token`](#venya-admin-revoke-token)
@@ -328,6 +329,7 @@ Subcommands:
 - [`venya admin revoke-executor`](#venya-admin-revoke-executor) — Revoke an executor certificate
 - [`venya admin remove-executor`](#venya-admin-remove-executor) — Remove an executor row (revokes its current certificate; refused while execution sessions are retained)
 - [`venya admin executor-enroll`](#venya-admin-executor-enroll) — Generate an enrollment token for an executor — the admin certificate this road answers to lives on the core host, so run it there
+- [`venya admin list-executor-tokens`](#venya-admin-list-executor-tokens) — List enrollment-token occupancy for one executor — states and timestamps, never token material
 - [`venya admin list-tokens`](#venya-admin-list-tokens) — List all enrollment tokens for a user
 - [`venya admin issue-token`](#venya-admin-issue-token) — Revoke old tokens and issue a new enrollment token
 - [`venya admin revoke-token`](#venya-admin-revoke-token) — Revoke a single enrollment token
@@ -746,6 +748,24 @@ venya admin executor-enroll venya-exec-1  # print a bootstrap enrollment token f
 venya admin executor-enroll venya-exec-1 --output-dir /secure/enroll  # write token + CA certs to a directory for transfer
 ```
 
+### `venya admin list-executor-tokens`
+
+List enrollment-token occupancy for one executor — states and timestamps, never token material
+
+```
+venya admin list-executor-tokens <EXECUTOR_ID>
+```
+
+| Argument | Required | Type / choices | Default | Description |
+|----------|----------|----------------|---------|-------------|
+| `EXECUTOR_ID` (positional) | **yes** | string | — | Executor ID to inspect |
+
+**Examples**
+
+```bash
+venya admin list-executor-tokens venya-exec-1  # enrollment-token occupancy for one executor — states and timestamps, never token material (ticket 753's read path)
+```
+
 ### `venya admin list-tokens`
 
 List all enrollment tokens for a user
@@ -984,7 +1004,7 @@ venya admin revoke-admin-cert --serial SERIAL [OPTIONS]
 venya admin revoke-admin-cert --serial 1A2B3C  # revoke by hex serial; mTLS bundle then rejects it
 ```
 
-The request field is `serial` — the one value the durable audit rows for this act (`admin_cert_revoked`, already-revoked arm included, and `admin_cert_revoke_refused`) spell `serial_number`, as does the `admin_cert_revocations` registry column too — so a field name copied off the audit trail and posted back as a revoke request is refused by the strict model with 422: read `serial_number` in the ledger to see what happened, and post `serial` to act.
+The request field is `serial` — the one value the durable audit rows for this act (`admin_cert_revoked`, already-revoked arm included, and `admin_cert_revoke_refused`) spell `serial_number`, as does the `admin_cert_revocations` registry column too — so a field name copied off the audit trail and posted back as a revoke request is refused by the strict model with 422: read `serial_number` in the ledger to see what happened, and post `serial` to act. The serial itself prints at two widths — the canonical form is lowercase hex at a minimum of 16 characters (`SERIAL_HEX_MIN_WIDTH`), `openssl x509 -serial` prints the DER integer width, and the two differ by one leading zero for roughly 1 credential in 16 — ONE value: matching is width-insensitive (`serial_match_key`; issue 481), so never zero-pad one side to match the other.
 
 ### `venya admin reissue-recovery-code`
 

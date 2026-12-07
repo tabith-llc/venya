@@ -35,6 +35,27 @@ from starlette.testclient import TestClient
 _TEST_PEPPER = "test-pepper-12345"
 
 
+class _EmptyActiveTokenQuery:
+    """Stands in for the #753 cap-enforcement query chain on a stub db.
+
+    Every mock-based mint test here mints into an id with no active previous
+    tokens, so the chain answers with an empty list — the shape the route sees
+    before it revokes anything.
+    """
+
+    def filter(self, *args, **kwargs):
+        return self
+
+    def with_for_update(self):
+        return self
+
+    def order_by(self, *args, **kwargs):
+        return self
+
+    def all(self):
+        return []
+
+
 @pytest.fixture(autouse=True)
 def _reset_rate_limiters():
     """Isolate the module-level rate limiter cache between tests.
@@ -197,6 +218,9 @@ class TestAdminEnrollExecutor:
         added_objects = []
 
         class TrackAdd:
+            def query(self, *args, **kwargs):
+                return _EmptyActiveTokenQuery()
+
             def add(self, obj):
                 added_objects.append(obj)
 
@@ -230,6 +254,9 @@ class TestAdminEnrollExecutor:
         added_objects = []
 
         class TrackAdd:
+            def query(self, *args, **kwargs):
+                return _EmptyActiveTokenQuery()
+
             def add(self, obj):
                 added_objects.append(obj)
 
@@ -270,6 +297,9 @@ class TestAdminEnrollExecutor:
         added_objects = []
 
         class TrackAdd:
+            def query(self, *args, **kwargs):
+                return _EmptyActiveTokenQuery()
+
             def add(self, obj):
                 added_objects.append(obj)
 
@@ -1136,6 +1166,9 @@ class TestAdminIdentityCapture:
         added_objects = []
 
         class TrackAdd:
+            def query(self, *args, **kwargs):
+                return _EmptyActiveTokenQuery()
+
             def add(self, obj):
                 added_objects.append(obj)
 
@@ -1180,6 +1213,9 @@ class TestAdminIdentityCapture:
         added_objects = []
 
         class TrackAdd:
+            def query(self, *args, **kwargs):
+                return _EmptyActiveTokenQuery()
+
             def add(self, obj):
                 added_objects.append(obj)
 
@@ -1238,6 +1274,9 @@ class TestAdminIdentityCapture:
         added_objects = []
 
         class TrackAdd:
+            def query(self, *args, **kwargs):
+                return _EmptyActiveTokenQuery()
+
             def add(self, obj):
                 added_objects.append(obj)
 
@@ -1433,3 +1472,167 @@ class TestRegisterActivatesExecutorUser:
         assert response.status_code == 201
         assert active.status == "active"
         assert active.enrolled_at == original  # never overwritten
+
+
+class TestExecutorTokenCap753:
+    """#753's paired negatives and read path, run for real.
+
+    A mock session cannot show a second mint meeting the first one's row, so
+    these cells run the route against a sqlite database the house pattern builds
+    (#634's FK listener beside it): the cap fires on the id it names and only on
+    it, the count predicate discriminates by state AND by window, the response
+    says which act was taken, and the read path answers occupancy without a
+    scrap of token material.
+    """
+
+    def _app(self, tmp_path):
+        from core.iam.models import Base
+        from sqlalchemy import create_engine, event
+        from sqlalchemy.orm import sessionmaker
+
+        engine = create_engine(f"sqlite:///{tmp_path / 'cap753.db'}")
+
+        @event.listens_for(engine, "connect")
+        def _fk_on(dbapi_conn, _rec):
+            cur = dbapi_conn.cursor()
+            cur.execute("PRAGMA foreign_keys=ON")
+            cur.close()
+
+        Base.metadata.create_all(engine)
+        factory = sessionmaker(bind=engine)
+        backend = MagicMock()
+        backend.get_session.side_effect = lambda: factory()
+        app = _create_test_app(backend=backend, auth_user={"user_id": "admin-1"})
+        return app, factory
+
+    @staticmethod
+    def _mint(client, executor_id="test-exec"):
+        r = client.post(f"/api/v1/admin/executors/{executor_id}/enroll")
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    def test_two_mints_one_executor_leave_exactly_one_active(self, tmp_path):
+        """The ticket's harm, negated: two mints for one id must NOT yield two live tokens."""
+        import json as json_mod
+
+        from core.iam.models import AuditEvent
+
+        app, factory = self._app(tmp_path)
+        client = TestClient(app, raise_server_exceptions=False)
+        first = self._mint(client)
+        assert first["revoked_previous_tokens"] == 0
+
+        second = self._mint(client)
+        # SAY WHICH, in the response the CLI prints from
+        assert second["revoked_previous_tokens"] == 1
+
+        with factory() as s:
+            rows = (
+                s.query(ExecutorEnrollmentToken)
+                .filter_by(executor_id="test-exec")
+                .order_by(ExecutorEnrollmentToken.id)
+                .all()
+            )
+            assert [r.state for r in rows] == [
+                "revoked",
+                "created",
+            ], "two mints for one id must not silently yield two live tokens (#753)"
+            first_id = rows[0].id
+
+        # the ledger carries what the mint replaced: count + ids, value-free (R-3027)
+        with factory() as s:
+            events = (
+                s.query(AuditEvent)
+                .filter_by(event_type="executor_enrollment_token_created")
+                .order_by(AuditEvent.id)
+                .all()
+            )
+            assert len(events) == 2
+            fields = json_mod.loads(events[1].fields)
+            assert fields["revoked_previous_count"] == 1
+            assert fields["revoked_token_ids"] == [first_id]
+            assert first["enrollment_token"] not in json_mod.dumps(fields)
+
+    def test_a_mint_for_another_executor_leaves_the_first_alone(self, tmp_path):
+        """The cap names ONE executor id: a mint elsewhere revokes nothing here."""
+        app, factory = self._app(tmp_path)
+        client = TestClient(app, raise_server_exceptions=False)
+        self._mint(client, "test-exec")
+        second = self._mint(client, "test-exec2")
+        assert second["revoked_previous_tokens"] == 0
+        with factory() as s:
+            rows = s.query(ExecutorEnrollmentToken).order_by(ExecutorEnrollmentToken.id).all()
+            assert [(r.executor_id, r.state) for r in rows] == [
+                ("test-exec", "created"),
+                ("test-exec2", "created"),
+            ]
+
+    def test_the_count_predicate_discriminates_state_and_window(self, tmp_path):
+        """The paired negative on the predicate itself: consumed and expired rows
+        are not active, so the cap counts neither and rewrites neither."""
+        app, factory = self._app(tmp_path)
+        with factory() as s:
+            s.add(
+                ExecutorEnrollmentToken(
+                    executor_id="test-exec",
+                    token_hash="a" * 64,
+                    state="consumed",
+                    created_by="admin-1",
+                    expires_at=datetime.now(UTC) + timedelta(minutes=10),
+                )
+            )
+            s.add(
+                ExecutorEnrollmentToken(
+                    executor_id="test-exec",
+                    token_hash="b" * 64,
+                    state="created",
+                    created_by="admin-1",
+                    expires_at=datetime.now(UTC) - timedelta(minutes=10),
+                )
+            )
+            s.commit()
+        client = TestClient(app, raise_server_exceptions=False)
+        body = self._mint(client)
+        assert body["revoked_previous_tokens"] == 0
+        with factory() as s:
+            states = sorted(r.state for r in s.query(ExecutorEnrollmentToken).all())
+            assert states == [
+                "consumed",
+                "created",
+                "created",
+            ], "the planted rows keep their states; only the new mint is created"
+
+    def test_the_read_path_shows_occupancy_and_no_material(self, tmp_path):
+        """#753's observability half: occupancy without psql, and no token material."""
+        app, factory = self._app(tmp_path)
+        client = TestClient(app, raise_server_exceptions=False)
+        first = self._mint(client)
+        second = self._mint(client)
+        r = client.get("/api/v1/admin/executors/test-exec/enrollment-tokens")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["executor_id"] == "test-exec"
+        assert [t["state"] for t in body["tokens"]] == ["revoked", "created"]
+        with factory() as s:
+            ids = [
+                row.id
+                for row in s.query(ExecutorEnrollmentToken)
+                .filter_by(executor_id="test-exec")
+                .order_by(ExecutorEnrollmentToken.id)
+                .all()
+            ]
+        assert [t["token_id"] for t in body["tokens"]] == ids
+        # PAIRED NEGATIVE: no material leaves — not the hash field, not either plaintext
+        assert "token_hash" not in r.text
+        assert first["enrollment_token"] not in r.text
+        assert second["enrollment_token"] not in r.text
+        for t in body["tokens"]:
+            assert set(t) == {"token_id", "state", "created_at", "expires_at", "created_by"}
+
+    def test_an_id_with_no_tokens_answers_an_empty_list(self, tmp_path):
+        """Pending bootstrap is a normal state, not a missing resource."""
+        app, _ = self._app(tmp_path)
+        client = TestClient(app, raise_server_exceptions=False)
+        r = client.get("/api/v1/admin/executors/test-exec/enrollment-tokens")
+        assert r.status_code == 200
+        assert r.json() == {"executor_id": "test-exec", "tokens": []}

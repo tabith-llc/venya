@@ -825,6 +825,8 @@ def cmd_admin(client: APIClient, args: Any) -> int:
         return cmd_admin_executor_enroll(client, args)
     elif admin_command == "list-tokens":
         return cmd_admin_list_tokens(client, args)
+    elif admin_command == "list-executor-tokens":
+        return cmd_admin_list_executor_tokens(client, args)
     elif admin_command == "issue-token":
         return cmd_admin_issue_token(client, args)
     elif admin_command == "revoke-token":
@@ -1265,6 +1267,17 @@ def cmd_admin_executor_enroll(client: APIClient, args: Any) -> int:
             return 1
         expires_in = result.get("expires_in_seconds", 900) if isinstance(result, dict) else 900
 
+        # #753: SAY WHICH — when this mint replaced previous active tokens for the
+        # executor id, the output says so and how many. The installer's recovery text
+        # tells the operator a fresh token replaces the last one; this line is where
+        # the replacement is witnessed at the mint itself.
+        revoked_previous = result.get("revoked_previous_tokens", 0) if isinstance(result, dict) else 0
+        if revoked_previous:
+            print(
+                f"Note: {revoked_previous} previous enrollment token(s) for {args.executor_id} "
+                "were revoked by this mint — the fresh token replaces them."
+            )
+
         if output_path is not None:
             import hashlib as hashlib_mod
 
@@ -1369,6 +1382,26 @@ def cmd_admin_executor_enroll(client: APIClient, args: Any) -> int:
     except Exception as e:
         print(f"Enrollment failed: {e}", file=sys.stderr)
         return 1
+
+
+def cmd_admin_list_executor_tokens(client: APIClient, args: Any) -> int:
+    """List enrollment-token occupancy for one executor — #753's read path, no psql."""
+    try:
+        result = client.get(f"/api/v1/admin/executors/{quote(args.executor_id, safe='')}/enrollment-tokens")
+    except APIClientError as e:
+        print(f"Could not list executor enrollment tokens: {e}", file=sys.stderr)
+        return 1
+    tokens = result.get("tokens", []) if isinstance(result, dict) else []
+    if not tokens:
+        print(f"No enrollment tokens recorded for {args.executor_id}.")
+        return 0
+    print(f"Enrollment tokens for {args.executor_id}:")
+    for t in tokens:
+        print(
+            f"  #{t.get('token_id')}  {t.get('state', '?'):<9}  "
+            f"created {t.get('created_at')}  expires {t.get('expires_at')}  by {t.get('created_by')}"
+        )
+    return 0
 
 
 def cmd_admin_list_tokens(client: APIClient, args: Any) -> int:
@@ -2184,6 +2217,23 @@ def _mint_curve() -> ec.EllipticCurve:
         ) from None
 
 
+#: bit size per mint-curve name — the policy's own ``CURVE_BASE_SIZE_BITS`` shape, kept to the
+#: accepted family. The mint prints derive their displayed curve from this map, so the words an
+#: operator reads cannot drift from the curve ``_mint_curve()`` resolves (refs #893 AC3).
+_MINT_CURVE_DISPLAY_BITS: dict[str, int] = {"secp256r1": 256, "secp384r1": 384, "secp521r1": 521}
+
+
+def _mint_curve_display() -> str:
+    """The curve name the mint prints show the operator, e.g. ``P-384``.
+
+    Derived from ``_MINT_CURVE_NAME`` — the mirror of the policy authority — so the print always
+    names the curve the key is actually generated on. A name with no bit-size entry is returned
+    verbatim: the print never guesses a digit (refs #893 AC3).
+    """
+    bits = _MINT_CURVE_DISPLAY_BITS.get(_MINT_CURVE_NAME)
+    return f"P-{bits}" if bits is not None else _MINT_CURVE_NAME
+
+
 #: The admin mint gate's first words, raised core-side by ``server.ca.ADMIN_MINT_REFUSAL_MARKER`` and
 #: relayed verbatim in this error text. The CLI cannot import the server, so the literal is carried
 #: twice and pinned by cells on both faces: `tests/test_admin_cert_renew_mint_gate_846.py` here,
@@ -2194,7 +2244,7 @@ _ADMIN_MINT_REFUSAL_MARKER = "Admin mint refused:"
 def cmd_admin_cert_renew(client: APIClient, args: Any) -> int:
     """`venya admin cert renew` — mint a fresh short-lived admin certificate (RF-8b).
 
-    What it does: generate an ECDSA P-256 keypair HERE, send only the CSR, and write
+    What it does: generate an ECDSA keypair on the policy mint curve HERE, send only the CSR, and write
     the returned certificate plus the brand-new private key atomically to the paths
     the operator named. The private key never leaves this workstation and never comes
     back down the wire — `routes/admin_certs.py::sign_admin_csr`: "No private key is
@@ -2277,7 +2327,7 @@ def cmd_admin_cert_renew(client: APIClient, args: Any) -> int:
         # client, and none of them may carry the old pair.
         client.use_session_only_transport()
 
-        print("Generating ECDSA P-256 keypair on this workstation...")
+        print(f"Generating ECDSA {_mint_curve_display()} keypair on this workstation...")
         private_key = ec.generate_private_key(_mint_curve())
 
         # The subject is built plainly and claims NO identity — sign_admin_csr
@@ -3568,7 +3618,7 @@ def executor_register(client: APIClient, args: Any) -> int:
     """Register this machine as an executor with the core.
 
     Flow:
-        1. Generate ECDSA P-256 keypair locally
+        1. Generate an ECDSA keypair locally on the policy mint curve
         2. Create CSR with CN=executor_id
         3. Submit CSR via client.register_executor() (anchored or refused, #536)
         4. Save signed cert + key to output-dir
@@ -3693,9 +3743,9 @@ def executor_register(client: APIClient, args: Any) -> int:
         print(f"Registration failed: {e}", file=sys.stderr)
         return 1
 
-    # Step 1: Generate ECDSA P-256 keypair
+    # Step 1: Generate the ECDSA keypair on the policy mint curve
     try:
-        print("Generating ECDSA P-256 keypair...")
+        print(f"Generating ECDSA {_mint_curve_display()} keypair...")
         private_key = ec.generate_private_key(_mint_curve())
     except Exception as e:
         print(f"Key generation failed: {e}", file=sys.stderr)
@@ -3999,7 +4049,7 @@ def executor_cert_status(args: Any) -> int:
 def executor_cert_renew(args: Any) -> int:
     """Renew executor certificate.
 
-    Generates a new ECDSA P-256 keypair + CSR, submits via mTLS to
+    Generates a new ECDSA keypair on the policy mint curve + CSR, submits via mTLS to
     /api/v1/executors/register, and saves the new cert/key atomically.
     """
     cert_path = getattr(args, "cert_path", "/etc/venya/executor/executor.crt")
@@ -4039,9 +4089,9 @@ def executor_cert_renew(args: Any) -> int:
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.x509.oid import NameOID
 
-    # Generate new ECDSA P-256 keypair + CSR
+    # Generate the new ECDSA keypair on the policy mint curve + CSR
     try:
-        print("Generating new ECDSA P-256 keypair...")
+        print(f"Generating new ECDSA {_mint_curve_display()} keypair...")
         new_private_key = ec.generate_private_key(_mint_curve())
     except Exception as e:
         print(f"Key generation failed: {e}", file=sys.stderr)
@@ -5377,7 +5427,7 @@ def _admin_ca_no_passphrase_refusal() -> str:
 def cmd_admin_init_admin_ca(args: Any) -> int:
     """Initialize the admin CA (create key/cert pair locally).
 
-    Creates a new ECDSA P-256 keypair and self-signed admin CA certificate. The key
+    Creates a new ECDSA keypair on the policy mint curve and a self-signed admin CA certificate. The key
     is always written encrypted with the passphrase from VENYA_ADMIN_CA_KEY_PASSPHRASE.
     If that variable is unset, empty, or made only of whitespace, the command refuses
     before touching the filesystem — no directory, no key, no certificate — and exits
@@ -5424,7 +5474,7 @@ def cmd_admin_init_admin_ca(args: Any) -> int:
         return 1
 
     try:
-        # Generate ECDSA P-256 keypair
+        # Generate the ECDSA keypair on the policy mint curve
         private_key = ec.generate_private_key(_mint_curve())
 
         # Serialize the key — always encrypted; the guard at the top of this handler
@@ -5809,7 +5859,7 @@ def _admin_cert_plane_refusal() -> str:
 def cmd_admin_generate_admin_cert(args: Any) -> int:
     """Sign an admin client certificate using the admin CA.
 
-    Generates a new ECDSA P-256 keypair, signs it with the admin CA, and writes the
+    Generates a new ECDSA keypair on the policy mint curve, signs it with the admin CA, and writes the
     cert and the key to the output directory. The key is written encrypted with
     ``VENYA_ADMIN_CA_KEY_PASSPHRASE`` (#547a — ruled that the passphrase
     requirement extends to the admin's own private key); with that variable unset,

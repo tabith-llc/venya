@@ -277,7 +277,10 @@ EXPECTED_SUBCOMMAND_COUNTS: dict[tuple[str, ...], int] = {
     # sender-issuing CA's public half, exported by a local admin verb beside `export-ca-cert`, so the
     # collectors guide no longer asks for a root read; deliberate interlock update, cli-reference
     # regenerated in the same commit).
-    ("admin",): 28,
+    # admin 28->29: `admin list-executor-tokens` added by #753 (the executor-token cap's read path —
+    # occupancy of executor_enrollment_tokens without psql, state and timestamps only; deliberate
+    # interlock update, cli-reference regenerated and its EXAMPLES entry added in the same commit).
+    ("admin",): 29,
     ("admin", "key-version"): 5,
     # #597: new nesting level — list / revoke / register.
     ("admin", "core-relay-cert"): 3,
