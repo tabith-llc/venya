@@ -1842,5 +1842,9 @@ class TestCommandPolicySites:
             "created_from_ip",
             "created_from_user_agent",
             "token_created_at",
+            # #753: what the mint replaced — the count and the ids, the value-free class
+            # (R-3027). The equality pin holds them in place the same way.
+            "revoked_previous_count",
+            "revoked_token_ids",
         }
         assert "enrl_exec_" not in json.dumps(fields)  # plaintext never

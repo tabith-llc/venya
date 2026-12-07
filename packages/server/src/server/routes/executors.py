@@ -1070,16 +1070,19 @@ async def register_executor(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid enrollment token",
             )
-        # #672 DEAD-STATE DISCLOSURE: no shipped verb ever writes state="revoked" on the
-        # EXECUTOR plane. The complete writer set for ExecutorEnrollmentToken is the mint
-        # (routes/admin.py::admin_enroll_executor -> "created", plus the model default) and
-        # the consume UPDATE below (-> "consumed"); maintenance.purge_admin_identity_metadata
-        # writes no state at all, and expiry is computed, never stored as "expired". The
-        # state="revoked" writers that DO exist live in core/iam/enrollment_manager.py and act
-        # on EnrollmentToken — the USER plane. Refusal kept as-is; a real revoke verb on this
-        # plane is feature-scope and unruled, so tokens here expire on TTL, full stop.
-        # Guard: server/tests/test_executor_token_revoked_state_672.py fails if a writer is
-        # ever added, so this branch cannot silently become load-bearing.
+        # #672 DEAD-STATE DISCLOSURE, updated by #753's cap enforcement: at filing, no
+        # shipped verb wrote state="revoked" on the EXECUTOR plane — the complete writer
+        # set was the mint (routes/admin.py::admin_enroll_executor -> "created", plus the
+        # model default) and the consume UPDATE below (-> "consumed"), the only
+        # "revoked" writers lived on the USER plane, and a real revoke verb here was
+        # feature-scope and unruled. #753 changed that: the mint now revokes the id's
+        # ACTIVE previous tokens at each mint (revoke-previous cap enforcement), writing
+        # this very state — so this refusal is load-bearing for a re-minted id, not dead.
+        # An operator-facing revoke verb on this plane remains feature-scope and unruled,
+        # and a token nobody re-mints still expires on TTL, full stop.
+        # Guard: server/tests/test_executor_token_revoked_state_672.py pins the enforcement
+        # as the ONLY writer of this state on this plane, in both directions — a second
+        # writer reddens it, and the enforcement vanishing reddens it too.
         if token.state == "revoked":
             metrics.TOKEN_CONSUMED.labels(result="revoked").inc()
             raise HTTPException(
@@ -1148,9 +1151,11 @@ async def register_executor(
                     detail="Enrollment token not found",
                 )
             elif token.state == "revoked":
-                # #672: same dead state as the pre-check above — unreadable in practice on
-                # this plane because no shipped writer can set it here. See that block and
-                # test_executor_token_revoked_state_672.py.
+                # #672's dead state became live via #753: the mint's cap enforcement can
+                # set this state when a re-mint replaces the id's active token
+                # (routes/admin.py::admin_enroll_executor is the only writer — pinned by
+                # test_executor_token_revoked_state_672.py). A token presented after its
+                # replacement is refused here.
                 metrics.TOKEN_CONSUMED.labels(result="revoked").inc()
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,

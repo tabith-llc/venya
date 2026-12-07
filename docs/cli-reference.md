@@ -56,6 +56,7 @@ the path named, and no built-in server URL is printed in its place.
   - [`venya admin revoke-executor`](#venya-admin-revoke-executor)
   - [`venya admin remove-executor`](#venya-admin-remove-executor)
   - [`venya admin executor-enroll`](#venya-admin-executor-enroll)
+  - [`venya admin list-executor-tokens`](#venya-admin-list-executor-tokens)
   - [`venya admin list-tokens`](#venya-admin-list-tokens)
   - [`venya admin issue-token`](#venya-admin-issue-token)
   - [`venya admin revoke-token`](#venya-admin-revoke-token)
@@ -328,6 +329,7 @@ Subcommands:
 - [`venya admin revoke-executor`](#venya-admin-revoke-executor) — Revoke an executor certificate
 - [`venya admin remove-executor`](#venya-admin-remove-executor) — Remove an executor row (revokes its current certificate; refused while execution sessions are retained)
 - [`venya admin executor-enroll`](#venya-admin-executor-enroll) — Generate an enrollment token for an executor — the admin certificate this road answers to lives on the core host, so run it there
+- [`venya admin list-executor-tokens`](#venya-admin-list-executor-tokens) — List enrollment-token occupancy for one executor — states and timestamps, never token material
 - [`venya admin list-tokens`](#venya-admin-list-tokens) — List all enrollment tokens for a user
 - [`venya admin issue-token`](#venya-admin-issue-token) — Revoke old tokens and issue a new enrollment token
 - [`venya admin revoke-token`](#venya-admin-revoke-token) — Revoke a single enrollment token
@@ -744,6 +746,24 @@ venya admin executor-enroll <EXECUTOR_ID> [OPTIONS]
 ```bash
 venya admin executor-enroll venya-exec-1  # print a bootstrap enrollment token for an executor
 venya admin executor-enroll venya-exec-1 --output-dir /secure/enroll  # write token + CA certs to a directory for transfer
+```
+
+### `venya admin list-executor-tokens`
+
+List enrollment-token occupancy for one executor — states and timestamps, never token material
+
+```
+venya admin list-executor-tokens <EXECUTOR_ID>
+```
+
+| Argument | Required | Type / choices | Default | Description |
+|----------|----------|----------------|---------|-------------|
+| `EXECUTOR_ID` (positional) | **yes** | string | — | Executor ID to inspect |
+
+**Examples**
+
+```bash
+venya admin list-executor-tokens venya-exec-1  # enrollment-token occupancy for one executor — states and timestamps, never token material (ticket 753's read path)
 ```
 
 ### `venya admin list-tokens`

@@ -458,6 +458,13 @@ def create_parser() -> argparse.ArgumentParser:
         help="Directory to write token and CA certs (creates token, core-server-ca.crt, admin-ca.crt)",
     )
 
+    # admin list-executor-tokens (#753's read path — occupancy without psql)
+    list_executor_tokens_parser = admin_sub.add_parser(
+        "list-executor-tokens",
+        help="List enrollment-token occupancy for one executor — states and timestamps, never token material",
+    )
+    list_executor_tokens_parser.add_argument("executor_id", metavar="EXECUTOR_ID", help="Executor ID to inspect")
+
     # admin list-tokens
     list_tokens_parser = admin_sub.add_parser("list-tokens", help="List all enrollment tokens for a user")
     list_tokens_parser.add_argument("user_id", help="User ID")
