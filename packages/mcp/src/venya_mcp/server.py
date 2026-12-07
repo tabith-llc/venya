@@ -402,7 +402,14 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                 return [TextContent(type="text", text="No audit records found.")]
             lines = ["Recent audit records:"]
             for r in records:
-                fields = r.get("fields", {})
+                # One schema-legal NULL takes the whole page down, not one line: the dict default
+                # below answers a MISSING key and does nothing for a key present with value None,
+                # and the column is Text, so it can hold any JSON the writer put there (#719). The
+                # guard therefore asks "is a mapping" rather than "is not None", and it sits above
+                # every read in this loop — the executor field, the command test and the detail
+                # values all read this one local.
+                served_fields = r.get("fields")
+                fields = served_fields if isinstance(served_fields, dict) else {}
                 lines.append(
                     f"  [{r.get('timestamp', 'N/A')}] "
                     f"{r.get('event_type', 'N/A')} "
