@@ -46,6 +46,15 @@
  * their bearer-gated calls through `window.venyaFetch(url, init)` instead of
  * bare `fetch` — the wrapper adds the refresh-once/replay-once behaviour and
  * nothing else.
+ *
+ * shortcut: no served page loads this module yet — routes/static.py serves
+ * three pages and all three are pre-session (login, user enrollment,
+ * bootstrap admin enrollment on the public /api/v1/init endpoints); the
+ * post-login pages nav.js names (/dashboard, /credentials, /admin/*) are not
+ * served from this tree, so no page has a live session for the plane to
+ * heal. wire it from the first session-carrying served page when that
+ * frontend ships, and replace the current-state cell in
+ * test_dual_expiry_clocks_458.py with a true reachability cell then.
  */
 
 (function () {

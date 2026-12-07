@@ -21,9 +21,14 @@ retry-once/replay-once, single-flight, an honest hard-cap failure path, and
 unchanged cookie flags. The sliding-clock option was refused by that ruling;
 the UI-only option fails AC1 on its face. The server half already shipped
 ahead of this changeset (the refresh route's own docstring names the missing
-client: "that 401 is what triggers the client refresh path"); this changeset
-ships the client half (``static/js/session-refresh.js``, wired by nav.js) and
-pins both gates' verdicts on one row.
+client: "that 401 is what triggers the client refresh path"); this branch
+ships the client half (``static/js/session-refresh.js``) and pins both gates'
+verdicts on one row. The first attempt at client wiring (a nav.js injection,
+leg 2547) was dead code — nav.js returns at its publicPaths bail-out on the
+only page that loads it, and that page is pre-session — so leg 2557 reverted
+it and recorded the plane's reachability boundary in the module's own
+shortcut marker: no served page has a live session for the plane to heal
+until a session-carrying frontend ships.
 
 Cells:
 1. AC1 — one row inside the sliding window but past ``access_token_ttl``:
@@ -38,11 +43,12 @@ Cells:
    unchanged flags (the ruling's cookie requirement, pinned).
 4. The #524 status gate holds on the cookie plane: a disabled user inside the
    cap cannot refresh, the token does not rotate, and the denial is recorded.
-5. The shipped client wires the hook: ``session-refresh.js`` defines the
-   ruled semantics (retry-once/replay-once, single-flight, honest re-login,
-   auth-path exclusion) and nav.js loads it. Shape pins, not a JS run — this
-   repo carries no JS test runner; every behavioural verdict above is
-   server-side, through the shipped handler and middleware.
+5. The honest current state, pinned: the module records its own reachability
+   boundary in the shortcut form and NO served page references it — the served
+   set is three pre-session pages, so no page has a live session for the plane
+   to heal. The cell reddens when that state changes, which is the lesson the
+   string-presence pin could not teach: a pin cannot stay green over wiring
+   that outruns the served surface.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -247,23 +253,39 @@ def test_disabled_user_cannot_refresh_even_inside_the_cap():
     assert mock_record.call_count == 1, "the denial-side audit row is part of the gate"
 
 
-def test_shipped_client_wires_the_refresh_hook():
-    """The client half, pinned as shape: the repo carries no JS test runner,
-    so this cell pins the ruled semantics as strings in the shipped files —
-    every BEHAVIOURAL verdict lives in the four cells above. The pins are the
-    ruling's four requirements plus the nav wiring, each named so a future
-    refactor that drops one reddens here."""
-    js = (Path(static_routes.STATIC_DIR) / "js" / "session-refresh.js").read_text()
-    nav = (Path(static_routes.STATIC_DIR) / "js" / "nav.js").read_text()
+def test_the_refresh_plane_records_its_own_reachability_boundary():
+    """The honest current state of the client half, pinned — and it reddens
+    the moment the state changes, which is the whole lesson the string-presence
+    pin could not teach.
 
-    # The plane exists and exposes the hooks nav.js already calls.
+    Why the plane is inert at this face (re-derived at leg 2557, every command
+    in the report): routes/static.py serves exactly three pages — /, /enroll,
+    /enroll-admin — and all three are PRE-SESSION: the login page's calls are
+    the public challenge/assert pair, enrollment rides /api/v1/enroll/browser,
+    and the bootstrap page rides /api/v1/init + /init/complete, both members of
+    the middleware's PUBLIC_PATHS. The post-login pages nav.js names
+    (/dashboard, /credentials, /admin/*) are not served from this tree at all.
+    No served page therefore has a live session for the plane to heal, and
+    arming the bootstrap page would prove nothing.
+
+    So this cell pins the boundary instead of a wiring that does not exist:
+    the module carries the limitation in the root §10 shortcut form, and no
+    served HTML references it. When a session-carrying page ships and loads the
+    module, the html_refs assert below REDDEN — forcing this cell to be replaced
+    with a true reachability cell (served-page -> nav.js -> module -> caller)
+    whose mutation arm must redden when the wiring is reverted. Sensitivity to
+    the served surface, not file presence: that is the review's lesson, built
+    into the pin.
+    """
+    static_dir = Path(static_routes.STATIC_DIR)
+    js = (static_dir / "js" / "session-refresh.js").read_text()
+
+    # The module still carries the ruled semantics (the four requirements).
     assert "window.venyaFetch" in js
     assert "window.startSessionRefresh" in js
     assert "window.stopSessionRefresh" in js
-    # It refreshes the shipped route, and nothing else.
     assert "/api/v1/auth/refresh/browser" in js
     assert "/api/v1/auth/" in js, "the auth-path exclusion must be present"
-    # Single-flight: one in-flight refresh shared by concurrent callers.
     assert "inflightRefresh" in js
     # Retry-once/replay-once, never a loop: the replay is a bare fetch that
     # appears exactly once, and the module contains no loop construct (loop
@@ -275,7 +297,20 @@ def test_shipped_client_wires_the_refresh_hook():
     assert 'RELOGIN_URL = "/"' in js
     assert "window.location.href = RELOGIN_URL" in js
 
-    # nav.js loads the plane on every page that shows the nav, so the
-    # stopSessionRefresh call the logout button already made is now real.
-    assert "/static/js/session-refresh.js" in nav
-    assert "stopSessionRefresh" in nav
+    # The limitation is recorded where a future reader looks: the module itself.
+    assert "shortcut:" in js
+    assert "no served page loads this module yet" in js
+
+    # The current served surface: no HTML page references the module, and nav.js
+    # carries no injection either — a wiring that outruns the served surface is
+    # the dead code this cell exists to refuse.
+    html_refs = [p.name for p in sorted(static_dir.glob("*.html")) if "session-refresh.js" in p.read_text()]
+    assert html_refs == [], (
+        f"a served page now loads the plane — replace this cell with a true "
+        f"reachability cell (served-page -> nav.js -> module -> caller): {html_refs}"
+    )
+    nav = (static_dir / "js" / "nav.js").read_text()
+    assert "session-refresh.js" not in nav, (
+        "nav.js references the module while no served page has a session "
+        "context — that is the dead wiring, and it does not survive"
+    )
