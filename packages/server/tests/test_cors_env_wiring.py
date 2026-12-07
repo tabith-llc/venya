@@ -62,8 +62,10 @@ class TestCorsEnvWiring:
 
         installer = (Path(__file__).resolve().parents[3] / "install-venya-core.sh").read_text()
         assert (
-            'VENYA_CORS__ORIGINS=["https://%s"]' in installer
-        )  # printf writer (config-injection batch, #326) replaced the heredoc spelling; same runtime bytes
+            r"""VENYA_CORS__ORIGINS='[\"https://%s\"]'""" in installer
+        )  # printf writer (config-injection batch, #326); #860 wrapped the value in single
+        # quotes — the JSON array survives shell sourcing intact and pydantic reads the
+        # same value once the dotenv layer strips the surrounding quotes.
         assert "VENYA_CORS_ORIGINS=" not in installer.replace(
             "VENYA_CORS__ORIGINS=", ""
         )  # flat-name negative half unchanged
