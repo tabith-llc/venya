@@ -58,6 +58,22 @@ or the lock, run `scripts/pin-requirements.sh` and commit the regenerated
 files — the pre-commit `requirements-pinned` hook fails otherwise (ticket
 `installer-deps-not-lock-pinned`).
 
+To sync one workspace member instead of the whole workspace, the locked form
+is `uv sync --frozen --package <member>` (for example
+`uv sync --frozen --package server`); when the environment is meant to land
+in a role directory rather than the workspace-root `.venv`, prefix it with
+`UV_PROJECT_ENVIRONMENT=<dir>/.venv` (for example
+`UV_PROJECT_ENVIRONMENT=/path/to/role/.venv uv sync --frozen --package
+server`). And note what `uv pip install` is not: `uv pip install
+packages/<member>` — and `uv pip install --force-reinstall -e
+packages/<member>` — is **not** a locked install. It resolves from the
+member's own dependency ranges and reads no lock, because there is no
+member-level lock to read: exactly one `uv.lock` exists in this repository,
+and it sits at the root. Both routes still work; the `uv pip install` route
+simply does not resolve to the committed lock, so a member installed that
+way can resolve differently from the dependency set the suites run
+against.
+
 **Build the Rust filter extension (required).** The `venya_filter` pyo3
 extension is gitignored and normally built by the executor installer; a
 fresh clone does NOT have it. Without this step the executor suite exits
