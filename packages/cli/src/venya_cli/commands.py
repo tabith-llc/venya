@@ -3395,6 +3395,23 @@ def executor_availability(client: APIClient, args: Any) -> int:
         print(fmt.format(*["-" * w for w in widths]))
         for row in rows:
             print(fmt.format(*row))
+
+        # #785: 'active' is an enrollment word, not a running word — a row that has
+        # never heartbeat has not booted Venya yet (an installer that aborted at the
+        # Docker-auth gate on a first install leaves exactly this shape). Say it
+        # where the operator meets the word: warn-only display; presence stays
+        # single-sourced in the server, and the ONLINE/LAST_HEARTBEAT cells already
+        # tell the honest half — this qualifies the STATUS word beside them.
+        never_booted = [
+            e.get("id", "") for e in executors if e.get("status") == "active" and not e.get("last_heartbeat")
+        ]
+        if never_booted:
+            print(
+                "Note: STATUS 'active' is an enrollment word — "
+                + ", ".join(never_booted)
+                + " has never reported a heartbeat, so nothing is running there yet.",
+                file=sys.stderr,
+            )
         return 0
     except APIClientAuthenticationError as e:
         # #729 discipline: a 401 surfaces as a NAMED refusal with its remedy, not a
