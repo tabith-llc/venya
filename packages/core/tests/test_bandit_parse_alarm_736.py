@@ -68,6 +68,7 @@ repos:
 def _hook_errors(root: Path) -> list[dict]:
     """bandit's ``errors`` list over the hook's own selection of ``root``."""
     recurse, excludes = gen.load_bandit_args(root)
+    # shortcut: judges the declared bandit not the hook env, until a cell ties the config rev to one version
     argv = [sys.executable, "-m", "bandit", "-f", "json", "-q"]
     for target in recurse:
         argv += ["-r", target]
