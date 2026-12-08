@@ -13,9 +13,9 @@ carrying a `nosec` marker and emits it VERBATIM — rows are keyed on file +
 line content, never line numbers, so ordinary edits above a site don't rot
 the doc. Adding/removing/editing a suppression changes the doc -> the
 interlock test (packages/core/tests/test_bandit_suppressions_doc.py) goes
-RED until regenerated:
+RED until regenerated (run from the repository root):
 
-    uv run -p 3.14 --directory packages/core python scripts/gen_bandit_suppressions.py
+    uv run -p 3.14 python packages/core/scripts/gen_bandit_suppressions.py
 
 Scope is the bandit hook's own file set: the `-r`/`-x` args are parsed from
 .pre-commit-config.yaml, so the register and the hook scan the same files by
@@ -140,7 +140,7 @@ def generate() -> str:
         "     Source of truth: every `nosec` marker in the files the pre-commit",
         "     bandit hook scans — all of packages/ minus the hook's own -x exclusions,",
         "     parsed from .pre-commit-config.yaml; git-tracked files only.",
-        "     Regenerate: uv run -p 3.14 --directory packages/core python scripts/gen_bandit_suppressions.py",
+        "     Regenerate (from the repository root): uv run -p 3.14 python packages/core/scripts/gen_bandit_suppressions.py",
         "     Enforced by packages/core/tests/test_bandit_suppressions_doc.py (drift = RED). -->",
         "",
         "Every suppression in the scanned source, verbatim. All entries are intentional —",

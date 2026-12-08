@@ -4,7 +4,7 @@
      Source of truth: every `nosec` marker in the files the pre-commit
      bandit hook scans — all of packages/ minus the hook's own -x exclusions,
      parsed from .pre-commit-config.yaml; git-tracked files only.
-     Regenerate: uv run -p 3.14 --directory packages/core python scripts/gen_bandit_suppressions.py
+     Regenerate (from the repository root): uv run -p 3.14 python packages/core/scripts/gen_bandit_suppressions.py
      Enforced by packages/core/tests/test_bandit_suppressions_doc.py (drift = RED). -->
 
 Every suppression in the scanned source, verbatim. All entries are intentional —

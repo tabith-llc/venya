@@ -188,10 +188,13 @@ class TestTheFloorRefuses:
 
 
 class TestTheResidualIsDescentOnly:
-    def test_the_residual_is_pair_specific_not_blanket(self):
+    def test_the_residual_is_pair_specific_not_blanket(self, monkeypatch):
         """The same token in a different file is an offender — credit follows the pair."""
         file_a, token = ("docs/cli-reference.md", "scripts/gen_cli_reference.py")
-        assert (file_a, token) in private_literals.REFERENCE_RESOLUTION_RESIDUAL
+        # The live residual is empty at this face (leg 2621 lowered it 2->0, the pair's
+        # cites cleaned in the same commit), so the cell plants the pair it exercises:
+        # the property under test is the machinery's, not the current list's.
+        monkeypatch.setattr(pre_tag_scrub, "REFERENCE_RESOLUTION_RESIDUAL", frozenset({(file_a, token)}))
         text = f"Regenerate: `{token}`.\n"
         offenders_a, _r, _d, _p, _f = pre_tag_scrub._reference_resolution(
             [(file_a, text)], _REPO_ROOT, None, "pre-commit"

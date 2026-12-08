@@ -2,7 +2,7 @@
 
 <!-- GENERATED FILE — DO NOT HAND-EDIT.
      Source of truth: packages/cli/src/venya_cli/cli.py create_parser().
-     Regenerate: uv run -p 3.14 --directory packages/cli python scripts/gen_cli_reference.py
+     Regenerate (from the repository root): uv run -p 3.14 python packages/cli/scripts/gen_cli_reference.py
      Enforced by packages/cli/tests/test_cli_reference_doc.py (drift = RED,
      every example argv is parse-validated, every leaf command has >=1 example). -->
 
