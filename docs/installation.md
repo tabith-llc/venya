@@ -618,8 +618,9 @@ runs). The token is handled **stdin-only** — never in process arguments,
 never written by the installer (sbx keeps it in its own credential store
 under the service account's home). Without credentials the installer
 **fails closed**; `VENYA_SKIP_DOCKER_LOGIN=yes` forces a degraded install
-(executor runs, but every sandbox execution fails 503 until
-`sudo -H -u venya sbx login` is done by hand).
+(on a from-scratch host the executor unit does not boot until Docker auth
+exists — the remedy that works is completing `sudo -H -u venya sbx login`
+by hand BEFORE the first boot).
 
 The installer also starts `venya-sandboxd.service` (the sbx daemon,
 persistent across reboots, ordered before `venya-executor.service`) and
@@ -1131,8 +1132,9 @@ only, not a security boundary.
 - **First** `run_command`/`venya run` after an executor install is
   seconds-scale: the installer warms the sbx agent template at install time
   (throwaway sandbox, after Docker auth and policy init). If the warm failed
-  or was skipped (`VENYA_SKIP_DOCKER_LOGIN=yes` degraded install), the first
-  sandbox create pulls the multi-GiB template instead: ~60–90 s on a fast
+  or was skipped (`VENYA_SKIP_DOCKER_LOGIN=yes` degraded install — on a
+  from-scratch host the unit does not boot until Docker auth is complete),
+  the first sandbox create pulls the multi-GiB template instead: ~60–90 s on a fast
   uplink — slow, but inside the timeout chain (executor create cap 240 s <
   relay 300 s < nginx 330 s < client 340 s). On uplinks slower than the
   create cap, the first create fails with an explicit executor-side error;
