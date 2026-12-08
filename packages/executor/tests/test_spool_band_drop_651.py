@@ -155,7 +155,7 @@ class TestParkedSpoolIsBounded:
 
         The interval is patched DOWN for this cell rather than emitting ~1,000 real
         lines: the shipped value is asserted separately in
-        ``test_shipped_interval_is_a_hundred_events``, and what this cell proves is the
+        ``test_shipped_interval_is_one_thousand_events``, and what this cell proves is the
         MECHANISM (no re-statement before the interval, one after it). Emitting 2,000
         lines to test a constant would make the suite slow for no extra truth, since
         every emit re-counts the whole spool.
@@ -177,7 +177,7 @@ class TestParkedSpoolIsBounded:
         finally:
             log.shutdown()
 
-    def test_shipped_interval_is_a_hundred_events(self):
+    def test_shipped_interval_is_one_thousand_events(self):
         """The constant itself, pinned so patching it in the cell above cannot hide a
         shipped value that drifted to 0 (which would put the flood right back)."""
         assert _SPOOL_RESTATE_EVERY_EVENTS == 1_000
