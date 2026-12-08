@@ -359,6 +359,14 @@ at the context build. The renewal-side rule is written up once in
 [cert-rotation-runbook.md](cert-rotation-runbook.md) §0; this section points at it
 rather than restating it.
 
+An admin verb reads three inputs that live in three places, and no single file holds them:
+the credential pair and the CA passphrase in **`/etc/venya/venya-core.env`**
+(`VENYA_ADMIN_CERT`, `VENYA_ADMIN_KEY`, `VENYA_ADMIN_CA_KEY_PASSPHRASE`); the TLS anchor
+the CLI will actually read in **`$SSL_CERT_FILE`, or the `ca.crt` beside its `config.json`**
+— never in the host's system trust store; and the database URL in **`/opt/venya/.env`**.
+That last file is POSIX-sh-sourceable: every value it holds is single-quoted (ticket 860), so
+`set -a; . /opt/venya/.env; set +a` yields the same values the server reads.
+
 - The **CLI** — run it as the `venya` service account. This is the shape the core
   installer's closing banner prints, and every part of it is load-bearing:
 

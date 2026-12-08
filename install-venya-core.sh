@@ -2040,7 +2040,10 @@ if [ "$CORE_ENV_PRESERVED_COUNT" -gt 0 ]; then
     echo ""
 fi
 echo "Next steps:"
-echo "  1. Verify health (on this host — the core installer puts the Venya CA in its system trust store): curl -sS https://$CORE_HOSTNAME/api/v1/health"
+echo "  1. Verify health (on this host — the core installer puts the Venya CA in its system trust store, so curl and a browser here verify it): curl -sS https://$CORE_HOSTNAME/api/v1/health"
+echo "     The venya CLI never reads a system trust store: it reads SSL_CERT_FILE, then the CA"
+echo "     'venya setup' writes beside its config. On a workstation run 'venya setup <core>' first"
+echo "     (docs/installation.md) — that is the anchor the CLI accepts."
 echo "  2. Enroll admin: open https://$CORE_HOSTNAME/enroll-admin in browser"
 echo "  3. Mint an executor enrollment token (command above) with the admin"
 echo "     credential."
