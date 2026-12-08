@@ -567,7 +567,7 @@ capability is ever ruled, this entry is replaced by its own row rather than soft
 
 ### The root certificate authority expires on a fixed day, ten years out, and nothing warns before it
 
-Status: known limitation in beta · Target: no date set · Tracked as: `features/root-ca-ten-year-expiry-alarm-and-reroot.md` (s132 filing — warn-before-expiry and rotate-in-place, a capability item on a defects-only board, so it correctly has no GitLab row) · and GitLab **#661** (`root-ca-validity-duplicated-installer-literal-vs-constant`, `severity/medium`), which is the one *shipped* defect in this area: the same lifetime number is written at four mint sites with no interlock
+Status: known limitation in beta · Target: no date set · Tracked as: the project's internal feature register — not shipped with a release — entry `root-ca-ten-year-expiry-alarm-and-reroot` (s132 filing — warn-before-expiry and rotate-in-place, a capability item on a defects-only board, so it correctly has no GitLab row) · and GitLab **#661** (`root-ca-validity-duplicated-installer-literal-vs-constant`, `severity/medium`), which is the one *shipped* defect in this area: the same lifetime number is written at four mint sites with no interlock
 
 **Who is affected:** every deployment, on a day that is set the moment the certificate authority
 is first minted. It is not an edge case and it is not rare — it is only far away, and it is the
@@ -605,9 +605,9 @@ it. The retirement path is the certificate-authority rotation in
 so it is a scheduled maintenance event, not something to reach for on the afternoon the root dies.
 Plan against your own install date, not against any date written here.
 
-**What changes at beta+:** the capability filing now exists —
-`features/root-ca-ten-year-expiry-alarm-and-reroot.md` carries the alarm and the rotate-before-the-date
-expectation, with four decisions still open and no target date. **No GitLab issue row was created for
+**What changes at beta+:** the capability filing now exists — the project's internal feature register,
+not shipped with a release, carries it as `root-ca-ten-year-expiry-alarm-and-reroot` and holds the
+alarm and the rotate-before-the-date expectation, with four decisions still open and no target date. **No GitLab issue row was created for
 that alarm capability, and none is owed**: the board takes defects only, and a decade-horizon maintenance gap is a
 capability item. One adjacent thing *does* have a row, and it is not this limitation: GitLab **#661**
 (`root-ca-validity-duplicated-installer-literal-vs-constant`) tracks the lifetime value being duplicated across
@@ -794,9 +794,9 @@ dial takes.
 
 ### The age-out date this product publishes for administrator credentials is computed from shipped constants, and has never been observed on a running guest
 
-Status: known limitation in beta · Target: not scheduled, no date set · Tracked as: the
-workspace carrier `features/RF-11-rollout-ageout-docs.md`, whose own status line reads *landed in
-part — not proven, not closed*.
+Status: known limitation in beta · Target: not scheduled, no date set · Tracked as: the project's
+internal feature register (not shipped with a release), entry `RF-11-rollout-ageout-docs`, whose own
+status line reads *landed in part — not proven, not closed*.
 
 **What the limitation is:** the age-out date an operator can read for an administrator credential is
 **derived, not measured**. It comes from the shipped lifetimes — `EXECUTOR_VALIDITY_DAYS` (30) and
@@ -879,9 +879,9 @@ is deleted rather than softened when it does.
 ### Beta1's installers need internet: air-gapped installation is marked "coming soon", and no release is scheduled to carry it
 
 Status: known limitation in beta · Target: not scheduled — the carrying version is not
-ruled, and this entry names no version for it · Tracked as: the workspace feature row
-`features/air-gapped-installation.md` (class `critical`), with GitLab **#5** as its closed
-predecessor history (the original "Fully offline installation method" row, `status/deferred`).
+ruled, and this entry names no version for it · Tracked as: the project's internal feature register
+(not shipped with a release), entry `air-gapped-installation` (class `critical`), with GitLab **#5**
+as its closed predecessor history (the original "Fully offline installation method" row, `status/deferred`).
 
 **What the limitation is:** a beta1 install needs an outbound network path on the installing
 host — the installers fetch a Python 3.14 toolchain and package dependencies at install time
@@ -1003,8 +1003,8 @@ page claims the served-core recovery proof was run; that ask belongs to the trac
 ### Beta publishes no sizing table: the concurrency default is 1, and the load curve that would justify any higher number has not been run
 
 Status: known limitation in beta · Target: not scheduled — the bench needs a hand-driven run at a
-served console · Tracked as: the workspace carrier `features/RF-5-capacity-benchmark.md`
-(`class: REFACTOR — console bench`), whose publishable sizing table is out of beta scope (2026-10-14).
+served console · Tracked as: the project's internal feature register (not shipped with a release),
+entry `RF-5-capacity-benchmark` (`class: REFACTOR — console bench`), whose publishable sizing table is out of beta scope (2026-10-14).
 
 **What the limitation is:** the shipped default is `max_concurrent_commands = 1` — one relayed command
 at a time per executor, which is the sequential posture beta ships. **The mechanism above that value is

@@ -36,7 +36,7 @@ You operate infrastructure through Venya. Four MCP tools: `list_executors`,
    Never decode, work around, or re-request it.
 4. **Commands:** use absolute binary paths (`/usr/bin/ssh`, `/bin/cat`).
    A command name that does not resolve on the executor's PATH into a trusted
-   directory is refused (503) — that catches most shell builtins (`cd`, `export`,
+   directory is refused (422) — that catches most shell builtins (`cd`, `export`,
    `source`, `eval`), but NOT ones that have a real binary of the same name
    (`echo`, `true`, `test` pass). Never rely on shell syntax. Hostnames resolve
    only if the operator allowlisted them as hostnames — otherwise use IP addresses.

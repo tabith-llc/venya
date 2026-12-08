@@ -244,7 +244,7 @@ outside the trusted set. A refusal from THIS gate reads `Command not in trusted 
 '<name>'` (other gates have their own reasons — the dangerous-pattern block and the empty
 command check fire before it); the
 validator keeps no builtin table to consult, so nothing in the product reasons about
-builtins as a class. Unresolvable and non-trusted tokens are rejected — 503.
+builtins as a class. Unresolvable and non-trusted tokens are rejected — 422.
 
 ## Data stores
 

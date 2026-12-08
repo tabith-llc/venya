@@ -1143,7 +1143,7 @@ only, not a security boundary.
 - `503` with `global network policy has not been initialized`: run
   `sudo -H -u venya sbx policy init deny-all` on the executor (the
   installer does this automatically since the 2026-09 fix).
-- `503` on otherwise-valid commands: the executor's trusted-path validation
+- `422` on otherwise-valid commands: the executor's trusted-path validation
   requires commands to resolve into trusted directories (`/usr/bin`,
   `/usr/sbin`, `/bin`, `/sbin`) — absolute paths like `/bin/echo` always
   qualify; bare names are resolved via PATH and accepted if they land in a
