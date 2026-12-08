@@ -69,6 +69,14 @@ that existed in one place and was applied in another.
 nothing to read is worse than no guard: it advertises coverage it does not have. Every
 stage routes through ``_verdict``, which enforces ``MIN_FILES`` and reports how many
 files it actually read.
+
+**A second rule rides the same walk: reference resolution (#693 AC3).** Every
+``features/…`` or repo-relative path token in ``docs/**`` must resolve against the tree the
+stage judges — ``git ls-tree`` at the tag candidate ref (the criterion's face at cut hour),
+the working tree at ``pre-commit`` and ``scan``. The bundle face defers it — an unpacked
+archive is not a tree to resolve against — and says so on its verdict. The token shape and
+the descent-only residual live in ``private_literals``; the class's own floor is the same
+law as above: a run that reads zero ``docs/**`` files refuses, not passes.
 """
 
 from __future__ import annotations
@@ -95,6 +103,8 @@ from private_literals import (
     INTERLOCK_FILENAME,
     LOOPBACK_ADDRESS,
     PRIVATE_LITERALS_FILENAME,
+    REFERENCE_RESOLUTION_RESIDUAL,
+    REFERENCE_TOKEN,
     SHIPPED_REFS_BASELINE,
     SHIPPED_SURFACE,
     UNREACHABLE_ISSUE_REF,
@@ -378,6 +388,103 @@ def ref_items(root: Path, ref: str) -> list[tuple[str, str]]:
     return items
 
 
+def _reference_resolution(
+    items: list[tuple[str, str]], root: Path, ref: str | None, stage: str
+) -> tuple[list[str], str | None, int, frozenset[tuple[str, str]], str]:
+    """The #693 AC3 class: (offenders, refusal, docs_scanned, dangler_pairs, face_name).
+
+    Every ``features/…`` or repo-relative path token in ``docs/**`` must resolve against
+    the tree the stage judges: at ``pre-tag`` that is ``git ls-tree`` at the tag candidate
+    ref (the criterion's face — a dirty worktree cannot flatter it), at ``pre-commit`` and
+    ``scan`` the working tree on disk (the stage's own face; ``scan`` keeps its no-git
+    contract). The ``bundle`` face does not call this — an unpacked archive is not a tree
+    to resolve against — and says so on its verdict instead.
+
+    A dangling token is an offender unless the (file, token) pair sits in
+    ``REFERENCE_RESOLUTION_RESIDUAL``, the descent-only grandfather for the cites that
+    ship dangling today: those print as credits on every verdict and the interlock cell
+    holds the list to set equality with the tree, in both directions.
+
+    The floor: a run that reads ZERO ``docs/**`` files while the surface holds files
+    REFUSES (the criterion's words: a check that scans nothing must refuse, not pass).
+    An EMPTY surface is left to ``_verdict``'s own empty refusal, which names the surface
+    globs the symmetry test pins.
+    """
+    docs_items = [(rel, text) for rel, text in items if rel.startswith("docs/")]
+    if not docs_items:
+        if not items:
+            return [], None, 0, frozenset(), "nothing"
+        return (
+            [],
+            (
+                "REFUSED: reference-resolution class (#693 AC3) read ZERO docs/** files while the "
+                f"surface holds {len(items)} file(s) — the docs root moved or an exclusion swallowed "
+                "it. A check that scans nothing must refuse, not pass.\n"
+            ),
+            0,
+            frozenset(),
+            "nothing",
+        )
+    if stage == "pre-tag" and ref:
+        listing = _git(["git", "ls-tree", "-r", "--name-only", ref], root)
+        if listing.returncode != 0:
+            return (
+                [],
+                (
+                    f"REFUSED: cannot read ref {ref!r} for reference resolution — "
+                    f"{listing.stderr.strip() or 'no such ref'}\n"
+                ),
+                len(docs_items),
+                frozenset(),
+                f"ls-tree at ref {ref}",
+            )
+        tree = set(listing.stdout.splitlines())
+        face = f"ls-tree at ref {ref}"
+
+        def resolves(token: str) -> bool:
+            return token in tree
+
+    else:
+        face = f"the working tree at {root}"
+        cache: dict[str, bool] = {}
+
+        def resolves(token: str) -> bool:
+            if token not in cache:
+                cache[token] = (root / token).exists()
+            return cache[token]
+
+    offenders: list[str] = []
+    danglers: set[tuple[str, str]] = set()
+    for rel, text in docs_items:
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for match in REFERENCE_TOKEN.finditer(line):
+                token = match.group(1)
+                if resolves(token):
+                    continue
+                danglers.add((rel, token))
+                if (rel, token) not in REFERENCE_RESOLUTION_RESIDUAL:
+                    offenders.append(
+                        f"reference-resolution: {rel}:{lineno} -> '{token}' does not resolve against {face}"
+                    )
+    return offenders, None, len(docs_items), frozenset(danglers), face
+
+
+def _reference_line(docs_scanned: int, danglers: frozenset[tuple[str, str]]) -> str:
+    """What the reference-resolution class read and tolerated, on EVERY tree verdict.
+
+    Same law as the loopback and residual lines: a green run that says nothing reads
+    identical to one that never looked, and a residual it does not name is a residual no
+    one can vote on. The bundle face defers the class and says so on its own line.
+    """
+    credited = len(danglers & REFERENCE_RESOLUTION_RESIDUAL)
+    return (
+        f"  reference-resolution (#693 AC3): {docs_scanned} docs/** file(s) scanned; "
+        f"{len(danglers)} dangling (file, token) pair(s), {credited} credited by the descent-only "
+        f"residual in {PRIVATE_LITERALS_FILENAME} (it may only ever shrink — lower it in the "
+        "commit that cleans each cite).\n"
+    )
+
+
 def _in_surface(rel: str) -> bool:
     """Is a repo-relative path part of the shipped text surface?
 
@@ -413,13 +520,14 @@ def _verdict(
     stage: str,
     target: str,
     classes: dict[str, re.Pattern[str]],
+    ref_offenders: list[str] | None = None,
 ) -> tuple[int, str]:
     """The single pass/fail decision, shared by every stage.
 
-    Three ways to fail, and only one way to pass, checked in this order:
-    offenders first (a real hit is never reported as a size complaint), then the empty
-    list, then the floor. An empty surface is a BROKEN GUARD, not a clean tree, and a
-    guard that passes on nothing advertises coverage it never had.
+    Ways to fail, and the only way to pass, checked in this order: offenders first (a real
+    hit is never reported as a size complaint), then the dangling-reference block (#693
+    AC3), then the empty list, then the floor. An empty surface is a BROKEN GUARD, not a
+    clean tree, and a guard that passes on nothing advertises coverage it never had.
     """
     if offenders:
         # FIRST, before any size question: a detected identifier is reported even if
@@ -458,6 +566,18 @@ def _verdict(
             "  same table is what the pytest interlock reads, so the two cannot disagree.\n"
             "  Do NOT add an exclusion to make this pass, and do not reach for --no-verify:\n"
             f"  the interlock cell in {INTERLOCK_FILENAME} runs the same rule from the suite.\n"
+        )
+    if ref_offenders:
+        listed = "\n".join(f"    - {o}" for o in sorted(ref_offenders))
+        return 1, (
+            f"ERROR: {len(ref_offenders)} dangling reference token(s) in docs/** at {target} (refs #693 AC3).\n\n"
+            f"{listed}\n\n"
+            "  Every `features/…` or repo-relative path token in the shipped docs must resolve\n"
+            "  against the tree this stage judges. The descent-only residual in\n"
+            f"  {PRIVATE_LITERALS_FILENAME} credits the pairs that ship dangling today and prints\n"
+            "  on every verdict — it may only ever shrink, and the interlock cell holds it to set\n"
+            "  equality with the tree. Do NOT widen the residual to make this pass: clean the cite,\n"
+            "  or point it at a path that ships.\n"
         )
     if not items:
         return 1, (
@@ -697,8 +817,13 @@ def run(
                 + _member_spans(items, classes)
                 + "\n"
             )
-        return rc, output + _loopback_line(items) + _shrink_note(
-            "scan", "HEAD", "no-face", "the archive's own baseline"
+        return (
+            rc,
+            output
+            + _loopback_line(items)
+            + "  reference-resolution (#693 AC3): NOT judged here — an unpacked archive is not a\n"
+            "    tree to resolve against; the ref that builds the bundle is judged at --stage pre-tag.\n"
+            + _shrink_note("scan", "HEAD", "no-face", "the archive's own baseline"),
         )
     if stage == "pre-tag":
         if not ref:
@@ -746,15 +871,25 @@ def run(
     offenders = scan_texts(items, recorded, classes) + _inflation_offenders(
         recorded, at_parent, baseline_face, root, parent, parent_state
     )
-    rc, output = _verdict(items, offenders, stage, target, classes)
+    ref_offenders, ref_refusal, ref_docs, ref_danglers, _ref_face = _reference_resolution(items, root, ref, stage)
+    if ref_refusal:
+        # The class's floor refuses fail closed — and any private-identifier hit still
+        # prints behind it: a finding is never hidden by a size complaint, the same order
+        # _verdict keeps.
+        behind = _verdict(items, offenders, stage, target, classes)[1] if offenders else ""
+        return 1, ref_refusal + behind
+    rc, output = _verdict(items, offenders, stage, target, classes, ref_offenders=ref_offenders)
     # The shrink rule states what it did on every verdict, including the ones it did not
     # decide: a stage that skipped a comparison in silence is the face leg 1657 closes.
     # The loopback count rides the same rule — every verdict, whatever it decided — and so does
     # the deferral line: a stage that judges fewer classes says which, and where the rest live.
+    # And so does the reference-resolution line: what it read and what it tolerated, every
+    # verdict, whatever it decided.
     return (
         rc,
         output
         + _loopback_line(items)
+        + _reference_line(ref_docs, ref_danglers)
         + _deferral_line(stage)
         + _shrink_note(stage, parent, parent_state, baseline_face),
     )
