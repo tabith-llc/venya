@@ -1226,6 +1226,14 @@ serial would be a ledger of noise in which a real attempt could hide.
 
 ---
 
+### A `clientPin`-only security key makes the guarded-command cells interactive-only
+
+Status: known limitation in beta — the key class's own shape, not a defect in the build · Target: not scheduled · Tracked as: ticket 728
+
+**What the limitation is:** a `clientPin`-only key — one that advertises the client PIN capability and no built-in UV — proves the operator through the key's PIN, and the CLI asks that PIN through the terminal. Authentication is evaluated before the command guard, and the guard itself lives on the executor face, so a caller that cannot complete the ceremony never reaches a guard verdict: with such a key the guard cells can only be observed from an interactive terminal. A card or runbook that assumes those cells run unattended with a `clientPin`-only key is writing a result it cannot get. The CLI now refuses the attempt with one line naming the door — `venya login <user-id>` in a terminal, and the config file the session is stored in — before it announces the ceremony, so the ordering is visible on screen rather than discovered mid-ceremony.
+
+---
+
 ## How to read an entry, and how this list is maintained
 
 Each entry gives: what you will hit, whether it is fixed-targeted or open, the issue that

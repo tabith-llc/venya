@@ -278,7 +278,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
 #: re-derives it to 1228. The #725 leg expanded the abbreviated TLS-key cites of the live entry
 #: above to full paths and re-wrapped that sentence across one more line, so the heading sits at
 #: 1229 — read from the page, the heading's own line, never from a message.
-DATED_BLOCK_FIRST_PAGE_LINE = 1229
+DATED_BLOCK_FIRST_PAGE_LINE = 1237
 
 #: Tokens deliberately outside the pin set, with the reason. Anything else that is neither
 #: manifest nor dated makes the guard RED rather than being quietly skipped.

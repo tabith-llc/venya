@@ -294,6 +294,11 @@ def run_command(args: Any) -> int:
             client.close()
             return 1
         user_id = getattr(args, "user_id", None)
+        refusal = _headless_pin_ceremony_refusal(client)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            client.close()
+            return 1
         try:
             print("Authenticating with security key...")
             client.authenticate(user_id=user_id)
@@ -381,6 +386,32 @@ def _win_ceremony_hint(kind: str) -> str | None:
         "Windows: TWO dialogs will open, in order — FIRST verify with your "
         "REGISTERED key (elevation), THEN insert the NEW key you are enrolling "
         "when the registration dialog opens (about 60 s total)."
+    )
+
+
+def _headless_pin_ceremony_refusal(client: APIClient) -> str | None:
+    """One-line refusal for the ceremony class a terminal-less caller cannot answer (#728).
+
+    A clientPin-only key is asked for its PIN through the terminal; with no
+    terminal attached the assertion is refused after the announcement — so the
+    ordering test runs BEFORE the "Authenticating" print: one clean line that
+    names the door, instead of a promise followed by a discovery. Returns None
+    when a terminal is attached or the attached key is not that class, so
+    every other path — a key that needs no PIN, a session token already
+    present — proceeds exactly as today. Names a path and a command, never a
+    value.
+    """
+    if sys.stdin.isatty():
+        return None
+    from .fido2_client import attached_key_needs_terminal_pin
+
+    if not attached_key_needs_terminal_pin():
+        return None
+    return (
+        "Error: this security key needs its PIN, and no terminal is attached to ask for it — "
+        "nothing was sent and no security key was touched. Run `venya login <user-id>` in a "
+        "terminal; the session is stored in "
+        f"{client.config.config_file} (set VENYA_CONFIG to point elsewhere)."
     )
 
 
@@ -2369,6 +2400,10 @@ def cmd_admin_cert_renew(client: APIClient, args: Any) -> int:
         # One elevation ceremony, then exactly ONE mint request. The token is spent
         # mid-handler server-side, so a spent token is never re-presented: any retry
         # re-runs _elevate or refuses.
+        refusal = _headless_pin_ceremony_refusal(client)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 1
         print("Authenticating with security key for elevation...")
         hint = _win_ceremony_hint("assertion")
         if hint:
@@ -6218,6 +6253,10 @@ def cmd_admin_revoke_admin_cert(client: APIClient, args: Any) -> int:
         print("This revokes one admin certificate, and the revoke is final for that credential.")
         extra_headers: dict[str, str] | None = None
         if bearer_present:
+            refusal = _headless_pin_ceremony_refusal(client)
+            if refusal:
+                print(refusal, file=sys.stderr)
+                return 1
             print("Authenticating with security key for elevation...")
             hint = _win_ceremony_hint("assertion")
             if hint:
