@@ -114,6 +114,33 @@ class CliInteraction(UserInteraction):
         return True
 
 
+def attached_key_needs_terminal_pin() -> bool:
+    """True when the attached key is the clientPin-only class (#728).
+
+    That class proves the operator through the key's PIN, and the assertion
+    path asks for it through this terminal (``CliInteraction.request_pin``),
+    so a caller with no terminal cannot complete the ceremony. This mirrors
+    the capability dispatch in ``Fido2Auth._get_assertion``: built-in UV goes
+    the high-level path, clientPin-only goes the PIN-prompt path.
+
+    Reads device info only — no ceremony is spent and nothing is sent to the
+    server. Returns False when no key is found, the key has built-in UV, the
+    platform draws its own dialogs (win32), or the key cannot be read: those
+    paths do not prompt through this terminal, so the caller proceeds exactly
+    as today. A pre-flight may never become the new failure mode.
+    """
+    if sys.platform == "win32":
+        return False
+    try:
+        devices = list(list_devices())
+        if not devices:
+            return False
+        info = Ctap2(devices[0]).info
+    except Exception:  # unreadable means "not provably PIN-only"; the ceremony names device problems itself
+        return False
+    return bool(info.options.get("clientPin")) and not info.options.get("uv")
+
+
 def _b64url_encode(data: bytes) -> str:
     """Encode bytes to base64url without padding."""
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")

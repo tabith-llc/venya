@@ -203,15 +203,15 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/cli/src/venya_cli/cli.py:577": (L, '"split-ca-key"', 1, "pin"),
     "packages/executor/src/executor/config.py:422": (CFG, "relay_client_ids: list[str] = Field(", 1, "pin"),
     # ---- the two live NoEncryption() writers and the four comments
-    "packages/cli/src/venya_cli/commands.py:2447": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
+    "packages/cli/src/venya_cli/commands.py:2482": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
     "packages/core/src/core/iam/models.py:751": (M, "class CoreRelayCredential", 1, "pin"),
-    "packages/cli/src/venya_cli/commands.py:3810": (
+    "packages/cli/src/venya_cli/commands.py:3845": (
         CM,
         "NoEncryption(), an executor private key in the clear beside the cert",
         1,
         "pin",
     ),
-    "packages/cli/src/venya_cli/commands.py:4247": (
+    "packages/cli/src/venya_cli/commands.py:4282": (
         CM,
         "the renew path wrote NoEncryption(): an executor private key",
         1,
@@ -278,7 +278,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
 #: re-derives it to 1228. The #725 leg expanded the abbreviated TLS-key cites of the live entry
 #: above to full paths and re-wrapped that sentence across one more line, so the heading sits at
 #: 1229 — read from the page, the heading's own line, never from a message.
-DATED_BLOCK_FIRST_PAGE_LINE = 1229
+DATED_BLOCK_FIRST_PAGE_LINE = 1237
 
 #: Tokens deliberately outside the pin set, with the reason. Anything else that is neither
 #: manifest nor dated makes the guard RED rather than being quietly skipped.

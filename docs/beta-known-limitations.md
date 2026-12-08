@@ -631,8 +631,8 @@ key-custody paths, not day-to-day use. The stored files are `0600` and root- or
 different reasons. The count is live call sites, not grep hits —
 `git grep -n 'NoEncryption()' <ref> -- 'packages/*/src/*'` returns **six lines** at this anchor,
 and four of them are comments, not calls: three sit inside writers that now encrypt
-(`cmd_admin_cert_renew`, `packages/cli/src/venya_cli/commands.py:2447`; `executor_register`,
-`packages/cli/src/venya_cli/commands.py:3810`; `executor_cert_renew`, `packages/cli/src/venya_cli/commands.py:4247`, each describing the shape the
+(`cmd_admin_cert_renew`, `packages/cli/src/venya_cli/commands.py:2482`; `executor_register`,
+`packages/cli/src/venya_cli/commands.py:3845`; `executor_cert_renew`, `packages/cli/src/venya_cli/commands.py:4282`, each describing the shape the
 writer replaced) and one is the `key_passphrase` module docstring
 (`packages/executor/src/executor/key_passphrase.py:10`), which says outright that the executor leaf
 key *used to* be serialized that way. The two that remain are the pair below. Re-derive it that
@@ -1223,6 +1223,14 @@ string authoritative inside the store — the false-statement class the default-
 in the code's own words: "revoking the unknown is how a store becomes an allowlist." The attempt
 reaches the caller at the call and nowhere else, by design; a ledger that heard of every unknown
 serial would be a ledger of noise in which a real attempt could hide.
+
+---
+
+### A `clientPin`-only security key makes the guarded-command cells interactive-only
+
+Status: known limitation in beta — the key class's own shape, not a defect in the build · Target: not scheduled · Tracked as: ticket 728
+
+**What the limitation is:** a `clientPin`-only key — one that advertises the client PIN capability and no built-in UV — proves the operator through the key's PIN, and the CLI asks that PIN through the terminal. Authentication is evaluated before the command guard, and the guard itself lives on the executor face, so a caller that cannot complete the ceremony never reaches a guard verdict: with such a key the guard cells can only be observed from an interactive terminal. A card or runbook that assumes those cells run unattended with a `clientPin`-only key is writing a result it cannot get. The CLI now refuses the attempt with one line naming the door — `venya login <user-id>` in a terminal, and the config file the session is stored in — before it announces the ceremony, so the ordering is visible on screen rather than discovered mid-ceremony.
 
 ---
 
