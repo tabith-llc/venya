@@ -103,6 +103,34 @@ def _gate_wording_problems(text: str, label: str) -> list[str]:
     return problems
 
 
+# --- #721 AC3: the refusal-status pair guard -------------------------------------------
+# The relay /execute dispatch answers exactly two of these numbers, cited by symbol in
+# packages/executor/src/executor/relay_listener.py: its `except CommandRejected` handler
+# replies self._reply(422, {"detail": str(exc)}) for a pre-run refusal, and its
+# `except Exception` handler replies self._reply(503, {"detail": "execution failed"}) for
+# an execution failure. Refusal is 422 with the reason; execution failure is 503. The two
+# cannot collapse into one number without one of the halves going missing here.
+def _status_pair_problems(text: str) -> list[str]:
+    """Empty list = the text states the pair the code answers. Anything else names the drift."""
+    problems = []
+    refusal_sentences = [s for s in _sentences(text) if _REFUSAL_VERB.search(s)]
+    if not any(re.search(r"\b422\b", s) for s in refusal_sentences):
+        problems.append(
+            "no sentence states 422 for a command refusal — the relay /execute dispatch "
+            "answers a pre-run refusal from its `except CommandRejected` handler with "
+            'self._reply(422, {"detail": str(exc)}); 503 where 422 belongs is the '
+            "#721 drift this cell exists to catch"
+        )
+    execution_sentences = [s for s in _sentences(text) if re.search(r"\b503\b", s) and s not in refusal_sentences]
+    if not execution_sentences:
+        problems.append(
+            "no sentence states 503 for an execution failure — the relay /execute "
+            "dispatch answers it from its `except Exception` handler with "
+            'self._reply(503, {"detail": "execution failed"}); the pair has collapsed'
+        )
+    return problems
+
+
 def _block() -> str:
     text = DOC.read_text()
     m = re.search(r"<!-- snippet-start -->(.*)<!-- snippet-end -->", text, re.DOTALL)
@@ -135,7 +163,10 @@ class TestAgentPromptsDocPinned:
             "[REDACTED:",  # marker format (filter.rs contract)
             "/run/secrets/venya",  # injection path contract (a2 resolved-usage)
             "usage",  # the ready-to-run template flow
-            "503",  # status code for refusals (wording truth is guarded below)
+            # 503 is the execution-failure number (relay_listener.py, `except Exception`
+            # handler); a refusal answers 422 — the pair is pinned by
+            # TestRefusalStatusPair below, and the wording truth by TestCommandGateWording.
+            "503",
             "401",  # human re-authentication rule
         ):
             assert needle in block, f"snippet lost the '{needle}' contract claim"
@@ -200,9 +231,46 @@ class TestCommandGateWording:
     def test_guard_does_not_flag_the_honest_form_alone(self):
         # Positive control for the negative control: the true sentence, same shape, same
         # verbs — if this went red the detector is blind to negation, not to drift.
+        # It carries the corrected #721 pair (refusal 422, execution failure 503) so the
+        # fixture that models honesty no longer encodes the old refusal number.
         honest = (
-            "Commands: a name that does not resolve into a trusted directory is refused (503); "
-            "builtins are not a refused class, and `echo` has a real binary and passes."
+            "Commands: a name that does not resolve into a trusted directory is refused (422); "
+            "builtins are not a refused class, and `echo` has a real binary and passes. "
+            "Sandbox execution failures return 503."
         )
         assert not _class_assertions(honest), _class_assertions(honest)
         assert not _gate_wording_problems(honest, "honest block")
+        assert not _status_pair_problems(honest), _status_pair_problems(honest)
+
+
+class TestRefusalStatusPair:
+    """#721 AC3: the paste block pins BOTH halves of the pair the code answers.
+
+    The needle test above asked only that "503" appeared, so the block could state the
+    wrong refusal number and stay green — which is how the #721 drift shipped. These
+    cells read the pair: refusal 422, execution failure 503.
+    """
+
+    def test_paste_block_pins_both_halves_of_the_pair(self):
+        problems = _status_pair_problems(_block())
+        assert not problems, "\n".join(problems)
+
+    # Paired negative (root §2): a guard that cannot redden is not a guard. Both collapse
+    # forms must go red — the old refusal number (503 where 422 belongs, the #721 drift)
+    # and an execution failure called 422.
+    COLLAPSED_PAIRS = (
+        pytest.param(
+            "A command name that does not resolve into a trusted directory is refused (503). "
+            "On 503: surface the error to your human verbatim.",
+            id="refusal-drifted-to-503",
+        ),
+        pytest.param(
+            "A command name that does not resolve into a trusted directory is refused (422). "
+            "On 422: surface the error to your human verbatim.",
+            id="exec-failure-called-422",
+        ),
+    )
+
+    @pytest.mark.parametrize("block", COLLAPSED_PAIRS)
+    def test_pair_guard_goes_red_on_a_collapsed_number(self, block):
+        assert _status_pair_problems(block), "pair guard stayed green over a collapsed status pair"
