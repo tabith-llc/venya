@@ -9,6 +9,7 @@
 import argparse
 import sys
 from datetime import UTC
+from typing import NoReturn
 
 from venya_cli.api_client import cli_version_line
 
@@ -30,13 +31,33 @@ class _VersionAction(argparse._VersionAction):
         parser.exit()
 
 
+class _VenyaArgumentParser(argparse.ArgumentParser):
+    """The store subcommand's missing-key error names the -- rescue.
+
+    The greedy nargs="+" --roles list consumes the positionals when --roles is
+    typed first, and argparse's bare "required: key" error then blames the
+    operator for an argument they passed. The hint rides the error only on the
+    store parser (its prog ends with " store"); every other subcommand's error
+    path is argparse's own, unchanged.
+    """
+
+    def error(self, message: str) -> NoReturn:
+        if self.prog.endswith(" store") and message == "the following arguments are required: key":
+            message += (
+                " — a leading --roles list consumes the positionals; "
+                "separate roles from key/value with --, or type key/value before --roles"
+            )
+        super().error(message)
+
+
 def create_parser() -> argparse.ArgumentParser:
     """Create the main CLI argument parser.
 
     Commands:
         venya setup <corename>                  # Save server URL + install core CA cert
         venya init <user_id>                    # Bootstrap
-        venya store <key> [value]               # Store a secret
+        venya store <key> [value] --roles <roles>  # Store a secret (--roles required;
+        #                                           see 'venya store --help' for the -- form)
         venya get <key>                         # Retrieve a secret
         venya list [prefix]                     # List secrets
         venya delete <key>                      # Delete a secret
@@ -75,7 +96,7 @@ def create_parser() -> argparse.ArgumentParser:
         help="Print the CLI version and the face it was built from, then exit",
     )
 
-    subparsers = parser.add_subparsers(dest="command", help="Available commands")
+    subparsers = parser.add_subparsers(dest="command", help="Available commands", parser_class=_VenyaArgumentParser)
 
     # init
     init_parser = subparsers.add_parser("init", help="Bootstrap the core")
@@ -132,6 +153,18 @@ def create_parser() -> argparse.ArgumentParser:
         "--usage",
         default=None,
         help="Command template for humans/agents; reference the secret only via {secret_path} (e.g. 'sshpass -f {secret_path} ssh user@host cmd')",
+    )
+
+    # The auto-generated usage line presents "--roles ROLES [ROLES ...] key [value]",
+    # an order this parser misparses: a leading --roles list greedily consumes the
+    # positionals, and the "required: key" error it produces never names the -- rescue.
+    # The usage line now presents the order that PARSES, and the failure names the
+    # separator itself. The usage string is a hand-carried list (and argparse adds the
+    # "usage: " prefix itself), so test_cli_store.py pins it against the parser's own
+    # options — adding an option here without adding it there goes red.
+    store_parser.usage = (
+        "venya store [-h] key [value] --roles ROLES [ROLES ...] "
+        "[--key-version KEY_VERSION] [--metadata METADATA] [--shape SHAPE] [--usage USAGE]"
     )
 
     # get
