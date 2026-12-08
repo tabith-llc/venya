@@ -116,6 +116,19 @@ repos:
         pass_filenames: false
         always_run: true
 
+      # Refs #724: every license header names the license the way LICENSE names it. One regex,
+      # defined once in the script, read by BOTH doors — this entry and the pytest cell that
+      # loads it (a hook is bypassed by --no-verify and absent from a fresh clone). Stdlib-only,
+      # never invokes `uv`, writes nothing (the #627 class), `always_run` because the walk
+      # covers the whole tree, not the staged files. The second door is packages/executor/tests/
+      # test_license_header_canonical_724.py.
+      - id: license-header-canonical
+        name: license header canonical name (whole tree, #724)
+        entry: python3 scripts/check_license_header_canonical.py
+        language: system
+        pass_filenames: false
+        always_run: true
+
       # Refs leg 369, owner order 2026-10-22: "we need to re-determine every dependency version
       # being used and update documentation properly!". `docker-sbx 0.38.0` sat in the shipped
       # notices page for ten minor versions of drift because nothing compared it to anything. This
