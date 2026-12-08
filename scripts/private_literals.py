@@ -946,3 +946,68 @@ def surface_files(root: Path, surface: tuple[tuple[str, ...], tuple[str, ...]] =
             if not is_excluded(path):
                 names.add(path.relative_to(root).as_posix())
     return sorted(names)
+
+
+# --------------------------------------------------------------------------
+# The reference-resolution class (#693 AC3): path tokens in docs/** that must resolve
+# --------------------------------------------------------------------------
+
+#: The roots whose path tokens this class judges: the shipped surface's own roots, plus
+#: ``features`` — the workspace doc-repo directory #693 is about. ``features/`` paths can
+#: never resolve in the product tree (the ticket rules against dumping them in), so every
+#: ``features/…`` citation in shipped docs is a dangling pointer to a workspace the
+#: customer does not have, and this class is what keeps the next one out of the page.
+REFERENCE_RESOLUTION_ROOTS: tuple[str, ...] = BUNDLE_SCAN_ROOTS + ("features",)
+
+#: A repo-relative path token in shipped text: a run under one of the roots above, with at
+#: least one directory segment and a final segment carrying an extension. Built from the
+#: root tuple so a root added to the surface widens the class the day it lands, not when
+#: someone remembers this regex.
+#:
+#: What the shape EXCLUDES, each with the reason the tree's real cites give it:
+#:
+#: * URLs and external hosts — the lookbehind refuses any token whose left neighbour is a
+#:   word, dot, slash or hyphen character, so ``https://…/docs/x.md`` and any other
+#:   scheme-prefixed or host-prefixed form carry no token; measured at the dev face, every
+#:   URL-shaped cite in docs/** is excluded and every bare repo path is still found.
+#: * ``./``-prefixed forms — same lookbehind; a relative-from-cwd citation names no
+#:   repo path and reads differently per reader, so it is not this class's token.
+#: * Extension-less mentions — "the docs/ directory", "packages/mcp/tests": a directory or
+#:   area mention is not a pointer to a file that must exist, and reddening them would be
+#:   the over-broad enforcement #693 AC2 names as a regression dressed as hygiene.
+#: * Paths under any other top level (``skills/…``, ``.github/…``, ``venya-dev-dusty/…``)
+#:   — no root in the shipped surface claims them, so a token there points at nothing this
+#:   rule governs.
+#:
+#: A HISTORICAL path — a measurement record citing where a test lived when it was taken —
+#: is the one form the shape cannot tell from a live stale pointer by regex alone: the
+#: tree proves they are the same bytes (``docs/design-secure-memory-kek.md``'s
+#: observed-at cite and ``docs/beta-known-limitations.md``'s interlock cite have the same
+#: shape and mean different things). So the shape does not guess: every dangling token is
+#: reported, and the ones that ship today are credited by the descent-only residual below,
+#: which prints on every verdict and may only ever shrink. The historical/live call is the
+#: sweep's, made per cite — not the regex's.
+REFERENCE_TOKEN = re.compile(
+    r"(?<![\w./-])((?:"
+    + "|".join(REFERENCE_RESOLUTION_ROOTS)
+    + r")/(?:[\w.-]+/)*[\w.-]+\.[A-Za-z]{1,10})(?![A-Za-z0-9_])"
+)
+
+#: The descent-only residual for the class above: the (file, token) pairs whose cite ships
+#: today dangling, measured at the dev face when the class landed. This is the same
+#: grandfather law ``.shipped-refs-baseline`` holds for unreachable issue refs: the pairs
+#: may only ever come DOWN, each lowered in the commit that cleans its cite, and the
+#: interlock cell asserts set equality with the tree in BOTH directions — a tree with
+#: fewer danglers than this list is a stale list (shrink it), a tree with more is a new
+#: dangling pointer (the class reddens). Adding a pair here to make a run pass is exactly
+#: the exclusion the guard's own voice forbids; the cell makes that addition red.
+REFERENCE_RESOLUTION_RESIDUAL: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("docs/bandit-nosec-suppressions.md", "scripts/gen_bandit_suppressions.py"),
+        ("docs/beta-known-limitations.md", "tests/test_clock_skew_fraction_rf7.py"),
+        ("docs/beta-known-limitations.md", "tests/test_relay_dial_crl_586.py"),
+        ("docs/cli-reference.md", "scripts/gen_cli_reference.py"),
+        ("docs/design-secure-memory-kek.md", "tests/test_capability_isolation.py"),
+        ("docs/siem-audit-stream-schema.md", "packages/core/tests/test_siem_discard_unobservable_882.py"),
+    }
+)

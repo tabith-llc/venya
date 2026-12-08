@@ -82,8 +82,13 @@ class TestStageRefusals:
         assert "ZERO files" in output
 
     def test_tiny_tree_refuses_below_the_floor(self, tmp_path):
-        """A surface that shrank to a handful of files is path drift, not cleanliness."""
-        root = _tree(tmp_path, {"packages/one.py": "nothing private here\n"})
+        """A surface that shrank to a handful of files is path drift, not cleanliness.
+
+        The docs page is the #693 class's floor talking to this fixture: a tree with NO
+        docs files refuses on the reference class's own zero-scan floor, so the fixture
+        carries one and this cell keeps judging the MIN_FILES arithmetic it was built for.
+        """
+        root = _tree(tmp_path, {"packages/one.py": "nothing private here\n", "docs/page.md": "clean\n"})
         rc, output = pre_tag_scrub.run("scan", root)
         assert rc == 1
         assert "below the" in output, f"expected the floor refusal, got: {output[:200]}"
@@ -101,15 +106,23 @@ class TestStageRefusals:
         # Sub-floor: derived from the count the verdict actually reads, not from a
         # guessed number of files — `_tree` also writes a root README.md, so an
         # earlier draft of this cell built floor-1 files, measured floor, and passed
-        # while claiming to prove the refusal.
-        under = _tree(tmp_path / "under", {f"packages/p{i}.py": "clean\n" for i in range(floor // 2)})
+        # while claiming to prove the refusal. The docs page keeps the #693 class's
+        # zero-scan floor silent here, so what fires is the MIN_FILES floor this cell
+        # judges.
+        under = _tree(
+            tmp_path / "under",
+            {f"packages/p{i}.py": "clean\n" for i in range(floor // 2)} | {"docs/page.md": "clean\n"},
+        )
         read_under = len(pre_tag_scrub.surface_files(under, pre_tag_scrub.SHIPPED_SURFACE))
         assert read_under < floor, f"fixture did not land under the floor: read {read_under}"
         rc, output = pre_tag_scrub.run("scan", under)
         assert rc == 1 and "below the" in output, f"a sub-floor clean tree must trip the floor, got rc={rc}"
 
         # At/over-floor positive half.
-        over = _tree(tmp_path / "over", {f"packages/p{i}.py": "clean\n" for i in range(floor + 1)})
+        over = _tree(
+            tmp_path / "over",
+            {f"packages/p{i}.py": "clean\n" for i in range(floor + 1)} | {"docs/page.md": "clean\n"},
+        )
         read_over = len(pre_tag_scrub.surface_files(over, pre_tag_scrub.SHIPPED_SURFACE))
         assert read_over >= floor, f"fixture did not clear the floor: read {read_over}"
         rc, output = pre_tag_scrub.run("scan", over)
