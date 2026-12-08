@@ -816,10 +816,11 @@ info "Sandbox DNS resolver: $DNS_RESOLVER"
 # (#745); the 400 this section can still get from a core is answered by the same
 # remedy text printed there, and by the failure branch below.
 if [ -n "${VENYA_EXECUTOR_ENROLLMENT_TOKEN:-}" ]; then
-    # TTL timing guidance (ticket installer-enrollment-token-expiry-guidance):
-    # what burns on a failed install is the WALL CLOCK, not the token.
+    # TTL timing guidance (ticket installer-enrollment-token-expiry-guidance, #784):
+    # up to this point a failed install burns the WALL CLOCK, not the token; past it
+    # the Docker chain can still abort, and that token is spent.
     info "Enrollment token provided — TTL ~30 min by default (server knob: executor_enrollment.token_ttl_seconds)."
-    info "Registration runs near the END of install — mint the token immediately before running the installer."
+    info "Registration runs after the package steps and before the Docker chain — mint the token immediately before running the installer."
     info "Attempting mTLS certificate registration..."
 
     if [ "$CA_INSTALLED" = true ]; then
@@ -879,8 +880,11 @@ if [ -n "${VENYA_EXECUTOR_ENROLLMENT_TOKEN:-}" ]; then
                 error "Re-mint on a core (admin mTLS):"
                 error "  venya admin executor-enroll $EXECUTOR_ID"
                 error "  (offline/air-gapped: 'venya admin executor-enroll --bundle ...' copies CA + token together)"
-                error "Then re-run this installer with the fresh token — the re-run is FAST (idempotent:"
-                error "  apt/Docker/sbx steps skip or cache, so TTL window pressure mostly evaporates):"
+                error "Then re-run this installer with the fresh token — the re-run is FAST over an"
+                error "  install already on the host (packages and sbx CLI stay installed, Docker"
+                error "  images stay cached, so TTL window pressure mostly evaporates). An install"
+                error "  after an executor uninstall rebuilds the toolchain and re-asks for Docker"
+                error "  credentials — that re-run is not the fast one:"
                 error "  VENYA_EXECUTOR_ENROLLMENT_TOKEN=<new-token> <same installer command as before>"
             elif printf '%s' "$REG_OUTPUT" | grep -qiF "must never be stored unencrypted"; then
                 error "CLASS: executor key passphrase NOT AVAILABLE to the register step."

@@ -479,14 +479,24 @@ A leaf from `venya admin cert renew` or `venya admin generate-admin-cert` is
 encrypted, so this drive as printed does not open it — §3 states the pairing rule
 for that class and names the one variable the CLI reads for it.
 
-The token expires in ~30 minutes and is consumed on first **successful**
-registration — a rejected attempt (expired, invalid, revoked, bound to a
-different id, unresolvable executor-id) consumes nothing; what a failing
-install burns is the **wall clock** (apt/Docker/sbx steps run before
-registration). The TTL is server-configurable:
+The token expires in ~30 minutes and is consumed by the first **successful**
+registration. The shipped order runs registration after the package steps and
+before the Docker chain: system packages and the sbx CLI first, then
+registration, then the Docker-auth gate, the sandboxd unit, the network policy
+and the service start. A rejected attempt (expired, invalid, revoked, bound to
+a different id, unresolvable executor-id) consumes nothing; an install that
+stops at the Docker-auth gate has already registered, so its token is spent.
+That costs one re-mint, and only where the executor did not yet hold its client
+certificate — a re-run over an existing `/etc/venya/executor/executor.crt`
+needs no token at all. The TTL is server-configurable:
 `executor_enrollment.token_ttl_seconds` (raise it for slow or air-gapped
-installs). If the token expires, re-mint and re-run — the installer re-run is
-fast (idempotent: apt/Docker/sbx steps skip or cache). Re-mint with the
+installs). If the token expires, re-mint and re-run — over an install already
+on the host the re-run is fast (the system packages and the sbx CLI stay
+installed, the Docker images stay cached). An install following an executor
+**uninstall** is not that re-run: the uninstaller removes the venya account and
+its home — the Rust toolchain, uv and the sbx credential store — and
+`/opt/venya`, so the next run rebuilds the toolchain and the environment and
+asks for the Docker credentials again. Re-mint with the
 `sudo -u venya env …` command above, then re-run the executor installer with the
 fresh token; add `--output-dir <dir>` to write the token and both CA certs into a
 directory for transfer (the offline/air-gapped shape).
