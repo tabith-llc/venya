@@ -1,6 +1,6 @@
 # Venya
 
-**Current release: 0.1.0beta4, released 2026-12-04**
+**Current release: 0.1.0beta5, released 2026-12-08**
 
 > **AI agents:** start at **[docs/agents.md](docs/agents.md)** — how to install, configure, and operate
 >
@@ -201,6 +201,7 @@ The table below states what the product enforces. For what a beta release does n
 | Data exfiltration is prevented | sbx sandbox with deny-by-default egress allowlisting: Venya registers the per-host allows, Docker's `sbx` layer-7 proxy denies everything else. The proxy terminates sandbox HTTPS with its own CA (pre-installed in the image trust store) to make that decision, so it blocks content — a denied destination can still see a tunnel, and its name and SNI leave the sandbox; a certificate chain verified inside a sandbox is verified against that proxy (see Egress Control) |
 | Every action is traceable | Append-only audit log with user, executor, command, timestamp |
 | Secrets are encrypted at rest | Envelope encryption — per-secret DEK wrapped with AES-256-KW; payload ChaCha20-Poly1305 |
+| Minted credentials and anchors follow a named crypto policy | Every mint routes through one crypto policy module: the PQC target sets are named and fail closed, the anchor base-size floor is named with the mint default at P-384 (interim — existing P-256 anchors keep loading, verifying and renewing), and CA acceptance reads its curve sets from one place |
 
 ---
 
