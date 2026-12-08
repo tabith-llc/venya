@@ -670,6 +670,15 @@ _PATH_NOTES: dict[tuple[str, ...], str] = {
         "ONE value: matching is width-insensitive (`serial_match_key`; issue 481), so never "
         "zero-pad one side to match the other."
     ),
+    # #867: the rotation warning, in the one place the operator reads before running the verb.
+    # The ticket tag stays in this comment, not in the rendered note — the rule the revoke note
+    # above states for shipped markdown holds here too.
+    ("admin", "cert", "renew"): (
+        "`venya admin cert renew` also replaces the session credential stored in "
+        "`~/.config/venya/config.json` — the ceremony's new bearer is written there — so a "
+        "process that read that file earlier (a running MCP session, an agent) must reconnect "
+        "on its own to pick up the new one."
+    ),
 }
 
 

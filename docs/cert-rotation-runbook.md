@@ -37,6 +37,10 @@ pair. The mint rides a login session plus one security-key ceremony and never
 presents the old certificate, so an expired leaf does not block the request.
 Renewal is one ceremony, and what it mints is short-lived by design — the
 person's certificate lives 60 minutes (the note below is the ruling).
+Renewal also replaces the session credential stored in
+`~/.config/venya/config.json` — the ceremony's new bearer is written there —
+so a process that read that file earlier (a running MCP session, an agent)
+must reconnect on its own to pick up the new one.
 One fact travels with every successful renewal: the private key is written
 encrypted at rest, and the CLI opens it with the same variable when it dials —
 `VENYA_ADMIN_CA_KEY_PASSPHRASE` must be set in the environment of every admin
