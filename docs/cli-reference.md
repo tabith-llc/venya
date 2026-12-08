@@ -1081,6 +1081,8 @@ venya admin cert renew --cert-path /opt/venya/admin/admin.crt --key-path /opt/ve
 venya admin cert renew --server-url https://core.example.com --user-id jsmith  # dial a named core and authenticate as a named user for the session
 ```
 
+`venya admin cert renew` also stores a new session token in `~/.config/venya/config.json`, replacing the session credential a running MCP session or an agent holds from an earlier read — that process must reconnect on its own to pick up the new one.
+
 #### `venya admin cert restore-name`
 
 Re-admit a revoked admin name to the mint door (one ceremony; the certificate stays revoked)
