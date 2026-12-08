@@ -986,7 +986,10 @@ fi
 # harden-leaves-root-owned-keys): hardening ran after the whole Docker chain, so a
 # creds-less abort left root-owned /etc/venya/executor keys and a crash-looping
 # daemon until a completing re-run. Hardening right after cert creation means any
-# later abort leaves a bootable degraded install (sandbox 503s, daemon runs).
+# later abort leaves a bootable degraded install (sandbox 503s, daemon runs) — but
+# ONLY on a host that already had units on disk: on a first install the abort lands
+# BEFORE any unit is written, so no unit exists and nothing is bootable yet (refs
+# #785; the refusal below names which case this host is in).
 # --- Harden executor credentials (executor-specific) ---
 # chown venya:venya (not just chmod 600): venya-executor.service runs User=venya
 # with ReadOnlyPaths=/etc/venya and must READ these — a root-owned 600 file would
@@ -1126,6 +1129,13 @@ else
             error "later 'systemctl restart venya-executor' would switch the service to the new"
             error "code without those unit refreshes. Re-run this installer with valid credentials"
             error "to finish the unit steps."
+            if [ ! -e /etc/systemd/system/venya-executor.service ]; then
+                error "This host had no prior install: no unit exists here and nothing is running — there"
+                error "is no degraded install to boot yet; the completing re-run writes and enables both"
+                error "units. The core's roster will list this executor as enrolled with status 'active':"
+                error "that is an enrollment word, not a running word — ONLINE and LAST_HEARTBEAT say"
+                error "running, and this host answers neither until a completed install boots it."
+            fi
             exit 1
         fi
     else
@@ -1139,6 +1149,13 @@ else
         error "later 'systemctl restart venya-executor' would switch the service to the new"
         error "code without those unit refreshes. Re-run this installer with valid credentials"
         error "to finish the unit steps."
+        if [ ! -e /etc/systemd/system/venya-executor.service ]; then
+            error "This host had no prior install: no unit exists here and nothing is running — there"
+            error "is no degraded install to boot yet; the completing re-run writes and enables both"
+            error "units. The core's roster will list this executor as enrolled with status 'active':"
+            error "that is an enrollment word, not a running word — ONLINE and LAST_HEARTBEAT say"
+            error "running, and this host answers neither until a completed install boots it."
+        fi
         exit 1
     fi
 fi
@@ -1286,7 +1303,9 @@ fi
 
 # NOTE: executor credential hardening ("Harden executor credentials") runs
 # immediately after registration and BEFORE the Docker gate (#370) — an abort
-# in the optional Docker chain below must leave a bootable degraded install.
+# in the optional Docker chain below must leave a bootable degraded install on a
+# host that already had units; on a first install it leaves no unit at all
+# (refs #785 — the refusal names which case this host is in).
 
 # --- Install systemd service and mount unit (executor-specific) ---
 info "Installing systemd service..."
