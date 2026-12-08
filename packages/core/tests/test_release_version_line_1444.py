@@ -539,7 +539,7 @@ class TestReleaseDateReader:
         reasons against; the untagged shape is planted: a venue holding one tag answers
         None for a version it has no tag for, and the tag's UTC day for the version it does.
         """
-        assert declared_version(_ROOT) == "0.1.0beta4", "the declared plate moved; re-derive this cell"
+        assert declared_version(_ROOT) == "0.1.0beta5", "the declared plate moved; re-derive this cell"
         repo = planted_crossing_tag(tmp_path / "untagged")
         assert release_date_utc(repo, "0.0.0-no-such-release") is None
         assert release_date_utc(repo, "0.0.0-crossing") == CROSSING_UTC_DAY
