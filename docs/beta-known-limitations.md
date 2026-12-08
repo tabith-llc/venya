@@ -56,7 +56,7 @@ answers are distinct and deliberately named apart — a revoked leaf is refused 
 says so (`packages/server/src/server/routes/executors.py:901`); a stale or unavailable list is refused with 503 whose text
 says **"no revocation asserted"** (`packages/server/src/server/routes/executors.py:776`) and never claims a revocation that
 did not happen; a missing CA anchor keeps the pre-existing TLS-misconfiguration wording
-(`packages/server/src/server/routes/executors.py:2183`, and the same wording again at `:1997` for a context that cannot be
+(`packages/server/src/server/routes/executors.py:2183`, and the same wording again at `packages/server/src/server/routes/executors.py:2193` for a context that cannot be
 built) rather than being relabelled as a revocation event.
 
 **What is NOT enforced.** The other door — the LISTENER, the executor's `:8443` side that
@@ -244,7 +244,7 @@ assumption is not:
   `ExecutorDaemon.start` at `packages/executor/src/executor/daemon.py:1956`). Caveat that
   matters: the executor installer
   **rewrites** this key on every run (`relay_client_ids = ["${CORE_HOSTNAME}-relay"]`,
-  `install-venya-executor.sh:731`), so a hand-edit there is not durable across a re-run — the
+  `install-venya-executor.sh:733`), so a hand-edit there is not durable across a re-run — the
   rewrite is documented in its own entry below (#738).
 - **Re-mint the core's relay pair, and know what that does NOT do.** A completing run of
   `install-venya-core.sh` regenerates the relay key and re-signs the credential with no
@@ -643,13 +643,13 @@ tree full of them.
 
 - the core's own machine-plane admin key, returned unencrypted by
   `AdminCAManager.sign_admin_cert` (`packages/server/src/server/ca.py:1702`, the call at
-  `:1244-1247`) — this one is
+  `packages/server/src/server/ca.py:1822-1825`) — this one is
   **a ruled exemption, not an oversight**: the file mode is the control, the key stays on
   the core, and the exemption is retired only by the certificate-signing-request or
   TPM-sealing work that replaces it. It is listed here so a reader who finds it does not
   conclude it was missed;
 - the command-line unwrap helper (`unwrap_at_rest`,
-  `packages/cli/src/venya_cli/at_rest_key.py:55`, the call at `:86-89`) hands back plaintext key
+  `packages/cli/src/venya_cli/at_rest_key.py:55`, the call at `packages/cli/src/venya_cli/at_rest_key.py:89-92`) hands back plaintext key
   bytes **in memory**,
   never as a file — that is the form the CA-key export and restore commands need in order to
   re-encrypt under a passphrase you supply. The exposure to know about is a key sitting
@@ -673,8 +673,9 @@ documented once in
 on a host.** The two above are the Python writers of CA and leaf key material — the class #565
 governs. Separately, the core installer mints three TLS machine keys with `openssl ecparam` and
 leaves them unencrypted at rest, each guarded by mode and ownership rather than a passphrase:
-the server leaf key (`install-venya-core.sh:1476`, `chmod 600` at `:967`), the relay client key
-(`:1005`, `:1007`) and the inner-listener key (`:1063`, `:1065`). Those are not #565 sites — no
+the server leaf key (`install-venya-core.sh:1476`, `chmod 600` at `install-venya-core.sh:1478`),
+the relay client key (`install-venya-core.sh:1516`, `install-venya-core.sh:1518`) and the
+inner-listener key (`install-venya-core.sh:1574`, `install-venya-core.sh:1576`). Those are not #565 sites — no
 `NoEncryption()` call is involved, and a daemon must read them unattended at start — but a partner
 sweeping a core for readable private keys will find them, so they are named here rather than left
 for someone to discover. The service-key posture is the subject of
@@ -1264,6 +1265,13 @@ existing in the named file is RED, and a coordinate that appears on this page wi
 there is RED. Prose is not machine-checked and never will be — whether a limitation still describes
 the shipped tree is a person re-deriving it against behaviour, and a guard that interprets sentences
 gets switched off inside a week.
+
+**Abbreviated `:NNNN` forms in this maintenance block are dated text.** The guard's parser
+requires a full `path:line` token, so a bare `:NNNN` written here is a record quoted from an older
+pass — history a named commit was measured at — held to the symbol rule, never re-pinned and never
+looked up as a live cite. Live entries above the boundary print full paths: a cell reddens on any
+other backticked `:N` token above the boundary, and the one exception — the relay port — is read
+from the tree's own `RELAY_PORT` declaration rather than written as a number here.
 
 **The coordinates on this page were re-pinned by the generator, and they are exact at one named
 face.** The rule (2026-10-18) is *"claim-truth now, numbers re-pinned at the cut commit

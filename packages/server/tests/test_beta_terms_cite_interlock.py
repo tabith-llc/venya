@@ -19,6 +19,10 @@ suite could see it, because nothing read the page: `git grep -l 'beta-known-limi
 - **Durable assertion (always on):** every coordinate on the page names a tracked file that exists,
   and the symbol the surrounding prose names for that cite **exists in that file**. This survives any
   merge, because it never claims a line number is current.
+- **The reverse direction (#725):** every `MANIFEST` and `DATED_OVERRIDES` key must equal a token
+  `parse_cites()` produced from the page — a key nothing prints is a pin no symbol check ever visits —
+  with a planted-dead-key control ahead of the cell. And live entries print full-path cites: an
+  abbreviated `:N` token above the dated boundary reddens, the relay port read from the tree excepted.
 - **Not asserted today:** that each number sits on the line its symbol names. It is ruled
   *"claim-truth now, numbers re-pinned at the cut commit with a checked assertion"*
   (2026-10-18), and `dev` moved twice while the page was being corrected — so a hand-pinned number is
@@ -418,6 +422,86 @@ def test_positive_control_a_planted_false_symbol_goes_red() -> None:
     assert gen.resolve([over], files)[0][1] is None, "an out-of-range occurrence resolved — that is a guess"
 
 
+# --------------------------------------------------------------------------------------
+# The reverse direction (#725): manifest key → printed cite. The forward cells ask what the
+# page means; these ask whether the manifest still talks to the page at all.
+# --------------------------------------------------------------------------------------
+
+
+def _page_cite_tokens(text: str, files: dict) -> set[str]:
+    """Every `path:line` token the page prints, exactly as parse_cites() spells it."""
+    return {c.printed for c in gen.parse_cites(text, files)}
+
+
+def _dead_manifest_keys(man, tokens: set[str]) -> list[str]:
+    """Keys no printed token equals — in both dicts. One predicate, shared by the control and
+    the cell below, so they cannot answer differently.
+
+    A key the page never prints is never looked up by parse_cites(), so check_symbols() never
+    visits it and --check never reports it: an unreferenced pin can name a symbol the tree no
+    longer carries with the suite green. That was the state at #725's filing — 19 MANIFEST and
+    5 DATED_OVERRIDES keys at this branch's base face — and one of them already named a renamed
+    symbol. The cure pruned them; the cell keeps them out.
+    """
+    return sorted(k for k in list(man.MANIFEST) + list(man.DATED_OVERRIDES) if k not in tokens)
+
+
+_BASE_FACE_725 = "d31b3af0f13b707575095cfd6ea858c1cd46a95d"  # pragma: allowlist secret — a git commit sha (this branch's base, the #725 pre-cure face), not a credential
+
+
+def test_positive_control_a_planted_dead_key_goes_red() -> None:
+    """RED BEFORE GREEN on the reverse predicate — the third control of the family.
+
+    Half 1 (plant): a manifest key no printed token can equal is reported by the predicate.
+    Half 2 (history): the pre-cure face really was red — the base manifest and base page are read
+    from git, never reconstructed from memory, and the named dead key (":1997", a bare coordinate
+    the page printed only in abbreviated form) is among the findings.
+    Half 3 (green): the shipped manifest passes the identical call, so a broken harness cannot
+    pass the red halves by accident.
+    """
+    files = gen._tracked_files()
+    shipped = gen._load_manifest()
+    tokens = _page_cite_tokens(_text(), files)
+
+    planted_dead = "packages/server/src/server/routes/nonexistent_control_probe.py:99999"
+    assert planted_dead not in tokens, "the planted key is a printed token?! the falsifier proves nothing"
+    probe = SimpleNamespace(
+        MANIFEST=dict(shipped.MANIFEST, **{planted_dead: ("x/y.py", "z", 1, "pin")}),
+        DATED_OVERRIDES=dict(shipped.DATED_OVERRIDES),
+    )
+    red = _dead_manifest_keys(probe, tokens)
+    assert planted_dead in red, (
+        "FALSIFIER FAILED: the reverse predicate did not report a manifest key no printed token equals"
+    )
+
+    old_src = _git("show", f"{_BASE_FACE_725}:packages/server/scripts/beta_terms_cites.py")
+    old_page = _git("show", f"{_BASE_FACE_725}:docs/beta-known-limitations.md")
+    ns: dict = {}
+    exec(compile(old_src, "beta_terms_cites.py@base", "exec"), ns)  # nosec B102 — own repo's git history, read-only
+    old_mod = SimpleNamespace(MANIFEST=ns["MANIFEST"], DATED_OVERRIDES=ns["DATED_OVERRIDES"])
+    old_dead = _dead_manifest_keys(old_mod, _page_cite_tokens(old_page, files))
+    assert old_dead, "the pre-cure face reports no dead keys — the history half proves nothing"
+    assert ":1997" in old_dead, f"the named pre-cure dead key is not among the findings: {old_dead}"
+
+    assert _dead_manifest_keys(shipped, tokens) == [], "the shipped manifest carries dead keys"
+
+
+def test_every_manifest_key_is_a_printed_page_token() -> None:
+    """The reverse direction of the durable assertion (#725): manifest key → printed cite.
+
+    Every MANIFEST and DATED_OVERRIDES key must equal a token parse_cites() produced from the
+    page. A key nothing prints is a pin no reader can reach and no symbol check ever visits —
+    the direction that let a renamed symbol sit behind a green suite. Prune the key, or print
+    the token it stands for; those are the only two ways out.
+    """
+    files = gen._tracked_files()
+    man = gen._load_manifest()
+    dead = _dead_manifest_keys(man, _page_cite_tokens(_text(), files))
+    assert not dead, (
+        "manifest keys no printed page token equals (the #725 direction):\n" + "\n".join(f"  {k}" for k in dead)
+    )
+
+
 def test_ambiguous_bare_filenames_are_not_accepted_cites() -> None:
     """`auth.py` matches two tracked files, `config.py` three — a cite that could mean either is
     not a citation, it is a coin toss. Full paths are therefore mandatory in the LIVE entries.
@@ -436,6 +520,37 @@ def test_ambiguous_bare_filenames_are_not_accepted_cites() -> None:
         if len(matches) != 1:
             offenders.append(f"  page:{c.line} {c.token} -> {len(matches)} tracked files")
     assert not offenders, "ambiguous cite path(s) in a live entry:\n" + "\n".join(offenders)
+
+
+def test_live_entries_print_full_paths_for_line_cites() -> None:
+    """#725(c), the ruled shape: live entries print full-path cites; the maintenance block's
+    abbreviated `:N` forms are declared dated text below the boundary.
+
+    A backticked `:N(-M)` token is invisible to the cite parser by shape (the regex requires a
+    filename before the colon), so one written in a live entry is neither manifested nor
+    symbol-checked nor re-pinned — the bare-coordinate manifest keys tried to cover such tokens
+    and could not, because the lookup is by printed token. The one such token a live entry may
+    carry is the relay port, and even that is not hardcoded here: it is read from the tracked
+    tree the guard already consults, so the exception follows the product.
+    """
+    boundary = gen._load_manifest().DATED_BLOCK_FIRST_PAGE_LINE
+    files = gen._tracked_files()
+    relay = files.get("packages/executor/src/executor/relay_listener.py")
+    assert relay, "the relay listener is not in the tracked tree — the port exception has no source"
+    ports = {m.group(1) for ln in relay if (m := re.search(r"^RELAY_PORT = (\d+)", ln))}
+    assert len(ports) == 1, f"expected one RELAY_PORT declaration in the tree, found {ports}"
+    port = ports.pop()
+    offenders = []
+    for i, line in enumerate(_text().split("\n"), 1):
+        if i >= boundary:
+            continue  # the maintenance block: declared dated text, held to the symbol rule only
+        for m in re.finditer(r"`:(\d+(?:-\d+)?)`", line):
+            if m.group(1) != port:
+                offenders.append(f"  page:{i} `:{m.group(1)}` — print the full path, or declare the port")
+    assert not offenders, (
+        "abbreviated `:N` cite(s) in a live entry — the ruled shape is full paths above the "
+        "dated boundary (#725):\n" + "\n".join(offenders)
+    )
 
 
 def test_generated_output_touches_digits_only() -> None:
