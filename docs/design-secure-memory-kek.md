@@ -292,8 +292,10 @@ The rewrite ships these assertions:
      `venya-executor`) instead of the service name -- `test_get_running_pid_wiring_exit0`,
      `test_get_running_pid_wiring_exit1`, `test_get_running_pid_wiring_exit2`,
      `test_running_cells_read_proc_status_for_resolved_pid`.
-   Observed in this venue at `5cb9f8d`: `pytest tests/test_capability_isolation.py -q -rs` gives
-   **47 passed, 7 skipped**, and every skip now names its missing prerequisite rather than a broken
+   Observed in this venue at `5cb9f8d`: `pytest` on the capability-isolation test gives
+   **47 passed, 7 skipped** (the test ships at both `packages/cli/tests/test_capability_isolation.py`
+   and `packages/core/tests/test_capability_isolation.py`), and every skip now names its missing
+   prerequisite rather than a broken
    finder ("no venya-core.service unit exists on this host (/etc and /lib checked)", "no
    'venya-server' process running as 'venya' on this host", "no served venya-server on this host --
    physically UNVERIFIED (fleet window)"). This still matters for ruling item 5 ("no pinning claim
