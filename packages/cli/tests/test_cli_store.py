@@ -12,7 +12,9 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import httpx2
+import pytest
 from venya_cli.api_client import APIClient
+from venya_cli.cli import create_parser
 from venya_cli.commands import cmd_store, cmd_update_metadata
 
 
@@ -582,3 +584,72 @@ class TestCmdStoreRolesSplit:
     def test_mixed_space_and_comma_tokens(self):
         """nargs='+': space-separated AND comma-separated tokens both split."""
         assert self._stored_roles(["a,b", "c"]) == ["a", "b", "c"]
+
+
+class TestStoreUsageSurface:
+    """The usage line and the failure must teach an order the parser accepts.
+
+    Measured defect (owner dogfood 2026-12-08, venue-local ask 558): the
+    auto-generated usage line presented "--roles ROLES [ROLES ...] key [value]",
+    and that order misparses — the greedy nargs="+" list eats the positionals and
+    the "required: key" error never names the -- rescue. The cells below pin the
+    truthful surface, the rescue-naming failure, and both working forms; the
+    drift guard pins the hand-carried usage line against the parser's own options.
+    """
+
+    def _store_parser(self):
+        parser = create_parser()
+        for action in parser._actions:
+            choices = getattr(action, "choices", None)
+            if isinstance(choices, dict) and "store" in choices:
+                return choices["store"]
+        raise AssertionError("no store subparser found")
+
+    def test_greedy_order_error_names_the_separator(self, capsys):
+        """AC2 + AC4 paired negative: revert the hint and THIS cell goes red —
+        the bare argparse error never mentions --."""
+        with pytest.raises(SystemExit) as ei:
+            create_parser().parse_args(["store", "--roles", "admin", "mykey", "myvalue"])
+        assert ei.value.code == 2
+        err = capsys.readouterr().err
+        assert "the following arguments are required: key" in err
+        assert "separate roles from key/value with --" in err
+
+    def test_help_presents_an_order_that_parses(self, capsys):
+        """AC1: the misparsed order is not presented; the parsing order is."""
+        with pytest.raises(SystemExit):
+            create_parser().parse_args(["store", "--help"])
+        out = capsys.readouterr().out
+        assert "--roles ROLES [ROLES ...] key [value]" not in out
+        assert "key [value] --roles ROLES" in out
+
+    def test_usage_line_covers_every_store_option(self):
+        """Drift guard on the hand-carried usage line: every option string the
+        parser carries must appear on it. Add an option to store without adding
+        it to the usage string and this goes red."""
+        store = self._store_parser()
+        usage = store.format_usage()
+        assert not usage.startswith("usage: usage:"), "the usage string carries its own prefix"
+        for action in store._actions:
+            for flag in action.option_strings:
+                if flag == "--help":
+                    continue  # argparse renders the canonical [-h]; the check below covers it
+                assert flag in usage, f"{flag} missing from the store usage line: {usage}"
+
+    def test_hint_does_not_ride_sibling_commands(self, capsys):
+        """The prog-guarded negative: `venya get` with no key produces argparse's
+        bare error — the store hint must not ride a sibling's failure."""
+        with pytest.raises(SystemExit) as ei:
+            create_parser().parse_args(["get"])
+        assert ei.value.code == 2
+        err = capsys.readouterr().err
+        assert "the following arguments are required: key" in err
+        assert "separate roles from key/value" not in err
+
+    def test_both_working_forms_parse(self):
+        """AC3: the two forms that work today keep parsing to the same values."""
+        parser = create_parser()
+        a = parser.parse_args(["store", "--roles", "admin", "--", "mykey", "myvalue"])
+        assert (a.key, a.value, a.roles) == ("mykey", "myvalue", ["admin"])
+        b = parser.parse_args(["store", "mykey", "myvalue", "--roles", "admin"])
+        assert (b.key, b.value, b.roles) == ("mykey", "myvalue", ["admin"])
