@@ -2451,6 +2451,22 @@ def _record_revoke_refusal(db: Session, admin: dict, serial: str, slot: str | No
         logger.exception("Audit write failed on a refused admin-cert revoke (still refusing)")
 
 
+def _refuse_cross_slot(db: Session, admin: dict, serial: str, echo: str, slot: str) -> None:
+    """The machine-plane cross-slot refusal, in ONE place: the ledger row, then the sentence.
+
+    #847's certificate arm added a second caller of this class — a machine credential whose
+    certificate CN is not its own slot — and #762's census pins the cross-slot sentence to one
+    rendering site so the elevation arm can never regress onto it. Both arms ARE that class, so
+    both call here: the sentence renders once, and a future arm cannot weld the two refusals
+    together without tripping the census it exists to hold.
+    """
+    _record_revoke_refusal(db, admin, serial, slot, reason="cross_slot")
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=_ADMIN_CROSS_SLOT_DETAIL.format(serial=echo, slot=slot),
+    )
+
+
 def _require_revoke_elevation(request: Request, db: Session, admin: dict, serial: str, slot: str) -> None:
     """Spend one ceremony to revoke OUTSIDE the caller's own slot, or refuse.
 
@@ -2699,11 +2715,7 @@ async def admin_revoke_admin_cert(
             from ..ca import PLANE_HUMAN
 
             if admin.get("caller") == "admin" and admin.get("plane") != PLANE_HUMAN:
-                _record_revoke_refusal(db, admin, serial, target_cn, reason="cross_slot")
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail=_ADMIN_CROSS_SLOT_DETAIL.format(serial=echo, slot=target_cn),
-                )
+                _refuse_cross_slot(db, admin, serial, echo, target_cn)
             _require_revoke_elevation(request, db, admin, serial, target_cn)
         # Record the revocation — the same three writes the row-shaped arm makes, in the same
         # order (durable record BEFORE the commit, #751 REQ-3: a record this core could not write
@@ -2761,11 +2773,7 @@ async def admin_revoke_admin_cert(
         if admin.get("caller") == "admin" and admin.get("plane") != PLANE_HUMAN:
             # A MACHINE certificate has no legitimate flow outside its own slot (drafter Q3), and no
             # ceremony to spend — there is no person behind it. Refused outright.
-            _record_revoke_refusal(db, admin, serial, known.common_name, reason="cross_slot")
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=_ADMIN_CROSS_SLOT_DETAIL.format(serial=echo, slot=known.common_name),
-            )
+            _refuse_cross_slot(db, admin, serial, echo, known.common_name)
         # Everything else is a person: a bearer session, or a human-plane certificate whose identity
         # IS that person's user_id (RF-6 §2.1). Across a slot, that person spends a ceremony — the
         # mint route (#340-A) and the reissue route both require it of the same act.
