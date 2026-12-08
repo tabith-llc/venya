@@ -40,4 +40,8 @@ dev = [
     "pip-audit>=2.10.1",
     # must match the Yelp/detect-secrets rev in .pre-commit-config.yaml (v1.5.0)
     "detect-secrets==1.5.0",
+    # the parse alarm runs the hook's own scanner, so this package declares the
+    # tool its cell needs rather than inheriting it from a sibling's dev group
+    # (refs #736 AC5)
+    "bandit>=1.9.4",
 ]

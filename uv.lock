@@ -305,6 +305,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "bandit" },
     { name = "detect-secrets" },
     { name = "pip-audit" },
 ]
@@ -325,6 +326,7 @@ provides-extras = ["test"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "bandit", specifier = ">=1.9.4" },
     { name = "detect-secrets", specifier = "==1.5.0" },
     { name = "pip-audit", specifier = ">=2.10.1" },
 ]
