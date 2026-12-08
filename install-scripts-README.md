@@ -150,7 +150,8 @@ curl -fsSL https://github.com/tabith-llc/venya/releases/latest/download/install-
 
 Docker credentials are REQUIRED for sandbox execution (`VENYA_DOCKER_USERNAME`
 + `VENYA_DOCKER_API_KEY`, see the table) — a piped install without them fails
-closed unless `VENYA_SKIP_DOCKER_LOGIN=yes` (documented degraded install). To
+closed unless `VENYA_SKIP_DOCKER_LOGIN=yes` (documented degraded install — the
+unit does not boot on a from-scratch host until Docker auth is complete). To
 keep the API key out of argv/shell history entirely, download the script and
 run it from an interactive session so the key is entered at the hidden prompt
 (stdin-only handling, never argv/disk).
@@ -168,7 +169,7 @@ run it from an interactive session so the key is entered at the hidden prompt
 | `VENYA_EXECUTOR_ENROLLMENT_TOKEN` | (empty) | Bootstrap enrollment token — enables mTLS cert registration and heartbeat bootstrap at install time |
 | `VENYA_DOCKER_USERNAME` | (prompt if TTY) | Docker account for sbx agent-template pulls |
 | `VENYA_DOCKER_API_KEY` | (prompt if TTY) | Docker access token — stdin-only handling, never argv/disk; required unless already authenticated |
-| `VENYA_SKIP_DOCKER_LOGIN` | (empty) | `yes` = degraded install (executor runs; sandbox executes fail 503 until `sudo -H -u venya sbx login`) |
+| `VENYA_SKIP_DOCKER_LOGIN` | (empty) | `yes` = degraded install (on a from-scratch host the executor unit does not boot until Docker auth exists — complete `sudo -H -u venya sbx login` BEFORE the first boot) |
 | `VENYA_EGRESS_ALLOW` | (empty) | Optional seed for `/etc/venya/egress-allowlist.txt` — comma/space-separated IPs, CIDRs, hostnames (e.g. `203.0.113.0/24,nas.example.com`). Unset: file written empty by design (fail-closed: all sandbox egress blocked except DNS; edit it, effective on the next command run). Any invalid entry aborts the install — never half-applied |
 | `VENYA_DNS_RESOLVER` | (required, no default; re-runs reuse the stored toml value) | Resolver IP always allowed for sandbox egress — strict IPv4, validated before any write; find it via `resolvectl status` / `/etc/resolv.conf` |
 

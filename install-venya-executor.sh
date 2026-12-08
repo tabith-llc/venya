@@ -83,8 +83,10 @@ umask 077
 #   VENYA_DOCKER_USERNAME  - Docker account for sbx agent-template pulls (prompted if TTY)
 #   VENYA_DOCKER_API_KEY   - Docker access token — handled stdin-only, never argv/disk
 #                            (required unless already authenticated or skipped)
-#   VENYA_SKIP_DOCKER_LOGIN - "yes" = degraded install: executor runs, but sandbox
-#                            execution fails 503 until `sudo -H -u venya sbx login`
+#   VENYA_SKIP_DOCKER_LOGIN - "yes" = degraded install: on a from-scratch host
+#                            the executor unit does not boot until Docker auth
+#                            exists — complete `sudo -H -u venya sbx login`
+#                            BEFORE the first boot
 ###############################################################################
 
 # --- Defaults ---
@@ -1089,7 +1091,8 @@ getent group kvm >/dev/null && usermod -aG kvm venya 2>/dev/null || true
 # sbx stores it in its own credential store under /home/venya).
 if [ "${VENYA_SKIP_DOCKER_LOGIN:-}" = "yes" ]; then
     warn "VENYA_SKIP_DOCKER_LOGIN=yes — skipping Docker auth."
-    warn "Sandbox execution will fail (503) until: sudo -H -u venya sbx login"
+    warn "On a from-scratch host the executor unit will not boot until Docker"
+    warn "auth exists — complete it before the first boot: sudo -H -u venya sbx login"
     # #701: the skip path records itself so the summary's completion claim can
     # carry the degraded qualifier — the same remedy the warn above already names.
     DEGRADED_DOCKER_AUTH=1
@@ -1125,7 +1128,7 @@ else
         error "Docker credentials are required for sandbox execution."
         error "Set VENYA_DOCKER_USERNAME + VENYA_DOCKER_API_KEY (token; stdin-only handling),"
         error "or run this installer interactively to be prompted."
-        error "Degraded install (executor runs, sandbox executes fail 503): VENYA_SKIP_DOCKER_LOGIN=yes"
+        error "Degraded install (unit does not boot on a from-scratch host until Docker auth is complete): VENYA_SKIP_DOCKER_LOGIN=yes"
         error "This run stopped at the Docker-auth gate: the payload ($INSTALL_DIR) and the"
         error "config (/etc/venya/executor.toml) are already on the new face, but no unit step"
         error "ran — the sandboxd unit/drop-in and the executor unit were not refreshed, and a"
@@ -1320,8 +1323,9 @@ if [ -n "${DEGRADED_DOCKER_AUTH:-}" ]; then
     # naming the same remedy the gate's warn already gives — the last lines of the
     # run are what an automated deployment reads.
     echo "  Venya Executor installed to $INSTALL_DIR — DEGRADED:"
-    echo "  Docker auth was skipped (VENYA_SKIP_DOCKER_LOGIN=yes); sandbox execution"
-    echo "  will fail (503) until: sudo -H -u venya sbx login"
+    echo "  Docker auth was skipped (VENYA_SKIP_DOCKER_LOGIN=yes); on a from-scratch"
+    echo "  host the executor unit will not boot until Docker auth is complete."
+    echo "  Run before the first boot: sudo -H -u venya sbx login"
 else
     echo "  Venya Executor installed to $INSTALL_DIR"
 fi

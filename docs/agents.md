@@ -53,7 +53,8 @@ to that human.
    installer pre-pulls the sbx agent template with a throwaway sandbox
    (`sbx-cold-start-prepull`), so a first command is seconds-scale, not a
    ~60-90 s pull. The slow case survives only when that warm step failed or
-   was skipped (`VENYA_SKIP_DOCKER_LOGIN=yes`), and it warns loudly at install.
+   was skipped (`VENYA_SKIP_DOCKER_LOGIN=yes` — on a from-scratch host the
+   unit does not boot until Docker auth is complete), and it warns loudly at install.
    If a first run does look slow or times out client-side, check the result of
    the first attempt (audit/target state, executor journal) BEFORE retrying —
    it may already have succeeded server-side.
