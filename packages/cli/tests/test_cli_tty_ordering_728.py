@@ -34,6 +34,12 @@ Truth table, per the house rule (both halves of every gate cell):
 
 No network, no VM, no ceremony hardware: the client is stubbed at the
 constructor seam for the gate cells, house precedent #590/#839/#850.
+
+The #728 follow-up (leg 2687, refs #728) absorbs the four "Re-authenticating
+with security key for elevation..." sites the #728 spec left standing
+(`cmd_get --unmask`, `cmd_credential_add` steps 1 and 5, `cmd_credential_remove`
+step 1) into the same ordering check, and adds the paired cell leg 2683 finding 1
+asked for: the terminal-attached branch, proven red-then-green.
 """
 
 from __future__ import annotations
@@ -46,7 +52,15 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from venya_cli.api_client import APIClientAuthenticationError
-from venya_cli.commands import cmd_admin_cert_renew, cmd_admin_revoke_admin_cert, run_command
+from venya_cli.commands import (
+    _headless_pin_ceremony_refusal,
+    cmd_admin_cert_renew,
+    cmd_admin_revoke_admin_cert,
+    cmd_credential_add,
+    cmd_credential_remove,
+    cmd_get,
+    run_command,
+)
 from venya_cli.fido2_client import attached_key_needs_terminal_pin
 
 SERVER = "https://core.test:443"
@@ -352,3 +366,149 @@ class TestLimitationsPage:
         # command guard, and the guard lives on the executor face.
         assert "authentication is evaluated before the command guard" in text.lower()
         assert "executor" in text
+
+
+# --------------------------------------------------------------------------------------
+# Leg 2683 finding 1 — the terminal-attached branch, proven from both sides
+# --------------------------------------------------------------------------------------
+
+
+class TestTerminalAttachedBranchPaired:
+    """Every #728 cell ran non-tty, so deleting the helper's
+    ``if sys.stdin.isatty(): return None`` guard kept all fifteen green — a check
+    that cannot fail is not a guard (root §2). These two cells pin the guard from
+    both sides: the proceed branch reddens when the guard is deleted, the refusal
+    branch is the headless half it must not swallow."""
+
+    def _helper(self, config_file) -> str | None:
+        client = SimpleNamespace(config=SimpleNamespace(config_file=config_file))
+        return _headless_pin_ceremony_refusal(client)
+
+    def test_terminal_attached_key_proceeds_even_when_the_pin_is_needed(self, tmp_path, monkeypatch):
+        """Proceed branch: a terminal IS attached and the attached key DOES need
+        its terminal PIN — the helper returns None and the ceremony proceeds.
+        Deleting the isatty guard makes the helper return a refusal string here,
+        which is this cell's red."""
+        monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+        _pin_only(monkeypatch, True)
+        assert self._helper(tmp_path / "config.json") is None
+
+    def test_headless_key_is_refused_with_the_door_named(self, tmp_path, monkeypatch):
+        """Refusal branch, headless: the same predicate True on a terminal-less
+        stdin returns the one-line refusal naming the door and the config path."""
+        _non_tty(monkeypatch)
+        _pin_only(monkeypatch, True)
+        refusal = self._helper(tmp_path / "config.json")
+        assert refusal is not None
+        assert "venya login <user-id>" in refusal
+        assert str(tmp_path / "config.json") in refusal
+
+
+# --------------------------------------------------------------------------------------
+# Leg 2687 — the four elevation sites the #728 spec left standing now refuse too
+# --------------------------------------------------------------------------------------
+
+
+class TestFourElevationSitesOrdering:
+    def _elevate_stub(self, monkeypatch) -> MagicMock:
+        elevate = MagicMock(return_value="stub-elevation-token")  # pragma: allowlist secret
+        monkeypatch.setattr("venya_cli.commands._elevate", elevate)
+        return elevate
+
+    def test_get_unmask_refuses_before_the_elevation_announcement(self, tmp_path, monkeypatch, capsys):
+        """`get --unmask`: refusal before the announcement, no ceremony, no GET."""
+        config_file = tmp_path / "config.json"
+        _non_tty(monkeypatch)
+        _pin_only(monkeypatch, True)
+        elevate = self._elevate_stub(monkeypatch)
+        client = MagicMock()
+        client.config.config_file = config_file
+        rc = cmd_get(client, SimpleNamespace(key="stub-key", unmask=True))
+        out = capsys.readouterr()
+        assert rc == 1
+        assert "Re-authenticating with security key for elevation" not in out.out
+        assert "venya login <user-id>" in out.err
+        assert str(config_file) in out.err
+        elevate.assert_not_called()
+        client.get.assert_not_called()
+
+    def test_credential_add_refuses_at_step_1_before_the_elevation_announcement(self, tmp_path, monkeypatch, capsys):
+        """`credential add` step 1: refusal before the announcement, no ceremony."""
+        config_file = tmp_path / "config.json"
+        _non_tty(monkeypatch)
+        _pin_only(monkeypatch, True)
+        elevate = self._elevate_stub(monkeypatch)
+        client = MagicMock()
+        client.config.config_file = config_file
+        rc = cmd_credential_add(client, SimpleNamespace(label="stub-label", json=False))
+        out = capsys.readouterr()
+        assert rc == 1
+        assert "Re-authenticating with security key for elevation" not in out.out
+        assert "venya login <user-id>" in out.err
+        assert str(config_file) in out.err
+        elevate.assert_not_called()
+        client.post.assert_not_called()
+
+    def test_credential_add_step_5_refuses_when_the_key_starts_needing_the_pin(self, tmp_path, monkeypatch, capsys):
+        """`credential add` step 5: the capability is read at every ceremony —
+        step 1 proceeds (the key did not need the terminal PIN), step 5 re-reads
+        it and the key now does: the second site refuses before its own
+        announcement, and the complete call is never sent."""
+        config_file = tmp_path / "config.json"
+        _non_tty(monkeypatch)
+        readings = iter([False, True])
+        monkeypatch.setattr("venya_cli.fido2_client.attached_key_needs_terminal_pin", lambda: next(readings))
+        elevate = self._elevate_stub(monkeypatch)
+        client = MagicMock()
+        client.config.config_file = config_file
+        client.config.server_url = SERVER
+        client.config.ca_path = None
+        client.post.side_effect = [{"challenge_id": "c1", "options": {}}]
+        fido2_cls = MagicMock()
+        fido2_cls.return_value._build_registration_options.return_value = {}
+        fido2_cls.return_value._get_credential.return_value = "stub-credential"
+        fido2_cls.return_value._format_credential_response.return_value = "stub-response"
+        monkeypatch.setattr("venya_cli.fido2_client.Fido2Auth", fido2_cls)
+        rc = cmd_credential_add(client, SimpleNamespace(label="stub-label", json=False))
+        out = capsys.readouterr()
+        assert rc == 1
+        # Step 1 announced and completed; step 5 refused BEFORE its own print.
+        assert out.out.count("Re-authenticating with security key for elevation") == 1
+        assert "venya login <user-id>" in out.err
+        assert elevate.call_count == 1
+        client.post.assert_called_once()  # the start call only — complete never sent
+
+    def test_credential_remove_refuses_before_the_elevation_announcement(self, tmp_path, monkeypatch, capsys):
+        """`credential remove`: refusal before the announcement, no ceremony, no DELETE."""
+        config_file = tmp_path / "config.json"
+        _non_tty(monkeypatch)
+        _pin_only(monkeypatch, True)
+        elevate = self._elevate_stub(monkeypatch)
+        client = MagicMock()
+        client.config.config_file = config_file
+        rc = cmd_credential_remove(client, SimpleNamespace(credential_id="cred-1"))
+        out = capsys.readouterr()
+        assert rc == 1
+        assert "Re-authenticating with security key for elevation" not in out.out
+        assert "venya login <user-id>" in out.err
+        assert str(config_file) in out.err
+        elevate.assert_not_called()
+        client.delete.assert_not_called()
+
+    def test_terminal_attached_key_proceeds_at_the_new_sites(self, tmp_path, monkeypatch, capsys):
+        """Paired negative at command level: a terminal IS attached and the key
+        needs its PIN — the new guards stay silent and the ceremony proceeds
+        exactly as before the follow-up."""
+        config_file = tmp_path / "config.json"
+        monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+        _pin_only(monkeypatch, True)
+        elevate = self._elevate_stub(monkeypatch)
+        client = MagicMock()
+        client.config.config_file = config_file
+        rc = cmd_credential_remove(client, SimpleNamespace(credential_id="cred-1"))
+        out = capsys.readouterr()
+        assert rc == 0
+        elevate.assert_called_once()
+        client.delete.assert_called_once()
+        assert "Re-authenticating with security key for elevation..." in out.out
+        assert "venya login <user-id>" not in out.err
