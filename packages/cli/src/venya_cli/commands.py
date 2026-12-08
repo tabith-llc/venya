@@ -6187,6 +6187,18 @@ def cmd_admin_revoke_admin_cert(client: APIClient, args: Any) -> int:
         print(f"Error: invalid serial format — must be hex string (up to 64 chars): {e}", file=sys.stderr)
         return 1
 
+    # #847: the proof arm. Read the certificate file BEFORE any ceremony or dial, so a typo'd
+    # path costs nothing — the same ordering rule the serial check above follows. The certificate
+    # is public material; the private half is never read, never asked for, never sent.
+    certificate_pem: str | None = None
+    cert_path = getattr(args, "certificate_file", None)
+    if cert_path:
+        try:
+            certificate_pem = Path(cert_path).read_text(encoding="utf-8")
+        except OSError as e:
+            print(f"Error: cannot read --certificate-file: {e}", file=sys.stderr)
+            return 1
+
     url = server_url.rstrip("/")
     # The ceremony exists only where a session exists. Read it ONCE, before the try, so no arm of this
     # verb can ask for a touch that the caller has no way to answer (R-3202, option a).
@@ -6219,9 +6231,12 @@ def cmd_admin_revoke_admin_cert(client: APIClient, args: Any) -> int:
                 "request carries no token — a credential in another admin slot needs a person's session."
             )
 
+        payload: dict[str, object] = {"serial": serial, "reason": reason}
+        if certificate_pem is not None:
+            payload["certificate_pem"] = certificate_pem
         result = client.post(
             f"{url}/api/v1/admin/certs/revoke",
-            json={"serial": serial, "reason": reason},
+            json=payload,
             extra_headers=extra_headers,
         )
         # The route answers the repeat arm with `already_revoked=true` and the reason that is ON

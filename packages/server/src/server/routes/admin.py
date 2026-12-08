@@ -2293,6 +2293,20 @@ class AdminRevokeCertRequest(BaseModel):
 
     serial: str = Field(..., description="Hex serial number of certificate to revoke")
     reason: str = Field(default="unspecified", description="Revocation reason", max_length=64)
+    # #847: the proof arm. A serial the registry LOST (a restore that dropped its row while the CA
+    # still issued it) is revocable by presenting the certificate itself — public material, the
+    # private half is not needed — whose CA signature this route verifies against the admin anchors,
+    # the same evidence the admin door leans on when it admits UNKNOWN-BUT-UNREVOKED. Same field name
+    # and bound as the register verb's ``certificate_pem`` (routes/admin_certs.py), so one vocabulary
+    # covers both doors. Ignored when the registry names the serial: that path is #684's, unchanged.
+    certificate_pem: str | None = Field(
+        default=None,
+        max_length=16384,
+        description=(
+            "PEM of the certificate whose serial is being revoked, read only when no registry row "
+            "names the serial; its CA signature is the proof of issuance"
+        ),
+    )
 
 
 #: The named refusal for a serial the admin-credential population does not name (#684).
@@ -2301,14 +2315,26 @@ class AdminRevokeCertRequest(BaseModel):
 #: vocabulary rather than pattern-match prose.
 REFUSE_UNREGISTERED_ADMIN_CERT = "REFUSE_UNREGISTERED_ADMIN_CERT"
 
-#: The one refusal sentence: cause, consequence, remedy.
+#: The one refusal sentence: cause, consequence, remedy. #847 (R-3177) rewrote the remedy half: the
+#: register-first promise it shipped with is unreachable exactly when this sentence fires for a
+#: credential whose material is gone (measured: report 485 §2g — zero copies of either residue
+#: credential on the bed), and a refusal must not name a repair the caller cannot perform. The new
+#: remedy is the one this route can answer: present the certificate, and its CA signature records
+#: the revocation with no registry row. The honest dead end (certificate lost everywhere) is named
+#: as a dead end, not dressed as a task.
 _ADMIN_UNREGISTERED_DETAIL = (
     f"{REFUSE_UNREGISTERED_ADMIN_CERT}: serial {{serial}} names no admin credential this core "
-    "vouches for, so there is no certificate for this request to revoke and no consumer that "
-    "could ever honour it. Register it first: restart the core with VENYA_ADMIN_CERT pointing at "
-    "the admin credential it presents, or enroll it explicitly at "
-    "POST /api/v1/admin/certs/register. An unregistered serial is NOT treated as revoked and NOT "
-    "treated as live-by-default — revoking the unknown is how a store becomes an allowlist."
+    "vouches for, and this request carries no proof that the CA issued it — no certificate was "
+    "presented, or the one presented does not verify against this core's admin CA. Nothing was "
+    "written, and the serial is treated as neither revoked nor live-by-default: revoking the "
+    "unknown is how a store becomes an allowlist. If the certificate still exists, present it with "
+    "this call — `certificate_pem` on POST /api/v1/admin/certs/revoke, or `venya admin "
+    "revoke-admin-cert --serial ... --certificate-file <path>` (the certificate is public material; "
+    "the private half is not needed). A certificate that verifies against this core's admin CA, as "
+    "the admin door verifies one, records the revocation even with no registry row. If the "
+    "certificate no longer exists anywhere, this product cannot prove the CA issued the serial and "
+    "cannot record its revocation — registering it first would not help, because registration "
+    "enrolls a credential the caller holds."
 )
 
 
@@ -2425,6 +2451,22 @@ def _record_revoke_refusal(db: Session, admin: dict, serial: str, slot: str | No
         logger.exception("Audit write failed on a refused admin-cert revoke (still refusing)")
 
 
+def _refuse_cross_slot(db: Session, admin: dict, serial: str, echo: str, slot: str) -> None:
+    """The machine-plane cross-slot refusal, in ONE place: the ledger row, then the sentence.
+
+    #847's certificate arm added a second caller of this class — a machine credential whose
+    certificate CN is not its own slot — and #762's census pins the cross-slot sentence to one
+    rendering site so the elevation arm can never regress onto it. Both arms ARE that class, so
+    both call here: the sentence renders once, and a future arm cannot weld the two refusals
+    together without tripping the census it exists to hold.
+    """
+    _record_revoke_refusal(db, admin, serial, slot, reason="cross_slot")
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=_ADMIN_CROSS_SLOT_DETAIL.format(serial=echo, slot=slot),
+    )
+
+
 def _require_revoke_elevation(request: Request, db: Session, admin: dict, serial: str, slot: str) -> None:
     """Spend one ceremony to revoke OUTSIDE the caller's own slot, or refuse.
 
@@ -2486,20 +2528,23 @@ async def admin_revoke_admin_cert(
     Admin only. Idempotent — revoking the same serial twice returns success.
 
     Default-deny on MEMBERSHIP (#684): the serial must name a credential this core
-    vouches for in ``admin_credentials``, or the verb refuses. Format was never
-    membership — the old path validated the operator's string, found no row in the
-    revocation table, and blind-inserted one anyway, exiting 0 over a credential that
+    vouches for in ``admin_credentials``, or the verb refuses — with one proof arm (#847,
+    R-3177): a serial the registry LOST is revocable by presenting its certificate, whose CA
+    signature this route verifies against the admin anchors with the door's own predicate.
+    Format was never membership — the old path validated the operator's string, found no row in
+    the revocation table, and blind-inserted one anyway, exiting 0 over a credential that
     does not exist while the live admin credential kept transacting.
 
     Truth table (every accept paired with a reject, same shape as the shipped relay
     route in ``core_relay_certs.py``):
 
-    | registry row for the serial | revocation row | outcome |
-    |---|---|---|
-    | present | absent | 200 ``revoked=true``, row inserted, audit written |
-    | present OR absent | present | 200 ``revoked=true, already_revoked=true`` — idempotent, unchanged (``revoked=False`` is not this route's shipped face) |
-    | ABSENT | absent | **403 ``REFUSE_UNREGISTERED_ADMIN_CERT``**, nothing written, nothing audited |
-    | — | — | malformed serial -> 400 before any lookup |
+    | registry row for the serial | revocation row | certificate presented | outcome |
+    |---|---|---|---|
+    | present | absent | any or none | 200 ``revoked=true``, row inserted, audit written |
+    | present OR absent | present | any or none | 200 ``revoked=true, already_revoked=true`` — idempotent, unchanged (``revoked=False`` is not this route's shipped face) |
+    | ABSENT | absent | none, or one that does not verify / names another serial | **403 ``REFUSE_UNREGISTERED_ADMIN_CERT``**, nothing written, nothing audited |
+    | ABSENT | absent | one whose CA signature verifies and whose serial matches | 200 ``revoked=true``, row inserted, durable record written, audit names ``membership_row=absent`` and ``issuance_verified_by=ca-signature`` (#847) |
+    | — | — | — | malformed serial -> 400 before any lookup; unreadable ``certificate_pem`` -> 400 |
 
     SLOT SCOPE (the O1582 consult, answered A) applies to the row the registry DOES name, and it runs
     AFTER the membership read above so an unknown serial keeps its shipped refusal byte-for-byte.
@@ -2597,18 +2642,123 @@ async def admin_revoke_admin_cert(
         return AdminRevokeCertResponse(serial=echo, revoked=True, reason=existing.reason, already_revoked=True)
 
     # MEMBERSHIP, default-deny (#684). Nothing is written and NOTHING IS AUDITED on a
-    # miss: an ADMIN_CERT_REVOKED row for a serial that names no credential is the false
-    # statement this defect exists to stop, and an audit trail that asserts a revocation
-    # that never happened is worse than no answer at all.
+    # miss WITHOUT proof of issuance: an ADMIN_CERT_REVOKED row for a serial that names no
+    # credential is the false statement this defect exists to stop, and an audit trail that
+    # asserts a revocation that never happened is worse than no answer at all.
     known = db.query(AdminCredential).filter(serial_match_clause(AdminCredential.serial_number, serial)).first()
     if known is None:
-        # DEFAULT DENY. Not 404 — same reasoning the relay route records: the point is that
-        # the caller is REFUSED, and a 404 reads like "nothing of that name exists
-        # anywhere" rather than "this store does not vouch for it, so I will not act on it".
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=_ADMIN_UNREGISTERED_DETAIL.format(serial=echo),
+        # #847 (R-3177): the CA-signature arm. A serial the registry LOST is revocable by
+        # presenting the certificate — public material, the private half is not needed — and
+        # verifying its signature against the admin anchors with the door's OWN predicate
+        # (``middleware/auth.py``'s ``_verify_forwarded_cert`` over ``_admin_ca_certs``), the same
+        # evidence the door leans on when it admits UNKNOWN-BUT-UNREVOKED. A second verification
+        # implementation here would be a second rulebook, which is the shape #597's module
+        # contract refuses; the import is deferred because this route module and the middleware
+        # load in an order tests should not depend on. Without the certificate the #684 refusal
+        # stands byte-for-byte: serials the CA never issued — or cannot prove it issued — keep
+        # the default deny.
+        if req.certificate_pem is None:
+            # DEFAULT DENY. Not 404 — same reasoning the relay route records: the point is that
+            # the caller is REFUSED, and a 404 reads like "nothing of that name exists
+            # anywhere" rather than "this store does not vouch for it, so I will not act on it".
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=_ADMIN_UNREGISTERED_DETAIL.format(serial=echo),
+            )
+        from cryptography import x509
+
+        from ..admin_registry import facts_from_certificate
+        from ..middleware.auth import _admin_ca_certs, _verify_forwarded_cert
+
+        try:
+            target_cert = x509.load_pem_x509_certificate(req.certificate_pem.encode())
+        except (ValueError, OSError) as exc:
+            # The register verb's shape for the same input fault (routes/admin_certs.py):
+            # unreadable PEM is a 400 on the request, not a claim about the credential.
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"certificate_pem is not a readable admin credential: {exc}",
+            ) from exc
+        try:
+            facts = facts_from_certificate(target_cert)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"certificate_pem is not a readable admin credential: {exc}",
+            ) from exc
+        # The proof must cover the REQUEST: a certificate that verifies for a different serial
+        # proves nothing about this one, so it takes the same refusal as no certificate at all.
+        # serial_match_key is the compare discipline every reader on this plane uses (#481).
+        from core.utils.cert_serial import serial_match_key
+
+        admin_cas = _admin_ca_certs(request)
+        if (
+            serial_match_key(facts.serial_number) != serial_match_key(serial)
+            or admin_cas is None
+            or not _verify_forwarded_cert(request, target_cert, admin_cas)
+        ):
+            logger.warning(
+                "Admin cert revoke refused (CA-signature arm): serial %s carries no registry row and "
+                "the presented certificate does not prove this core's admin CA issued it",
+                echo,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=_ADMIN_UNREGISTERED_DETAIL.format(serial=echo),
+            )
+        # The authority model is the row-shaped one, with the certificate's CN standing in for the
+        # registered common_name: a machine-plane credential is refused across it (O1582's
+        # asymmetry — a nameless serial is no slot of its own), and a person spends the ceremony.
+        caller_identity = admin.get("user_id")
+        target_cn = facts.common_name
+        if target_cn != caller_identity:
+            from ..ca import PLANE_HUMAN
+
+            if admin.get("caller") == "admin" and admin.get("plane") != PLANE_HUMAN:
+                _refuse_cross_slot(db, admin, serial, echo, target_cn)
+            _require_revoke_elevation(request, db, admin, serial, target_cn)
+        # Record the revocation — the same three writes the row-shaped arm makes, in the same
+        # order (durable record BEFORE the commit, #751 REQ-3: a record this core could not write
+        # raises here, and no committed row the record does not name exists). The leaf lifetime and
+        # the identity come OFF the verified certificate, which is why this arm's record is as
+        # exact as the row-shaped one's: not_after from the cert, never a guessed floor, and the CN
+        # rides the record as the advisory the mint gate consults (R-3199).
+        now = datetime.now(UTC)
+        revocation = AdminCertRevocation(serial_number=serial, reason=req.reason, revoked_at=now)
+        db.add(revocation)
+        record_dir, record_timeout_ms = revocation_record.settings(None)
+        revocation_record.record_revocation(
+            record_dir,
+            serial,
+            not_after=facts.not_after,
+            revoked_at=now,
+            plane="admin",
+            identity=target_cn,
+            timeout_ms=record_timeout_ms,
         )
+        # Auditable as revoked-with-no-membership-row (R-3177): the audit payload names the
+        # absence and the evidence, so the ledger never asserts a revocation a reader cannot
+        # trace back to a registry row.
+        audit_lifecycle(
+            db,
+            ADMIN_CERT_REVOKED,
+            admin.get("user_id"),
+            {
+                "serial_number": serial,
+                "reason": req.reason,
+                "already_revoked": False,
+                "membership_row": "absent",
+                "issuance_verified_by": "ca-signature",
+            },
+        )
+        db.commit()
+        logger.info(
+            "Admin cert %s revoked (reason: %s) — CA-signature verified against the admin anchors, "
+            "no registry row (#847)",
+            echo,
+            req.reason,
+        )
+        return AdminRevokeCertResponse(serial=echo, revoked=True, reason=req.reason)
 
     # SLOT SCOPE (O1582). The registry row names the slot the credential belongs to (its
     # ``common_name`` — the same value the middleware read off the presented certificate and checked
@@ -2623,11 +2773,7 @@ async def admin_revoke_admin_cert(
         if admin.get("caller") == "admin" and admin.get("plane") != PLANE_HUMAN:
             # A MACHINE certificate has no legitimate flow outside its own slot (drafter Q3), and no
             # ceremony to spend — there is no person behind it. Refused outright.
-            _record_revoke_refusal(db, admin, serial, known.common_name, reason="cross_slot")
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=_ADMIN_CROSS_SLOT_DETAIL.format(serial=echo, slot=known.common_name),
-            )
+            _refuse_cross_slot(db, admin, serial, echo, known.common_name)
         # Everything else is a person: a bearer session, or a human-plane certificate whose identity
         # IS that person's user_id (RF-6 §2.1). Across a slot, that person spends a ceremony — the
         # mint route (#340-A) and the reissue route both require it of the same act.
