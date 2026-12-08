@@ -994,7 +994,9 @@ REFERENCE_TOKEN = re.compile(
 )
 
 #: The descent-only residual for the class above: the (file, token) pairs whose cite ships
-#: today dangling, measured at the dev face when the class landed. This is the same
+#: dangling today and is credited until the sweep cleans it. Seeded with the six pairs
+#: measured at the dev face when the class landed; it has since been lowered as cites were
+#: cleaned, and it may only ever come DOWN. This is the same
 #: grandfather law ``.shipped-refs-baseline`` holds for unreachable issue refs: the pairs
 #: may only ever come DOWN, each lowered in the commit that cleans its cite, and the
 #: interlock cell asserts set equality with the tree in BOTH directions — a tree with
@@ -1004,8 +1006,6 @@ REFERENCE_TOKEN = re.compile(
 REFERENCE_RESOLUTION_RESIDUAL: frozenset[tuple[str, str]] = frozenset(
     {
         ("docs/bandit-nosec-suppressions.md", "scripts/gen_bandit_suppressions.py"),
-        ("docs/beta-known-limitations.md", "tests/test_clock_skew_fraction_rf7.py"),
-        ("docs/beta-known-limitations.md", "tests/test_relay_dial_crl_586.py"),
         ("docs/cli-reference.md", "scripts/gen_cli_reference.py"),
         ("docs/design-secure-memory-kek.md", "tests/test_capability_isolation.py"),
         ("docs/siem-audit-stream-schema.md", "packages/core/tests/test_siem_discard_unobservable_882.py"),
