@@ -1348,7 +1348,7 @@ the numbers rot within a day or two on this tree; the three `Revocation` entries
 named exception, for the reason stated just before the anchor. The propagation-window entry was
 written and every cite in it re-read against `dev` `583d902` — after the s108 anchor correction the
 carrying cites are `ca.py:803` `ADMIN_SHORT_CERT_LIFETIME_SECONDS` (with its consumer
-`routes/admin_certs.py:317` and its interlock `tests/test_clock_skew_fraction_rf7.py:55`), the
+`routes/admin_certs.py:317` and its interlock `packages/server/tests/test_clock_skew_fraction_rf7.py:55`), the
 stale-vs-revoked routing at `executors.py:687`/`:779` (`_dial_crl_verdict_for`), the per-request
 admin lookup comment at `middleware/auth.py:493` (`_validate_admin_mtls`), the per-dial mint at
 `executors.py:690` `_ensure_dial_crl_store`, the 30 s beat at `daemon.py:2163`
@@ -1439,7 +1439,7 @@ Every other numeric cite on this page was re-read at this tip too, and lands: th
 `config.py:149-152`. The rest of the
 page's targets are files whose `git diff --numstat 7b055e4 90f2bcb` is **empty** — `ca.py`,
 `daemon.py`, `relay_listener.py`, `core/iam/models.py`, `routes/admin.py`, `routes/admin_certs.py`,
-`venya_cli/cli.py`, `tests/test_clock_skew_fraction_rf7.py`, `tests/test_relay_dial_crl_586.py`,
+`venya_cli/cli.py`, `packages/server/tests/test_clock_skew_fraction_rf7.py`, `packages/server/tests/test_relay_dial_crl_586.py`,
 `install-venya-core.sh`, `install-venya-executor.sh` — so those numbers cannot have moved, and the
 four source files that did change in range but are never cited by number here (`backend.py`,
 `app.py`, `filter.py`, `revocation_snapshot.py`) carry no cite to fix.
