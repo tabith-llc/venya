@@ -15,6 +15,7 @@ Notable changes to Venya will be documented in this file.
 - The backup inventory names the sender-issuing CA pair (ticket 855)
 - The `fido2.user_verification` semantics paragraph is carried into the docs (ticket 780)
 - The SIEM schema page names the `created_at`/`timestamp` column trap (ticket 863)
+- The version-alias rule: the normalised spelling (`0.1.0b5`-style) in installed metadata IS the declared release — the build backend that writes it normalises the plate's version to PEP 440, and `canonical_release()` renders it back — and it is not a second build
 
 ### Changed
 

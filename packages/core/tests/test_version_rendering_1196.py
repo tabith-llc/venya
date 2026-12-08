@@ -83,7 +83,7 @@ class TestDeclarationAgreement:
         found = {name: _declared(path) for name, path in _PLATES.items()}
         assert len(set(found.values())) == 1, f"the plates disagree: {found}"
 
-    @pytest.mark.parametrize("dist", ["core", "server", "executor", "venya-cli", "venya-mcp"])
+    @pytest.mark.parametrize("dist", ["core", "server", "executor", "venya-cli", "venya-mcp", "venya-contract"])
     def test_each_layer_answers_with_its_declared_spelling(self, dist):
         declared = _declared(_PLATES[dist])
         assert release_version(dist) == declared, (
@@ -96,6 +96,30 @@ class TestDeclarationAgreement:
         normalized form; what a layer ANSWERS must still be the declaration."""
         declared = _declared(_PLATES["executor"])
         assert canonical_release(dist_version("executor")) == declared
+
+    def test_a_genuinely_different_version_still_fails_the_check(self, monkeypatch):
+        """The paired negative for the reconciliation itself (ticket 774): the check
+        must be able to fail. Plant a genuinely different version in a dist's
+        metadata face and the green cells' own assertion must redden — on the
+        alias-carrying executor AND on a plain dist, so neither direction is
+        whitelisted. The control arm is the same comparison on the real metadata,
+        green once the plant unwinds."""
+        import core.version as core_version
+
+        planted = "9.9.9-not-the-declaration"
+        for dist in ("executor", "core"):
+            declared = _declared(_PLATES[dist])
+            with monkeypatch.context() as mp:
+                mp.setattr(core_version, "_pkg_version", lambda name: planted)
+                rendered = core_version.release_version(dist)
+                assert (
+                    rendered == planted
+                ), f"{dist}: the mapper must not render an unrelated version into the declaration"
+                with pytest.raises(AssertionError):
+                    assert rendered == declared  # the assertion above, verbatim
+        # Control arm: with the plant unwound, the same comparison is green on both dists.
+        for dist in ("executor", "core"):
+            assert release_version(dist) == _declared(_PLATES[dist])
 
 
 class TestBinariesAnswerIdentically:
