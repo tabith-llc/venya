@@ -1141,7 +1141,12 @@ only, not a security boundary.
   re-run the installer (idempotent) or warm by hand with a throwaway
   `sbx create` + `sbx rm --force` pair. Whenever a run looks like it failed,
   check the executor journal (`journalctl -u venya-executor`) and the
-  target's actual state before retrying.
+  target's actual state before retrying. For a command whose outcome is
+  unknown — the client timed out or the connection dropped mid-run — read
+  the retained session's stored outcome first: the `get_session_status` MCP
+  tool answers ran / did-not-run / still-running from the session id the
+  failure path names. Never retry a mutating write on an unknown outcome;
+  retry it only when the status read says the command did not run.
 - `503` with `You are not authenticated to Docker` in the executor journal:
   sbx login missing/expired — rerun the installer with Docker credentials or
   `sudo -H -u venya sbx login` on the executor. That failure string is the

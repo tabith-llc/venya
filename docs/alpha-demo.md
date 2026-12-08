@@ -135,9 +135,14 @@ and its exact output, start to finish — see
 - **First run times out** ("read operation timed out") on a freshly
   installed executor: the first sandbox create pulls the agent template
   (~60 s+) and can exceed the client read timeout while the command
-  completes server-side. Check the executor journal
-  (`journalctl -u venya-executor`) and the target's state, then rerun —
-  warm runs are seconds-scale.
+  completes server-side. The timeout does not say whether the command ran.
+  Check the executor journal (`journalctl -u venya-executor`) and the
+  target's state, and read the session's stored outcome — the
+  `get_session_status` MCP tool answers ran (with its exit code),
+  did-not-run, or still-running from the session id the failure names —
+  BEFORE rerunning. Never rerun a mutating command on an unknown outcome:
+  rerun only when the status read says the command did not run. Warm runs
+  are seconds-scale.
 - `503` with `You are not authenticated to Docker` / `global network policy has not
   been initialized` in the executor journal: executor sandbox setup
   incomplete — see [installation.md](installation.md) troubleshooting. The

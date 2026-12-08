@@ -40,6 +40,28 @@ class VenyaAPIError(Exception):
         super().__init__(f"Venya API error {seen}: {detail}")
 
 
+class ExecutionAbandonedError(Exception):
+    """Step 2 of ``execute_command`` ended without a stored result (#723).
+
+    The session row exists and the caller holds its id; the outcome is unknown.
+    The class exists so the id SURVIVES the failure: before it, a timeout or a
+    transport failure unwound the frame and the ``session_id`` local with it,
+    and a caller holding nothing was left to guess whether a mutating command
+    ran — the silent-double-apply / silent-no-op class. The message names the
+    id and the one read that answers the question, and the ``session_id``
+    attribute carries it to any caller that catches the class programmatically.
+    """
+
+    def __init__(self, session_id: str, stage: str) -> None:
+        self.session_id = session_id
+        self.stage = stage
+        super().__init__(
+            f"The command relay ended without a stored result ({stage}). The retained "
+            f"session id is {session_id} — ask get_session_status with it before "
+            "rerunning anything, and never rerun a write on an unknown outcome."
+        )
+
+
 class SessionExpiredError(Exception):
     """Raised when no usable session could be presented — the human must re-authenticate.
 
@@ -584,15 +606,31 @@ class VenyaClient:
 
         # Step 2: Execute command — long-running: last-fuse timeout (ticket
         # cli-execution-timeout-cold-start-default).
-        result = await self._request(
-            "POST",
-            f"/api/v1/executors/{executor_id}/execute",
-            json_body={
-                "session_id": session_id,
-                "command": argv,
-            },
-            timeout=_EXECUTE_TIMEOUT_SECONDS,
-        )
+        # #723 AC5: the session id must survive this call's failure. Unwrapped,
+        # a timeout or a transport failure propagated and the local died with
+        # the frame; the wrapper names the id and the read that answers the
+        # question. The server's own abandoned-relay answers (the 5xx family:
+        # the relay timed out server-side, the executor is unreachable) are the
+        # same unknown-outcome moment seen from the far side. A 4xx is an
+        # answer about the CALL, not an abandoned run — it propagates unchanged.
+        try:
+            result = await self._request(
+                "POST",
+                f"/api/v1/executors/{executor_id}/execute",
+                json_body={
+                    "session_id": session_id,
+                    "command": argv,
+                },
+                timeout=_EXECUTE_TIMEOUT_SECONDS,
+            )
+        except httpx2.TimeoutException as exc:
+            raise ExecutionAbandonedError(session_id, "the client wait expired") from exc
+        except httpx2.TransportError as exc:
+            raise ExecutionAbandonedError(session_id, "the transport failed") from exc
+        except VenyaAPIError as exc:
+            if exc.status_code is not None and exc.status_code < 500:
+                raise
+            raise ExecutionAbandonedError(session_id, "the server refused the relay") from exc
 
         return result
 
@@ -611,3 +649,15 @@ class VenyaClient:
             params["executor_id"] = executor_id
         resp = await self._request("GET", "/api/v1/audit", params=params)
         return resp["events"]
+
+    async def get_session_status(self, session_id: str) -> dict:
+        """Ask once what happened to a retained execution session (#723).
+
+        The after-disconnect half of ``run_command``: when the run ends without
+        a stored answer, this answers from the session's own record — ran (with
+        its stored exit code), did_not_run (refused before anything executed),
+        or still_running (no stored outcome; do not rerun without reading state
+        first). Stage and liveness only: the answer never carries command text
+        or output. Unknown and not-yours ids answer 404.
+        """
+        return await self._request("GET", f"/api/v1/executors/sessions/{session_id}/status")

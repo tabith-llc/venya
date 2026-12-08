@@ -348,6 +348,26 @@ class SessionCreateResponse(BaseModel):
     expires_at: str
 
 
+class SessionStatusResponse(BaseModel):
+    """The #723 status answer: stage and liveness only.
+
+    The response carries the stored outcome and nothing else — no stdout, no
+    stderr, no ``command``/``command_argv`` text. The session row stores those
+    beside the outcome columns, and a status read that returned them would be
+    a second disclosure door for bytes the execute response masks (#715's
+    territory); the sibling row's ruling (R-2632: "stage and liveness only")
+    binds this row too. ``exit_code`` is set only for ``ran`` — it is the
+    stored result, not content.
+    """
+
+    session_id: str
+    #: "ran" | "did_not_run" | "still_running" — the three answers, and the
+    #: fourth refusal (unknown / not-yours → 404) is a status, not a field.
+    status: str
+    exit_code: int | None = None
+    detail: str
+
+
 class ExecuteRequest(BaseModel):
     """Request body for executing a command on an executor.
 
@@ -1914,6 +1934,174 @@ async def create_execution_session(
         executor_id=session.executor_id,
         created_at=session.created_at.isoformat(),
         expires_at=session.expires_at.isoformat(),
+    )
+
+
+def _session_outcome_rows(db: Session, session_id: str) -> list[dict]:
+    """The audit rows a session's outcome can be read from, as parsed field dicts.
+
+    Keyed by the session id the relay contract and every writer carry (the
+    executor AuditLogger stamps it on every row it emits, so even a completion
+    that lands AFTER the relay was abandoned is findable by it), across the
+    event types the #723 answer is built from: ``command_executed`` (the relay
+    result, the relay-timeout and transport-failure records, and any
+    executor-forwarded late completion — the forwarder is the only channel
+    that can carry a completion the server never saw) and ``command_rejected``
+    (the pre-relay credential refusals and the executor's pre-sandbox
+    rejection), plus the replay refusal of the #513 claim gate.
+
+    The session-id match is a two-step form on purpose: the indexed
+    ``event_type`` filter first, a LIKE narrowing second, exact equality in
+    Python last. The ``cast(fields, JSON)->>`` idiom the audit route uses is
+    silently empty on SQLite — ``CAST(x AS JSON)`` has no JSON affinity there
+    and the extraction answers NULL — and a filter that can miss silently is
+    the expensive kind: a status read that found nothing would answer the
+    bare-session branch about a session with records. Session ids are uuid4,
+    so the LIKE can only narrow and the Python equality is the verdict.
+    """
+    rows = (
+        db.query(AuditEvent)
+        .filter(
+            AuditEvent.event_type.in_(("command_executed", "command_rejected", "execution_session_replay_refused")),
+            AuditEvent.fields.like(f"%{session_id}%"),
+        )
+        .all()
+    )
+    out: list[dict] = []
+    for r in rows:
+        fields = r.fields
+        if isinstance(fields, str):
+            try:
+                fields = json.loads(fields)
+            except ValueError:
+                continue
+        if not isinstance(fields, dict) or fields.get("session_id") != session_id:
+            continue
+        out.append({"event_type": r.event_type, "fields": fields})
+    return out
+
+
+@router.get(
+    "/executors/sessions/{session_id}/status",
+    response_model=SessionStatusResponse,
+)
+async def get_execution_session_status(
+    session_id: str,
+    db: Session = Depends(get_db),
+    auth_user: dict = Depends(require_role("read-write")),
+) -> SessionStatusResponse:
+    """Ask ONCE what happened to a retained execution session (#723).
+
+    A caller that stopped listening — a timeout, a transport failure, a dead
+    client — keeps the session id and can ask for the stored outcome instead
+    of guessing whether a mutating command ran. Three answers and the fourth
+    refusal:
+
+    - ``ran`` — a stored result exists; ``exit_code`` is it. The session row's
+      own column is the primary source; an executor-forwarded late
+      ``command_executed`` row is the second. Both are stored facts, never
+      inference.
+    - ``did_not_run`` — positive pre-execution evidence only: the run was
+      refused at a credential gate before the relay, or rejected by the
+      executor before the sandbox ran anything. Absence of evidence never
+      says this: the #513 claim rides an uncommitted transaction, so a relay
+      in flight right now reads exactly like a never-submitted session from a
+      concurrent read — "no record yet" cannot vouch for "did not run".
+    - ``still_running`` — no stored outcome: the relay was abandoned
+      mid-execution (the timeout/transport record exists and the executor's
+      own ceiling outlives the server's wait, so the command may have
+      completed out of sight), another submission holds the session, or the
+      row alone cannot tell. The safe statement in all of them is the same:
+      no stored result; do not rerun without reading the target's state first.
+
+    An unknown id and another user's id both answer 404 — one shape, no
+    existence leak — and neither may ever answer ``still_running``: a liveness
+    answer on an id the caller does not own would confirm a stranger's session
+    exists. The route is NOT in ``PUBLIC_PATHS``; the read-write gate is the
+    same tier that created the session, because a status the person who ran
+    the command cannot read is not a fix (#723 AC4). The answer is scoped to
+    the caller's OWN sessions: the ownership anchor is the session row's
+    ``user_id``, checked before any evidence is read.
+    """
+    require_user_identity(auth_user)
+    from core.iam.models import ExecutionSession
+
+    session = db.query(ExecutionSession).filter(ExecutionSession.id == session_id).first()
+    if session is None or session.user_id != auth_user["user_id"]:
+        # One shape for "no such session" and "not yours": the read carries no
+        # liveness of anyone else's row, and an unknown id gets the only
+        # answer that is honest for both cases.
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    if session.exit_code is not None:
+        return SessionStatusResponse(
+            session_id=session_id,
+            status="ran",
+            exit_code=session.exit_code,
+            detail="The relay recorded the result: the command ran, and the exit code is the stored one.",
+        )
+
+    rows = _session_outcome_rows(db, session_id)
+
+    executed = [r for r in rows if r["event_type"] == "command_executed" and r["fields"].get("exit_code") is not None]
+    if executed:
+        # The executor's own late record — the only channel that can carry a
+        # completion that happened after the server stopped waiting. A stored
+        # fact, read the same way as the session row's column; the timeout
+        # rows carry exit_code None and never enter this list.
+        return SessionStatusResponse(
+            session_id=session_id,
+            status="ran",
+            exit_code=executed[0]["fields"].get("exit_code"),
+            detail=(
+                "The executor recorded the result after the relay was abandoned; "
+                "the exit code is the executor's own stored record."
+            ),
+        )
+
+    outcomes = {r["fields"].get("outcome") for r in rows if r["event_type"] == "command_executed"}
+    if outcomes & {"relay_timeout", "relay_transport_failure"}:
+        return SessionStatusResponse(
+            session_id=session_id,
+            status="still_running",
+            detail=(
+                "The relay was abandoned before a stored result existed, and the "
+                "executor's own ceiling outlives the server's wait — the command may "
+                "have completed out of sight. No exit code is stored; do not rerun "
+                "without reading the target's state first."
+            ),
+        )
+
+    if any(r["event_type"] == "command_rejected" for r in rows):
+        return SessionStatusResponse(
+            session_id=session_id,
+            status="did_not_run",
+            detail=(
+                "The command did not execute: it was refused at a credential gate "
+                "before the relay, or rejected by the executor before the sandbox "
+                "ran anything."
+            ),
+        )
+
+    if any(r["event_type"] == "execution_session_replay_refused" for r in rows):
+        return SessionStatusResponse(
+            session_id=session_id,
+            status="still_running",
+            detail=(
+                "Another submission holds this session and no stored result exists "
+                "yet; the command may be running under that submission."
+            ),
+        )
+
+    return SessionStatusResponse(
+        session_id=session_id,
+        status="still_running",
+        detail=(
+            "No stored result exists, and the row alone cannot tell whether the run "
+            "was submitted, is in flight, or failed before any record was written; "
+            "treat the outcome as unknown and do not rerun without reading the "
+            "target's state first."
+        ),
     )
 
 
