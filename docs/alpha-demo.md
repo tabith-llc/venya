@@ -128,7 +128,7 @@ and its exact output, start to finish — see
 ## Troubleshooting
 
 - `422` on step 1: check the JSON body carries `key_version_id` (required).
-- `503` on step 3: unresolvable command tokens — builtins with no binary
+- `422` on step 3: unresolvable command tokens — builtins with no binary
   behind them (`cd`, `export`, `source`, `eval`) — use absolute trusted
   paths. A leading `--` separator on `venya run` is consumed by the CLI and
   is safe to pass (as the step-3 example does).

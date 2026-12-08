@@ -40,7 +40,7 @@ The most common ease-of-use ask: file transfer. Out of the box, a sandboxed
 purpose.
 
 **The locked default (what you see when nothing is relaxed):** the run is
-refused before anything executes — the call comes back as a 503 and nothing
+refused before anything executes — the call comes back as a 422 and nothing
 left the sandbox. The refusal reason is written to the executor's local
 journal and to the executor's local audit spool as a `command_rejected`
 event, which names the pattern (`Dangerous pattern blocked: 'scp '`).
@@ -131,7 +131,7 @@ files.internal.example
 ### Verify
 
 - **Locked (paired negative):** with no relaxation, the run must fail with a
-  503 before anything connects, and the executor's local audit spool must
+  422 before anything connects, and the executor's local audit spool must
   show a `command_rejected` event naming the pattern. That combination is
   the default working correctly.
 - **Relaxed:** after both steps, the command reaches the sandbox and runs.

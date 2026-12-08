@@ -34,7 +34,7 @@ to that human.
 3. **Commands must resolve into trusted directories** — use absolute binary
    paths (`/bin/cat`, `/usr/bin/ssh`, `/usr/bin/apt-get`). Bare names are
    PATH-resolved and accepted only if they land in a trusted dir; whatever does
-   not resolve is refused (503). There is no builtin table, so the rule is
+   not resolve is refused (422). There is no builtin table, so the rule is
    RESOLUTION, not shell-ness: `echo`, `true`, `test`, `printf` have real
    binaries and PASS, while `cd`, `export`, `source`, `eval`, `set` have none and
    are refused as "command not in trusted paths". No shell runs your command, so
@@ -74,7 +74,7 @@ rediscover them:
   `known_hosts` — the first SSH to any host fails the host-key check
   unless the command includes `-o StrictHostKeyChecking=accept-new`.
 - **No stdin channel exists for your command, and shell metacharacters are
-  rejected (503).** The gate is PER ELEMENT on the argv list — no join, no shell
+  rejected (422).** The gate is PER ELEMENT on the argv list — no join, no shell
   parsing — so a token containing any of ``| ; & $ ` ( ) { } < > ! * ?``, a NUL, a
   carriage return, a lone surrogate, or a newline is refused even when it is buried inside one word
   (the carriage return is named here because the refusal classifies it; ticket
