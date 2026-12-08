@@ -1007,6 +1007,5 @@ REFERENCE_RESOLUTION_RESIDUAL: frozenset[tuple[str, str]] = frozenset(
     {
         ("docs/bandit-nosec-suppressions.md", "scripts/gen_bandit_suppressions.py"),
         ("docs/cli-reference.md", "scripts/gen_cli_reference.py"),
-        ("docs/siem-audit-stream-schema.md", "packages/core/tests/test_siem_discard_unobservable_882.py"),
     }
 )

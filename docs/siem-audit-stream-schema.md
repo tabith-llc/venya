@@ -700,7 +700,8 @@ takes none of them answer the sender identically — the same `unwrap()` outcome
 the same count claimed, the same counter moved — and a collector that reads the batch and throws it away
 while closing tidily looks like a healthy one. The reason is one layer down: the peer kernel acknowledges
 the bytes into its receive queue whether or not its application reads them, and RFC 5425 defines nothing
-above that. Measurement: `packages/core/tests/test_siem_discard_unobservable_882.py`. No announced event
+above that. Measurement: the core discard-is-unobservable test recorded with this section — the test
+is not in the tree, so it is named here in words rather than by a path that would not resolve. No announced event
 type can be derived from a signal the wire does not carry, so the announced vocabulary stays the ruled
 pair (`R-3040` cl.9) and the question moves to where both sides are visible.
 
