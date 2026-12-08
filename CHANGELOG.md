@@ -2,6 +2,52 @@
 
 Notable changes to Venya will be documented in this file.
 
+## [0.1.0beta5] - 2026-12-08
+
+### Added
+
+- A post-quantum policy knob now names the PQC target sets and fails closed: a mint with no PQC selection refused instead of proceeding silently (ticket 894)
+- The client context names a TLS protocol floor, so the CLI cannot negotiate below it (ticket 895)
+- The anchor base-size floor is named and the mint default moves to P-384, interim only — existing P-256 anchors on disk keep loading, verifying and renewing, so there is nothing to do (ticket 891)
+- The generated CLI reference now names the revoke serial pair and the admin-gate outcome (tickets 866, 778)
+- The collector examples and the two customer-facing pages name the two-arm stream's second destination and the collector boundary (tickets 875, 888)
+- The restore runbook names the dedup pair the receiver keys on (ticket 881)
+- The backup inventory names the sender-issuing CA pair (ticket 855)
+- The `fido2.user_verification` semantics paragraph is carried into the docs (ticket 780)
+- The SIEM schema page names the `created_at`/`timestamp` column trap (ticket 863)
+
+### Changed
+
+- The mint routing now runs through the crypto policy module: nine literal mint bypasses are routed through it and the mint prints derive the curve name from the policy mirror (ticket 893)
+- The CA acceptance path and the algorithm policy read the named and excluded curve sets from one place (tickets 892, 889)
+- The admin executor-revoke arm bounds its revocation reads instead of an unbounded pool read (ticket 703)
+- The executor relay classifies the rest of the httpx2 transport family, and a journaled 503 is read as a status token rather than as digits (tickets 702, 741)
+- The executor's emitted config drops the `injection_method` key and gates the emitted-keys class (ticket 599)
+- `venya admin list` names the environment inputs it reads, and the server-URL help family settles on one wording derived from the chokepoint (ticket 742)
+- The executor installer's two rc gates and the PowerShell ACL gate are pinned by condition shape, the degraded-executor summary is qualified, and docker-gate refusals name their stage (tickets 680, 681, 679, 701, 747)
+- The installer's positional peer-map payload and removal-after-floor ordering are corrected (tickets 665, 677)
+- The controls-page interlock anchors on definitions rather than occurrences (ticket 699)
+
+### Fixed
+
+- An active browser session is no longer condemned by the bearer gate — the browser plane refreshes its access token (ticket 458)
+- One null fields row no longer takes the whole MCP audit page down (ticket 719)
+- Each admin certificate 403 arm gets its own sentence and the 403 names the local cause the check actually proved, so a good certificate is no longer rotated on an ambiguous refusal (ticket 790)
+- The CRL cap refuses past the ceiling instead of serving a truncated tail (ticket 688)
+- A revoked GRANT on the revocation source is answered with the 503 class (ticket 837)
+- The SIEM pending-gap slot accumulates the hole's extent rather than only the last window (ticket 831)
+- The init step-1 supersede churn is capped per slot and locked loud (ticket 670)
+- The executor enrollment mint replaces the id's active tokens instead of pooling them (ticket 753)
+- `.env` values are quoted so a shell can source them (ticket 860)
+- The carried-key warning no longer names a key the same run drops (ticket 859)
+- The installer names and removes stale files the incoming ref lacks on extract (ticket 754)
+- The installer banner tells the renewed-pair truth instead of a false read-side claim (ticket 673)
+- The SIEM accepted-names comment is corrected to the two surviving spellings (ticket 880)
+- The Windows admin-cert page cites the symbol rather than the line, so the cite stops rotting (ticket 779)
+- The registration-recipe credit is corrected to the parser's exec verb (ticket 777)
+- The `venya store` usage line now shows an argument order the call actually parses, instead of one that reads your key and value as roles (ticket 899)
+- When the store reads a key or value as a role, the error names the `--` separator that fixes the call instead of only demanding a key (ticket 899)
+
 ## [0.1.0beta4] - 2026-12-04
 
 ### New features
