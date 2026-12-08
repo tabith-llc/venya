@@ -692,6 +692,17 @@ def create_parser() -> argparse.ArgumentParser:
         help="Revocation reason (default: unspecified)",
     )
     revoke_admin_cert_parser.add_argument(
+        "--certificate-file",
+        default=None,
+        help=(
+            "PEM file of the certificate whose serial is being revoked. Only needed when the core's "
+            "registry holds no row for that serial (a registry restore can lose one): the CA "
+            "signature on the certificate is the proof the CA issued it, verified by the core "
+            "against its admin anchors. The certificate is public material — the private half is "
+            "never read, never asked for."
+        ),
+    )
+    revoke_admin_cert_parser.add_argument(
         "--server-url",
         default=None,
         help="Core server URL (default: VENYA_SERVER_URL, then config.json)",

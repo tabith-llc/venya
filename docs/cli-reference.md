@@ -996,6 +996,7 @@ venya admin revoke-admin-cert --serial SERIAL [OPTIONS]
 |----------|----------|----------------|---------|-------------|
 | `--serial` | **yes** | string | — | Hex serial number of certificate to revoke |
 | `--reason` | no | string | `unspecified` | Revocation reason (default: unspecified) |
+| `--certificate-file` | no | string | — | PEM file of the certificate whose serial is being revoked. Only needed when the core's registry holds no row for that serial (a registry restore can lose one): the CA signature on the certificate is the proof the CA issued it, verified by the core against its admin anchors. The certificate is public material — the private half is never read, never asked for. |
 | `--server-url` | no | string | — | Core server URL (default: VENYA_SERVER_URL, then config.json) |
 
 **Examples**
