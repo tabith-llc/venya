@@ -1003,9 +1003,4 @@ REFERENCE_TOKEN = re.compile(
 #: fewer danglers than this list is a stale list (shrink it), a tree with more is a new
 #: dangling pointer (the class reddens). Adding a pair here to make a run pass is exactly
 #: the exclusion the guard's own voice forbids; the cell makes that addition red.
-REFERENCE_RESOLUTION_RESIDUAL: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("docs/bandit-nosec-suppressions.md", "scripts/gen_bandit_suppressions.py"),
-        ("docs/cli-reference.md", "scripts/gen_cli_reference.py"),
-    }
-)
+REFERENCE_RESOLUTION_RESIDUAL: frozenset[tuple[str, str]] = frozenset({})

@@ -7,9 +7,9 @@
 """Generate docs/cli-reference.md from the live argparse tree.
 
 Single source of truth = `create_parser()`. The document is GENERATED — do
-not hand-edit it. Regenerate after any CLI change:
+not hand-edit it. Regenerate after any CLI change (from the repository root):
 
-    uv run -p 3.14 --directory packages/cli python scripts/gen_cli_reference.py
+    uv run -p 3.14 python packages/cli/scripts/gen_cli_reference.py
 
 Interlock (tests/test_cli_reference_doc.py):
   1. regenerate-in-memory == committed file  -> doc drift is RED;
@@ -733,7 +733,7 @@ def generate() -> str:
     out.append(
         "<!-- GENERATED FILE — DO NOT HAND-EDIT.\n"
         "     Source of truth: packages/cli/src/venya_cli/cli.py create_parser().\n"
-        "     Regenerate: uv run -p 3.14 --directory packages/cli python scripts/gen_cli_reference.py\n"
+        "     Regenerate (from the repository root): uv run -p 3.14 python packages/cli/scripts/gen_cli_reference.py\n"
         "     Enforced by packages/cli/tests/test_cli_reference_doc.py (drift = RED,\n"
         "     every example argv is parse-validated, every leaf command has >=1 example). -->"
     )
