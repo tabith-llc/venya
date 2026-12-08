@@ -73,13 +73,13 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # refused the clobber (leg 2550, #688): the orphan is removed, no live pin is lost, and the
     # duplicate-key audit read 92/92 with no conflicting pair at that face.
     # ---- the `.../executors.py:N` short forms the #586 entry prints
-    "packages/server/src/server/routes/executors.py:2363": (
+    "packages/server/src/server/routes/executors.py:2357": (
         E,
         "crl_capath = await _dial_crl_store_offloaded(request, db)",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2384": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:2378": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
     "packages/server/src/server/routes/executors.py:921": (E, "Executor certificate revoked", 1, "pin"),
     "packages/server/src/server/routes/executors.py:796": (
         E,
@@ -87,8 +87,8 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2377": (E, "Server TLS misconfiguration", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:2387": (E, "Server TLS misconfiguration", 2, "pin"),
+    "packages/server/src/server/routes/executors.py:2371": (E, "Server TLS misconfiguration", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:2381": (E, "Server TLS misconfiguration", 2, "pin"),
     "packages/server/src/server/routes/executors.py:754": (E, "VERIFY_X509_STRICT", 1, "pin"),
     "packages/server/src/server/routes/executors.py:803-808": (
         E,
@@ -96,7 +96,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2352-2354": (E, "Scope note (ruled boundary)", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:2346-2348": (E, "Scope note (ruled boundary)", 1, "pin"),
     "packages/server/src/server/routes/executors.py:1774": (
         E,
         "is_online = 0.0 <= delta.total_seconds() < 60",
