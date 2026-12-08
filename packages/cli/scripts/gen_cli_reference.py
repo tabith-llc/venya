@@ -670,6 +670,28 @@ _PATH_NOTES: dict[tuple[str, ...], str] = {
         "ONE value: matching is width-insensitive (`serial_match_key`; issue 481), so never "
         "zero-pad one side to match the other."
     ),
+    # #868: the mint's missing enroll step, in the one place the operator reads before running
+    # the verb. The ticket tag stays in this comment, not in the rendered note — the rule the
+    # revoke note above states for shipped markdown holds here too. Every element is pinned to a
+    # shipped string, not to a plan: the two enroll roads are `ADMIN_CERT_PATH_ENV`
+    # (admin_registry.py) read by the boot ingest (app.py) and the register route
+    # (admin_certs.py::admin_register_admin_cert); the consequence name is
+    # REFUSE_UNREGISTERED_ADMIN_CERT and the slot name is REFUSE_CROSS_SLOT_ADMIN_CERT, both in
+    # routes/admin.py. The local-mint design this sentence does NOT change is
+    # commands.py::_ADMIN_LOCAL_NO_REQUEST — the mint still sends no request.
+    ("admin", "generate-admin-cert"): (
+        "`venya admin generate-admin-cert` writes the leaf on this workstation and sends nothing "
+        "to the core, so a freshly minted credential is **not** in the core's `admin_credentials` "
+        "population until something enrolls it: restart the core with `VENYA_ADMIN_CERT` pointing "
+        "at the certificate it presents, or enroll it explicitly at "
+        "`POST /api/v1/admin/certs/register`. Until then a revoke for it comes back "
+        "`REFUSE_UNREGISTERED_ADMIN_CERT`, and once the certificate exists nowhere the product "
+        "cannot prove the CA issued the serial and cannot record the revocation at all. "
+        "Revocability is also per slot: a machine-plane leaf revokes only its own slot "
+        "(`REFUSE_CROSS_SLOT_ADMIN_CERT`), so a leaf whose CN belongs to another slot needs a "
+        "person — a login session plus the elevation token from the security-key ceremony — to "
+        "revoke it."
+    ),
     # #867: the rotation warning, in the one place the operator reads before running the verb.
     # The ticket tag stays in this comment, not in the rendered note — the rule the revoke note
     # above states for shipped markdown holds here too.
