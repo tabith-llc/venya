@@ -1006,14 +1006,20 @@ venya_resolve_dns_resolver() {
 
 # --- 14c-2. Resolve the core server URL (no default — server hostname is unknown) ---
 
-# The one check a carried-forward URL must pass: the host component the
-# CORE_HOSTNAME derivation reads out of it (install-venya-executor.sh, the relay
-# CN base + the /etc/hosts name) must not be empty. A scheme is NOT required
-# here — the env path never required one (curl defaults a scheme-less argument to
-# http), so demanding it would refuse a value this installer happily wrote, which
-# is the bricked re-run this ticket is about. An empty host is the truncated or
-# hand-edited toml line, and it is the shape that writes `relay_client_ids =
-# ["-relay"]`.
+# The one check a server URL must pass, on EITHER road it arrives by: the host
+# component the CORE_HOSTNAME derivation reads out of it
+# (install-venya-executor.sh, the relay CN base + the /etc/hosts name) must not be
+# empty. A scheme is NOT required here — the env path never required one (curl
+# defaults a scheme-less argument to http), so demanding it would refuse a value
+# this installer happily wrote, which is the bricked re-run #822 is about. An empty
+# host is the truncated or hand-edited line, or a typed `https://`, and it is the
+# shape that writes `relay_client_ids = ["-relay"]`.
+#
+# #828: this check used to run only on the carried-forward road, because the caller
+# gated it on SERVER_URL_REUSED. A typed `VENYA_SERVER_URL="https://"` therefore
+# reached the derivation unchecked and produced the same `-relay` client id the
+# stored road was added to stop. The gate is gone; what remains gated on the road is
+# only the WORDING of the refusal, so each operator is told which knob was wrong.
 _venya_valid_server_url() {
     local host
     host="$(printf '%s' "$1" | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://##; s#/.*$##; s#:.*$##')"
@@ -1025,10 +1031,11 @@ _venya_valid_server_url() {
 # OVERWRITES, so an unattended re-run of a LIVE executor otherwise stops and
 # asks for a URL this machine already holds) > fail loudly with zero writes.
 # An explicit env value wins and names the stored value it replaced; the URL is
-# documented as not a secret (#756). The carried-forward value takes one check —
-# a non-empty host — and the same #326 injection gate the env value takes at the
-# caller (line 214 runs on SERVER_URL after this returns), so a read-back URL is
-# guarded exactly as a typed one and no previously accepted form is refused.
+# documented as not a secret (#756). Both roads take the same one check — a
+# non-empty host (#828) — and both then meet the same #326 injection gate at the
+# caller, which runs on SERVER_URL after this returns, so a typed value and a
+# read-back one are guarded identically. No previously accepted form is refused:
+# the check is "host is not empty", not "scheme is present".
 venya_resolve_server_url() {
     local _server_url_stored=""
     if [ -f /etc/venya/executor.toml ]; then
@@ -1054,9 +1061,16 @@ venya_resolve_server_url() {
         exit 1
     fi
 
-    if [ "${SERVER_URL_REUSED}" -eq 1 ] && ! _venya_valid_server_url "$SERVER_URL"; then
-        error "Stored server_url='$SERVER_URL' in /etc/venya/executor.toml has no host part — the core hostname cannot be read out of it."
-        error "Fix the stored line, or name one for this run: VENYA_SERVER_URL=https://<core-host> (nothing was written)."
+    # #828: ungated, the shape venvya_resolve_dns_resolver already used for its own
+    # format check — validate every value, and gate on the road only for what to say.
+    if ! _venya_valid_server_url "$SERVER_URL"; then
+        if [ "${SERVER_URL_REUSED}" -eq 1 ]; then
+            error "Stored server_url='$SERVER_URL' in /etc/venya/executor.toml has no host part — the core hostname cannot be read out of it."
+            error "Fix the stored line, or name one for this run: VENYA_SERVER_URL=https://<core-host> (nothing was written)."
+        else
+            error "VENYA_SERVER_URL='$SERVER_URL' has no host part — the core hostname cannot be read out of it, and an empty host writes relay_client_ids = [\"-relay\"]."
+            error "Set a full core URL: VENYA_SERVER_URL=https://<core-host>, or with a port VENYA_SERVER_URL=https://<core-host>:8443 (nothing was written)."
+        fi
         exit 1
     fi
 }

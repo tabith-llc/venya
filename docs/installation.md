@@ -543,7 +543,11 @@ sudo VENYA_SERVER_URL=https://<core-host> bash /tmp/install-venya-executor.sh
 
 `VENYA_SERVER_URL` is required on a fresh install and is not a secret, so it is assigned to `sudo`; an
 unattended re-run over an existing install reads the stored value back from `/etc/venya/executor.toml` and
-names that source instead of stopping (ticket 822). A token written
+names that source instead of stopping (ticket 822). The value must carry a host component, and that is
+checked on every road — typed or read back — because `CORE_HOSTNAME` is derived from it: `https://core.example`,
+`https://core.example:8443` and a bare `core.example:8443` are all accepted (the scheme is optional), while a
+value with no host such as `https://` stops the install and names the variable, since an empty host would write
+`relay_client_ids = ["-relay"]` (ticket 828). A token written
 after `sudo` is an argument of the `sudo` process and stays readable in its command line for the whole install,
 which is why the fresh-install shape above opens a root shell instead (`#756`); the cost there is that the token
 lands in that root shell's history, and there is no hidden prompt for a token today. `VENYA_EXECUTOR_ID` may be
