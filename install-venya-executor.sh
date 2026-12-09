@@ -436,10 +436,21 @@ if ! command -v sbx &>/dev/null; then
     info "sbx CLI installed. kvm group is re-asserted on every install (see #384 block below)."
 else
     # refs ticket sbx-exec-env-file-noop (fix B'): DETECT AND TELL ONLY.
-    # An old sbx makes `sbx exec --env-file` a silent no-op, so the executor
-    # would refuse to start; the admin upgrades the vendor package on their
-    # own policy. This path NEVER runs apt — Venya does not manage vendor
-    # packages on customer machines.
+    # Two claims live here and they are not the same kind of fact, so they are
+    # attributed separately (refs #560).
+    #
+    # The FLOOR is vendor-documented and stays on the vendor cite:
+    #   "The -e/--env and --env-file flags require sbx version 0.39.0 or later"
+    #   docs.docker.com/ai/sandboxes/usage/, accessed 2026-10-09 19:26:13Z
+    #
+    # WHY a pre-floor CLI is refused is OUR observation, not a vendor statement:
+    # on 2026-09-21 a pre-floor sbx accepted `sbx exec --env-file` and injected
+    # nothing, which is why the executor refuses to start rather than run without
+    # secrets. The vendor's 0.39.0 release note credits `sbx run` and `sbx create`
+    # and says nothing about pre-floor behaviour, so this half must never be read
+    # as vendor-documented. The admin upgrades the vendor package on their own
+    # policy. This path NEVER runs apt — Venya does not manage vendor packages on
+    # customer machines.
     SBX_MIN_VERSION="0.39.0"
     # `|| true` inside the substitution: grep-no-match would fail the
     # pipeline at the assignment under set -o pipefail (same guard class as
@@ -453,7 +464,7 @@ else
     if [ "$(printf '%s\n%s\n' "$SBX_MIN_VERSION" "$SBX_FOUND" | sort -V | head -n1)" = "$SBX_MIN_VERSION" ]; then
         info "sbx CLI $SBX_FOUND meets the requirement (>= $SBX_MIN_VERSION) — no change made."
     else
-        error "Docker Sandboxes CLI $SBX_FOUND is older than the required $SBX_MIN_VERSION. Older versions silently ignore the secret-injection file Venya depends on, so the executor would refuse to start. Venya will not upgrade your Docker installation — versions of vendor packages on your machines are yours to choose. Upgrade the docker-sbx package yourself (for example: sudo apt-get install docker-sbx), then re-run this installer."
+        error "Docker Sandboxes CLI $SBX_FOUND is older than the required $SBX_MIN_VERSION. Older versions accept the secret-injection file Venya depends on and inject nothing — that is what we observed on a pre-floor CLI in our own testing, not a vendor statement — so the executor would refuse to start. Venya will not upgrade your Docker installation — versions of vendor packages on your machines are yours to choose. Upgrade the docker-sbx package yourself (for example: sudo apt-get install docker-sbx), then re-run this installer."
         exit 1
     fi
 fi

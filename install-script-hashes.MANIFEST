@@ -6,7 +6,7 @@
 ed0fd1c901966e5866c79d96f425c5bb13a1ef80c79b6f4398997af6d41889bd  install-venya-cli.ps1  served Windows installer, conditional by ref
 7369864c61a39e8913a78df1ee6906f7c1062539308248dd491b4dcb5c4a23ff  install-venya-cli.sh  served installer, workstation
 40c52e5bce6286f9cfac1c826198332156f07b0afc763878378414c47e459bd3  install-venya-core.sh  served installer, root-run
-ac9c61b4d9ba6e2157e03aeae7fa65acd036e756819796dbdb5e10a11c7a43e6  install-venya-executor.sh  served installer, root-run
+19a70c31fd1a846f4513d08eee0c079299383869a944313c8916be0487529f45  install-venya-executor.sh  served installer, root-run
 2ad8c5372e31202ffbdd4d86f14e705979fa142a99617c06546fc2cee14c8dd6  scripts/deploy-record.sh  repo build helper, not served
 6af34d944411831186653b56058f10e36bf09befa04ff3f82ada6cb38d08263f  scripts/pin-requirements.sh  repo build helper, not served
 42f94eadafac4ade3ba0db5b05b3f3bd1971c41904c637e17dc7d6acca6a8522  uninstall-venya-cli.ps1  served Windows uninstaller, conditional by ref
