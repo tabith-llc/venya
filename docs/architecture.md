@@ -169,7 +169,11 @@ no secret. Carry `-o StrictHostKeyChecking=accept-new` in ssh-based
 templates: every sandbox starts with no `known_hosts`, and without the
 option the first connection to a host fails **silently** (`sshpass` exit 6,
 empty stderr). accept-new still refuses CHANGED keys, so the trust-on-first-use
-convenience costs no man-in-the-middle signal. The end-to-end answer on host-key
+convenience costs no man-in-the-middle signal. First use is a residual this
+note does not close: accept-new pins whatever the first connection presents,
+and nothing verifies that pin — close it against the host's own host-key public
+file, read out-of-band before the first dependence, or accept it as-is. The
+end-to-end answer on host-key
 verification (what ships, what does not, what to do instead) is in
 [agents.md](agents.md) (Sandbox mechanics, the host-key bullet). Operator behavior is the primary control here;
 post-beta hardening may additionally scrub the command string against known
