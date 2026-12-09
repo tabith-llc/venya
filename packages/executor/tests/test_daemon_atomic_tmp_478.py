@@ -135,6 +135,45 @@ class TestBootSweep:
         assert sweep_stale_tmp_files([tmp_path, tmp_path, str(tmp_path)]) == 1
 
 
+class TestSweepAgeFollowsKnob:
+    """#737 paired cells: the sweep age is
+    ``max(_STALE_TMP_MAX_AGE_SECONDS, sbx_command_timeout())`` — at the
+    default the shipped behavior is byte-identical; a raised knob raises the
+    sweep bound with it, so a legitimately long job's fresh temp is never
+    reclaimed while anything stale cannot survive into the next boot."""
+
+    def test_default_face_unchanged(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        """Cell A: knob unset -> the age is the floor; older debris is
+        reclaimed and anything younger than the floor survives."""
+        monkeypatch.delenv("VENYA_SBX_TIMEOUT", raising=False)
+        stale = _make_stale(tmp_path / "executor.crt.tmp")  # floor + 600 s
+        young = _make_stale(tmp_path / "executor.key.tmp", age_seconds=1800.0)
+        assert sweep_stale_tmp_files([tmp_path]) == 1
+        assert not stale.exists()
+        assert young.exists(), "younger than the floor must survive at the default"
+
+    def test_raised_knob_keeps_seven_twelve_hundred_second_debris(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Cell B: knob 86400 -> a 7200 s debris file survives the sweep;
+        the same file is reclaimed once the knob is back at the default."""
+        monkeypatch.setenv("VENYA_SBX_TIMEOUT", "86400")
+        debris = _make_stale(tmp_path / "executor.crt.tmp", age_seconds=7200.0)
+        assert sweep_stale_tmp_files([tmp_path]) == 0
+        assert debris.exists()
+        monkeypatch.delenv("VENYA_SBX_TIMEOUT")
+        assert sweep_stale_tmp_files([tmp_path]) == 1
+        assert not debris.exists()
+
+    def test_knob_below_floor_cannot_lower_the_age(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        """Paired negative: a knob under the floor changes nothing — the
+        floor is the minimum of the pairing, never a candidate below it."""
+        monkeypatch.setenv("VENYA_SBX_TIMEOUT", "60")
+        debris = _make_stale(tmp_path / "executor.crt.tmp", age_seconds=7200.0)
+        assert sweep_stale_tmp_files([tmp_path]) == 1
+        assert not debris.exists()
+
+
 class TestDaemonReclaimScope:
     """_reclaim_stale_tmp is the single source of the sweep SCOPE: identity
     dirs, config dir, bootstrap-token dir, and the configured spool dir — and
