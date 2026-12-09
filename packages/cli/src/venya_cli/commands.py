@@ -645,6 +645,10 @@ def cmd_get(client: APIClient, args: Any) -> int:
             # deleted the query-param transport (sec-auth-elevation-authz-
             # hardening #13) and a query token leaks into access logs
             # (ticket cli-elevation-token-query-param-transport).
+            refusal = _headless_pin_ceremony_refusal(client)
+            if refusal:
+                print(refusal, file=sys.stderr)
+                return 1
             print("Re-authenticating with security key for elevation...")
             get_kwargs["extra_headers"] = {"X-Elevation-Token": _elevate(client)}
         result = client.get(
@@ -3041,6 +3045,10 @@ def cmd_credential_add(client: APIClient, args: Any) -> int:
         label = args.label
 
         # Step 1: Elevate
+        refusal = _headless_pin_ceremony_refusal(client)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 1
         print("Re-authenticating with security key for elevation...")
         _hint = _win_ceremony_hint("credential-add")
         if _hint:
@@ -3084,6 +3092,10 @@ def cmd_credential_add(client: APIClient, args: Any) -> int:
         # first one. A cancel/timeout inside _elevate raises APIClientError →
         # clean exit via the handler below, no stuck flow; the server-side
         # burn is idempotent (replay of a burned token = clean 401).
+        refusal = _headless_pin_ceremony_refusal(client)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 1
         print("Re-authenticating with security key for elevation...")
         elevation_token = _elevate(client)
         result = client.post(
@@ -3121,6 +3133,10 @@ def cmd_credential_remove(client: APIClient, args: Any) -> int:
         credential_id = args.credential_id
 
         # Step 1: Elevate
+        refusal = _headless_pin_ceremony_refusal(client)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 1
         print("Re-authenticating with security key for elevation...")
         _hint = _win_ceremony_hint("assertion")
         if _hint:
