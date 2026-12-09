@@ -3,7 +3,7 @@
 # (packages/server/tests/test_install_script_hashes_763.py). The SERVED bytes differ from these by
 # design: the build embeds the shared-library hash and rewrites the download base, and it emits the
 # served .sha256 sidecars AFTER those substitutions. Do not hand-edit this file.
-3ae0faccdbc94d6d58a4e020ea7ff1267e2d27aca7fd276653c3af46656656b6  install-venya-cli.ps1  served Windows installer, conditional by ref
+ed0fd1c901966e5866c79d96f425c5bb13a1ef80c79b6f4398997af6d41889bd  install-venya-cli.ps1  served Windows installer, conditional by ref
 7369864c61a39e8913a78df1ee6906f7c1062539308248dd491b4dcb5c4a23ff  install-venya-cli.sh  served installer, workstation
 40c52e5bce6286f9cfac1c826198332156f07b0afc763878378414c47e459bd3  install-venya-core.sh  served installer, root-run
 ac9c61b4d9ba6e2157e03aeae7fa65acd036e756819796dbdb5e10a11c7a43e6  install-venya-executor.sh  served installer, root-run
