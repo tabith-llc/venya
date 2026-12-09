@@ -562,6 +562,27 @@ def _describe_answer(parsed: Any) -> str:
     return f"a {type(parsed).__name__}"
 
 
+def _unrecognised_row_lists(parsed: Any) -> list[str]:
+    """Names outside the measured tuple that carry row-shaped lists — names only, never values.
+
+    An empty refusal list beside rows under a name this build does not read is not a clean run
+    (refs #809): the answer may be a vendor rename the build has not met, and the honest answer
+    is then the unrecognised shape, naming the keys it saw. The predicate is "carries ROWS" —
+    a non-empty list of row dicts — so an empty list under an unknown name stays the empty
+    answer, and the name tuple is never widened to guess vendor spellings.
+    """
+    if not isinstance(parsed, dict):
+        return []
+    return sorted(
+        str(key)
+        for key, value in parsed.items()
+        if key not in POLICY_LOG_LIST_KEYS
+        and isinstance(value, list)
+        and value
+        and all(isinstance(row, dict) for row in value)
+    )
+
+
 def sbx_policy_log_argv(sandbox_name: str) -> list[str]:
     """The argv that reads ONE sandbox's own policy log, in machine form."""
     return ["sbx", "policy", "log", sandbox_name, "--json"]
@@ -622,6 +643,14 @@ def proxy_egress_log_outcome(
             f"({_describe_answer(parsed)})",
         )
     if not rows:
+        stray = _unrecognised_row_lists(parsed)
+        if stray:
+            return ProxyEgressLogOutcome(
+                EGRESS_LOG_UNRECOGNISED,
+                None,
+                f"an empty refusal list, but rows sit under unrecognised "
+                f"name(s) {', '.join(repr(key) for key in stray)} ({_describe_answer(parsed)})",
+            )
         return ProxyEgressLogOutcome(EGRESS_LOG_CLEAR, None, "an empty refusal list")
 
     named = [row for row in rows if _row_value(row, POLICY_LOG_SANDBOX_KEYS) is not None]
