@@ -38,6 +38,7 @@ from core.iam.models import (
     AuditEvent,
     Base,
     ExecutionSession,
+    Executor,
     Role,
     RoleMember,
     User,
@@ -45,7 +46,7 @@ from core.iam.models import (
 from fastapi import FastAPI
 from server.dependencies import get_current_user
 from server.routes import executors as executors_routes
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from starlette.testclient import TestClient
 
@@ -95,6 +96,15 @@ def _make_stack(tmp_path, name, seed=None, *, auth=True):
     """
     db_path = str(tmp_path / name)
     engine = create_engine(f"sqlite:///{db_path}")
+
+    # #634: SQLite declares every constraint and enforces none until a connection asks.
+    # The status read is a truth table over rows, so the constraints stay real here.
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
     Base.metadata.create_all(engine)
     SessionLocal = sessionmaker(bind=engine)
 
@@ -104,6 +114,9 @@ def _make_stack(tmp_path, name, seed=None, *, auth=True):
         s.flush()
         s.add(User(user_id="test-user", status="active", auth_mode="security-key"))
         s.add(User(user_id="other-user", status="active", auth_mode="security-key"))
+        # The sessions below name this executor, and ``executor_id`` is a real FK
+        # to ``executors.id`` — with enforcement on it needs the parent row.
+        s.add(Executor(id="exec-1", hostname="exec-1", status="active"))
         s.flush()
         s.add(RoleMember(user_id="test-user", role_id=admin_role.id))
         s.add(RoleMember(user_id="other-user", role_id=admin_role.id))
