@@ -171,8 +171,14 @@ Identity output from inside a sandbox can look wrong and be right. The
 `#312` remedy for the container-runtime exposure works by **naming a
 socket-free template at every create site** (`SANDBOX_TEMPLATE` in
 `packages/executor/src/executor/strategies/sbx_strategy.py`) — it does not
-touch groups. So `id` may still report `groups=...,27(sudo),1001(docker)`
-while `/var/run/docker.sock` is absent: the groups are baked into the image,
+touch groups. The executor side is not the only place the flavour is named: the
+executor installer carries the same string as `SBX_SANDBOX_TEMPLATE` in
+`install-venya-executor.sh`, because a shell script cannot import a Python
+constant. The pair is held equal by
+`packages/executor/tests/test_sbx_socket_free_template_1343.py`, which parses the
+installer's assignment, so editing one side alone goes red instead of leaving the
+host warming a template the executor never creates. So `id` may still report
+`groups=...,27(sudo),1001(docker)` while `/var/run/docker.sock` is absent: the groups are baked into the image,
 the socket simply is not there. That is the design, not a regression, and
 group stripping was considered and refused. The one consequence that is real:
 the plain socket-free flavour carries **no nested engine**, so a sandboxed

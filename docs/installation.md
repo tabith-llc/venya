@@ -47,6 +47,10 @@ curl -fsSL https://github.com/tabith-llc/venya/releases/latest/download/install-
 sudo bash /tmp/install-venya-core.sh
 ```
 
+Root is the right identity for the core and for the executor in §3. The
+workstation CLI installer is the one that refuses it, and says why on screen —
+§4.
+
 At a terminal the installer asks for the DB password and the server encryption passphrase with hidden input, so
 neither one is ever typed on a command line. Without a terminal — provisioning, a serial console — fetch the
 script the same way, open a root shell with `sudo -i`, and run it there with the assignments in front of the
@@ -559,6 +563,9 @@ sudo VENYA_SERVER_URL=https://<core-host> bash /tmp/install-venya-executor.sh
 # or run the downloaded script interactively for the hidden prompt).
 ```
 
+As in §1, root is the right identity here; the workstation CLI installer is the
+exception and refuses root outright (§4).
+
 `VENYA_SERVER_URL` is required on a fresh install and is not a secret, so it is assigned to `sudo`; an
 unattended re-run over an existing install reads the stored value back from `/etc/venya/executor.toml` and
 names that source instead of stopping (ticket 822). The value must carry a host component, and that is
@@ -700,7 +707,9 @@ journalctl -u venya-executor -n 20         # heartbeat POST ... 200 OK
 ## 4. Install the workstation bundle
 
 On each operator workstation (Linux, **non-root — no sudo**; the installer
-refuses root):
+refuses root, on screen: `Do not run as root. The CLI installs per-user (uv
+tool, ~/.local/bin).` then `Run as the operator user: bash
+install-venya-cli.sh`):
 
 ```bash
 curl -fsSL https://github.com/tabith-llc/venya/releases/latest/download/install-venya-cli.sh | \
@@ -1154,8 +1163,12 @@ only, not a security boundary.
   relay 300 s < nginx 330 s < client 340 s). On uplinks slower than the
   create cap, the first create fails with an explicit executor-side error;
   re-run the installer (idempotent) or warm by hand with a throwaway
-  `sbx create` + `sbx rm --force` pair. Whenever a run looks like it failed,
-  check the executor journal (`journalctl -u venya-executor`) and the
+  `sbx create -t docker.io/docker/sandbox-templates:shell` + `sbx rm --force`
+  pair. The `-t` argument is what makes the hand-warm the flavour the executor
+  creates: without it `sbx` pulls its own default, so the host warms a
+  multi-GiB template no command ever uses and the first command pulls the right
+  one anyway. Whenever a run looks like it failed, check the executor journal
+  (`journalctl -u venya-executor`) and the
   target's actual state before retrying. For a command whose outcome is
   unknown — the client timed out or the connection dropped mid-run — read
   the retained session's stored outcome first: the `get_session_status` MCP
@@ -1170,7 +1183,9 @@ only, not a security boundary.
   unauthenticated executor — it is not a status code the vendor returns.
 - The executor starts and then exits, with `cannot verify sandbox runtime isolation` in its journal: the
   pre-flight probe could not create its throwaway sandbox, so the daemon refused the work rather than claim an
-  answer it did not have. Create one by hand (`sudo -H -u venya sbx create …` + `sbx rm --force`), or run the
+  answer it did not have. Create one by hand (`sudo -H -u venya sbx create -t
+  docker.io/docker/sandbox-templates:shell …` + `sbx rm --force`) — the same
+  `-t` argument the probe and every command use — or run the
   installer's warm, then restart `venya-executor`. If the vendor's own answer says authentication, the `503`
   entry above is the one that applies. `VENYA_SBX_RT_PROBE_TIMEOUT` raises the 60 s bound for a host that needs
   a cold pull — raise it, do not remove the check.
