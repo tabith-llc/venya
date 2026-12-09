@@ -73,7 +73,9 @@ executor-ID validator is the only shared logic (see
   root:venya EnvironmentFile.
 - **Executors:** X.509 client certificates issued by the core at enrollment
   (single-use bootstrap token, ~30 min TTL, stored hashed). Rotation is
-  supported; revocation propagates via the executor's revocation-list poll.
+  supported; revocation propagates via the executor's revocation-list poll (executor plane — admin
+  revocations are witnessed per `docs/cert-rotation-runbook.md` §4, and the served CRL is not an
+  admin instrument).
 - **Recovery:** the first admin's one-time recovery code, plus CA-key backup
   (`venya admin export-ca-key` encrypted export, or Shamir-split via
   `venya admin split-ca-key`; restore via `venya admin restore-ca-key`), are

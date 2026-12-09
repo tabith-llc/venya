@@ -49,7 +49,8 @@ CAP_IPC_LOCK.
 **How are executors authenticated?**
 X.509 client certificates issued by the core at enrollment (single-use
 bootstrap token, stored hashed, ~30-minute TTL). Rotation supported;
-revocation propagates via the executor's revocation-list polling. The core
+revocation propagates via the executor's revocation-list polling (executor plane — admin revocations
+are witnessed per `docs/cert-rotation-runbook.md` §4; the served CRL is not an admin instrument). The core
 dials executors' relay listeners over mTLS with a CN-allowlisted
 relay client certificate — fail-closed in both directions.
 

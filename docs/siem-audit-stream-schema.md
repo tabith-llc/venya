@@ -387,7 +387,8 @@ that event. It is one more way the selected rows leave the building, and it is o
 The pack manifest states `selected_classes` and `omitted_classes` alongside the ruled `total` and `files`
 fields, and each **class** entry in `files` carries a `row_count` — the artifact entries (`anchor/ca.crt`,
 `certs/crl-at-T.der`, `certs/leaf.der`) carry none, because they are pack material rather than rendered
-rows (leg 1858). A reader holding the pack bytes and the one anchor fingerprint can therefore tell a policy
+rows (leg 1858) — and the CRL artifact is EXECUTOR-plane pack material: it witnesses executor
+revocations and no admin surface (the admin witness list is `docs/cert-rotation-runbook.md` §4). A reader holding the pack bytes and the one anchor fingerprint can therefore tell a policy
 omission from a delivery loss without opening the class files.
 
 Beside the ruled `total` the manifest now carries a **pack-level `row_count`** (`R-3138`), and the two numbers
