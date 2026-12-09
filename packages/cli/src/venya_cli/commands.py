@@ -2097,7 +2097,14 @@ def admin_cert_expiry_refusal(cert_path: str, *, site: str) -> str | None:
             f"({info['minutes_expired']} minutes ago by this workstation's clock) — refusing "
             f"{site} without contacting the core. Repair: run `venya admin cert renew`, then "
             "re-run this command. On Windows that ceremony opens only from an interactive "
-            "desktop session, not from a remote or scheduled shell."
+            "desktop session, not from a remote or scheduled shell. Order matters: renew the "
+            "pair BEFORE any passphrase guidance applies — while this certificate is expired "
+            "the refusal happens before the key is presented, so the passphrase door is never "
+            "reached and no passphrase variable can help yet. The ceremony is interactive on "
+            "every platform: a security key and, when the key needs its PIN, a terminal to "
+            "type the prompt into — on Linux and macOS that terminal must be attached, "
+            "because a headless or piped shell stops at 'No TTY available — cannot "
+            "prompt for PIN.'"
         )
 
     if info["not_yet_valid"]:
