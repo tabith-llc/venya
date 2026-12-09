@@ -90,8 +90,15 @@ SANCTIONED_REVOKED_WRITERS = frozenset(
 )
 
 #: The executor-plane revoked writers, which is the narrower of the two sets: the cap enforcement
-#: and #671's by-id revoke. The user-plane pair above never writes this plane.
-EXECUTOR_PLANE_REVOKED_WRITERS = frozenset({"admin_enroll_executor", "revoke_executor_token"})
+#: and #671's by-id revoke. The user-plane pair above never writes this plane. Named by
+#: (file, function) pairs like SANCTIONED_REVOKED_WRITERS: a bare function NAME lets a writer
+#: borrowing a sanctioned name in another file slip past the name-only cells (#905, leg 2759).
+EXECUTOR_PLANE_REVOKED_WRITERS = frozenset(
+    {
+        ("packages/server/src/server/routes/admin.py", "admin_enroll_executor"),
+        ("packages/core/src/core/iam/enrollment_manager.py", "revoke_executor_token"),
+    }
+)
 
 
 def _source_and_tree(path: Path) -> tuple[str, ast.Module]:
@@ -199,10 +206,10 @@ def test_the_only_executor_plane_revoked_writer_is_the_753_cap_enforcement():
         "every executor-plane revoke write vanished — the mint no longer replaces previous tokens, "
         "and/or the #671 by-id revoke is gone, so an executor token can only expire at its TTL"
     )
-    present = {r["function"] for r in rows}
+    present = {(r["file"], r["function"]) for r in rows}
     missing = EXECUTOR_PLANE_REVOKED_WRITERS - present
     assert not missing, f"sanctioned executor-plane revoked writers disappeared: {sorted(missing)!r}"
-    offenders = [r for r in rows if r["function"] not in EXECUTOR_PLANE_REVOKED_WRITERS]
+    offenders = [r for r in rows if (r["file"], r["function"]) not in EXECUTOR_PLANE_REVOKED_WRITERS]
     assert not offenders, (
         "a writer appeared on the EXECUTOR plane outside the sanctioned set (#753 cap enforcement, "
         "#671 by-id revoke).\n"
@@ -223,7 +230,7 @@ def test_executor_plane_writer_value_set_is_created_consumed_and_the_enforcement
     values = {r["value"] for r in rows}
     assert values == {"created", "consumed", "revoked"}, f"executor-plane state writers changed: {sorted(values)!r}"
     # expiry is COMPUTED (is_expired), never stored, so "expired" must stay absent from that set.
-    revoked_fns = {r["function"] for r in rows if r["value"] == "revoked"}
+    revoked_fns = {(r["file"], r["function"]) for r in rows if r["value"] == "revoked"}
     assert revoked_fns == set(EXECUTOR_PLANE_REVOKED_WRITERS), (
         f"executor-plane revoked writes come from {sorted(revoked_fns)!r}, not the sanctioned "
         f"pair {sorted(EXECUTOR_PLANE_REVOKED_WRITERS)!r}"
