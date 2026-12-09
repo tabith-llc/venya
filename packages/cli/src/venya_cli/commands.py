@@ -813,7 +813,21 @@ def cmd_audit(client: APIClient, args: Any) -> int:
             return 0
 
         for event in events:
-            print(f"  [{event['timestamp']}] {event['event_type']} " f"(user: {event.get('user_id', 'N/A')})")
+            # #720: the row's identifying and outcome data, read the sibling way
+            # (``venya exec audit``): a NULL column arrives as None, and ``or {}`` is the
+            # shipped null-safe form — ``.get("fields", {})`` would hand None to the read
+            # below and crash the listing. The column is TEXT, so json.loads can also
+            # yield a string or a list; those show the row's own fields and "-" for what
+            # they cannot carry, rather than crashing.
+            fields = event.get("fields") or {}
+            if isinstance(fields, (str, list)):
+                fields = {}
+            evt_executor_id = fields.get("executor_id", "-")
+            print(
+                f"  [{event['timestamp']}] {event['event_type']} "
+                f"(user: {event.get('user_id', 'N/A')}) "
+                f"id: {event['id']} executor: {evt_executor_id}"
+            )
         return 0
     except APIClientError as e:
         print(f"Failed to query audit log: {e}", file=sys.stderr)
