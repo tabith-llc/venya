@@ -123,6 +123,27 @@ class Fido2Config(BaseModel):
         default="discouraged",
         description="Server-side WebAuthn user-verification for auth ceremonies: discouraged|preferred|required (#413)",
     )
+    attestation_posture: str = Field(
+        default="open",
+        description=(
+            "Attestation posture at enrollment: open (record-and-accept, the shipped default) | "
+            "strict (the bundled allowlist governs, and a refusal names its channel) (#1)"
+        ),
+    )
+    attestation_trust_dir: str | None = Field(
+        default=None,
+        description=(
+            "Operator trust directory (aaguids.txt + roots/*.pem) read under strict posture in "
+            "addition to the bundled set; it adds to the bundle and never replaces it (#1)"
+        ),
+    )
+
+    @field_validator("attestation_posture")
+    @classmethod
+    def _validate_attestation_posture(cls, v: str) -> str:
+        if v not in ("open", "strict"):
+            raise ValueError("fido2.attestation_posture must be one of: open, strict")
+        return v
 
     @field_validator("user_verification")
     @classmethod

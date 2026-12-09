@@ -21,6 +21,7 @@ from typing import Any
 
 from core.utils.entropy import get_secure_token
 
+from .attestation_policy import AttestationPolicy
 from .browser_adapter import base64url_encode
 
 logger = logging.getLogger(__name__)
@@ -264,6 +265,8 @@ class Fido2Manager:
         origins: list[str] | None = None,
         backend: Any = None,
         user_verification: str = "discouraged",
+        attestation_posture: str = "open",
+        attestation_trust_dir: str | None = None,
         session_factory: Any = None,
     ) -> None:
         self.rp_id = rp_id
@@ -272,6 +275,17 @@ class Fido2Manager:
         # Server-side UV policy for auth ceremonies (#413): recorded on each
         # challenge and enforced by the assertion-side UV branch.
         self.user_verification = user_verification
+        # Attestation posture (queue #2 leg 2, #1): `open` is the shipped default and
+        # reads no trust file at all; `strict` is opt-in and asks the bundled allowlist
+        # at enrollment. The policy object holds the posture and the list; the decision
+        # is one call in finish_registration.
+        self.attestation_policy = AttestationPolicy(attestation_posture, trust_dir=attestation_trust_dir)
+        if self.attestation_policy.strict:
+            # Read the set at construction, so an operator who declared a trust
+            # directory and handed us an unreadable file finds out at boot instead of
+            # at the first enrollment — the same fail-loudly shape #441 gave the
+            # credential load. `open` never opens it, by design.
+            self.attestation_policy.trust()
         # Challenge storage needs a session source (#534). Production wires
         # only the backend (app.py), so the store derives its sessions from
         # it; the explicit session_factory kwarg is for DB-only ceremony
@@ -387,7 +401,10 @@ class Fido2Manager:
                 {"type": "public-key", "id": base64.b64encode(cid).decode("ascii")}
                 for cid in (existing_credential_ids or [])
             ],
-            "attestation": "none",
+            # The client ships a packed statement unchanged, so asking for it is one
+            # word here: `direct` under strict (the posture that has evidence to check),
+            # `none` under the shipped default, which strips it client-side per spec.
+            "attestation": "direct" if self.attestation_policy.strict else "none",
         }
 
         return challenge_id, options
@@ -511,6 +528,35 @@ class Fido2Manager:
         cose_key = auth_data.credential_data.public_key
         public_key_bytes = fido2_cbor.encode(dict(cose_key))
         sign_count = auth_data.counter
+
+        # Attestation enforcement (queue #2 leg 2, #1). Under `strict` the bundled
+        # allowlist governs and every refusal names its channel, so a correct rejection
+        # is told apart from an accidental one in the record; under `open` — the shipped
+        # default — the policy reads no trust file and this call returns None without
+        # touching disk. The check sits after the ceremony checks and before any store
+        # or DB write, so a refused enrollment leaves nothing behind.
+        channel = self.attestation_policy.check(
+            ao,
+            auth_data.credential_data.aaguid,
+            hashlib.sha256(client_data_bytes).digest(),
+        )
+        if channel is not None:
+            logger.warning(
+                "attestation refused at enrollment (posture strict, channel %s): the key did not "
+                "enroll. Widen the trust set — add its AAGUID and the root that vouches for it "
+                "under VENYA_FIDO2__ATTESTATION_TRUST_DIR — or set "
+                "VENYA_FIDO2__ATTESTATION_POSTURE=open. Nothing already enrolled is affected.",
+                channel,
+            )
+            raise WebAuthnError(f"Attestation refused under strict posture ({channel})")
+        if self.attestation_policy.strict:
+            logger.info(
+                "attestation verified at enrollment (posture strict, fmt %s, aaguid %s, %d pinned "
+                "root(s) in the set)",
+                ao.fmt,
+                auth_data.credential_data.aaguid,
+                len(self.attestation_policy.trust().roots),
+            )
 
         # Record-only attestation capture (queue #2 leg 1): keep the verbatim
         # object as received plus the parsed fmt/AAGUID, so policy can act
