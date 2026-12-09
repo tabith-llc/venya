@@ -328,7 +328,13 @@ Possible MITM or corrupted download. Aborting.
 
     # --- Machine PATH (idempotent; never clobbers the existing value) ---
     $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-    if ($machinePath -notlike "*$BinDir*") {
+    # #492: membership is decided per PATH entry, exactly — the shape the uninstaller
+    # already uses for this same directory. `-like "*$BinDir*"` is a wildcard test: a
+    # bracket in $BinDir reads as a character class, so the test can match a DIFFERENT
+    # entry (the add is skipped and the shim stays unreachable in new terminals), and an
+    # unbalanced bracket throws a pattern error instead of comparing.
+    $pathEntries = @($machinePath -split ';' | Where-Object { $_ })
+    if ($pathEntries -notcontains $BinDir) {
         [Environment]::SetEnvironmentVariable('Path', ($machinePath.TrimEnd(';') + ';' + $BinDir), 'Machine')
         Info "Added $BinDir to the MACHINE PATH (effective in new terminals)."
     } else {
