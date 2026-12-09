@@ -88,7 +88,9 @@ def test_audit_empty_without_json_prints_human_string(capsys):
 
 
 def test_audit_without_json_renders_human_table(capsys):
-    """T3-non-empty: human path unchanged (pinned line format)."""
+    """T3-non-empty: the human line names the row's id and executor (#720), pinned format.
+    The event's fields column is None here — the NULL shape — and the line shows the row's
+    own id with "-" for the executor the payload cannot carry."""
     client = MagicMock()
     client.get.return_value = {
         "events": [
@@ -107,7 +109,7 @@ def test_audit_without_json_renders_human_table(capsys):
     rc = cmd_audit(client, _args())
     assert rc == 0
     out = capsys.readouterr().out
-    assert out == "  [2026-10-01T00:00:00+00:00] secret_read (user: u1)\n"
+    assert out == "  [2026-10-01T00:00:00+00:00] secret_read (user: u1) id: 1 executor: -\n"
     # Paired negative: the human rendering is NOT JSON.
     with pytest.raises(json.JSONDecodeError):
         json.loads(out)
