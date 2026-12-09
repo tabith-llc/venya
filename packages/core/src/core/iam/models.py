@@ -6,10 +6,11 @@
 
 """SQLAlchemy ORM models for the core database.
 
-21 tables covering IAM, secrets, sessions, key rotation, rate limiting,
+31 tables covering IAM, secrets, sessions, key rotation, rate limiting,
 command policies, executor certificates, elevation tokens, WebAuthn
-credentials and pending ceremonies, execution relay, and the KEK
-boot-sentinel.
+credentials and pending ceremonies, execution relay, the KEK
+boot-sentinel, and the agent principal registry with its attested
+credential type (PB-367 / #743).
 
 Schema is created via Alembic migrations on install. Models are the ORM interface.
 """
@@ -185,6 +186,32 @@ class AuditEvent(Base):
             "FK INTENTIONALLY absent (migration 022) — stores the auth "
             "principal verbatim regardless of mechanism (incl. mTLS CNs), "
             "preserved on user deletion"
+        ),
+    )
+    # PB-367 C-2 (as amended) / #743: the agent's audit columns are nullable, carry NO FK and
+    # no CASCADE, and the row is self-describing — the trail interprets itself after the registry
+    # row is purged. Same posture as user_id above, which migration 022 left FK-free on purpose,
+    # so an FK here would be model-vs-schema drift, not safety.
+    actor_type = Column(
+        String(16),
+        nullable=True,
+        comment=(
+            "Which principal class acted: 'human' or 'agent' (closed set). "
+            "FK INTENTIONALLY absent, and no CHECK either — a CHECK cannot be added "
+            "to an existing table on SQLite without a table rebuild, so the closed "
+            "set is code-side. NULL = the row predates migration 045 and its actor "
+            "class was never recorded: a distinct honest signal, never backfilled, "
+            "because 031 revoked UPDATE on this table to make the trail append-only."
+        ),
+    )
+    actor_agent_id = Column(
+        String(64),
+        nullable=True,
+        comment=(
+            "agents.agent_id of the acting agent. NO FK by ruling (PB-367 C-2): the "
+            "audit row is self-describing and must outlive a bounded-retention purge "
+            "of the registry, so a cascade would erase the evidence that the "
+            "authorisation existed. NULL for a human act and for every pre-045 row."
         ),
     )
     fields = Column(Text, nullable=True)
@@ -889,4 +916,202 @@ class RevocationEpoch(Base):
         DateTime(timezone=True),
         nullable=False,
         comment="When the counter last advanced — the trigger writes it with the same statement as the bump",
+    )
+
+
+class Agent(Base):
+    """A named agent principal, authorised by a human ceremony on someone else's workstation (PB-367 / #743).
+
+    WHY A ROW AT ALL. An agent that exists only as a name in the audit text has nothing to
+    revoke, nothing to enumerate and no addressable subject in the trail. Per-agent, named and
+    revocable each require this record (PB-367 A3, bar 3).
+
+    IT IS A PRINCIPAL, NOT A USER, AND NEVER A ROLE MEMBER. ``Agent`` lives in its own relation
+    and holds no ``users`` row, so ``role_members.user_id`` — which foreign-keys to
+    ``users.user_id`` — refuses an agent id at the database door. Its ceiling comes from
+    ``grantor_user_id``: the agent acts DERIVED from the grantor, and the C-1 admission check
+    re-evaluates that standing at every door contact.
+
+    WHY THERE IS NO REVOCATION OR LIFECYCLE COLUMN HERE. Deliberate sequencing: ``043``'s
+    interlock derives the revocation census from this module — a relation with a ``revoked_at``
+    column or a name ending in ``_revocations`` must be watched by the epoch trigger. The agent
+    revocation arm arrives with the leg that also adds the trigger and advances the census in one
+    change (PB-367 C-4), not in an uncoordinated one.
+
+    THE ATTESTATION EVIDENCE FACE (#743 Decision 1). The binding of this agent to the human
+    session that authorised it is stored WITH ITS EVIDENCE: what was challenged
+    (``attestation_challenge`` — the server-issued nonce of the latest ceremony), against which
+    session credential (``anchor_session_id`` + ``anchor_token_jti``, captured at mint), when
+    (``attested_at``), and the ``attestation_verified`` bit. A verified bit with no evidence
+    would be a declaration wearing an attestation's name; every column here is readable back.
+    The anchor columns are FK-free by the C-2 posture (self-describing, survive a registry
+    purge) and because the binding is to the SESSION, not to the session's continued existence
+    at ceremony time — liveness is CHECKED at the door (C-1), never assumed from this row.
+    """
+
+    __tablename__ = "agents"
+
+    __table_args__ = (
+        # R1.2 permits three persistence shapes and refuses none; R1.4 and R3.4 require
+        # 'hardware-backed' never be recorded unsplit, because a silicon TPM and a KVM vTPM are
+        # not the same protection and an unsplit value is a false claim to a customer holding a
+        # vTPM. So the closed set carries four literals. A CHECK is portable and cheap, and this
+        # table is new — no rebuild needed to get it.
+        CheckConstraint(
+            "posture_class IN ('plain-disk', 'encrypted-volume', 'hardware-backed-tpm', " "'hardware-backed-vtpm')",
+            name="chk_agents_posture_class",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True)
+    agent_id = Column(
+        String(64),
+        unique=True,
+        nullable=False,
+        comment="Stable addressable handle for this principal — what audit_events.actor_agent_id names, FK-free",
+    )
+    agent_name = Column(
+        String(128),
+        nullable=False,
+        comment="The name the grantor authorised (bar 3 'named'). Not an identity: identity is the keypair",
+    )
+    grantor_user_id = Column(
+        String(64),
+        ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="The human whose ceremony authorised this agent. FK to users — the ONLY principal an agent derives authority from",
+    )
+    keypair_fingerprint = Column(
+        String(64),
+        nullable=False,
+        index=True,
+        comment="sha256 lowercase hex of the agent host's own public key (DER SubjectPublicKeyInfo), minted at redemption (d1 point 1). Not unique: one keypair per host, so co-resident agents share it (d1 point 3)",
+    )
+    posture_class = Column(
+        String(32),
+        nullable=False,
+        comment="The operator's DECLARED key-persistence shape (R1.3). The declaration is the durable artifact; detection only corroborates and makes no security claim",
+    )
+    created_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        nullable=False,
+        comment="When this registry row was written — the ceremony act it records",
+    )
+
+    # --- the pending ceremony (#743): single-use enrollment token + the live challenge ---
+
+    enrollment_token_hash = Column(
+        String(64),
+        unique=True,
+        nullable=True,
+        comment="sha256 lowercase hex of the single-use enrollment token — hashed at rest like every enrollment-token family in this schema; NULL between ceremonies",
+    )
+    enrollment_expires_at = Column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When the pending enrollment token stops answering (b1: short-lived)",
+    )
+    enrollment_used_at = Column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When the token was redeemed — set once, single-use enforced on the stamp",
+    )
+    attestation_challenge = Column(
+        String(64),
+        nullable=True,
+        comment="The server-issued nonce the host key must sign at redemption/renewal — 'what was challenged', kept as evidence after the fact",
+    )
+
+    # --- the anchor: captured at MINT, fixed there, never moved by a later session refresh ---
+
+    anchor_session_id = Column(
+        Integer,
+        nullable=True,
+        comment="The owning session's row id at mint (NO FK by ruling — C-2 posture: the evidence survives a session purge; C-1 refuses when the record is absent, which an FK cascade would erase)",
+    )
+    anchor_token_jti = Column(
+        String(64),
+        nullable=True,
+        comment="The session credential (access_token_jti) the binding was made against — 'which session credential', readable back",
+    )
+    anchor_session_expires_at = Column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="The owning session's expires_at AS OF MINT — the derived-lifetime source, fixed at mint (Decision 4: a later session refresh does NOT extend the agent; re-mint is the ceremony)",
+    )
+
+    # --- the verified binding's evidence face ---
+
+    attestation_verified = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        comment="The verified bit — True ONLY with the evidence columns below filled; the C-1 check refuses a credential whose binding is not attested. No server_default, the house shape for every Boolean column in this schema: a raw INSERT that omits it fails closed on both dialects",
+    )
+    attested_at = Column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When the challenge was answered and the binding attested — 'when', readable back",
+    )
+
+
+class AgentCredential(Base):
+    """An agent credential — the new credential type of #743 Decision 2.
+
+    TYPE AND TRANSPORT ARE ONE DESIGN. This row does not carry an owner claim of its own: it
+    REFERENCES the verified binding through ``agent_pk`` -> ``agents``, where the attestation
+    evidence lives. A credential type that stored a declared owner while the registry stores an
+    attested one would split the record; this one splits nothing.
+
+    The bearer ``token`` follows the sessions-plane shape (the value a door lookup matches on,
+    returned once at issuance). ``expires_at`` is the DERIVED lifetime — the owning session's
+    expiry at mint, fixed there (Decision 4) — and ``issued_at`` anchors the cap check
+    (``now < issued_at + cap``). The C-1 admission check composes both with the session's live
+    state: effective ceiling is min(cap, derived lifetime), liveness CHECKED not assumed.
+
+    ``owning_session_id`` / ``owning_token_jti`` are FK-free by the same C-2 reasoning as the
+    registry's anchor columns: the C-1 check refuses when the session record is ABSENT
+    (fail-closed), and a cascade would erase the row that proves the agent existed under it.
+
+    No revocation column, deliberately — the epoch-census law (043) and PB-367 C-4 put the agent
+    revocation arm in the leg that also adds its trigger.
+    """
+
+    __tablename__ = "agent_credentials"
+
+    id = Column(Integer, primary_key=True)
+    agent_pk = Column(
+        Integer,
+        ForeignKey("agents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="The registry row this credential was issued against — the verified binding, referenced not restated",
+    )
+    token = Column(
+        String(128),
+        unique=True,
+        nullable=False,
+        comment="The bearer the agent presents at the door (sessions-plane shape: the lookup value, returned once at issuance)",
+    )
+    issued_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        comment="Issuance instant — the cap check's anchor (now < issued_at + cap)",
+    )
+    expires_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        comment="The DERIVED lifetime, fixed at mint from the owning session's expiry at that moment (Decision 4). Never moved by a session refresh; re-mint is the ceremony",
+    )
+    owning_session_id = Column(
+        Integer,
+        nullable=False,
+        comment="The owning session's row id — C-1 reads its LIVE state at every door contact (NO FK: absence is a refusal, not a cascade)",
+    )
+    owning_token_jti = Column(
+        String(64),
+        nullable=False,
+        comment="The session credential the binding was anchored to — evidence, readable back (NO FK, C-2 posture)",
     )

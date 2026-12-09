@@ -77,5 +77,5 @@ class TestModelAndMigrationAgree:
             if mod.down_revision:
                 downs.add(mod.down_revision)
         heads = revisions - downs
-        assert heads == {"044"}, f"the chain has unexpected heads: {sorted(heads)}"
+        assert heads == {"045"}, f"the chain has unexpected heads: {sorted(heads)}"
         assert downs <= revisions, f"dangling down_revisions: {sorted(downs - revisions)}"
