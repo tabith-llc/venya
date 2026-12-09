@@ -175,7 +175,7 @@ run it from an interactive session so the key is entered at the hidden prompt
 
 ### `install-venya-cli.sh`
 
-Installs the Venya workstation client bundle for the current operator user. **No sudo** — refuses to run as root. Includes:
+Installs the Venya workstation client bundle for the current operator user. **No sudo** — refuses to run as root, and the refusal names the shape to use instead: on screen it reads `Do not run as root. The CLI installs per-user (uv tool, ~/.local/bin).` followed by `Run as the operator user: bash install-venya-cli.sh`. Includes:
 
 - **uv** (if missing, into `~/.local/bin`)
 - `venya-cli` via `uv tool install` (isolated venv, `venya` shim in `~/.local/bin`)
