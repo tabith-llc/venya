@@ -268,6 +268,33 @@ async def list_tools() -> list[Tool]:
                 "additionalProperties": False,
             },
         ),
+        Tool(
+            name="get_session_status",
+            description=(
+                "Ask once what happened to a retained execution-session id — the "
+                "after-disconnect half of run_command (#723). When a run ends without "
+                "a stored answer (a timeout, a transport failure, a client that died), "
+                "this answers from the session's own record: ran (with its stored exit "
+                "code), did_not_run (the run was refused before anything executed), or "
+                "still_running (no stored outcome — the relay was abandoned mid-execution "
+                "or the record cannot tell; do not rerun without reading state first). "
+                "Stage and liveness only: the answer never carries command text or "
+                "output. An id that is unknown or not yours answers not-found. The id "
+                "comes from run_command's failure path, which names it, or from the "
+                "session-creation response."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "session_id": {
+                        "type": "string",
+                        "description": "The retained execution-session id",
+                    },
+                },
+                "required": ["session_id"],
+                "additionalProperties": False,
+            },
+        ),
     ]
 
 
@@ -421,6 +448,23 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                         else ""
                     )
                 )
+            return [TextContent(type="text", text="\n".join(lines))]
+
+        elif name == "get_session_status":
+            # #723: the after-disconnect half — one ask, one answer, no content.
+            answer = await client.get_session_status(arguments["session_id"])
+            outcome = answer.get("status")
+            headline = {
+                "ran": "Session outcome: ran",
+                "did_not_run": "Session outcome: did not run",
+                "still_running": "Session outcome: still running (no stored result)",
+            }.get(str(outcome), f"Session outcome: {outcome}")
+            lines = [headline]
+            if outcome == "ran" and answer.get("exit_code") is not None:
+                lines.append(f"Exit code: {answer['exit_code']}")
+            detail = answer.get("detail")
+            if detail:
+                lines.append(str(detail))
             return [TextContent(type="text", text="\n".join(lines))]
 
         else:

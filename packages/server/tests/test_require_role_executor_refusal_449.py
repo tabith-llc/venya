@@ -235,8 +235,9 @@ def test_no_require_role_route_is_executor_reachable():
     If a future route is BOTH executor-reachable AND role-gated, this cell goes red
     before a live path does.
 
-    Not allowed to pass vacuously: the walk must find the five read-write gates the
-    ticket names, or "no overlap" would just mean "nothing was looked at".
+    Not allowed to pass vacuously: the walk must find every read-write gate
+    the ticket names — six since #723 added the session status read — or "no
+    overlap" would just mean "nothing was looked at".
     """
 
     def executor_reachable(path):
@@ -249,7 +250,22 @@ def test_no_require_role_route_is_executor_reachable():
     tiered = [p for p, gs in walked if any(g in TIERS for g in gs)]
     read_write = [p for p, gs in walked if "read-write" in gs]
     assert len(tiered) >= 13, f"only {len(tiered)} role-gated routes found — traversal drift"
-    assert len(read_write) == 5, f"expected the ticket's five read-write gates, found {read_write}"
+    # #723 added the sixth read-write gate: the session status read is tiered by
+    # design — the same read-write tier that created the session owns it (AC4) —
+    # and the offender check below still proves it is not executor-reachable.
+    # Set equality, not a bare count: a surprise route in either direction reddens.
+    expected_read_write = {
+        "/api/v1/executors/sessions",
+        "/api/v1/executors/sessions/{session_id}/status",
+        "/api/v1/executors/{id}/execute",
+        "/api/v1/secrets",
+        "/api/v1/secrets/{key}",
+        "/api/v1/secrets/{key}/metadata",
+    }
+    assert set(read_write) == expected_read_write, (
+        f"the read-write gate set moved — a new tiered route must be adjudicated "
+        f"before it lands; found {sorted(read_write)}"
+    )
 
     offenders = [p for p, gs in walked if any(g in TIERS for g in gs) and executor_reachable(p)]
     assert offenders == [], f"executor-reachable AND role-gated: {offenders}"

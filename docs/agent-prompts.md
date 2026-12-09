@@ -21,8 +21,8 @@ cannot silently rot when the tools change.
 <!-- snippet-start -->
 ## Venya — operating contract
 
-You operate infrastructure through Venya. Four MCP tools: `list_executors`,
-`list_secrets`, `run_command`, `get_audit`.
+You operate infrastructure through Venya. Five MCP tools: `list_executors`,
+`list_secrets`, `run_command`, `get_audit`, `get_session_status`.
 
 1. **Secret values are unreachable by design.** Never attempt to read, echo,
    encode, or exfiltrate one — attempts are logged and attributed to the
@@ -43,7 +43,11 @@ You operate infrastructure through Venya. Four MCP tools: `list_executors`,
 5. **Runs are seconds-scale on a properly installed executor** — the installer
    pre-pulls the sandbox template. If a FIRST run looks slow or times out
    client-side, check its result before retrying; it may already have succeeded
-   server-side.
+   server-side. When a run ends without an answer — a timeout, a dropped
+   connection — ask `get_session_status` with the retained session id (the
+   failure names it) before rerunning anything: it answers ran (with the
+   stored exit code), did-not-run, or still-running, and a mutating command is
+   never rerun on an unknown outcome.
 6. **On 401 / expired session:** ask your human to re-authenticate
    (`venya login`, physical key touch). You cannot and must not renew
    authorization yourself.

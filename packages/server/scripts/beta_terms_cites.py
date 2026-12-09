@@ -57,9 +57,9 @@ HE = "install-venya-executor.sh"
 #: containing that literal. Kinds: pin | dated | exempt.
 MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # ---- #586 entry: the dial door
-    "packages/server/src/server/routes/executors.py:699": (E, "def _build_relay_ssl_context", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:753-754": (E, "VERIFY_CRL_CHECK_LEAF", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:779": (E, "def _ensure_dial_crl_store", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:719": (E, "def _build_relay_ssl_context", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:773-774": (E, "VERIFY_CRL_CHECK_LEAF", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:799": (E, "def _ensure_dial_crl_store", 1, "pin"),
     # #725 pruned the two keys that stood here (f"{E}:1979" and f"{E}:1994"): the page no longer
     # prints those coordinates — :1979's named symbol was renamed and moved off the line, the
     # record of that move lives in the maintenance block as dated text. f"{E}:789" (the old face
@@ -73,31 +73,31 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # refused the clobber (leg 2550, #688): the orphan is removed, no live pin is lost, and the
     # duplicate-key audit read 92/92 with no conflicting pair at that face.
     # ---- the `.../executors.py:N` short forms the #586 entry prints
-    "packages/server/src/server/routes/executors.py:2169": (
+    "packages/server/src/server/routes/executors.py:2357": (
         E,
         "crl_capath = await _dial_crl_store_offloaded(request, db)",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2190": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:901": (E, "Executor certificate revoked", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:776": (
+    "packages/server/src/server/routes/executors.py:2378": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:921": (E, "Executor certificate revoked", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:796": (
         E,
         "_STALE_LIST_DETAIL = REVOCATION_UNAVAILABLE_DETAIL",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2183": (E, "Server TLS misconfiguration", 1, "pin"),
-    f"{E}:2193": (E, "Server TLS misconfiguration", 2, "pin"),
-    "packages/server/src/server/routes/executors.py:734": (E, "VERIFY_X509_STRICT", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:783-788": (
+    "packages/server/src/server/routes/executors.py:2371": (E, "Server TLS misconfiguration", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:2381": (E, "Server TLS misconfiguration", 2, "pin"),
+    "packages/server/src/server/routes/executors.py:754": (E, "VERIFY_X509_STRICT", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:803-808": (
         E,
         "refuse everything until a properly refreshed list arrives",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2158-2160": (E, "Scope note (ruled boundary)", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:1754": (
+    "packages/server/src/server/routes/executors.py:2346-2348": (E, "Scope note (ruled boundary)", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:1774": (
         E,
         "is_online = 0.0 <= delta.total_seconds() < 60",
         1,
@@ -239,7 +239,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     f"{TCF}:55": (TCF, "assert ADMIN_SHORT_CERT_LIFETIME_SECONDS == 3600", 1, "pin"),
     "packages/server/src/server/routes/admin.py:1105": (AD, "executor's next heartbeat (~30 s)", 1, "pin"),
     f"{HL}:78": (HL, "def _check_ca", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:887": (E, "def _dial_crl_verdict_for", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:907": (E, "def _dial_crl_verdict_for", 1, "pin"),
     # #725 pruned the three basename-only keys that stood here (executors.py:702, :628, :1571):
     # the page prints their coordinates in abbreviated form on maintenance lines the parser never
     # reads, and neither spelling has a live entry — the full-path pins of the same symbols are
