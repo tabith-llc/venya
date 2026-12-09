@@ -126,15 +126,15 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/executor/src/executor/relay_listener.py:727-732": (R, "relay_client_ids is empty", 1, "pin"),
     "packages/executor/src/executor/relay_listener.py:783": (R, "def reload_ssl_context", 1, "pin"),
     # ---- #586 entry: the daemon state machine
-    "packages/executor/src/executor/daemon.py:253": (D, "self.revoked = False", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:259": (D, "self.revocation_answered = False", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:2231": (D, "self.state.revoked = True", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:2243": (D, "self.state.revocation_answered = True", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:2267": (D, "if self.state._consecutive_revocation_failures >=", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:2212": (D, "self.relay.reload_ssl_context()", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:2282": (D, "self._shutdown_event.wait(30.0)", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:1956": (D, "relay_client_ids is empty", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:1413": (D, "CA certificate expired", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:266': (D, "self.revoked = False", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:272': (D, "self.revocation_answered = False", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:2244': (D, "self.state.revoked = True", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:2256': (D, "self.state.revocation_answered = True", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:2280': (D, "if self.state._consecutive_revocation_failures >=", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:2225': (D, "self.relay.reload_ssl_context()", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:2295': (D, "self._shutdown_event.wait(30.0)", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:1969': (D, "relay_client_ids is empty", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:1426': (D, "CA certificate expired", 1, "pin"),
     # ---- installers and CA
     "install-venya-core.sh:1531": (HC, "-CA /var/lib/venya/ca/ca.crt -CAkey /var/lib/venya/ca/ca.key", 2, "pin"),
     # #835 (R-3159): the installer's own sign call and the marker line the CLI mint now
@@ -203,15 +203,15 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/cli/src/venya_cli/cli.py:577": (L, '"split-ca-key"', 1, "pin"),
     "packages/executor/src/executor/config.py:422": (CFG, "relay_client_ids: list[str] = Field(", 1, "pin"),
     # ---- the two live NoEncryption() writers and the four comments
-    "packages/cli/src/venya_cli/commands.py:2486": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
+    'packages/cli/src/venya_cli/commands.py:2493': (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
     "packages/core/src/core/iam/models.py:751": (M, "class CoreRelayCredential", 1, "pin"),
-    "packages/cli/src/venya_cli/commands.py:3878": (
+    'packages/cli/src/venya_cli/commands.py:3893': (
         CM,
         "NoEncryption(), an executor private key in the clear beside the cert",
         1,
         "pin",
     ),
-    "packages/cli/src/venya_cli/commands.py:4315": (
+    'packages/cli/src/venya_cli/commands.py:4330': (
         CM,
         "the renew path wrote NoEncryption(): an executor private key",
         1,
