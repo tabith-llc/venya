@@ -78,7 +78,7 @@ flag**: the file sets no `verify_flags` line at all, so it lacks the
 `VERIFY_X509_STRICT | VERIFY_X509_PARTIAL_CHAIN` the dial sets deliberately
 (`packages/server/src/server/routes/executors.py:754`). Chain handling differs between the two
 doors, not just list handling. **Since #597 and #586 Gap A this door is not blind — it refuses a
-revoked core-relay peer by registry match and a revoked executor-class peer by revocation-list match,
+revoked core-relay peer by registry match and a revoked executor-class peer by revocation-list match (executor plane — the served CRL and this list witness executor/relay revocations, never admin ones),
 both after the handshake and before any request byte: `peer_revocation_refusal` and
 `peer_executor_revocation_refusal`, `packages/executor/src/executor/relay_listener.py`.**
 

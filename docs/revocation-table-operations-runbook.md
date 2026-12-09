@@ -104,7 +104,10 @@ Order of preference. Every step is idempotent-safe and reversible.
 
    A `state = 'active'` row whose `wait_event_type` is `Lock` means a convoy is already forming —
    do not add to it.
-4. **Afterwards, verify the fleet answered through it.** On the core:
+4. **Afterwards, verify the fleet answered through it.** On the core (the endpoint below is the
+   EXECUTOR-plane poll — it answers for executor and relay revocations and is not an admin witness;
+   admin-plane scoring is `docs/cert-rotation-runbook.md` §4, and the admin-CRL distribution path is
+   unwritten per iid 662):
 
    ```bash
    curl -s -o /dev/null -w '%{http_code}\n' --cacert /var/www/.well-known/venya-ca.crt \
@@ -198,7 +201,7 @@ against `venya` by hand, keep it short and end it with `ROLLBACK`, and set
   the `site` label to tell the causes apart. A lock-deadline refusal carries the path that asked
   (`heartbeat`, `crl`, `dial/execute`, `admin/list-executors`, `register/…`, `audit-ingest`,
   `executor-session`, `executor-mtls`); a snapshot-stale refusal carries
-  **`site="poll/revocation-list"`**. A rate climbing on that label is not a DDL convoy — it is the
+  **`site="poll/revocation-list"`** (the executor-plane poll path — not an admin surface). A rate climbing on that label is not a DDL convoy — it is the
   publisher or the pool, so escalate on §5 and §7 (look for the publisher's own exit line in
   `journalctl -u venya-core`) instead of hunting for a held lock. One series, one alert rule, two
   causes, distinguishable — and a Counter, never a gauge, because the question an operator asks

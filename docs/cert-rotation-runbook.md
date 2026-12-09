@@ -466,6 +466,8 @@ dies within one poll.
   serial (`revoked_serials`) OR own executor_id (`revoked_identities` —
   distinct TERMINAL warning naming the new-executor_id remedy). Endpoint (no
   auth): `curl -sS https://<core-host>/api/v1/executors/certs/revocation-list`
+  (executor plane — this endpoint answers for executor and relay revocations and is not an admin
+  witness; the admin list is "Scoring an admin-plane revocation" below)
   (on the core or an executor host — both carry the Venya CA in their system trust store)
 - Heartbeat response `revoked` flag is consumed too (fast stop between polls;
   advisory — the poll stays authoritative).
@@ -568,6 +570,43 @@ work, so **no token is spent** on a typo — and nothing is revoked, and nothing
 One touch revokes one certificate: a token that is already spent, expired, or bound to someone else gets
 `401 Invalid or expired elevation token` and revokes nothing. A refusal never burns your next ceremony, and
 a second attempt needs a fresh touch rather than a replay of the old one.
+
+### Scoring an admin-plane revocation — the witness list, stated once (R-3330)
+
+An admin-plane revocation report states whether it came out CLEAN with these instruments, and these
+only. The CRL arm of the original R-3146 list is WITHDRAWN for admin-plane scoring: the served CRL
+answers the executor plane only — it is populated from `ExecutorCertRevocation` alone (the fact
+`docs/beta-known-limitations.md` carries by the string "populated from"), the admin builder
+(`AdminCAManager.generate_crl`) has no product caller, and the served route is the executor route —
+so no CRL read can witness an admin revocation, and a seat scoring an admin revoke through it scores
+an unmet cell no work can meet.
+
+1. The row in `AdminCertRevocation` — read from `admin_cert_revocations` via the revoke verb.
+
+2. The population row's state after the revoke.
+
+3. The audit event the revoke verb writes (`admin_cert_revoked`), or explicitly does not.
+
+4. The durable record under the revocation directory (`/var/lib/venya/revocation`).
+
+5. The live 403 refusal at the mTLS door — mandatory wherever an otherwise-valid handshake against
+   the door can be run, and N/A-with-reason where it cannot (no live admin credential in the
+   scenario, door unreachable, or the door changed since the revocation), never an unmet.
+
+**Residual, recorded not covered:** none of these instruments checks that the *serial*, not merely
+some serial, is the one refused at the door; the row + 403 pair makes this nearly unreachable
+without deliberate corruption. Ticking this list does not cover the residual, and no later seat
+should count it as covered.
+
+**The absence of an admin CRL route is the fact to state, not a gap to re-derive:** iid 662 records
+the admin-CRL distribution path as unwritten — the first live consequence of the same absence; this
+runbook cites it rather than restating it.
+
+**On the executor plane the ruling is unchanged in every respect:** a completed executor revocation
+report still names the serial in the served CRL built from `ExecutorCertRevocation`, read from the
+polled endpoint (`/executors/certs/revocation-list` — the poll described in "Executor-side
+detection" above), as its CRL instrument. The executor CRL is the correct witness exactly here, and
+on no admin surface.
 
 ## 5. Root CA backup and restore (break-glass)
 
@@ -706,7 +745,7 @@ preserving it, and rotate the KEK (§6) if secret ciphertext exposure is in scop
 | Check | Command | Expected |
 |---|---|---|
 | Core health | `curl -sS https://<core-host>/api/v1/health` | `{"status":"ok","version":"<server-version>","checks":{"ca":"ok","admin_ca":"ok"}}` |
-| Revocation list reachable | `curl -sS https://<core-host>/api/v1/executors/certs/revocation-list` (on the core or an executor host) | JSON list (public endpoint) |
+| Revocation list reachable (EXECUTOR plane only — it witnesses executor/relay revocations, never admin ones; admin scoring: §4) | `curl -sS https://<core-host>/api/v1/executors/certs/revocation-list` (on the core or an executor host) | JSON list (public endpoint) |
 | Executor cert expiry | `sudo /opt/venya/.venv/bin/venya exec cert status` (on executor) | remaining days > 3 |
 | Executor registered/ONLINE | `venya admin list` / `venya exec status` | executor ONLINE |
 | CA keypair pairing after restore | §5 openssl diff | `PAIRING OK` |
