@@ -268,10 +268,16 @@ fi
 # before paying for a build, and a re-install whose name stopped resolving is
 # caught here rather than at registration.
 if getent hosts "$EXECUTOR_ID" > /dev/null 2>&1; then
+    # #761: the measured verdict is recorded here, at the check that measured
+    # it — the core installer's CORE_ENV_PRESERVED_COUNT shape (recorded at the
+    # site, restated in the summary). Recording only: the branch taken, the
+    # info/warn lines, and the NON-FATAL ruling below are all unchanged.
+    EXECUTOR_ID_RESOLUTION="resolved"
     info "Executor ID '$EXECUTOR_ID' resolves locally."
     info "CONTRACT: every CORE must also resolve '$EXECUTOR_ID' (relay dial hostname + cert SAN) —"
     info "local resolution does not prove core-side resolution (127.0.1.1 own-hostname trap)."
 else
+    EXECUTOR_ID_RESOLUTION="not-resolved"
     warn "Executor ID '$EXECUTOR_ID' does NOT resolve locally."
     warn "CONTRACT: the ID is the relay dial hostname + client-cert SAN — it must resolve FROM EVERY CORE,"
     warn "or the core rejects registration (400) and relay calls cannot dial this executor."
@@ -1375,6 +1381,19 @@ echo "Executor ID contract:"
 echo "  '$EXECUTOR_ID' is the relay dial hostname + client-cert SAN — EVERY core"
 echo "  must resolve it (DNS or core-side /etc/hosts:"
 echo "  one '<executor-ip> $EXECUTOR_ID' line — address first, the name as the SECOND field, which is how this installer matches entries (#490))."
+if [ "$EXECUTOR_ID_RESOLUTION" = "not-resolved" ]; then
+    # #761: the measured verdict restated where a skimming transcript ends —
+    # beside the contract it explains, so the one fact behind a later
+    # registration failure is no longer ~1000 lines up the screen. Text-only
+    # by the row's bound: every exit code and the #745 non-fatal dial ruling
+    # are unchanged; the value was recorded at the check itself.
+    echo "  Measured on this host: '$EXECUTOR_ID' does NOT resolve locally — registration"
+    echo "  is refused with a 400 and the enrollment token is NOT burned; add the line above"
+    echo "  on EACH core (or a DNS record) and retry. Full remedy earlier in this transcript."
+else
+    echo "  Measured on this host: '$EXECUTOR_ID' resolves locally — a weak proxy (the"
+    echo "  own-hostname trap): every core must still resolve it."
+fi
 echo ""
 echo "==============================================================="
 echo "  RELAY WIRING (CN match contract)"
