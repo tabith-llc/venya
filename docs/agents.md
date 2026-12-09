@@ -114,6 +114,22 @@ rediscover them:
   requesting the blocklist change yourself.
 - **Exit codes:** sshpass `5` = wrong password, `6` = unknown host key;
   ssh `255` = connection/DNS failure.
+- **Host-key verification — the one answer (#767).** Is verifying the executor
+  host's SSH host key a supported operation? Pre-trust verification is NOT:
+  the product distributes no host-key fingerprint source of truth — every
+  "fingerprint" in this doc set is the CA certificate pin (#788 territory) or
+  an unrelated value fingerprint, never an SSH host key, and no command offers
+  one. What ships is trust-on-first-use: fresh sandboxes carry no
+  `known_hosts`, `-o StrictHostKeyChecking=accept-new` is the documented
+  operational shape, and a sandbox is fresh per run so nothing persists — the
+  known_hosts lifecycle (clearing stale entries) is the #372/#405 family.
+  accept-new still refuses CHANGED keys after the first pin (architecture.md,
+  the ssh-template note), so the convenience costs no man-in-the-middle
+  signal. What the operator does instead is out-of-band: verify the key
+  against a source you hold outside the product, or accept the first-use
+  window deliberately. This bullet is the end-to-end answer; the other pages
+  (ease-of-use.md, architecture.md, installation.md's troubleshooting entry)
+  keep their operational lines and point here.
 
 ## Installing and configuring (usually a human task)
 
