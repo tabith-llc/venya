@@ -675,7 +675,9 @@ _PATH_NOTES: dict[tuple[str, ...], str] = {
     # revoke note above states for shipped markdown holds here too. Every element is pinned to a
     # shipped string, not to a plan: the two enroll roads are `ADMIN_CERT_PATH_ENV`
     # (admin_registry.py) read by the boot ingest (app.py) and the register route
-    # (admin_certs.py::admin_register_admin_cert); the consequence name is
+    # (admin_certs.py::admin_register_admin_cert, facts read by
+    # admin_registry.facts_from_certificate, audit event ADMIN_CERT_REGISTERED in
+    # audit_lifecycle.py); the consequence name is
     # REFUSE_UNREGISTERED_ADMIN_CERT and the slot name is REFUSE_CROSS_SLOT_ADMIN_CERT, both in
     # routes/admin.py. The local-mint design this sentence does NOT change is
     # commands.py::_ADMIN_LOCAL_NO_REQUEST — the mint still sends no request.
@@ -684,7 +686,9 @@ _PATH_NOTES: dict[tuple[str, ...], str] = {
         "to the core, so a freshly minted credential is **not** in the core's `admin_credentials` "
         "population until something enrolls it: restart the core with `VENYA_ADMIN_CERT` pointing "
         "at the certificate it presents, or enroll it explicitly at "
-        "`POST /api/v1/admin/certs/register`. Until then a revoke for it comes back "
+        "`POST /api/v1/admin/certs/register`, which reads the serial and common name off the "
+        "presented PEM — never off the request body — so it cannot enroll an arbitrary serial, "
+        "and records the decision in the audit log as `admin_cert_registered`. Until then a revoke for it comes back "
         "`REFUSE_UNREGISTERED_ADMIN_CERT`, and once the certificate exists nowhere the product "
         "cannot prove the CA issued the serial and cannot record the revocation at all. "
         "Revocability is also per slot: a machine-plane leaf revokes only its own slot "
