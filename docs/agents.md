@@ -79,7 +79,10 @@ rediscover them:
   parsing — so a token containing any of ``| ; & $ ` ( ) { } < > ! * ?``, a NUL, a
   carriage return, a lone surrogate, or a newline is refused even when it is buried inside one word
   (the carriage return is named here because the refusal classifies it; ticket
-  #722 owns the shipped lists that omitted it). No pipes, no `&&`, no redirects. The single exception: a standalone `<` token
+  #722 owns the shipped lists that omitted it). The authority is the constant, not this prose:
+  `SHELL_METACHARS` at `packages/executor/src/executor/executor.py:SHELL_METACHARS` — the guard
+  cell `test_doc_metachar_list_guard` reads this page's lists against it, so a dropped or
+  invented member reddens the suite until the page is told. No pipes, no `&&`, no redirects. The single exception: a standalone `<` token
   immediately followed by `/run/secrets/venya/<decimal-id>` for a secret injected in the
   same run — and that exception has a condition of its own: it is refused when
   `sshpass` is the first token, the pair is session-bound, and the remote command behind `ssh` carries
