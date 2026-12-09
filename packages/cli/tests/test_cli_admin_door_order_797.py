@@ -21,6 +21,14 @@ each has its own cell here, so reverting either sentence reddens this file:
    Linux/macOS half states what the renew path actually requires there, sourced to the
    ``request_pin`` TTY check in ``venya_cli.fido2_client`` (the same mechanism the
    beta-known-limitations page describes), not restated from the Windows sentence.
+
+Verifying either sentence at the LIVE passphrase door is a ceremony first. The ordering above
+puts the expiry arm ahead of the pair, so a live check run against an aged pair raises there and
+never reaches the door it meant to verify: the run silently measures the expiry path instead.
+Hold a non-expired pair — renewed, with the passphrase supplied where the key needs one — before
+reading a door's answer, and read a run without that state as evidence about the expiry sentence
+alone. The caveat binds physical and live-door verification only. The cells in this file assert on
+the refusal TEXT, not on a door, so they are unaffected and need no ceremony.
 """
 
 import datetime
