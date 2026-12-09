@@ -78,6 +78,7 @@ from .strategies.sbx_strategy import (
     reap_orphan_sandboxes,
     require_runtime_isolated_sandbox,
     require_supported_sbx,
+    sbx_command_timeout,
     sweep_workspace_base,
 )
 
@@ -169,18 +170,22 @@ def _atomic_write(path: str | Path, payload: bytes, mode: int) -> None:
         raise
 
 
-# #478 AC2: bound for the stale-*.tmp reclaim. A healthy writer here lives for
-# microseconds (create -> write -> replace); anything older than this bound is
-# by construction debris of a killed writer. 3600 s is deliberately much larger
-# than that window (it matches SBX_TIMEOUT, the longest activity the executor
-# runs), so a FRESH temp of a live writer is never reclaimed while anything
-# stale cannot survive into the next boot.
+# #478 AC2: FLOOR for the stale-*.tmp reclaim (#737). The swept temps are
+# _atomic_write products whose lifetime is one WRITE (create -> write ->
+# replace, microseconds), not one command, so anything older than the bound is
+# by construction debris of a killed writer. The sweep's effective age is
+# max(this floor, sbx_command_timeout()), resolved at call time: the bound
+# that reasons about the longest activity the executor runs follows the knob
+# that sets it, so the pairing holds by construction at every knob value —
+# not by the default alone. At the default the age is 3600 s, byte-identical
+# to the shipped behavior: a FRESH temp of a live writer is never reclaimed
+# while anything stale cannot survive into the next boot.
 _STALE_TMP_MAX_AGE_SECONDS = 3600.0
 
 
 def sweep_stale_tmp_files(
     directories: Iterable[str | Path],
-    max_age_seconds: float = _STALE_TMP_MAX_AGE_SECONDS,
+    max_age_seconds: float | None = None,
 ) -> int:
     """Boot-time reclaim of stale ``*.tmp`` files (ticket #478 acceptance 2).
 
@@ -190,7 +195,15 @@ def sweep_stale_tmp_files(
     younger, any directory, symlink, or unreadable entry is left alone (fail
     quietly per entry: a boot must not die over debris it came to clean).
     Returns the number of files removed.
+
+    ``max_age_seconds=None`` (the shipped default) resolves at call time to
+    ``max(_STALE_TMP_MAX_AGE_SECONDS, sbx_command_timeout())`` (#737): the
+    sweep age follows the per-command knob, so a deployment that raises
+    ``VENYA_SBX_TIMEOUT`` raises the reclaim bound with it and never
+    outlives the longest activity the executor runs.
     """
+    if max_age_seconds is None:
+        max_age_seconds = max(_STALE_TMP_MAX_AGE_SECONDS, sbx_command_timeout())
     now = time.time()
     removed = 0
     seen: set[str] = set()
