@@ -166,12 +166,14 @@ class TestSweepAgeFollowsKnob:
         assert not debris.exists()
 
     def test_knob_below_floor_cannot_lower_the_age(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-        """Paired negative: a knob under the floor changes nothing — the
-        floor is the minimum of the pairing, never a candidate below it."""
+        """Paired negative: the age cannot DROP below the floor — debris
+        BETWEEN a below-floor knob and the floor survives (under a min() or
+        clamp regression the age would be the knob and this debris would be
+        reclaimed, reddening the cell)."""
         monkeypatch.setenv("VENYA_SBX_TIMEOUT", "60")
-        debris = _make_stale(tmp_path / "executor.crt.tmp", age_seconds=7200.0)
-        assert sweep_stale_tmp_files([tmp_path]) == 1
-        assert not debris.exists()
+        between = _make_stale(tmp_path / "executor.crt.tmp", age_seconds=1800.0)  # 60 < 1800 < 3600
+        assert sweep_stale_tmp_files([tmp_path]) == 0
+        assert between.exists(), "the age dropped below the floor — min() or a clamp was smuggled in"
 
 
 class TestDaemonReclaimScope:
