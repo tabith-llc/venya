@@ -1199,7 +1199,8 @@ def create_parser() -> argparse.ArgumentParser:
     setup_parser.add_argument(
         "--ca-sha256",
         default=None,
-        help="Pin the expected CA SHA-256 fingerprint (hex; colons, spaces, and case are ignored)",
+        help="Pin the expected CA certificate fingerprint — the SHA-256 of the certificate's "
+        "DER encoding, not the sha256sum of the PEM file (hex; colons, spaces, and case are ignored)",
     )
 
     return parser

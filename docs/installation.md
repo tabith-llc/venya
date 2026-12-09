@@ -598,8 +598,13 @@ the bootstrap design, not a change to it):
 1. **Pre-copied CA file (recommended for security-sensitive deployments).**
    Set `VENYA_VENYA_CA_FILE=/path/to/ca.crt` (the `venya admin executor-enroll
    --output-dir <dir>` bundle writes `core-server-ca.crt` beside the token and
-   prints a `SHA256` bundle fingerprint — verify that fingerprint against the
-   core before copying: `sha256sum /var/lib/venya/ca/ca.crt` on the core).
+   prints a `SHA256` bundle fingerprint for the bundle file. The CA certificate
+   itself is pinned by its certificate fingerprint — the SHA-256 of the DER
+   encoding, the same value `venya setup --ca-sha256` consumes and
+   `venya config show` prints — never by the `sha256sum` of the file, which
+   hashes the PEM bytes and can never match. Print the certificate fingerprint
+   on the core with `openssl x509 -in /var/lib/venya/ca/ca.crt -noout
+   -fingerprint -sha256` and compare before copying).
    The installer installs the file you verified — no network fetch of the
    trust anchor is involved.
 2. **Online fetch fallback (convenience TOFU).** With no pre-copied file, the

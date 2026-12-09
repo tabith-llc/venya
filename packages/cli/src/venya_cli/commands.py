@@ -2703,8 +2703,13 @@ def cmd_setup(client: APIClient, args: Any) -> int:
         # Normalize colons/spaces/case; anything else is a mismatch (fail loud).
         pin = "".join(args.ca_sha256.split()).replace(":", "").lower()
         if pin != fingerprint:
+            # #788: the refusal names both computations, because the pin that fails
+            # here is almost always the sha256sum of the PEM file, not the
+            # certificate fingerprint the flag consumes.
             print(
-                f"setup incomplete: CA fingerprint mismatch — pin {pin}, fetched {fingerprint}; nothing written",
+                f"setup incomplete: CA fingerprint mismatch — the pin must be the certificate "
+                f"fingerprint (SHA-256 of the DER encoding), not the sha256sum of the PEM file; "
+                f"pin {pin}, fetched certificate fingerprint (SHA-256 of DER) {fingerprint}; nothing written",
                 file=sys.stderr,
             )
             return 1
@@ -2737,7 +2742,7 @@ def cmd_setup(client: APIClient, args: Any) -> int:
 
     print(f"Server URL saved: {core}")
     print(f"CA certificate subject: {cert.subject}")
-    print(f"CA certificate SHA-256: {fingerprint}")
+    print(f"CA certificate fingerprint (SHA-256 of DER): {fingerprint}")
     print(f"CA certificate saved to: {ca_path}")
     print(
         "Next: run 'venya init <user-id>' to bootstrap the core (or 'venya login <user-id>' if it is already initialized)."
@@ -2801,7 +2806,10 @@ def cmd_config_show(client: APIClient) -> int:
     if ca_path.exists():
         try:
             cert = x509.load_pem_x509_certificate(ca_path.read_bytes())
-            print(f"  CA: {ca_path} [SHA-256 {cert.fingerprint(hashes.SHA256()).hex()[:16]}]")
+            # #788: the full value, not a 16-char prefix — the operator can feed it
+            # straight to `venya setup --ca-sha256` — and the row names the computation.
+            ca_fingerprint = cert.fingerprint(hashes.SHA256()).hex()
+            print(f"  CA: {ca_path} [certificate fingerprint (SHA-256 of DER): {ca_fingerprint}]")
         except (ValueError, OSError):
             print(f"  CA: {ca_path} [unreadable]")
     else:

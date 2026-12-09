@@ -119,7 +119,7 @@ EXAMPLES: dict[tuple[str, ...], list[tuple[list[str], str]]] = {
         ),
         (
             ["setup", "venya-core-1", "--ca-sha256", "AA:BB:CC"],
-            "strictly pin the expected CA SHA-256 fingerprint (hex; colons/spaces/case ignored)",
+            "strictly pin the expected CA certificate fingerprint (SHA-256 of the DER encoding; hex; colons/spaces/case ignored)",
         ),
     ],
     ("admin", "enroll"): [

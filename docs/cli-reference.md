@@ -1706,11 +1706,11 @@ venya setup <CORENAME> [OPTIONS]
 | Argument | Required | Type / choices | Default | Description |
 |----------|----------|----------------|---------|-------------|
 | `CORENAME` (positional) | **yes** | string | — | Core server hostname (https assumed) or full https:// URL (e.g. venya-core-1); plaintext http is refused |
-| `--ca-sha256` | no | string | — | Pin the expected CA SHA-256 fingerprint (hex; colons, spaces, and case are ignored) |
+| `--ca-sha256` | no | string | — | Pin the expected CA certificate fingerprint — the SHA-256 of the certificate's DER encoding, not the sha256sum of the PEM file (hex; colons, spaces, and case are ignored) |
 
 **Examples**
 
 ```bash
 venya setup venya-core-1  # save the server URL and install the core's CA certificate (one-command workstation bootstrap)
-venya setup venya-core-1 --ca-sha256 AA:BB:CC  # strictly pin the expected CA SHA-256 fingerprint (hex; colons/spaces/case ignored)
+venya setup venya-core-1 --ca-sha256 AA:BB:CC  # strictly pin the expected CA certificate fingerprint (SHA-256 of the DER encoding; hex; colons/spaces/case ignored)
 ```

@@ -16,6 +16,7 @@ ca.crt present -> the setup-installed CA is used.
 """
 
 import datetime
+import hashlib
 import os
 import stat
 from pathlib import Path
@@ -182,6 +183,35 @@ class TestSetupCommand:
             rc = commands_mod.cmd_setup(client, _args("venya-core-1", pin=pin))
         assert rc == 0
         assert client.config.ca_path.exists()
+
+    def test_pin_file_digest_refused_and_names_both_computations(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, ca_pem: bytes
+    ):
+        """#788 negative (b): the sha256sum of the PEM file is NOT the pin the flag
+        consumes; the refusal names both computations instead of printing two hex
+        strings and a word."""
+        file_digest = hashlib.sha256(ca_pem).hexdigest()
+        assert file_digest != _fingerprint(ca_pem)  # the two computations differ on this input
+        client = APIClient(config_file=tmp_path / "config.json")
+        with patch("venya_cli.commands.httpx2.get", return_value=_resp(200, ca_pem)):
+            rc = commands_mod.cmd_setup(client, _args("venya-core-1", pin=file_digest))
+        assert rc == 1
+        assert not client.config.ca_path.exists()
+        err = capsys.readouterr().err
+        assert "DER" in err
+        assert "sha256sum" in err
+
+    def test_substituted_ca_still_fails_the_pin(self, tmp_path: Path, capsys: pytest.CaptureFixture, ca_pem: bytes):
+        """#788 negative (c): a DIFFERENT CA served over the same GET fails exactly
+        as a wrong pin does — the label fix widens no gate."""
+        other_pem = _self_signed_pem("venya-core-substituted")
+        assert _fingerprint(other_pem) != _fingerprint(ca_pem)
+        client = APIClient(config_file=tmp_path / "config.json")
+        with patch("venya_cli.commands.httpx2.get", return_value=_resp(200, other_pem)):
+            rc = commands_mod.cmd_setup(client, _args("venya-core-1", pin=_fingerprint(ca_pem)))
+        assert rc == 1
+        assert not client.config.ca_path.exists()
+        assert "mismatch" in capsys.readouterr().err
 
 
 class TestSetupHttpsRequired:
