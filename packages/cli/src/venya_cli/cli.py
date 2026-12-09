@@ -69,6 +69,7 @@ def create_parser() -> argparse.ArgumentParser:
         venya exec <subcommand>                 # Executor lifecycle operations
         venya config <subcommand>               # Manage CLI configuration
         venya credential <subcommand>           # Manage credentials
+        venya agent <subcommand>                # Agent principal ceremonies (authorise a named agent)
          venya enroll <token>                    # Enroll with enrollment token + security key
          venya login <user_id>                   # Authenticate with security key
     """
@@ -1161,6 +1162,33 @@ def create_parser() -> argparse.ArgumentParser:
     config_sub.add_parser("clear-token", help="Clear stored access token (forces re-auth)")
 
     # credential
+    # agent principal ceremonies (#743 / PB-367): the grantor's session authorises a named
+    # agent; the host key is generated on THIS machine (d1: one key per host, minted at
+    # redemption) and the binding is ATTESTED — challenge answered, evidence stored —
+    # before any credential exists.
+    agent_parser = subparsers.add_parser(
+        "agent", help="Agent principal ceremonies (authorise a named agent to act under your session)"
+    )
+    agent_sub = agent_parser.add_subparsers(dest="agent_command")
+
+    agent_mint_parser = agent_sub.add_parser(
+        "mint",
+        help="Authorise a named agent: generate its host key, answer the attestation challenge, print the verified binding",
+    )
+    agent_mint_parser.add_argument("--name", required=True, help="The agent name being authorised (bar 3 'named')")
+    agent_mint_parser.add_argument(
+        "--posture",
+        required=True,
+        choices=["plain-disk", "encrypted-volume", "hardware-backed-tpm", "hardware-backed-vtpm"],
+        help="The declared key-persistence shape (R1.3 — the declaration is the durable artifact)",
+    )
+    agent_mint_parser.add_argument(
+        "--key-out",
+        required=True,
+        help="Where to write the generated host private key (0600). The key is generated on this machine (d1) "
+        "and never leaves it; only its public half is registered in the binding",
+    )
+
     credential_parser = subparsers.add_parser("credential", help="Manage credentials (security keys)")
     credential_sub = credential_parser.add_subparsers(dest="credential_command")
 

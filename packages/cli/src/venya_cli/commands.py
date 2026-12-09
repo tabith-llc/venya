@@ -6,6 +6,7 @@
 
 """Command implementations for the CLI."""
 
+import base64
 import getpass
 import hashlib
 import json
@@ -351,6 +352,8 @@ def run_command(args: Any) -> int:
             return cmd_exec_group(client, args)
         elif command == "config":
             return cmd_config(client, args)
+        elif command == "agent":
+            return cmd_agent(client, args)
         else:
             print(f"Unknown command: {command}", file=sys.stderr)
             return 1
@@ -6612,3 +6615,132 @@ def _exec_url_from_host_config(args: Any) -> str | None:
     # target. Handing it to the client would turn a clear plaintext refusal into
     # `server URL must be https:// — got 'unknown'`.
     return resolved if resolved and resolved != "unknown" else None
+
+
+# --- #743 / PB-367: the agent principal ceremony -----------------------------------------
+#
+# `venya agent mint` runs the whole ceremony from the grantor's own session: generate the
+# host key HERE (d1 — one key per host, generated at redemption, never leaving the machine
+# that minted it), open the binding with the server, answer the server-issued challenge
+# with the new key, redeem, and PRINT THE VERIFIED BINDING — the registry's attestation
+# evidence (what was challenged, against which session credential, when) beside the
+# credential whose lifetime is derived from the owning session and fixed at mint.
+
+
+def _agent_sign_hash(curve_name: str):
+    """The hash the product signs ECDSA with for a curve name — the CLI's mirror of the
+    server-side map in routes/executors.py (``_AGENT_KEY_HASHES``). A name outside it
+    raises: refusing to guess is the rule the mint-curve resolver above already keeps."""
+    by_curve = {"secp256r1": hashes.SHA256, "secp384r1": hashes.SHA384, "secp521r1": hashes.SHA512}
+    try:
+        return by_curve[curve_name]
+    except KeyError:
+        raise ValueError(
+            f"curve {curve_name!r} has no signing-hash entry in the CLI's agent mirror; "
+            "add it there — refusing to guess a hash for a curve nobody paired"
+        ) from None
+
+
+def cmd_agent(client: APIClient, args: Any) -> int:
+    """Dispatch `venya agent <subcommand>`."""
+    sub = getattr(args, "agent_command", None)
+    if sub == "mint":
+        return cmd_agent_mint(client, args)
+    print(
+        "Error: venya agent needs a subcommand — `mint` (see `venya agent --help`).",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def cmd_agent_mint(client: APIClient, args: Any) -> int:
+    """The full agent ceremony: keygen, mint, attest, redeem, print the verified binding.
+
+    Exit codes: 0 when the binding is verified and the credential issued; 1 on any
+    refusal (each names its repair). A refusal AFTER the mint (a redeem the server
+    rejects) leaves the registry row UNATTESTED and says so — no credential exists, and
+    the operator is not left guessing whether the ceremony half-completed.
+    """
+    from cryptography.hazmat.primitives import serialization
+
+    key_out = Path(args.key_out)
+    if key_out.exists():
+        print(
+            f"Error: {key_out} already exists — refusing to overwrite key material. "
+            "Choose a new --key-out path, or remove the old file yourself.",
+            file=sys.stderr,
+        )
+        return 1
+
+    # 1. The host key, generated on THIS machine (d1: the binding unit is the keypair the
+    #    agent host generates at redemption; the private half never leaves this file).
+    private_key = ec.generate_private_key(_mint_curve())
+    public_pem = (
+        private_key.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode("ascii")
+    )
+    private_pem = private_key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    key_out.parent.mkdir(parents=True, exist_ok=True)
+    # O_CREAT's mode is masked by umask; the chmod after makes the 0600 exact, and the
+    # write happens through the restricted fd so the key is never world-readable, if only
+    # for the instant between create and chmod.
+    fd = os.open(key_out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(private_pem)
+    os.chmod(key_out, 0o600)
+
+    # 2. Mint: the grantor's session opens the binding and receives the challenge.
+    mint = client.post(
+        "/api/v1/agents/mint",
+        json={"agent_name": args.name, "posture_class": args.posture, "public_key_pem": public_pem},
+    )
+
+    # 3. Attest: sign the server-issued, domain-separated message with the new key.
+    signature = private_key.sign(
+        mint["attestation_message"].encode("utf-8"),
+        ec.ECDSA(_agent_sign_hash(_MINT_CURVE_NAME)),
+    )
+
+    # 4. Redeem: the server verifies the signature, stores the evidence, issues the
+    #    credential over the verified binding.
+    try:
+        redeem = client.post(
+            "/api/v1/agents/redeem",
+            json={
+                "enrollment_token": mint["enrollment_token"],
+                "public_key_pem": public_pem,
+                "signature": base64.b64encode(signature).decode("ascii"),
+            },
+        )
+    except APIClientError as e:
+        print(
+            f"Error: the ceremony opened but the redemption was refused: {e}\n"
+            f"The registry row for agent {mint.get('agent_id', '?')} stays UNATTESTED and no "
+            "credential was issued — a refused attestation produces no usable agent. "
+            "Repair: run the ceremony again (`venya agent mint` with a fresh --key-out).",
+            file=sys.stderr,
+        )
+        return 1
+
+    # 5. Print the VERIFIED BINDING — the attestation evidence beside the credential.
+    att = redeem["attestation"]
+    cred = redeem["credential"]
+    print(f"Agent authorised: {redeem['agent_id']}")
+    print(f"  name:               {redeem['agent_name']}")
+    print(f"  grantor:            {redeem['grantor_user_id']}")
+    print(f"  posture:            {redeem['posture_class']}")
+    print(f"  host key fingerprint: {redeem['keypair_fingerprint']}")
+    print(f"  attestation verified: {att['verified']} at {att['attested_at']}")
+    print(f"  challenged:          {att['challenge']}")
+    print(f"  anchor session:     {att['anchor_session_id']} (token jti {att['anchor_token_jti']})")
+    print("Agent credential — shown ONCE; carry it to the agent host (the server never returns it again):")
+    print(f"  token:              {cred['token']}")
+    print(
+        f"  derived expiry:     {cred['expires_at']} (fixed at mint from the owning session; a session refresh does not extend it)"
+    )
+    print(f"  owning session:     {cred['owning_session_id']}")
+    print(f"Host private key written: {key_out} (0600) — it never leaves this machine.")
+    return 0
