@@ -161,7 +161,9 @@ One honest scope note: first-connect host keys. Fresh sandboxes carry no
 `known_hosts`, so the first `ssh`/`scp` to a host fails the host-key check
 unless the command opts in (for example `-o StrictHostKeyChecking=accept-new`).
 That is the transport protecting you, and it stays exactly as described here
-regardless of which knobs you turn.
+regardless of which knobs you turn. The end-to-end answer — whether verifying
+a host key is supported, what ships, and what to do instead — lives in
+[agents.md](agents.md) (Sandbox mechanics, the host-key bullet), not here.
 
 ### What `id` reports inside a live sandbox
 

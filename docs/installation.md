@@ -1177,7 +1177,10 @@ only, not a security boundary.
   while `cd`, `export`, `source`, `eval` have none and are refused. A leading `--`
   separator on `venya run` is consumed by the CLI (not sent to the
   executor) and is safe to pass.
-- `Host key verification failed` / TLS failures between components: the CA
+- `Host key verification failed` / TLS failures between components: this entry
+  is the venya CA trust surface. For the executor host's SSH host key the
+  end-to-end answer — what ships, what does not — is in [agents.md](agents.md)
+  (Sandbox mechanics, the host-key bullet). The CA
   must be provisioned, never verification disabled. Re-run
   `venya setup <core-host>` on each workstation after any core reinstall —
   it re-fetches `/.well-known/venya-ca.crt` over the wire (the CA is
