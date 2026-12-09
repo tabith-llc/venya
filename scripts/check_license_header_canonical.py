@@ -13,7 +13,11 @@ Corporation Ab). Six files at ``5c765276`` drifted to three near-miss spellings
 plausible enough to pass an eyeball and wrong enough to name a license the repo does not ship.
 The fix for the six is six comment lines; the fix for the CLASS is this file.
 
-SCOPE: the whole tree. The predicate is one regex, ``NON_CANONICAL``, defined once here and read
+SCOPE: the whole tree, minus what no commit could carry — an untracked path (not in the index) and
+any nested repository are skipped from the refusal set and counted, and every run PRINTS the skip
+counts (files, nested repos), so nothing becomes invisible (R-3331). The strictness is untouched
+for TRACKED or staged content: a non-canonical header there still refuses. The predicate is one
+regex, ``NON_CANONICAL``, defined once here and read
 by BOTH doors — the ``license-header-canonical`` pre-commit entry and
 ``packages/executor/tests/test_license_header_canonical_724.py``, which loads THIS file. The
 regex is a negative lookahead on the canonical name, so a NEW misspelling is caught the day it
@@ -33,7 +37,9 @@ and absent from a fresh clone, so the pytest cell is what survives both of those
 """
 
 import argparse
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -77,18 +83,70 @@ MAX_EXEMPTIONS = 0
 EXEMPTIONS: dict[str, str] = {}
 
 
-def text_files(root: Path) -> list[Path]:
-    """Every regular file under ``root`` outside ``SKIP_DIRS``, derived from the tree itself."""
+def _index_files(root: Path) -> set[str] | None:
+    """Relative paths in the git index, or ``None`` when ``root`` is not a git work tree.
+
+    The index is the census's notion of "a commit could carry this": staged content is in it.
+    Outside a work tree there is no index to consult, so nothing is skipped as untracked and
+    every file is scanned exactly as before.
+    """
+    inside = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if inside.returncode != 0 or inside.stdout.strip() != "true":
+        return None
+    listing = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--cached"],
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    if listing.returncode != 0:
+        raise SystemExit(
+            f"FAIL: git ls-files under {root} exited {listing.returncode}: "
+            f"{listing.stderr.decode(errors='replace').strip()} — the census is blind, not green"
+        )
+    return {entry.decode() for entry in listing.stdout.split(b"\0") if entry}
+
+
+def text_files(root: Path) -> tuple[list[Path], int, int]:
+    """Every regular file under ``root`` the census must judge, plus its skip counts.
+
+    Returns ``(found, skipped_untracked, skipped_repos)``. A file is skipped when it is not in
+    the git index (R-3331: no commit could carry it), and a directory carrying its own ``.git``
+    — a nested repository, tracked or not — is pruned whole and counted once. ``SKIP_DIRS``
+    pruning is unchanged.
+    """
+    index = _index_files(root)
     found: list[Path] = []
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
-        if SKIP_DIRS & set(path.relative_to(root).parts):
-            continue
-        found.append(path)
+    skipped_untracked = 0
+    skipped_repos = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        current = Path(dirpath)
+        keep: list[str] = []
+        for name in sorted(dirnames):
+            if name in SKIP_DIRS:
+                continue
+            if (current / name / ".git").exists():
+                skipped_repos += 1
+                continue
+            keep.append(name)
+        dirnames[:] = keep
+        for name in sorted(filenames):
+            path = current / name
+            if not path.is_file():
+                continue
+            if index is not None and str(path.relative_to(root)) not in index:
+                skipped_untracked += 1
+                continue
+            found.append(path)
     if not found:
         raise SystemExit(f"FAIL: the scan resolved to NO files under {root} — the census is blind, not green")
-    return found
+    return found, skipped_untracked, skipped_repos
 
 
 def violations_in(path: Path, root: Path) -> list[tuple[int, str]]:
@@ -114,7 +172,7 @@ def census(root: Path, exemptions: dict[str, str] | None = None, min_files: int 
             f"FAIL: {len(table)} exemption(s) shipped, MAX_EXEMPTIONS is {MAX_EXEMPTIONS} — "
             "raising the ceiling is the act, so do it on purpose and in the same change"
         )
-    files = text_files(root)
+    files, skipped_untracked, skipped_repos = text_files(root)
     if len(files) < min_files:
         raise SystemExit(
             f"FAIL: only {len(files)} files scanned under {root}, floor is "
@@ -138,6 +196,9 @@ def census(root: Path, exemptions: dict[str, str] | None = None, min_files: int 
     if stale:
         raise SystemExit(f"FAIL: stale exemption(s) {stale} — the line moved or was fixed; delete the entry.")
     print(f"scanned {len(files)} files under {root}; {len(table)} exemption(s), ceiling {MAX_EXEMPTIONS}")
+    # The skip counts print every run, zero included: visibility moves from refusal to
+    # announcement (R-3331), and a silent zero would be indistinguishable from a broken walk.
+    print(f"skipped {skipped_untracked} untracked file(s), {skipped_repos} nested repo(s)")
     if hits:
         for h in hits:
             print(h)
