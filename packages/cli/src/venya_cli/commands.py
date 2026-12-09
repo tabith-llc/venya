@@ -1447,7 +1447,7 @@ def cmd_admin_list_executor_tokens(client: APIClient, args: Any) -> int:
     print(f"Enrollment tokens for {args.executor_id}:")
     for t in tokens:
         print(
-            f"  #{t.get('token_id')}  {t.get('state', '?'):<9}  "
+            f"  #exec:{t.get('token_id')}  {t.get('state', '?'):<9}  "
             f"created {t.get('created_at')}  expires {t.get('expires_at')}  by {t.get('created_by')}"
         )
     return 0
@@ -1472,7 +1472,10 @@ def cmd_admin_list_tokens(client: APIClient, args: Any) -> int:
         for t in tokens:
             rows.append(
                 [
-                    t.get("id", ""),
+                    # #671: the plane goes on the printed id, because the id this table hands
+                    # out is a bare integer that also names a row in the executor plane, and an
+                    # operator copying it into revoke-token needs the tag to mean one row.
+                    f"user:{t.get('id', '')}",
                     t.get("state", ""),
                     t.get("created_at") or "-",
                     t.get("expires_at") or "-",
@@ -1524,16 +1527,32 @@ def cmd_admin_issue_token(client: APIClient, args: Any) -> int:
         return 1
 
 
+def _token_plane_phrase(token_id: str) -> str:
+    """The plane an enrollment-token id names, as operator-facing words (#671).
+
+    The tag is the whole of the routing decision on the server, so these words read the same
+    two characters the server reads. An id with no tag gets no plane: the route refuses it, and
+    the text must not claim one for it.
+    """
+    plane = str(token_id).partition(":")[0]
+    return {"user": "user enrollment", "exec": "executor enrollment"}.get(plane, "enrollment")
+
+
 def cmd_admin_revoke_token(client: APIClient, args: Any) -> int:
-    """Revoke a single user enrollment token.
+    """Revoke one enrollment token by its plane-tagged id.
 
     #666: success is reported only when the core CONFIRMS a row was revoked. The route
     answers 200 with ``revoked: false`` for any id it did not touch — an unknown id, one
-    already used or revoked, or an id that names the separate executor enrollment-token
-    table — so here transport success is not semantic success and the body decides.
+    already used or revoked on its plane — so here transport success is not semantic success
+    and the body decides.
+
+    #671: the id carries its plane, ``user:`` or ``exec:``, because the two token planes number
+    their rows independently and a bare integer named two rows while this verb could only ever
+    reach one of them. The exec plane is revocable now, so the old advice — let an executor
+    token expire at its TTL — is no longer the only road.
     """
     try:
-        result = client.delete(f"/api/v1/admin/enrollment-tokens/{args.token_id}")
+        result = client.delete(f"/api/v1/admin/enrollment-tokens/{quote(str(args.token_id), safe=':')}")
     except APIClientError as e:
         print(f"Revoke token failed: {e}", file=sys.stderr)
         return 1
@@ -1541,20 +1560,22 @@ def cmd_admin_revoke_token(client: APIClient, args: Any) -> int:
         print(f"Revoke token failed: {e}", file=sys.stderr)
         return 1
 
+    plane = _token_plane_phrase(args.token_id)
+
     if result.get("revoked") is True:
         # Names the plane, not just the id: user and executor enrollment tokens are different
         # tables with independent integer id sequences, so the same number can name a row in
-        # each, and this verb only ever acts on the user one.
-        print(f"User enrollment token '{args.token_id}' revoked.")
+        # each — the tag is what makes the id mean one row, and the confirmation says which.
+        print(f"{plane.capitalize()} token '{args.token_id}' revoked.")
         return 0
 
     print(
-        f"Nothing was revoked: the core did not confirm revocation of user enrollment token '{args.token_id}'.",
+        f"Nothing was revoked: the core did not confirm revocation of {plane} token '{args.token_id}'.",
         file=sys.stderr,
     )
     print(
-        "  The id may be unknown, already used or revoked, or belong to the executor enrollment-token table. "
-        "Executor enrollment tokens have no revoke command; they expire at their TTL.",
+        "  The id may be unknown, or already used or revoked on its plane. Both planes are revocable "
+        "by their tagged id: venya admin revoke-token user:<id> or venya admin revoke-token exec:<id>.",
         file=sys.stderr,
     )
     return 1
