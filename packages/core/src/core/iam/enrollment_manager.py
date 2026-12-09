@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from core.utils.entropy import get_secure_token
 
-from .models import EnrollmentToken, User
+from .models import EnrollmentToken, ExecutorEnrollmentToken, User
 
 # Default clock skew tolerance for core-side checks
 _DEFAULT_CLOCK_SKEW_SECONDS = 60
@@ -218,6 +218,38 @@ class EnrollmentManager:
             return False
 
         if token.state in ("completed", "revoked"):
+            return False
+
+        token.state = "revoked"
+        self.db.flush()
+        return True
+
+    def revoke_executor_token(self, token_id: int) -> bool:
+        """Revoke an EXECUTOR enrollment token by ID (#671).
+
+        The same rules as ``revoke_token`` over this plane's own vocabulary. The two planes
+        number their rows independently, so an id is only meaningful with its plane, and the
+        admin revoke route used to reach the user plane alone — an executor token could not be
+        revoked at all and simply expired at its TTL.
+
+        This plane stores ``created``, ``consumed`` and ``revoked``; expiry is not a stored
+        state, it is read from ``expires_at`` at validation time. So the terminal states here
+        are ``consumed`` (this plane's ``completed``) and ``revoked``, and a row in either
+        answers False rather than pretending to have changed something. An expired row still in
+        ``created`` DOES revoke, exactly as an expired user-plane row does: the verb retires the
+        row, it does not second-guess the clock.
+
+        Args:
+            token_id: The integer ID of the executor enrollment token.
+
+        Returns:
+            True if revoked, False if not found or already terminal.
+        """
+        token = self.db.query(ExecutorEnrollmentToken).filter(ExecutorEnrollmentToken.id == token_id).first()
+        if token is None:
+            return False
+
+        if token.state in ("consumed", "revoked"):
             return False
 
         token.state = "revoked"

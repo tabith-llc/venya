@@ -1738,20 +1738,22 @@ class TestEnrollmentResetLifecycle:
         db = MagicMock()
         with patch("server.routes.admin.enrollment_manager", return_value=em):
             client = TestClient(_admin_app(db), raise_server_exceptions=False)
-            assert client.delete("/api/v1/admin/enrollment-tokens/7").status_code == 200
+            # #671: the id carries its plane, and the audit row records the tagged form — a bare
+            # integer in the record no longer says which plane was acted on.
+            assert client.delete("/api/v1/admin/enrollment-tokens/user:7").status_code == 200
         rows = _by_type(_lifecycle_events(db), "enrollment_token_revoked")
         assert len(rows) == 1
-        assert _f(rows[0]) == {"token_id": 7, "revoked": True}
+        assert _f(rows[0]) == {"token_id": "user:7", "revoked": True}
 
         em2 = MagicMock()
         em2.revoke_token.return_value = False
         db2 = MagicMock()
         with patch("server.routes.admin.enrollment_manager", return_value=em2):
             client2 = TestClient(_admin_app(db2), raise_server_exceptions=False)
-            assert client2.delete("/api/v1/admin/enrollment-tokens/7").status_code == 200
+            assert client2.delete("/api/v1/admin/enrollment-tokens/user:7").status_code == 200
         rows2 = _by_type(_lifecycle_events(db2), "enrollment_token_revoked")
         assert len(rows2) == 1
-        assert _f(rows2[0]) == {"token_id": 7, "revoked": False}
+        assert _f(rows2[0]) == {"token_id": "user:7", "revoked": False}
 
 
 # --- F5: allowed-command add + the two migrated free-string sites ---

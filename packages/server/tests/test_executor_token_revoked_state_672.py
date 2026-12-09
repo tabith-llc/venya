@@ -15,14 +15,28 @@ vanish (its removal reddens them too — #753's paired negative is live again wi
 read branches stay (deleting them to make the claim true by removal is still forbidden), and the
 refusal behavior cells are unchanged.
 
-Scope of the writer set, re-measured at the #753 tip:
+**#671 landed the second writer, and this file is where it had to show.** R-3329 ruled the
+operator-facing revoke verb — the question #672 left open — and the ruling is plane-tagged ids on
+one route reaching both planes. So
+``core/iam/enrollment_manager.py::EnrollmentManager.revoke_executor_token`` now writes
+``state = "revoked"`` on this plane, by the rule #672's own design note prescribed: it writes the
+state the two refusal branches already read. The writer set below names it with that disclosure and
+stays two-sided — a THIRD writer still reddens, and the removal of either sanctioned writer still
+reddens. What did not change is the state vocabulary: the plane still writes only ``created``,
+``consumed`` and ``revoked``, and expiry is still computed rather than stored.
+
+Scope of the writer set, re-measured at the #671 tip:
   - executor-plane writers: ``routes/admin.py::admin_enroll_executor`` mints ``state="created"``,
-    revokes active previous tokens to ``state="revoked"`` (#753), and
+    revokes active previous tokens to ``state="revoked"`` (#753),
+    ``core/iam/enrollment_manager.py::EnrollmentManager.revoke_executor_token`` revokes one row by
+    id (#671, R-3329), and
     ``routes/executors.py::register_executor`` consumes with a raw ``UPDATE ... SET state =
     'consumed'``. That is the complete set.
   - ``revoked`` IS written for real on the USER plane, by
     ``core/iam/enrollment_manager.py::EnrollmentManager.revoke_token`` and
-    ``EnrollmentManager.revoke_all_active_tokens``, both on ``EnrollmentToken``.
+    ``EnrollmentManager.revoke_all_active_tokens``, both on ``EnrollmentToken``. Those two are named
+    in the file-scoped cell because that file now references the executor model too — they are
+    user-plane writes and were exempt by name, never by plane.
   - ``maintenance.py::purge_admin_identity_metadata`` writes no ``state`` at all, and expiry is
     computed (``is_expired``), never stored as ``"expired"``.
 """
@@ -56,6 +70,28 @@ USER_RE = re.compile(r"\bEnrollmentToken\b|\benrollment_tokens\b")
 SQL_STATE_WRITE_RE = re.compile(r"\bSET\s+state\s*=\s*'([A-Za-z_]+)'", re.IGNORECASE)
 
 FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+#: Every writer of ``revoked`` the repo is allowed to hold, named by (file, function). This is the
+#: whole of the allowance: a writer that is not here reddens the file-scoped cell, and the two
+#: function-scoped cells below hold that each sanctioned writer is still PRESENT, so the list can
+#: never be used to make a claim true by deleting the thing it describes.
+#:   admin_enroll_executor   — #753's revoke-previous cap enforcement at each mint.
+#:   revoke_executor_token   — #671's by-id revoke on the executor plane (R-3329).
+#:   revoke_token, revoke_all_active_tokens — the USER plane's own revokes, which predate this
+#:   question; named because enrollment_manager.py now references the executor model too, and a
+#:   name is what keeps them from reading as an exemption by plane.
+SANCTIONED_REVOKED_WRITERS = frozenset(
+    {
+        ("packages/server/src/server/routes/admin.py", "admin_enroll_executor"),
+        ("packages/core/src/core/iam/enrollment_manager.py", "revoke_executor_token"),
+        ("packages/core/src/core/iam/enrollment_manager.py", "revoke_token"),
+        ("packages/core/src/core/iam/enrollment_manager.py", "revoke_all_active_tokens"),
+    }
+)
+
+#: The executor-plane revoked writers, which is the narrower of the two sets: the cap enforcement
+#: and #671's by-id revoke. The user-plane pair above never writes this plane.
+EXECUTOR_PLANE_REVOKED_WRITERS = frozenset({"admin_enroll_executor", "revoke_executor_token"})
 
 
 def _source_and_tree(path: Path) -> tuple[str, ast.Module]:
@@ -150,23 +186,28 @@ def _fmt(rows: list[dict]) -> str:
 
 
 def test_the_only_executor_plane_revoked_writer_is_the_753_cap_enforcement():
-    """The #672 claim, re-pointed at the fact #753 changed — and held in BOTH directions.
+    """The #672 claim, re-pointed at the writers it now has — and held in BOTH directions.
 
-    At filing this cell failed if ANY writer appeared. #753 built the first one on purpose, so
-    the cell now pins that the enforcement is the ONLY writer (a second one reddens it by name)
-    AND that the enforcement's write is still there (its removal reddens it: without it, #753's
-    paired negative is live again — two mints, two live tokens — and the guard would be blind).
+    At filing this cell failed if ANY writer appeared. #753 built the first one on purpose and #671
+    built the second under R-3329, so the cell now pins that the sanctioned pair is the ONLY set
+    (a third reddens it by name) AND that both are still there (removal of either reddens it: lose
+    the enforcement and two mints for one id yield two live tokens again, lose #671's and the exec
+    plane is back to having no by-id admin surface — the defect this row exists for).
     """
     rows = [r for r in _plane_writes() if r["plane"] == "executor" and r["value"] == "revoked"]
     assert rows, (
-        "the #753 cap enforcement's revoke write vanished from admin_enroll_executor — the mint "
-        "no longer replaces previous tokens, and two mints for one id yield two live tokens again"
+        "every executor-plane revoke write vanished — the mint no longer replaces previous tokens, "
+        "and/or the #671 by-id revoke is gone, so an executor token can only expire at its TTL"
     )
-    offenders = [r for r in rows if r["function"] != "admin_enroll_executor"]
+    present = {r["function"] for r in rows}
+    missing = EXECUTOR_PLANE_REVOKED_WRITERS - present
+    assert not missing, f"sanctioned executor-plane revoked writers disappeared: {sorted(missing)!r}"
+    offenders = [r for r in rows if r["function"] not in EXECUTOR_PLANE_REVOKED_WRITERS]
     assert not offenders, (
-        "a writer appeared on the EXECUTOR plane outside the #753 cap enforcement.\n"
-        "A second writer needs its own row and its own disclosure — #672's feature-scope question\n"
-        "(an operator-facing revoke verb) is still unruled, and this cell is where that would show.\n"
+        "a writer appeared on the EXECUTOR plane outside the sanctioned set (#753 cap enforcement, "
+        "#671 by-id revoke).\n"
+        "A further writer needs its own row and its own disclosure in this file's docstring — this "
+        "cell is where that would show.\n"
         "Writers that appeared:\n" + _fmt(offenders)
     )
 
@@ -183,8 +224,9 @@ def test_executor_plane_writer_value_set_is_created_consumed_and_the_enforcement
     assert values == {"created", "consumed", "revoked"}, f"executor-plane state writers changed: {sorted(values)!r}"
     # expiry is COMPUTED (is_expired), never stored, so "expired" must stay absent from that set.
     revoked_fns = {r["function"] for r in rows if r["value"] == "revoked"}
-    assert revoked_fns == {"admin_enroll_executor"}, (
-        f"executor-plane revoked writes come from {sorted(revoked_fns)!r}, not the #753 cap " "enforcement alone"
+    assert revoked_fns == set(EXECUTOR_PLANE_REVOKED_WRITERS), (
+        f"executor-plane revoked writes come from {sorted(revoked_fns)!r}, not the sanctioned "
+        f"pair {sorted(EXECUTOR_PLANE_REVOKED_WRITERS)!r}"
     )
 
 
@@ -230,8 +272,8 @@ def test_no_file_that_touches_the_executor_plane_writes_a_revoked_state_except_t
                 None,
             )
             fname = holder.name if holder else "<module>"
-            if path.name == "admin.py" and fname == "admin_enroll_executor":
-                continue  # the one sanctioned writer, #753's cap enforcement
+            if (str(path.relative_to(REPO_ROOT)), fname) in SANCTIONED_REVOKED_WRITERS:
+                continue  # the named writers, each disclosed in this file's docstring
             offenders.append(f"{path.relative_to(REPO_ROOT)}::{fname} ({kind})")
     assert not offenders, f"executor-plane-touching file writes state='revoked' outside the enforcement: {offenders}"
 

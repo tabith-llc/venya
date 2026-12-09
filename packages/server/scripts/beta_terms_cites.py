@@ -156,7 +156,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "install-venya-core.sh:1576": (HC, 'chmod 600 "$INNER_DIR/inner.key"', 1, "pin"),
     # #725: the 900 merge added two lines above this pin; the resolver's answer at the #725 face
     # is 733, so the key and the page's token moved together.
-    "install-venya-executor.sh:733": (HE, "printf 'relay_client_ids = ", 1, "pin"),
+    "install-venya-executor.sh:744": (HE, "printf 'relay_client_ids = ", 1, "pin"),
     "packages/server/src/server/ca.py:524": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
     "packages/server/src/server/ca.py:933": (
         C,
@@ -200,18 +200,18 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         "pin",
     ),
     f"{A}:203-206": (A, "dropped expired certs at the outer TLS layer", 1, "exempt"),
-    "packages/cli/src/venya_cli/cli.py:577": (L, '"split-ca-key"', 1, "pin"),
+    "packages/cli/src/venya_cli/cli.py:583": (L, '"split-ca-key"', 1, "pin"),
     "packages/executor/src/executor/config.py:422": (CFG, "relay_client_ids: list[str] = Field(", 1, "pin"),
     # ---- the two live NoEncryption() writers and the four comments
-    "packages/cli/src/venya_cli/commands.py:2493": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
+    "packages/cli/src/venya_cli/commands.py:2528": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
     "packages/core/src/core/iam/models.py:751": (M, "class CoreRelayCredential", 1, "pin"),
-    "packages/cli/src/venya_cli/commands.py:3893": (
+    "packages/cli/src/venya_cli/commands.py:3928": (
         CM,
         "NoEncryption(), an executor private key in the clear beside the cert",
         1,
         "pin",
     ),
-    "packages/cli/src/venya_cli/commands.py:4330": (
+    "packages/cli/src/venya_cli/commands.py:4365": (
         CM,
         "the renew path wrote NoEncryption(): an executor private key",
         1,
@@ -237,7 +237,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         "pin",
     ),
     f"{TCF}:55": (TCF, "assert ADMIN_SHORT_CERT_LIFETIME_SECONDS == 3600", 1, "pin"),
-    "packages/server/src/server/routes/admin.py:1105": (AD, "executor's next heartbeat (~30 s)", 1, "pin"),
+    "packages/server/src/server/routes/admin.py:1107": (AD, "executor's next heartbeat (~30 s)", 1, "pin"),
     f"{HL}:78": (HL, "def _check_ca", 1, "pin"),
     "packages/server/src/server/routes/executors.py:907": (E, "def _dial_crl_verdict_for", 1, "pin"),
     # #725 pruned the three basename-only keys that stood here (executors.py:702, :628, :1571):

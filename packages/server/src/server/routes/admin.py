@@ -133,8 +133,10 @@ class AdminUserTokenCreateResponse(BaseModel):
 
 
 class AdminTokenRevokeResponse(BaseModel):
+    """What a revoke attempt did. #671: the id is plane-tagged, so it echoes back as a string."""
+
     revoked: bool
-    token_id: int
+    token_id: str
 
 
 class AdminRemoveRequest(BaseModel):
@@ -2229,26 +2231,71 @@ async def admin_create_user_token(
         )
 
 
+#: The two IAM enrollment-token planes, by the tag their public ids carry (#671).
+TOKEN_ID_PLANES = ("user", "exec")
+
+
+def parse_plane_tagged_token_id(raw: str) -> tuple[str, int]:
+    """Split a public enrollment-token id into (plane, row id) at the API boundary (#671).
+
+    The two planes number their rows independently, so a bare integer names two rows and the
+    caller cannot say which it meant. The tag is parsed HERE and nowhere else: no column is
+    added, no composite id is persisted, and the rows keep their own integer primary keys.
+
+    A bare integer is a refusal, not a default. Guessing the user plane is exactly the
+    behaviour this replaced — it made an exec-plane id answer ``revoked: false`` for a reason
+    the caller could not act on, and it meant the exec plane had no by-id admin surface.
+    """
+    plane, sep, rest = raw.partition(":")
+    if not sep:
+        raise ValueError(
+            f"'{raw}' is not a token id: enrollment-token ids are plane-tagged as "
+            f"<plane>:<integer> with plane one of {', '.join(TOKEN_ID_PLANES)}. "
+            "A bare integer names a row in both planes, so it is refused rather than guessed."
+        )
+    if plane not in TOKEN_ID_PLANES:
+        raise ValueError(
+            f"'{plane}' is not an enrollment-token plane: expected one of " f"{', '.join(TOKEN_ID_PLANES)} in '{raw}'."
+        )
+    if not rest.isdigit() or int(rest) <= 0:
+        raise ValueError(f"'{raw}' does not end in a positive integer row id.")
+    return plane, int(rest)
+
+
 @router.delete(
     "/admin/enrollment-tokens/{token_id}",
     response_model=AdminTokenRevokeResponse,
     status_code=status.HTTP_200_OK,
 )
 async def admin_revoke_token(
-    token_id: int,
+    token_id: str,
     request: Request,
     admin: dict = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> AdminTokenRevokeResponse:
-    """Revoke a specific enrollment token (admin only).
+    """Revoke one enrollment token by its plane-tagged id (admin only).
 
-    Phase 7: Revokes a single token by ID.
+    Phase 7 introduced the by-id revoke; #671 gives it the second plane. ``user:`` and ``exec:``
+    reach the same state rules over their own tables — a row that cannot be revoked answers
+    ``revoked: false`` with 200, never an error and never a silent true — and the response and
+    the audit row both echo the tagged id, so the record says which plane was acted on.
     """
+    # Parsed OUTSIDE the handler's catch-all: a bad id is the caller's shape error and must
+    # keep its own words instead of arriving as "Token revocation failed".
+    try:
+        plane, row_id = parse_plane_tagged_token_id(token_id)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+
     try:
         em = enrollment_manager(db, request)
-        revoked = em.revoke_token(token_id)
+        revoked = em.revoke_token(row_id) if plane == "user" else em.revoke_executor_token(row_id)
         # Q3 (#301): the attempt is the record — a no-op revoke emits with
-        # revoked:false visible in fields.
+        # revoked:false visible in fields. The id recorded here is the tagged one, because a
+        # bare integer in an audit row no longer says which plane was acted on.
         audit_lifecycle(
             db,
             ENROLLMENT_TOKEN_REVOKED,

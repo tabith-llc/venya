@@ -352,14 +352,14 @@ class TestAdminRevokeToken:
         mock_http = MagicMock()
         mock_response = _make_mock_response(
             status_code=200,
-            json_data={"revoked": True, "token_id": 1},
+            json_data={"revoked": True, "token_id": "user:1"},
         )
         mock_response.raise_for_status.return_value = None
         mock_http.request.return_value = mock_response
         client._http = mock_http
 
         args = MagicMock()
-        args.token_id = "1"
+        args.token_id = "user:1"
         args.json = False
 
         result = cmd_admin_revoke_token(client, args)
@@ -367,11 +367,66 @@ class TestAdminRevokeToken:
 
         call_args = mock_http.request.call_args
         assert call_args[0][0] == "DELETE"
-        assert call_args[0][1] == "/api/v1/admin/enrollment-tokens/1"
+        assert call_args[0][1] == "/api/v1/admin/enrollment-tokens/user:1"
         # The confirmation names WHICH plane it acted on: user and executor enrollment
-        # tokens are separate tables sharing one integer id space (#666 ACT 1, case f).
+        # tokens are separate tables sharing one integer id space (#666 ACT 1, case f),
+        # and #671 puts the plane in the id itself so the two cannot be confused.
         out = capsys.readouterr().out
-        assert "User enrollment token '1' revoked." in out
+        assert "User enrollment token 'user:1' revoked." in out
+        client.close()
+        config_file.unlink()
+
+    def test_revoke_token_exec_plane_revokes(self, capsys):
+        """#671: the exec plane is revocable, so the text names it — the old repair advice
+        ("no revoke command; they expire at their TTL") is no longer the only road."""
+        client, config_file = _make_client()
+        mock_http = MagicMock()
+        mock_response = _make_mock_response(
+            status_code=200,
+            json_data={"revoked": True, "token_id": "exec:3"},
+        )
+        mock_response.raise_for_status.return_value = None
+        mock_http.request.return_value = mock_response
+        client._http = mock_http
+
+        args = MagicMock()
+        args.token_id = "exec:3"
+        args.json = False
+
+        result = cmd_admin_revoke_token(client, args)
+        assert result == 0
+
+        call_args = mock_http.request.call_args
+        assert call_args[0][1] == "/api/v1/admin/enrollment-tokens/exec:3"
+        out = capsys.readouterr().out
+        assert "Executor enrollment token 'exec:3' revoked." in out
+        client.close()
+        config_file.unlink()
+
+    def test_revoke_token_a_bare_integer_is_a_refusal_that_names_the_form(self, capsys):
+        """#671 paired negative at the CLI: the old bare-integer habit reaches a route that
+        now refuses it, and the operator is told the accepted form rather than left guessing."""
+        client, config_file = _make_client()
+        mock_http = MagicMock()
+        mock_response = _make_mock_response(
+            status_code=400,
+            json_data={"detail": "'5' is not a token id: enrollment-token ids are plane-tagged"},
+        )
+        mock_http.request.side_effect = httpx2.HTTPStatusError(
+            "bad request", request=MagicMock(), response=mock_response
+        )
+        mock_response.raise_for_status.side_effect = httpx2.HTTPStatusError(
+            "bad request", request=MagicMock(), response=mock_response
+        )
+        mock_http.request.return_value = mock_response
+        client._http = mock_http
+
+        args = MagicMock()
+        args.token_id = "5"
+        args.json = False
+
+        result = cmd_admin_revoke_token(client, args)
+        assert result == 1
         client.close()
         config_file.unlink()
 
@@ -406,20 +461,23 @@ class TestAdminRevokeToken:
         config_file.unlink()
 
     def test_revoke_token_executor_plane_id_is_a_refusal(self, capsys):
-        """An executor-class id answers revoked:false on this user-scoped route — refused, and
-        the repair text says the true thing (no executor revoke verb exists; TTL expires it)."""
+        """#666's shape, kept honest under #671: a row the core did not touch answers 200 +
+        revoked:false, the CLI reports no success, and the repair text names BOTH tagged
+        forms. It used to say the executor plane had no revoke command; that stopped being
+        true when the route gained exec, and a repair line that names a road that no longer
+        exists strands the operator."""
         client, config_file = _make_client()
         mock_http = MagicMock()
         mock_response = _make_mock_response(
             status_code=200,
-            json_data={"revoked": False, "token_id": 1},
+            json_data={"revoked": False, "token_id": "user:1"},
         )
         mock_response.raise_for_status.return_value = None
         mock_http.request.return_value = mock_response
         client._http = mock_http
 
         args = MagicMock()
-        args.token_id = "1"
+        args.token_id = "user:1"
         args.json = False
 
         result = cmd_admin_revoke_token(client, args)
@@ -427,7 +485,8 @@ class TestAdminRevokeToken:
 
         captured = capsys.readouterr()
         assert "Nothing was revoked" in captured.err
-        assert "Executor enrollment tokens have no revoke command" in captured.err
+        assert "venya admin revoke-token exec:<id>" in captured.err
+        assert "have no revoke command" not in captured.err
         assert "revoked." not in captured.out
         client.close()
         config_file.unlink()
@@ -547,5 +606,123 @@ class TestAdminRevokeToken:
 
         result = cmd_admin_revoke_token(client, args)
         assert result == 1
+        client.close()
+        config_file.unlink()
+
+
+# ---------------------------------------------------------------------------
+# #671 — the list commands print plane-tagged ids
+# ---------------------------------------------------------------------------
+
+
+class TestListCommandsPrintTaggedIds:
+    """An id an operator can copy has to say which plane it names.
+
+    Both tables hand out bare integers from independent sequences, so the printed id is
+    ambiguous on its own and copying one into ``revoke-token`` needs the tag (#671). The
+    server's list payloads are unchanged — the tag is a printing decision, not a wire change.
+    """
+
+    def test_list_tokens_prints_the_user_tag(self, capsys):
+        client, config_file = _make_client()
+        mock_http = MagicMock()
+        mock_response = _make_mock_response(
+            status_code=200,
+            json_data={
+                "tokens": [
+                    {
+                        "id": 4,
+                        "state": "created",
+                        "created_at": "2026-12-09T00:00:00Z",
+                        "expires_at": "2026-12-09T00:15:00Z",
+                        "used_at": None,
+                    }
+                ]
+            },
+        )
+        mock_response.raise_for_status.return_value = None
+        mock_http.request.return_value = mock_response
+        client._http = mock_http
+
+        args = MagicMock()
+        args.user_id = "jsmith"
+        args.json = False
+
+        assert cmd_admin_list_tokens(client, args) == 0
+        out = capsys.readouterr().out
+        assert "user:4" in out
+        # The bare integer is not printed on its own: an id without its plane is the ambiguity
+        # this change exists to remove.
+        assert " 4 " not in out.replace("user:4", "")
+        client.close()
+        config_file.unlink()
+
+    def test_list_executor_tokens_prints_the_exec_tag(self, capsys):
+        from venya_cli.commands import cmd_admin_list_executor_tokens
+
+        client, config_file = _make_client()
+        mock_http = MagicMock()
+        mock_response = _make_mock_response(
+            status_code=200,
+            json_data={
+                "executor_id": "exec-671",
+                "tokens": [
+                    {
+                        "token_id": 2,
+                        "state": "created",
+                        "created_at": "2026-12-09T00:00:00Z",
+                        "expires_at": "2026-12-09T00:30:00Z",
+                        "created_by": "admin-671",
+                    }
+                ],
+            },
+        )
+        mock_response.raise_for_status.return_value = None
+        mock_http.request.return_value = mock_response
+        client._http = mock_http
+
+        args = MagicMock()
+        args.executor_id = "exec-671"
+        args.json = False
+
+        assert cmd_admin_list_executor_tokens(client, args) == 0
+        out = capsys.readouterr().out
+        assert "#exec:2" in out
+        client.close()
+        config_file.unlink()
+
+    def test_the_two_planes_print_different_tags_for_the_same_number(self, capsys):
+        """The pairing: the same integer prints as two different ids on the two commands."""
+        client, config_file = _make_client()
+        mock_http = MagicMock()
+        user_resp = _make_mock_response(
+            status_code=200,
+            json_data={"tokens": [{"id": 1, "state": "created"}]},
+        )
+        user_resp.raise_for_status.return_value = None
+        exec_resp = _make_mock_response(
+            status_code=200,
+            json_data={"executor_id": "exec-671", "tokens": [{"token_id": 1, "state": "created"}]},
+        )
+        exec_resp.raise_for_status.return_value = None
+        mock_http.request.side_effect = [user_resp, exec_resp]
+        client._http = mock_http
+
+        from venya_cli.commands import cmd_admin_list_executor_tokens
+
+        user_args = MagicMock()
+        user_args.user_id = "jsmith"
+        user_args.json = False
+        assert cmd_admin_list_tokens(client, user_args) == 0
+        user_out = capsys.readouterr().out
+
+        exec_args = MagicMock()
+        exec_args.executor_id = "exec-671"
+        exec_args.json = False
+        assert cmd_admin_list_executor_tokens(client, exec_args) == 0
+        exec_out = capsys.readouterr().out
+
+        assert "user:1" in user_out and "user:1" not in exec_out
+        assert "#exec:1" in exec_out and "#exec:1" not in user_out
         client.close()
         config_file.unlink()

@@ -332,7 +332,7 @@ Subcommands:
 - [`venya admin list-executor-tokens`](#venya-admin-list-executor-tokens) — List enrollment-token occupancy for one executor — states and timestamps, never token material
 - [`venya admin list-tokens`](#venya-admin-list-tokens) — List all enrollment tokens for a user
 - [`venya admin issue-token`](#venya-admin-issue-token) — Revoke old tokens and issue a new enrollment token
-- [`venya admin revoke-token`](#venya-admin-revoke-token) — Revoke a single enrollment token
+- [`venya admin revoke-token`](#venya-admin-revoke-token) — Revoke one enrollment token by its plane-tagged id
 - [`venya admin re-enroll`](#venya-admin-re-enroll) — Deactivate credentials and issue a new enrollment token
 - [`venya admin export-ca-cert`](#venya-admin-export-ca-cert) — Export the CA certificate (for distribution to executors)
 - [`venya admin export-sender-ca-cert`](#venya-admin-export-sender-ca-cert) — Export the sender-issuing CA certificate (the public half a collector anchor is copied from)
@@ -806,7 +806,7 @@ venya admin issue-token jsmith  # revoke old tokens and issue a fresh one
 
 ### `venya admin revoke-token`
 
-Revoke a single enrollment token
+Revoke one enrollment token by its plane-tagged id
 
 ```
 venya admin revoke-token <TOKEN_ID>
@@ -814,7 +814,7 @@ venya admin revoke-token <TOKEN_ID>
 
 | Argument | Required | Type / choices | Default | Description |
 |----------|----------|----------------|---------|-------------|
-| `TOKEN_ID` (positional) | **yes** | string | — | Token ID to revoke |
+| `TOKEN_ID` (positional) | **yes** | string | — | Plane-tagged token id: 'user:<id>' or 'exec:<id>'. A bare integer names a row in both token planes and the server refuses it. |
 
 **Examples**
 

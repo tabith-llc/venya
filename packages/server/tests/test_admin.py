@@ -1095,7 +1095,7 @@ class TestAdminCreateUserToken:
 
 
 class TestAdminRevokeToken:
-    """Tests for DELETE /admin/enrollment-tokens/{token_id}."""
+    """Tests for DELETE /admin/enrollment-tokens/{token_id} — the id is plane-tagged (#671)."""
 
     def test_revoke_token_success(self):
         """Should revoke a specific enrollment token."""
@@ -1123,11 +1123,13 @@ class TestAdminRevokeToken:
             app = _create_test_app(backend=db)
 
             client = TestClient(app, raise_server_exceptions=False)
-            resp = client.delete("/api/v1/admin/enrollment-tokens/5")
+            resp = client.delete("/api/v1/admin/enrollment-tokens/user:5")
             assert resp.status_code == 200
             data = resp.json()
             assert data["revoked"] is True
-            assert data["token_id"] == 5
+            # #671: the response echoes the id the caller sent, tag and all — a bare integer
+            # here would not say which plane was acted on.
+            assert data["token_id"] == "user:5"
         finally:
             EnrollmentManager.revoke_token = orig_revoke_token
 
@@ -1157,10 +1159,10 @@ class TestAdminRevokeToken:
             app = _create_test_app(backend=db)
 
             client = TestClient(app, raise_server_exceptions=False)
-            resp = client.delete("/api/v1/admin/enrollment-tokens/999")
+            resp = client.delete("/api/v1/admin/enrollment-tokens/user:999")
             assert resp.status_code == 200
             data = resp.json()
             assert data["revoked"] is False
-            assert data["token_id"] == 999
+            assert data["token_id"] == "user:999"
         finally:
             EnrollmentManager.revoke_token = orig_revoke_token

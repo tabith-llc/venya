@@ -517,8 +517,14 @@ def create_parser() -> argparse.ArgumentParser:
     )
 
     # admin revoke-token
-    revoke_token_parser = admin_sub.add_parser("revoke-token", help="Revoke a single enrollment token")
-    revoke_token_parser.add_argument("token_id", help="Token ID to revoke")
+    revoke_token_parser = admin_sub.add_parser(
+        "revoke-token", help="Revoke one enrollment token by its plane-tagged id"
+    )
+    revoke_token_parser.add_argument(
+        "token_id",
+        help="Plane-tagged token id: 'user:<id>' or 'exec:<id>'. A bare integer names a row in both "
+        "token planes and the server refuses it.",
+    )
 
     # admin re-enroll
     re_enroll_parser = admin_sub.add_parser("re-enroll", help="Deactivate credentials and issue a new enrollment token")

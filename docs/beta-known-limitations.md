@@ -244,7 +244,7 @@ assumption is not:
   `ExecutorDaemon.start` at `packages/executor/src/executor/daemon.py:1969`). Caveat that
   matters: the executor installer
   **rewrites** this key on every run (`relay_client_ids = ["${CORE_HOSTNAME}-relay"]`,
-  `install-venya-executor.sh:733`), so a hand-edit there is not durable across a re-run — the
+  `install-venya-executor.sh:744`), so a hand-edit there is not durable across a re-run — the
   rewrite is documented in its own entry below (#738).
 - **Re-mint the core's relay pair, and know what that does NOT do.** A completing run of
   `install-venya-core.sh` regenerates the relay key and re-signs the credential with no
@@ -261,7 +261,7 @@ assumption is not:
   executor restricted to your core host(s).
 - **Retire everything derived from the CA** by rotating the certificate authority —
   [cert-rotation-runbook.md](cert-rotation-runbook.md), whose custody path
-  (`venya admin split-ca-key`, `packages/cli/src/venya_cli/cli.py:577`) is the break-glass
+  (`venya admin split-ca-key`, `packages/cli/src/venya_cli/cli.py:583`) is the break-glass
   half. This is the heavy, fleet-wide answer, not the routine one.
 
 **A revoked core relay-client credential is refused at this door, and do not read short-lived
@@ -421,7 +421,7 @@ beat every 30 seconds: `ExecutorDaemon._main_loop`,
 revocation poll on the same tick); the core's heartbeat route states the same cadence ("Executors
 POST to this endpoint every 30s", `packages/server/src/server/routes/executors.py`, `heartbeat`),
 and server-side changes reach each executor "on each executor's next heartbeat (~30 s)"
-(`packages/server/src/server/routes/admin.py:1105`). The core's fleet view marks a credential
+(`packages/server/src/server/routes/admin.py:1107`). The core's fleet view marks a credential
 no-longer-online once 60 seconds pass without a beat (`list_executors`,
 `packages/server/src/server/routes/executors.py:1774`), so about a minute is the outer edge of
 what an operator waits to SEE the stop. These figures are better than the "roughly five minutes"
@@ -631,8 +631,8 @@ key-custody paths, not day-to-day use. The stored files are `0600` and root- or
 different reasons. The count is live call sites, not grep hits —
 `git grep -n 'NoEncryption()' <ref> -- 'packages/*/src/*'` returns **six lines** at this anchor,
 and four of them are comments, not calls: three sit inside writers that now encrypt
-(`cmd_admin_cert_renew`, `packages/cli/src/venya_cli/commands.py:2493`; `executor_register`,
-`packages/cli/src/venya_cli/commands.py:3893`; `executor_cert_renew`, `packages/cli/src/venya_cli/commands.py:4330`, each describing the shape the
+(`cmd_admin_cert_renew`, `packages/cli/src/venya_cli/commands.py:2528`; `executor_register`,
+`packages/cli/src/venya_cli/commands.py:3928`; `executor_cert_renew`, `packages/cli/src/venya_cli/commands.py:4365`, each describing the shape the
 writer replaced) and one is the `key_passphrase` module docstring
 (`packages/executor/src/executor/key_passphrase.py:10`), which says outright that the executor leaf
 key *used to* be serialized that way. The two that remain are the pair below. Re-derive it that
