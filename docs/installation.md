@@ -155,6 +155,53 @@ installer reads both build faces from the `BUILD_COMMIT` stamps on disk and warn
 naming both, when they differ; re-running `install-venya-cli.sh` as that user brings
 the client onto the new build.
 
+### Which build is this machine running?
+
+Three reads, and only two of them say anything about a build.
+
+- **The nameplate** — the first token `venya --version` prints — is dist metadata
+  (`cli_version()` in `packages/cli/src/venya_cli/api_client.py`). It is constant across every
+  tip by design, so it dates nothing and separates no two builds.
+- **The build face** — the `(build …)` the same command prints — is answered by
+  `build_face()` on the CLI, which mirrors `build_identity()` in
+  `packages/core/src/core/version.py` (a workstation CLI imports no `core`, so it carries
+  its own copy of the same route): the `VENYA_BUILD_COMMIT` statement, then a `BUILD_COMMIT`
+  file beside the package's own modules, then one beside `core`'s, then `unknown`. A bundle
+  built with `--ref` is stamped with the **archived ref's** sha, so the face names the bytes
+  you were handed. A bundle carrying no stamp answers `unknown`, and `unknown` is the honest
+  answer — never replace it with a sha you inferred from somewhere else.
+- **The stamp on disk**, which a lane can read without the CLI. Inside the bundle it is
+  `./packages/core/src/core/BUILD_COMMIT`; the CLI bundle carries two more,
+  `./packages/cli/src/venya_cli/BUILD_COMMIT` and `./packages/mcp/src/venya_mcp/BUILD_COMMIT`.
+  The install tree keeps the same paths, so on a core host the deployed face is
+  `/opt/venya/packages/core/src/core/BUILD_COMMIT` and the workstation CLI's sits beside its
+  own modules under `~/.local/share/uv/tools/venya-cli/lib/python*/site-packages/venya_cli/`.
+
+**When identity actually matters — a fleet report, an audit, a correction — the trustworthy
+read is a file hash against a named ref, not `--version`:**
+
+```bash
+sha256sum /opt/venya/packages/server/src/server/middleware/auth.py
+git show <ref>:packages/server/src/server/middleware/auth.py | sha256sum
+```
+
+Pick a file whose bytes change between the refs you are separating, and name both halves of
+the comparison — the file and the ref — in the same sentence. **The trap is a file that
+matches more than one ref.** Ticket 726 records
+`packages/executor/src/executor/command_validator.py` as one blob at four different refs, so
+matching it proves nothing about the three it also matches, and the method prints no warning
+about it. A check that can only be right by luck is the failure mode; the hash is not.
+
+Two limits on the build face, both shipped behaviour rather than opinion:
+
+- A bundle built **before the stamp existed** prints the sha of the venue that built it, which
+  can be commits behind the archived bytes. The 2026-11-30 witness in ticket 726 printed a sha
+  30 commits behind the tree that was installed; the three-way screen that caught it is that
+  row's face update §3, and it is worth citing rather than re-deriving.
+- The serving tool's **working-tree mode is deprecated** by its own banner — "No `--ref` =
+  DEPRECATED working-tree mode: hashes are NOT reproducible" — and it does not carry the ref
+  contract, so a stamp from that mode is not an answer about archived bytes. Build with `--ref`.
+
 The metrics scrape endpoint is open on the same fresh install with no further step — run this
 **on the core host**, because it binds loopback only (#653):
 
