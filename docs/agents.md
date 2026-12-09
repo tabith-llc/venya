@@ -134,6 +134,17 @@ rediscover them:
   window deliberately. This bullet is the end-to-end answer; the other pages
   (ease-of-use.md, architecture.md, installation.md's troubleshooting entry)
   keep their operational lines and point here.
+  First use is a residual neither this answer nor trust-on-first-use closes:
+  the first connection pins whatever it sees, and nothing verifies that pin.
+  To close the first pin itself, read the host's own host-key public file (for
+  example `/etc/ssh/ssh_host_ed25519_key.pub`) on the executor host, out-of-band,
+  before the first dependence; otherwise the first pin is accepted as-is, and
+  that acceptance is the operator's. The stale-key counterpart — after a
+  reprovision the host's key changes, and the stale pin fails the next
+  connection — is what the fleet-side clearing procedure
+  `remove_venya_known_hosts.sh` removes: its source lives in the fleet's
+  hypervisor tooling repository (`venya-test-hypervisor`) and its deployed copy
+  sits on the fleet hosts; it is fleet-side tooling, not part of this product.
 
 ## Installing and configuring (usually a human task)
 
