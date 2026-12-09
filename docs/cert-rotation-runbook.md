@@ -564,6 +564,12 @@ rotation stays drivable: a machine credential revoking a serial in its OWN slot 
 verb asks it for no touch.
 - **A serial the registry does not name**: `403 REFUSE_UNREGISTERED_ADMIN_CERT`, ahead of any ceremony
 work, so **no token is spent** on a typo — and nothing is revoked, and nothing is recorded as revoked.
+  The remedy is the register road: `POST /api/v1/admin/certs/register`
+  (`admin_certs.py::admin_register_admin_cert`). It reads every fact
+  (serial, common name) off the presented PEM — never off the request body — so it cannot enrol an
+  arbitrary serial, and records the decision in the audit log as `admin_cert_registered`.
+  A certificate minted before the registry existed, or on a host the boot never read, is enrolled
+  by presenting the certificate itself.
 
 One touch revokes one certificate: a token that is already spent, expired, or bound to someone else gets
 `401 Invalid or expired elevation token` and revokes nothing. A refusal never burns your next ceremony, and
