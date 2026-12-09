@@ -26,11 +26,26 @@ from pathlib import Path
 from uuid import uuid4
 
 import httpx2
-from core.iam.models import AuditEvent, CommandPolicy, Executor, ExecutorCert, ExecutorEnrollmentToken, User
-from core.utils.algorithm_policy import is_accepted_key_family
+from core.iam.agent_session_cap import AgentSessionCapError, read_agent_session_cap
+from core.iam.models import (
+    Agent,
+    AgentCredential,
+    AuditEvent,
+    CommandPolicy,
+    Executor,
+    ExecutorCert,
+    ExecutorEnrollmentToken,
+    User,
+)
+from core.iam.models import (
+    Session as IamSession,
+)
+from core.utils.algorithm_policy import family_refusal_sentence, is_accepted_key_family
 from core.utils.cert_serial import canonical_serial, serial_match_clause, serial_match_key, serials_equal
+from core.utils.entropy import get_secure_token
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -1824,6 +1839,11 @@ async def create_execution_session(
     # live path today (:1417, :1437, :1442, :1465, :1479). Kept in-body so the
     # 403-not-500 contract does not depend on dependency ordering.
     require_user_identity(auth_user)
+    # #743 C-1 admission (refs #743, PB-367 C-1): an AGENT caller is admitted only
+    # while its binding is attested, its owning session is live, and both the
+    # derived expiry and the deployment cap still hold. Fail-closed, named refusal
+    # family, audit row on refusal. A human caller returns before any read.
+    _c1_agent_admission(request, db, auth_user, "dial/create-session")
     from core.iam.models import ExecutionSession, Executor, SessionSecret
 
     core = getattr(request.app.state, "core", None)
@@ -1917,6 +1937,11 @@ async def create_execution_session(
     audit_event = AuditEvent(
         event_type="execution_session_created",
         user_id=auth_user["user_id"],
+        # #743 AC-D / bar 4: the agent's act is NAMED in the trail, separable from the
+        # grantor's. A non-agent caller stamps nothing (the columns stay NULL — the
+        # shipped shape); an agent caller stamps its class and its handle.
+        actor_type=auth_user.get("actor_type"),
+        actor_agent_id=auth_user.get("agent_id"),
         fields={
             "session_id": session.id,
             "executor_id": req.executor_id,
@@ -2130,6 +2155,11 @@ async def execute_command_on_executor(
     # (require_role("read-write") gate; sites here: :1533, :1572, :1723, :1752,
     # :1773).
     require_user_identity(auth_user)
+    # #743 C-1 admission (refs #743, PB-367 C-1): the authorization decision this
+    # ticket names. It runs BEFORE the #513 claim, so a refused agent admission
+    # never burns the caller's single-use session — the same ordering rule the
+    # revocation and certificate gates above already keep.
+    _c1_agent_admission(request, db, auth_user, "dial/execute")
     from core.iam.models import ExecutionSession, Executor, SessionSecret
 
     # Lookup session
@@ -2502,6 +2532,10 @@ async def execute_command_on_executor(
     audit_event = AuditEvent(
         event_type="command_executed",
         user_id=auth_user["user_id"],
+        # #743 AC-D / bar 4: the agent's act is NAMED in the trail, separable from the
+        # grantor's (same posture as the session-created row above).
+        actor_type=auth_user.get("actor_type"),
+        actor_agent_id=auth_user.get("agent_id"),
         fields={
             "session_id": session.id,
             "executor_id": id,
@@ -2625,3 +2659,642 @@ def _relay_detail_shape(detail: object) -> str:
         return "no string detail" if detail is None else f"non-string detail type={type(detail).__name__}"
     raw = detail.encode("utf-8", "surrogatepass")
     return f"chars={len(raw)} sha256={hashlib.sha256(raw).hexdigest()[:12]}"
+
+
+# ---------------------------------------------------------------------------------------
+# #743 — the agent attestation door: mint / renew / redeem, and the C-1 admission check
+#
+# The four adopted decisions (R-3334) compose here:
+#   Decision 1 — owner-session-bound attestation at redemption, evidence stored: the
+#       registry row carries what was challenged (the server-issued nonce), against which
+#       session credential (anchor id + jti), when (attested_at), and the verified bit.
+#       The challenge covers redemption AND renewal — a renew re-issues the nonce and the
+#       host must answer the NEW one; renewal without the same proof is refused.
+#   Decision 2 — the credential type references the verified binding (agent_pk -> agents)
+#       and stores no owner claim of its own: type and transport are one design.
+#   Decision 3 — the C-1 admission check below, with its mandatory paired negative at the
+#       real middleware path (tests), fail-closed posture, and the named refusal family
+#       (metrics.AGENT_ADMISSION_REFUSALS_TOTAL, vocabulary decided with the family).
+#   Decision 4 — the credential's expires_at is DERIVED from the owning session's expiry
+#       at mint and fixed there; C-1 is session live AND now < derived expiry AND
+#       now < cap; the effective ceiling is min(cap, derived lifetime).
+# ---------------------------------------------------------------------------------------
+
+#: The posture closed set — the same four literals the registry's CHECK constraint names
+#: (chk_agents_posture_class). A fifth is not a shape this release names (R1.2/R1.4).
+_AGENT_POSTURE_CLASSES: tuple[str, ...] = (
+    "plain-disk",
+    "encrypted-volume",
+    "hardware-backed-tpm",
+    "hardware-backed-vtpm",
+)
+
+#: b1: the enrollment token is SHORT-lived. Ten minutes matches the execution-session TTL
+#: precedent already in this file; the ceremony completes or the token dies.
+_AGENT_ENROLLMENT_TTL = timedelta(minutes=10)
+
+#: The attestation message the host key signs: domain-separated, bound to the agent and to
+#: the server-issued nonce. Signing anything else proves nothing about THIS redemption.
+_AGENT_ATTESTATION_DOMAIN = "venya-agent-redemption"
+
+#: curve name → the hash the product signs ECDSA with for it (the CLI mirrors this map;
+#: a curve outside it is refused, never guessed — the same rule the policy names).
+_AGENT_KEY_HASHES: dict[str, type] = {
+    "secp256r1": hashes.SHA256,
+    "secp384r1": hashes.SHA384,
+    "secp521r1": hashes.SHA512,
+}
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Normalize a datetime read back from a store to aware UTC.
+
+    SQLite has no timestamptz; the #342 rule — an aware/naive comparison must never
+    TypeError into a 500. PG rows come back aware and pass through unchanged.
+    """
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
+
+
+def _hash_enrollment_token(token: str) -> str:
+    """The at-rest form of an enrollment token: sha256 lowercase hex, the family's shape."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _attestation_message(agent_id: str, challenge: str) -> str:
+    """The exact message the host key signs at redemption/renewal — domain-separated."""
+    return f"{_AGENT_ATTESTATION_DOMAIN}:{agent_id}:{challenge}"
+
+
+def _load_host_public_key(public_key_pem: str):
+    """Parse the presented host public key and apply the product's key-family policy.
+
+    The family rule is the shipped one (ACCEPTED_KEY_FAMILIES: ECDSA signing keys; EdDSA is
+    the policy's excluded family) — the host key is the verified identity (d1), so it is
+    held to the same policy the CA holds a CSR to.
+    """
+    try:
+        key = serialization.load_pem_public_key(public_key_pem.encode("utf-8"))
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="public_key_pem is not a readable PEM public key — the ceremony refuses a claim it cannot hash",
+        ) from None
+    if not is_accepted_key_family(key):
+        raise HTTPException(
+            status_code=400,
+            detail=f"host key family refused — {family_refusal_sentence(type(key).__name__)}",
+        )
+    return key
+
+
+def _host_key_fingerprint(key) -> str:
+    """sha256 lowercase hex of the key's DER SubjectPublicKeyInfo — the registry's binding unit."""
+    der = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return hashlib.sha256(der).hexdigest()
+
+
+def _verify_attestation_signature(public_key_pem: str, message: str, signature_b64: str) -> bool:
+    """Verify the host-key signature over the challenged message. False on ANY failure.
+
+    The verify is the attestation's whole content: a True here means the presenter held
+    the private half of the key whose public half the registry bound at mint. Every
+    failure mode — bad base64, bad PEM, curve outside the product's family, wrong key,
+    tampered message — answers False and the caller refuses; none of them is distinguishable
+    to the caller, and none leaks which arm failed beyond the refusal itself.
+    """
+    try:
+        key = serialization.load_pem_public_key(public_key_pem.encode("utf-8"))
+        signature = base64.b64decode(signature_b64, validate=True)
+        if not isinstance(key, ec.EllipticCurvePublicKey):
+            return False
+        hash_cls = _AGENT_KEY_HASHES.get(key.curve.name)
+        if hash_cls is None:
+            return False
+        key.verify(signature, message.encode("utf-8"), ec.ECDSA(hash_cls()))
+        return True
+    except Exception:
+        return False
+
+
+class AgentMintRequest(BaseModel):
+    """Request body for POST /agents/mint — the grantor's ceremony opens the binding."""
+
+    model_config = {"extra": "forbid"}  # repo-wide extra=forbid ruling (#357)
+
+    agent_name: str = Field(..., min_length=1, max_length=128, description="The name being authorised (bar 3)")
+    posture_class: str = Field(..., description="The declared key-persistence shape (R1.3)")
+    public_key_pem: str = Field(..., min_length=1, description="The agent host's public key — the binding unit (d1)")
+
+    @field_validator("posture_class")
+    @classmethod
+    def _posture_closed_set(cls, v: str) -> str:
+        if v not in _AGENT_POSTURE_CLASSES:
+            raise ValueError(
+                f"posture_class must be one of {list(_AGENT_POSTURE_CLASSES)} — a fifth shape is not named by this release"
+            )
+        return v
+
+
+class AgentRenewRequest(BaseModel):
+    """Request body for POST /agents/renew — a fresh ceremony on an existing principal."""
+
+    model_config = {"extra": "forbid"}
+
+    agent_id: str = Field(..., min_length=1, max_length=64, description="The registry row to renew")
+
+
+class AgentRedeemRequest(BaseModel):
+    """Request body for POST /agents/redeem — the host answers the challenge.
+
+    The enrollment token IS the credential for this call (b1): single-use, hashed at
+    rest, short-lived, bound to one registry row. The signature proves possession of
+    the private half of the key the registry bound at mint.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    enrollment_token: str = Field(..., min_length=1, description="The single-use token the mint returned")
+    public_key_pem: str = Field(..., min_length=1, description="The host public key — must BE the registered key")
+    signature: str = Field(..., min_length=1, description="base64 ECDSA signature over the attestation message")
+
+
+def _agent_ceremony_guard(auth_user: dict) -> None:
+    """Mint and renew are HUMAN acts (constraint 2: the human act stays human).
+
+    An agent credential acts as its grantor at the role gate — that is the derived
+    authority this feature rules — so the ceremony routes refuse the agent plane
+    explicitly here: a renewal presented by the agent's own credential is "renewal
+    without the same proof", and the proof is the grantor's own session.
+    """
+    if auth_user.get("actor_type") == "agent":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Agent credentials cannot mint or renew — the ceremony is the grantor's own human act",
+        )
+
+
+def _mint_anchor(db: Session, auth_user: dict) -> IamSession:
+    """The session the binding is made against: the caller's own, read at this moment.
+
+    Fail-closed: an identity carrying no session row anchors nothing and refuses. The
+    anchor's expires_at is the DERIVED-lifetime source (Decision 4) — captured here,
+    fixed into the credential at issuance, never moved by a later refresh.
+    """
+    session_id = auth_user.get("session_id")
+    owner = db.get(IamSession, session_id) if session_id is not None else None
+    if owner is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The mint ceremony anchors to the grantor's own session; this identity carries no session row",
+        )
+    return owner
+
+
+def _issue_ceremony_token(db: Session, agent: Agent, now: datetime) -> str:
+    """Rotate the single-use enrollment token + challenge on the registry row. Returns the token."""
+    token = get_secure_token(32)
+    agent.enrollment_token_hash = _hash_enrollment_token(token)
+    agent.enrollment_expires_at = now + _AGENT_ENROLLMENT_TTL
+    agent.enrollment_used_at = None
+    agent.attestation_challenge = os.urandom(32).hex()
+    return token
+
+
+@router.post("/agents/mint", status_code=status.HTTP_201_CREATED)
+async def mint_agent(
+    req: AgentMintRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    auth_user: dict = Depends(require_role("read-write")),
+) -> dict:
+    """Open the binding: the grantor's session authorises a named agent principal (PB-367 b1).
+
+    The mint does NOT issue a credential. It records the principal, captures the anchor
+    (the presenting session and its expiry AT THIS MOMENT — fixed there, Decision 4), and
+    issues the challenge the host key must answer. The credential is issued only at
+    redemption, over a verified attestation (Decision 1): a mint attempt that carries no
+    host attestation produces no usable agent — the registry row stays unverified and the
+    C-1 door check refuses its credential if one were ever planted.
+    """
+    require_user_identity(auth_user)
+    _agent_ceremony_guard(auth_user)
+
+    key = _load_host_public_key(req.public_key_pem)
+    fingerprint = _host_key_fingerprint(key)
+    owner = _mint_anchor(db, auth_user)
+    now = datetime.now(UTC)
+
+    agent = Agent(
+        agent_id=uuid4().hex,
+        agent_name=req.agent_name,
+        grantor_user_id=auth_user["user_id"],
+        keypair_fingerprint=fingerprint,
+        posture_class=req.posture_class,
+        created_at=now,
+        attestation_verified=False,
+        attested_at=None,
+        anchor_session_id=owner.id,
+        anchor_token_jti=owner.access_token_jti,
+        anchor_session_expires_at=_as_utc(owner.expires_at),
+    )
+    token = _issue_ceremony_token(db, agent, now)
+    db.add(agent)
+    db.add(
+        AuditEvent(
+            event_type="agent_minted",
+            user_id=auth_user["user_id"],
+            actor_type="human",
+            fields={
+                "agent_id": agent.agent_id,
+                "agent_name": req.agent_name,
+                "posture_class": req.posture_class,
+                "keypair_fingerprint": fingerprint,
+                "anchor_session_id": owner.id,
+                "anchor_token_jti": owner.access_token_jti,
+                "enrollment_expires_at": (now + _AGENT_ENROLLMENT_TTL).isoformat(),
+            },
+            timestamp=now,
+        )
+    )
+    db.commit()
+
+    return {
+        "agent_id": agent.agent_id,
+        "agent_name": agent.agent_name,
+        "grantor_user_id": agent.grantor_user_id,
+        "posture_class": agent.posture_class,
+        "keypair_fingerprint": fingerprint,
+        "enrollment_token": token,
+        "enrollment_expires_at": agent.enrollment_expires_at.isoformat(),
+        "challenge": agent.attestation_challenge,
+        "attestation_message": _attestation_message(agent.agent_id, agent.attestation_challenge),
+    }
+
+
+@router.post("/agents/renew")
+async def renew_agent(
+    req: AgentRenewRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    auth_user: dict = Depends(require_role("read-write")),
+) -> dict:
+    """Renewal is a fresh ceremony (c1): the grantor's own session, a new challenge, and
+    the host key re-proving the SAME binding at redemption.
+
+    The verified bit is NOT reset here — a renewal that is never answered must not lock
+    out the credential that already stands; the redeem below re-proves the key (the
+    re-presented public key must hash to the registered fingerprint: d1 §4's no-silent-
+    re-binding) and answers the NEW nonce, so a replayed proof from the old ceremony is
+    refused. A different host key requires a new mint — a new ceremony.
+    """
+    require_user_identity(auth_user)
+    _agent_ceremony_guard(auth_user)
+
+    agent = db.query(Agent).filter(Agent.agent_id == req.agent_id).first()
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    if agent.grantor_user_id != auth_user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the grantor whose ceremony authorised this agent may renew it",
+        )
+    owner = _mint_anchor(db, auth_user)
+    now = datetime.now(UTC)
+
+    # A renewal re-anchors: the new credential's derived lifetime comes from the session
+    # presented at THIS ceremony (Decision 4 — re-mint is the ceremony).
+    agent.anchor_session_id = owner.id
+    agent.anchor_token_jti = owner.access_token_jti
+    agent.anchor_session_expires_at = _as_utc(owner.expires_at)
+    token = _issue_ceremony_token(db, agent, now)
+    db.add(
+        AuditEvent(
+            event_type="agent_renewal_challenged",
+            user_id=auth_user["user_id"],
+            actor_type="human",
+            fields={
+                "agent_id": agent.agent_id,
+                "anchor_session_id": owner.id,
+                "anchor_token_jti": owner.access_token_jti,
+                "enrollment_expires_at": (
+                    agent.enrollment_expires_at.isoformat() if agent.enrollment_expires_at else None
+                ),
+            },
+            timestamp=now,
+        )
+    )
+    db.commit()
+
+    return {
+        "agent_id": agent.agent_id,
+        "agent_name": agent.agent_name,
+        "grantor_user_id": agent.grantor_user_id,
+        "posture_class": agent.posture_class,
+        "keypair_fingerprint": agent.keypair_fingerprint,
+        "enrollment_token": token,
+        "enrollment_expires_at": agent.enrollment_expires_at.isoformat() if agent.enrollment_expires_at else None,
+        "challenge": agent.attestation_challenge,
+        "attestation_message": _attestation_message(agent.agent_id, agent.attestation_challenge),
+    }
+
+
+@router.post("/agents/redeem")
+async def redeem_agent(
+    req: AgentRedeemRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Redemption: the host key answers the server-issued challenge, and the binding is
+    ATTESTED — verified bit plus its evidence face — before any credential exists.
+
+    Public by design (the middleware's PUBLIC_PATHS): the enrollment token IS the
+    credential for this one call — single-use, hashed at rest, ten minutes, bound to one
+    registry row. The agent host never holds the owner's session (constraint 1). The
+    credential issued here carries the DERIVED lifetime fixed at mint from the anchor —
+    a redemption does not re-derive it (Decision 4).
+    """
+    now = datetime.now(UTC)
+    agent = db.query(Agent).filter(Agent.enrollment_token_hash == _hash_enrollment_token(req.enrollment_token)).first()
+    if agent is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Enrollment token is unknown — nothing was minted for it",
+        )
+    if agent.enrollment_used_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Enrollment token was already redeemed — it is single-use; a renewal is a fresh ceremony",
+        )
+    expires = _as_utc(agent.enrollment_expires_at) if agent.enrollment_expires_at is not None else None
+    if expires is None or expires < now:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Enrollment token expired — a new ceremony at the workstation is required",
+        )
+
+    # The re-presented key must BE the registered key (d1 §4: no silent re-binding — the
+    # mechanism by which a stolen agent slot walks to another machine).
+    key = _load_host_public_key(req.public_key_pem)
+    if _host_key_fingerprint(key) != agent.keypair_fingerprint:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Host key does not match the registered binding — a new host key requires a new ceremony",
+        )
+
+    # The challenge: the host signs the server-issued nonce, domain-separated to this
+    # agent. A replayed proof from an earlier ceremony answers a nonce the row no longer
+    # holds, and fails here.
+    message = _attestation_message(agent.agent_id, agent.attestation_challenge or "")
+    if not _verify_attestation_signature(req.public_key_pem, message, req.signature):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Attestation signature does not verify against the challenged nonce — refusing to attest",
+        )
+
+    # Fail-closed on the anchor: an issuance without a complete mint anchor would mint a
+    # credential with no derived lifetime and no session to check — refuse, never guess.
+    if agent.anchor_session_id is None or agent.anchor_token_jti is None or agent.anchor_session_expires_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Registry row carries no mint anchor — refusing to issue a credential with no derived lifetime",
+        )
+
+    # ATTEST: the evidence face is written in the same transaction as the verified bit.
+    agent.attestation_verified = True
+    agent.attested_at = now
+    agent.enrollment_used_at = now
+
+    credential = AgentCredential(
+        agent_pk=agent.id,
+        token=get_secure_token(32),
+        issued_at=now,
+        # Decision 4: the DERIVED lifetime — the owning session's expiry AT MINT, fixed
+        # there. A later session refresh never moves it; re-mint is the ceremony.
+        expires_at=_as_utc(agent.anchor_session_expires_at),
+        owning_session_id=agent.anchor_session_id,
+        owning_token_jti=agent.anchor_token_jti,
+    )
+    db.add(credential)
+    db.flush()
+    db.add(
+        AuditEvent(
+            event_type="agent_credential_issued",
+            user_id=agent.grantor_user_id,
+            actor_type="agent",
+            actor_agent_id=agent.agent_id,
+            fields={
+                "agent_id": agent.agent_id,
+                "credential_id": credential.id,
+                "issued_at": now.isoformat(),
+                "expires_at": credential.expires_at.isoformat(),
+                "owning_session_id": credential.owning_session_id,
+                "owning_token_jti": credential.owning_token_jti,
+                "keypair_fingerprint": agent.keypair_fingerprint,
+                "attested_at": now.isoformat(),
+            },
+            timestamp=now,
+        )
+    )
+    db.commit()
+
+    return {
+        "agent_id": agent.agent_id,
+        "agent_name": agent.agent_name,
+        "grantor_user_id": agent.grantor_user_id,
+        "posture_class": agent.posture_class,
+        "keypair_fingerprint": agent.keypair_fingerprint,
+        "attestation": {
+            "verified": True,
+            "attested_at": now.isoformat(),
+            "challenge": agent.attestation_challenge,
+            "anchor_session_id": agent.anchor_session_id,
+            "anchor_token_jti": agent.anchor_token_jti,
+        },
+        "credential": {
+            "token": credential.token,
+            "issued_at": credential.issued_at.isoformat(),
+            "expires_at": credential.expires_at.isoformat(),
+            "owning_session_id": credential.owning_session_id,
+        },
+    }
+
+
+def _agent_refusal_detail(reason: str, expires_at: datetime | None = None, cap: timedelta | None = None) -> str:
+    """The operator-visible refusal wording, per reason.
+
+    The derived-expiry sentence is (c) §4.1's hard constraint verbatim in shape: the
+    refusal reads as EXPIRY and names the repair — a new ceremony at the workstation —
+    because an operator who cannot tell "expired, needs ceremony" from "broken" rebuilds
+    the host, and a rebuild changes the key and invalidates the credential further.
+    """
+    if reason == "derived_expiry":
+        when = expires_at.strftime("%Y-%m-%d %H:%M UTC") if expires_at is not None else "its mint-time bound"
+        return f"Agent authorization expired on {when}; a new ceremony at the workstation is required."
+    if reason == "cap_exceeded":
+        cap_s = f" ({int(cap.total_seconds())}s)" if cap is not None else ""
+        return (
+            f"Agent admission refused: the deployment agent session cap{cap_s} is reached for this "
+            "credential; a new ceremony at the workstation is required."
+        )
+    if reason == "session_absent":
+        return (
+            "Agent admission refused: the owning session record is absent — refusing fail-closed; "
+            "a new ceremony at the workstation is required."
+        )
+    if reason == "session_dead":
+        return "Agent admission refused: the owning session is no longer live (expired, or its user is not active)."
+    if reason == "binding_unverified":
+        return (
+            "Agent admission refused: the credential's attestation binding is not verified — "
+            "the registry evidence is absent or incomplete; refusing fail-closed."
+        )
+    if reason == "cap_unreadable":
+        return (
+            "Agent admission refused: the stored agent session cap is not a usable policy value — "
+            "refusing rather than guessing; repair it with the write path, never by reading past it."
+        )
+    return (
+        "Agent admission refused: the admission check could not consult the session state "
+        "(core unavailable); refusing fail-closed."
+    )
+
+
+def _record_agent_refusal_audit(
+    request: Request,
+    auth_user: dict,
+    site: str,
+    reason: str,
+    credential_id: int | None,
+    owning_session_id: int | None,
+) -> None:
+    """Best-effort agent_admission_refused row — standalone transaction, #296 idiom.
+
+    The request's get_db session rolls back when the 403 unwinds, so the refusal record
+    rides its own session: a refusal that erased itself would leave the metric counting
+    a row nobody can read. Failures are swallowed and logged — the refusal stands either
+    way; the row is the trail's copy, never the decision's authority.
+    """
+    backend = getattr(request.app.state, "backend", None)
+    if backend is None:
+        return
+    db = backend.get_session()
+    try:
+        db.add(
+            AuditEvent(
+                event_type="agent_admission_refused",
+                user_id=auth_user.get("user_id"),
+                actor_type="agent",
+                actor_agent_id=auth_user.get("agent_id"),
+                fields={
+                    "site": site,
+                    "reason": reason,
+                    "credential_id": credential_id,
+                    "owning_session_id": owning_session_id,
+                },
+                timestamp=datetime.now(UTC),
+            )
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Agent admission refusal audit write failed at site %s", site)
+    finally:
+        db.close()
+
+
+def _c1_agent_admission(request: Request, db: Session, auth_user: dict, site: str) -> None:
+    """The C-1 admission check (refs #743, PB-367 C-1 / R-3334 Decision 3+4).
+
+    For an AGENT caller this door admits the act only while ALL of hold:
+
+        session live  AND  now < derived expiry  AND  now < cap
+
+    — the effective ceiling is min(cap, derived lifetime), and liveness is CHECKED, not
+    assumed: the owning session row is read at every contact, so a session revoked or
+    idle-expired an hour after mint shortens the agent's reach at the next door contact
+    even though the derived timestamp alone would not (Decision 4 condition 2).
+
+    FAIL-CLOSED, in the ruling's own words: when the door cannot consult the session
+    state — core unreachable, session record absent — the check REFUSES. Every refusal
+    arm names one reason from the frozen vocabulary (metrics.AGENT_ADMISSION_REFUSAL_
+    REASONS), increments the named family, writes the audit row, and answers 403.
+
+    A non-agent caller returns before any read: this check grants nothing and widens
+    nothing on the human plane.
+
+    The residual this composition does NOT close, named per Decision 4 condition 3:
+    between admission checks an agent under a dead session lives until its next door
+    contact — zeroing that window is a revocation-propagation question for its own row,
+    never smuggled into this check.
+    """
+    if auth_user.get("actor_type") != "agent":
+        return
+
+    now = datetime.now(UTC)
+    reason: str | None = None
+    credential_id: int | None = None
+    owning_session_id: int | None = None
+    expires_at: datetime | None = None
+    cap: timedelta | None = None
+
+    try:
+        cred = db.query(AgentCredential).filter(AgentCredential.id == auth_user.get("agent_credential_id")).first()
+        if cred is None:
+            # The middleware identified this token seconds ago; a row gone by the time
+            # the door reads it is a binding that cannot be read back as verified.
+            reason = "binding_unverified"
+        else:
+            credential_id = cred.id
+            owning_session_id = cred.owning_session_id
+            agent = db.query(Agent).filter(Agent.id == cred.agent_pk).first()
+            evidence_complete = (
+                agent is not None
+                and bool(agent.attestation_verified)
+                and agent.attested_at is not None
+                and agent.attestation_challenge is not None
+                and agent.anchor_session_id is not None
+                and agent.anchor_token_jti is not None
+            )
+            if not evidence_complete:
+                reason = "binding_unverified"
+            else:
+                owner = db.get(IamSession, cred.owning_session_id)
+                if owner is None:
+                    reason = "session_absent"
+                else:
+                    from core.iam.session_manager import SessionManager, is_user_active
+
+                    from ..session_gate_config import build_core_session_config
+
+                    manager = SessionManager(db, build_core_session_config(request.app.state.config))
+                    if not manager.check_expiry(owner) or not is_user_active(owner.user):
+                        reason = "session_dead"
+                    else:
+                        expires_at = _as_utc(cred.expires_at)
+                        if now >= expires_at:
+                            reason = "derived_expiry"
+                        else:
+                            try:
+                                cap = read_agent_session_cap(db)
+                            except AgentSessionCapError:
+                                reason = "cap_unreadable"
+                            else:
+                                if now >= _as_utc(cred.issued_at) + cap:
+                                    reason = "cap_exceeded"
+    except AgentSessionCapError:
+        reason = "cap_unreadable"
+    except Exception:
+        # Fail-closed: a check that cannot consult the state it guards refuses.
+        reason = "core_unavailable"
+
+    if reason is None:
+        return
+
+    metrics.AGENT_ADMISSION_REFUSALS_TOTAL.labels(site=site, actor_type="agent", reason=reason).inc()
+    _record_agent_refusal_audit(request, auth_user, site, reason, credential_id, owning_session_id)
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=_agent_refusal_detail(reason, expires_at=expires_at, cap=cap),
+    )

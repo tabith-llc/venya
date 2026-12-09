@@ -361,6 +361,12 @@ class SessionMiddleware(BaseHTTPMiddleware):
             "/api/v1/enroll/browser/start",
             "/api/v1/enroll/browser/complete",
             "/api/v1/enroll/browser",
+            # #743: agent-credential redemption. The enrollment token IS the credential for
+            # this one call — single-use, hashed at rest, short-lived, bound to one registry row
+            # (b1's shape: the agent host redeems remotely and never holds the owner's session).
+            # Everything agent-side BEHIND this call (the door checks, C-1) is gated; the mint
+            # and renew calls are NOT here — they require the owner's own session.
+            "/api/v1/agents/redeem",
             # --- static HTML pages: no auth required ---
             "/",  # login page (public)
             "/enroll",  # user enrollment page (public)
@@ -955,6 +961,16 @@ class SessionMiddleware(BaseHTTPMiddleware):
         # Validate token via backend
         user_info = await self._validate_token(request, token)
         if user_info is None:
+            # #743: the agent-credential plane. A bearer token that names no session is offered
+            # to the agent registry before the 401: an agent credential is a distinct credential
+            # type presented at the same door (AC-D — the authorization decision distinguishes
+            # AGENT from OWNER at the same route, with no per-request ceremony). Identification
+            # ONLY — every admission decision (session live, derived expiry, cap) belongs to the
+            # C-1 check at the route, which carries the named refusal family; a credential that
+            # exists is identified even when expired, so the refusal reads as EXPIRY on the
+            # operator-visible face instead of a generic 401.
+            user_info = await self._validate_agent_credential(request, token)
+        if user_info is None:
             return JSONResponse(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 content={"detail": "Invalid or expired token"},
@@ -1285,5 +1301,83 @@ class SessionMiddleware(BaseHTTPMiddleware):
                 request.state.session_extended = True
 
             return user_info
+        finally:
+            db.close()
+
+    async def _validate_agent_credential(self, request: Request, token: str) -> dict | None:
+        """Identify an AGENT credential bearer at the session plane (#743, AC-D).
+
+        Returns a user_info dict carrying ``actor_type="agent"`` and the GRANTOR's
+        ``user_id`` — the derived-authority shape: the agent acts as the grantor
+        (its scope is the grantor's scope by construction, and ``require_role``
+        re-reads the grantor's standing live at every call, so a grantor who lost
+        the role is refused at the next admission), while the C-1 check at the
+        route polices the agent-ness itself (session live, derived expiry, cap)
+        with the named refusal family. Returns None when the token names no agent
+        credential — dispatch then answers the shipped 401, unchanged.
+
+        IDENTIFICATION ONLY, on purpose: expiry, session liveness and the cap are
+        the C-1 check's decisions, and a refusal that reads as EXPIRY on the
+        operator-visible face (PB-367 (c) §4.1's hard constraint) needs the
+        credential to REACH the door check. A credential that exists is identified
+        even when its derived lifetime has passed; the door refuses it with the
+        reason, the metric and the audit row.
+
+        FAIL-CLOSED: any exception while consulting the registry refuses
+        identification (None -> the shipped 401). A credential whose registry row
+        is gone identifies nobody — the C-2 purge takes the credential with it by
+        CASCADE, so this arm is defense-in-depth, and a half-readable credential
+        plane is a refusal, never a pass.
+        """
+        backend = getattr(request.app.state, "backend", None)
+        if backend is None:
+            return None
+
+        db = backend.get_session()
+        try:
+            from core.iam.models import Agent, AgentCredential
+            from core.iam.models import User as UserModel
+            from core.iam.role_manager import RoleManager
+
+            cred = db.query(AgentCredential).filter(AgentCredential.token == token).first()
+            if cred is None:
+                return None
+            agent = db.query(Agent).filter(Agent.id == cred.agent_pk).first()
+            if agent is None:
+                logger.warning(
+                    "Agent credential %s names registry row %s which does not exist — refusing identification",
+                    cred.id,
+                    cred.agent_pk,
+                )
+                return None
+            grantor = db.query(UserModel).filter(UserModel.user_id == agent.grantor_user_id).first()
+            if grantor is None:
+                return None
+
+            rm = RoleManager(db)
+            user_roles = rm.get_user_roles(grantor.user_id)
+
+            # SQLite rows read back naive; the #342 normalisation, same rule: an
+            # aware/naive comparison must never TypeErrors into a 500.
+            expires_at = cred.expires_at
+            if expires_at is not None and expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=UTC)
+
+            return {
+                "user_id": grantor.user_id,
+                "session_id": cred.owning_session_id,
+                "roles": [str(m.role_id) for m in user_roles],
+                "exp": int(expires_at.timestamp()) if expires_at is not None else 0,
+                # The AC-D discriminator: the same route now answers AGENT and
+                # OWNER, and the trail separates them (C-2 columns on every write
+                # the agent's act produces).
+                "actor_type": "agent",
+                "agent_id": agent.agent_id,
+                "agent_credential_id": cred.id,
+                "caller": "agent",
+            }
+        except Exception:
+            logger.exception("Agent-credential identification failed — refusing (fail-closed)")
+            return None
         finally:
             db.close()

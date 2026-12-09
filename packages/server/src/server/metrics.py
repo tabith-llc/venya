@@ -213,6 +213,38 @@ REVOCATION_READ_UNBOUNDED_TOTAL = Counter(
     ["site"],
 )
 
+# #743 Decision 3 (R-3334): the admission-refusal counter, its own NEW family on the #654 rule —
+# a label added to an existing series silently re-splits every operator query built on it, and the
+# revocation-read refusals above are a different failure an operator chases a different way. The
+# label vocabulary is decided HERE and pinned by a test, never added silently later:
+#   site       — which door refused (the C-1 call sites; the same names the revocation plane's
+#                for_site vocabulary uses, so one scrape reads both planes in one dialect)
+#   actor_type — the closed principal vocabulary; "agent" is the only value this family emits
+#                today, and a second value is a ruling, not an edit
+#   reason     — which arm of the C-1 composition refused; the closed set lives in
+#                AGENT_ADMISSION_REFUSAL_REASONS beside this counter
+AGENT_ADMISSION_REFUSALS_TOTAL = Counter(
+    "venya_agent_admission_refusals_total",
+    "Agent-credential admissions refused at the door by the C-1 check (refs #743): 'site' names "
+    "which door, 'actor_type' the principal vocabulary (closed, 'agent' today), 'reason' which arm "
+    "of the composition refused — session liveness, derived expiry, or cap",
+    ["site", "actor_type", "reason"],
+)
+
+#: The closed reason vocabulary of the counter above, decided with it (#743 Decision 3). Every
+#: refusal arm of the C-1 check names one of these; a refusal that names no reason is a defect,
+#: not a new value. "binding_unverified" is the fail-closed arm for a credential whose registry
+#: row carries no verified attestation — the #730 stubbed-gate class refuses HERE, at the door.
+AGENT_ADMISSION_REFUSAL_REASONS: tuple[str, ...] = (
+    "binding_unverified",  # registry row absent, or verified bit false / evidence incomplete
+    "session_absent",  # the owning session record is gone — fail-closed: absent refuses
+    "session_dead",  # the owning session is expired or its user is no longer active
+    "derived_expiry",  # now >= the credential's derived lifetime (fixed at mint)
+    "cap_exceeded",  # now >= issued_at + the deployment cap
+    "cap_unreadable",  # the stored cap is not a usable policy value — refuse, never guess
+    "core_unavailable",  # the check could not consult the state it guards — fail-closed
+)
+
 # --- Core metrics ---
 
 CORE_OPERATIONS_TOTAL = Counter(
