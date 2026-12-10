@@ -442,15 +442,19 @@ absent from it — `R-3137` makes that a named gap, not a back-filled one.
 
 ### The names this section does not map
 
-No ledger name is parked at this tip. Three names sat here — `relay_refused`, `egress_denied` and
-`egress_log_unreadable` — each waiting on the same decision about an address in a field table, and `R-3027`
-answered it for all three: they take the `security` class and appear in the table
-above with their disclosure reasons. Parking was never a class: a parked name ships no bytes, no operator can
-select it, and moving one onto a shipped-on class is a ruling and not an edit (`R-2963` cl.1 keeps an assignment
-and its reason together). That rule is what this empty section still
-serves: a ledger name that arrives with no class lands here as a bullet, named, until it is ruled — and
-`packages/core/tests/test_siem_class_map_1402.py` reddens if the page and the test constant disagree in either
-direction.
+Four names are parked at this tip — all four arrived with ticket 743, the agent attestation door, and all four wait
+on the same decision: which class an authorization ceremony or a door refusal ships. Parking was never a class:
+a parked name ships no bytes, no operator can select it, and moving one onto a shipped-on class is a ruling and
+not an edit (`R-2963` cl.1 keeps an assignment and its reason together). The operator-alerting half of the
+refusal row does not wait on that ruling — `venya_agent_admission_refusals_total{site, actor_type, reason}`
+carries it from this leg.
+
+- `agent_minted` — the grantor's own session opened the agent binding and captured its anchor (ticket 743 Decision 4); a ceremony row, parked until its class is ruled.
+- `agent_renewal_challenged` — a renewal re-anchored the binding and re-issued the challenge (ticket 743 Decision 1); parked with its mint sibling.
+- `agent_credential_issued` — a credential was issued over a verified attestation, evidence face and all (ticket 743 Decisions 1–2); parked with its ceremony siblings.
+- `agent_admission_refused` — the C-1 door check refused an agent admission, fail-closed, named reason (ticket 743 Decision 3); parked until its class is ruled.
+
+Three names sat here before — `relay_refused`, `egress_denied` and `egress_log_unreadable` — each waiting on the same decision about an address in a field table, and `R-3027` answered it for all three: they take the `security` class and appear in the table above with their disclosure reasons. That rule is what this section serves: a ledger name that arrives with no class lands here as a bullet, named, until it is ruled — and `packages/core/tests/test_siem_class_map_1402.py` reddens if the page and the test constant disagree in either direction.
 
 The `audit_gap` and `audit_suppressed` types are the emitter's own statements, and they reach the ledger the
 way every other row does: the runtime journals them (`siem_stream_runtime.py`, `SIEM_STREAM_STATEMENT_TYPES`)
@@ -487,7 +491,7 @@ The floor is a measurement, not a remembered number. Read it at any tip with:
 .venv/bin/python -c "import sys; sys.path.insert(0, 'packages/core/tests'); import test_siem_class_map_1402 as t; from core.siem_stream import classify_event_type; v = t._ledger_vocabulary(); print(len(v), len(t._lifecycle_names()), sorted(n for n in v if classify_event_type(n) is None))"
 ```
 
-which at this tip prints `66 47 []`. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
+which at this tip prints `70 47 ['agent_admission_refused', 'agent_credential_issued', 'agent_minted', 'agent_renewal_challenged']`. The 66-to-70 step is ticket 743: the agent attestation door gained four ledger writers — the ceremony pair (`agent_minted`, `agent_renewal_challenged`), the issuance row (`agent_credential_issued`) and the C-1 admission refusal (`agent_admission_refused`) — all four parked above pending the class ruling, so the accepted set reads 47 unchanged. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
 pass now records its own counted row (`enrollment_token_origins_nullified`), so the accepted set reads 40. The
 59-to-61 step is leg 1880: a Governance Export Pack is a disclosure that leaves the deployment, and it now
 writes `export_pack_built` on the success road and `export_pack_refused` on the refusal arms, so the accepted set

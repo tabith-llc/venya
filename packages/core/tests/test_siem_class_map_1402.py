@@ -42,11 +42,19 @@ SCHEMA_DOC = REPO / "docs" / "siem-audit-stream-schema.md"
 _SCOPED = ["packages/server/src", "packages/core/src", "packages/executor/src"]
 
 #: Names the ledger writes and this map deliberately does NOT assign: suppressed by the rule above and named by
-#: `audit_suppressed`. Empty at this tip — `R-3027` cl.3 adopted all three of them onto `security`, and
-#: adoption onto a shipped-on class is a ruling rather than an edit, which is why the set is kept
-#: here as the completeness check's second arm: a name that arrives unassigned has to be named, in this file and
-#: on the page, before it can go quiet.
-PARKED: set[str] = set()
+#: `audit_suppressed`. #743 parked FOUR: the agent attestation door (#743) gained four ledger writers — the
+#: ceremony pair (mint, renewal challenge), the issuance row, and the C-1 admission refusal. Which class an
+#: authorization ceremony or a door refusal ships is a ruling (R-2963 cl.1 keeps an assignment and its reason
+#: together; R-3027's adoption of the three late names is the precedent), so the builder names them here and on
+#: the schema page and they ship no bytes until their class is ruled. The operator-alerting half of the refusal
+#: family does not wait on that ruling: venya_agent_admission_refusals_total carries it from this leg.
+#: Empty before #743 — R-3027 cl.3 had adopted all three of its names onto `security`.
+PARKED: set[str] = {
+    "agent_minted",
+    "agent_renewal_challenged",
+    "agent_credential_issued",
+    "agent_admission_refused",
+}
 
 #: The three names `R-3027` adopted, pinned by name so a quiet move of one of them off `security` reddens the
 #: cell that ships them rather than passing on a count.
@@ -248,7 +256,10 @@ class TestMapIsComplete:
         assert lifecycle <= vocab, sorted(lifecycle - vocab)
         # 65→66 at leg 2174: the restore act writes `admin_name_restored` (`iid 846`, R-3221) — one lifecycle
         # name on `security`, so the ledger gained a writer rather than the reader losing a name.
-        assert len(vocab) == 66, f"vocabulary is {len(vocab)} names, expected 66 — the reader changed, not the ledger"
+        # 66→70 at #743: the agent attestation door gained four ledger writers (the ceremony pair,
+        # the issuance row, the C-1 admission refusal) — all four parked pending the class ruling, so the
+        # accepted set reads 47 unchanged and the parked list reads four instead of empty.
+        assert len(vocab) == 70, f"vocabulary is {len(vocab)} names, expected 70 — the reader changed, not the ledger"
 
     def test_T1402_the_code_map_and_the_schema_document_agree(self):
         """`R-2963` cl.1: a class assignment and its reason land together, doc first (`R-2956` cl.5)."""
