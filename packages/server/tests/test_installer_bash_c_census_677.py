@@ -219,7 +219,7 @@ class TestInstallerBashCCensus677:
         common = (REPO_ROOT / "venya-common.sh").read_text()
         assert (
             'bash -c "curl -LsSf https://astral.sh/uv/install.sh | sh"' in common
-        ), "the literal uv site in venvya-common.sh moved — re-read it before any sweep"
+        ), "the literal uv site in venya-common.sh moved — re-read it before any sweep"
         assert (
             'bash -c "exec 3<>/dev/tcp/${DNS_RESOLVER}/53"' in common
         ), "the validated DNS probe site moved — re-read the door pin before any sweep"
