@@ -3269,7 +3269,16 @@ def _c1_agent_admission(request: Request, db: Session, auth_user: dict, site: st
                     from ..session_gate_config import build_core_session_config
 
                     manager = SessionManager(db, build_core_session_config(request.app.state.config))
-                    if not manager.check_expiry(owner) or not is_user_active(owner.user):
+                    # #342: SQLite rows read back naive; check_expiry compares created_at and
+                    # expires_at against an aware `now`. The probe is a transient row carrying
+                    # the two normalized instants — an aware/naive comparison must never
+                    # TypeError into the fail-closed arm — and the mapped row is never dirtied,
+                    # so the refusal path's audit commit carries no session-row write with it.
+                    probe = IamSession(
+                        created_at=_as_utc(owner.created_at),
+                        expires_at=_as_utc(owner.expires_at),
+                    )
+                    if not manager.check_expiry(probe) or not is_user_active(owner.user):
                         reason = "session_dead"
                     else:
                         expires_at = _as_utc(cred.expires_at)
