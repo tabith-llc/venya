@@ -57,9 +57,9 @@ HE = "install-venya-executor.sh"
 #: containing that literal. Kinds: pin | dated | exempt.
 MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # ---- #586 entry: the dial door
-    "packages/server/src/server/routes/executors.py:719": (E, "def _build_relay_ssl_context", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:773-774": (E, "VERIFY_CRL_CHECK_LEAF", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:799": (E, "def _ensure_dial_crl_store", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:734": (E, "def _build_relay_ssl_context", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:788-789": (E, "VERIFY_CRL_CHECK_LEAF", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:814": (E, "def _ensure_dial_crl_store", 1, "pin"),
     # #725 pruned the two keys that stood here (f"{E}:1979" and f"{E}:1994"): the page no longer
     # prints those coordinates — :1979's named symbol was renamed and moved off the line, the
     # record of that move lives in the maintenance block as dated text. f"{E}:789" (the old face
@@ -73,31 +73,31 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # refused the clobber (leg 2550, #688): the orphan is removed, no live pin is lost, and the
     # duplicate-key audit read 92/92 with no conflicting pair at that face.
     # ---- the `.../executors.py:N` short forms the #586 entry prints
-    "packages/server/src/server/routes/executors.py:2357": (
+    "packages/server/src/server/routes/executors.py:2387": (
         E,
         "crl_capath = await _dial_crl_store_offloaded(request, db)",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2378": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:921": (E, "Executor certificate revoked", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:796": (
+    "packages/server/src/server/routes/executors.py:2408": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:936": (E, "Executor certificate revoked", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:811": (
         E,
         "_STALE_LIST_DETAIL = REVOCATION_UNAVAILABLE_DETAIL",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2371": (E, "Server TLS misconfiguration", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:2381": (E, "Server TLS misconfiguration", 2, "pin"),
-    "packages/server/src/server/routes/executors.py:754": (E, "VERIFY_X509_STRICT", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:803-808": (
+    "packages/server/src/server/routes/executors.py:2401": (E, "Server TLS misconfiguration", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:2411": (E, "Server TLS misconfiguration", 2, "pin"),
+    "packages/server/src/server/routes/executors.py:769": (E, "VERIFY_X509_STRICT", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:818-823": (
         E,
         "refuse everything until a properly refreshed list arrives",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2346-2348": (E, "Scope note (ruled boundary)", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:1774": (
+    "packages/server/src/server/routes/executors.py:2376-2378": (E, "Scope note (ruled boundary)", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:1789": (
         E,
         "is_online = 0.0 <= delta.total_seconds() < 60",
         1,
@@ -156,7 +156,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "install-venya-core.sh:1576": (HC, 'chmod 600 "$INNER_DIR/inner.key"', 1, "pin"),
     # #725: the 900 merge added two lines above this pin; the resolver's answer at the #725 face
     # is 733, so the key and the page's token moved together.
-    "install-venya-executor.sh:744": (HE, "printf 'relay_client_ids = ", 1, "pin"),
+    "install-venya-executor.sh:750": (HE, "printf 'relay_client_ids = ", 1, "pin"),
     "packages/server/src/server/ca.py:524": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
     "packages/server/src/server/ca.py:933": (
         C,
@@ -188,30 +188,30 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/server/src/server/ca.py:1702": (C, "def sign_admin_cert", 1, "pin"),
     f"{C}:1822-1825": (C, "encryption_algorithm=serialization.NoEncryption()", 1, "pin"),
     # ---- models, middleware, cli
-    "packages/core/src/core/iam/models.py:389": (M, "Revoked executor certificate serial numbers", 1, "pin"),
+    "packages/core/src/core/iam/models.py:416": (M, "Revoked executor certificate serial numbers", 1, "pin"),
     # #725 pruned f"{M}:379" and f"{M}:613": the page prints the full-path forms of neither;
     # the b92bb00 "did not move" roster in the maintenance block carries the roster's own tokens.
-    "packages/server/src/server/middleware/auth.py:1000": (A, "async def _validate_executor_mtls", 1, "pin"),
-    "packages/server/src/server/middleware/auth.py:1115": (A, "rev = executor_revocation_state(", 1, "pin"),
-    "packages/server/src/server/middleware/auth.py:606": (
+    "packages/server/src/server/middleware/auth.py:1016": (A, "async def _validate_executor_mtls", 1, "pin"),
+    "packages/server/src/server/middleware/auth.py:1131": (A, "rev = executor_revocation_state(", 1, "pin"),
+    "packages/server/src/server/middleware/auth.py:612": (
         A,
         "ssl_crl, so this lookup is the enforcement point",
         1,
         "pin",
     ),
     f"{A}:203-206": (A, "dropped expired certs at the outer TLS layer", 1, "exempt"),
-    "packages/cli/src/venya_cli/cli.py:583": (L, '"split-ca-key"', 1, "pin"),
+    "packages/cli/src/venya_cli/cli.py:584": (L, '"split-ca-key"', 1, "pin"),
     "packages/executor/src/executor/config.py:422": (CFG, "relay_client_ids: list[str] = Field(", 1, "pin"),
     # ---- the two live NoEncryption() writers and the four comments
-    "packages/cli/src/venya_cli/commands.py:2528": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
-    "packages/core/src/core/iam/models.py:751": (M, "class CoreRelayCredential", 1, "pin"),
-    "packages/cli/src/venya_cli/commands.py:3928": (
+    "packages/cli/src/venya_cli/commands.py:2531": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
+    "packages/core/src/core/iam/models.py:778": (M, "class CoreRelayCredential", 1, "pin"),
+    "packages/cli/src/venya_cli/commands.py:3931": (
         CM,
         "NoEncryption(), an executor private key in the clear beside the cert",
         1,
         "pin",
     ),
-    "packages/cli/src/venya_cli/commands.py:4365": (
+    "packages/cli/src/venya_cli/commands.py:4368": (
         CM,
         "the renew path wrote NoEncryption(): an executor private key",
         1,
@@ -239,7 +239,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     f"{TCF}:55": (TCF, "assert ADMIN_SHORT_CERT_LIFETIME_SECONDS == 3600", 1, "pin"),
     "packages/server/src/server/routes/admin.py:1107": (AD, "executor's next heartbeat (~30 s)", 1, "pin"),
     f"{HL}:78": (HL, "def _check_ca", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:907": (E, "def _dial_crl_verdict_for", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:922": (E, "def _dial_crl_verdict_for", 1, "pin"),
     # #725 pruned the three basename-only keys that stood here (executors.py:702, :628, :1571):
     # the page prints their coordinates in abbreviated form on maintenance lines the parser never
     # reads, and neither spelling has a live entry — the full-path pins of the same symbols are
