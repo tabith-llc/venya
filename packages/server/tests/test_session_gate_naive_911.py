@@ -32,7 +32,7 @@ from core.iam.models import Session as SessionModel
 from core.iam.session_manager import SessionConfig, SessionManager
 from fastapi import FastAPI
 from server.middleware.auth import SessionMiddleware
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.testclient import TestClient
@@ -100,12 +100,25 @@ def _issue(db, *, expires_delta, created_delta=None):
     return token.token
 
 
+def _new_db():
+    """A real in-memory SQLite engine + session, FK pragma on (house shape:
+    test_secret_delete_fk.py, the #634 interlock)."""
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
+    Base.metadata.create_all(engine)
+    return engine, sessionmaker(bind=engine)()
+
+
 def test_naive_unexpired_row_admitted_without_500():
     """The paired negative, positive half: an unexpired naive row is
     ADMITTED — a 200, not the TypeError-into-500 the ticket describes."""
-    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    Base.metadata.create_all(engine)
-    db = sessionmaker(bind=engine)()
+    engine, db = _new_db()
     try:
         token = _issue(db, expires_delta=timedelta(minutes=15))
         client = _make_app(db)
@@ -121,9 +134,7 @@ def test_naive_unexpired_row_admitted_without_500():
 def test_naive_expired_row_refused_without_500():
     """The paired negative, negative half: an idle-expired naive row is
     still REFUSED — a 401, the gate is not weakened to pass."""
-    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    Base.metadata.create_all(engine)
-    db = sessionmaker(bind=engine)()
+    engine, db = _new_db()
     try:
         token = _issue(db, expires_delta=timedelta(hours=-1))
         client = _make_app(db)

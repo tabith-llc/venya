@@ -33,13 +33,20 @@ import pytest
 from core.iam.models import Base, User
 from core.iam.models import Session as SessionModel
 from core.iam.session_manager import SessionConfig, SessionManager
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 
 @pytest.fixture()
 def db():
     engine = create_engine("sqlite://")
+
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _rec):  # house shape: test_secret_delete_fk.py (#634)
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine)()
     try:
@@ -112,11 +119,11 @@ def test_naive_hard_cap_row_refused(db):
     assert SessionManager(db, SessionConfig()).check_expiry(row) is False
 
 
-def test_aware_rows_keep_their_verdicts():
+def test_aware_rows_keep_their_verdicts(db):
     """The PostgreSQL face by construction: aware rows never enter the
     normalization branch, and their verdicts are unchanged."""
     now = datetime.now(UTC)
-    manager = SessionManager(sessionmaker(bind=create_engine("sqlite://"))(), SessionConfig())
+    manager = SessionManager(db, SessionConfig())
     fresh = SessionModel(user_id="u911", created_at=now, expires_at=now + timedelta(minutes=15))
     assert manager.check_expiry(fresh) is True
     stale = SessionModel(user_id="u911", created_at=now, expires_at=now - timedelta(minutes=5))
