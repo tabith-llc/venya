@@ -1181,7 +1181,7 @@ else
     fi
 fi
 
-# --- Disable the bundled llmman model server (runs every install) ---
+# --- Disable the bundled llmman model server (runs every install; refs #915) ---
 # sandboxd starts the llmman model server by default (model.server.enabled=true,
 # verified against docker-sbx 0.56.0's own `sbx settings ls`). An executor guest
 # has no docker/podman runtime by design, so llmman finds none, exits 1, and the
