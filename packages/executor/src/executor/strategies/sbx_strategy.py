@@ -12,9 +12,18 @@ hypervisor-level isolation and built-in network policies.
 Secrets are written to host tmpfs (/dev/shm) and injected into
 the sandbox over stdin (`sbx exec -i ... tee`) so the in-sandbox
 file is owned by the secret-reading user. The guest-side `tee` is
-OUR observation on 0.56.0 (2b95432640d336c41dba1c8fe465a6d10d05468d),
-not a vendor guarantee — the vendor publishes no guest file inventory
-(#564; cells: wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §5).
+PRESENT but NOT VENDOR-LISTED. Measured on 0.56.0
+(2b95432640d336c41dba1c8fe465a6d10d05468d) at /usr/bin/tee, and the
+vendor's base-image requirements still enumerate only curl, git and
+trusted CA certificates, /bin/sh and /bin/bash, the non-root uid-1000
+agent account, and a launch command — no coreutils entry
+(https://docs.docker.com/ai/sandboxes/customize/author/base-images/,
+accessed 2026-12-10T14:58:37Z). The guest's coreutils are MIXED: `tee`,
+`chmod` and `mkdir` are uutils coreutils 0.10.0 while `rm` is GNU
+coreutils 9.7, and /bin/sh is dash — so check a flag against the
+binary that answers, not against the package name (#564; cells:
+wave78-specs-20261207/flash4-report-5140-564-guest-assumptions-20261210.md §1
+and wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §5).
 A missing `tee` fails the injection loud (nonzero rc becomes
 RuntimeError), never silent. Network access is restricted via
 `sbx policy allow/deny` rules.
@@ -1417,15 +1426,19 @@ class SbxStrategy(InjectionStrategy):
             # sandbox exec user (uid 1000) and so stays readable by the command
             # that runs as uid 1000. stdin (not argv) keeps the secret out of
             # process listings. `sbx cp` is not used because it preserves the
-            # SOURCE FILE's uid/gid/mode — observed on 0.56.0
+            # SOURCE FILE's uid/gid/mode rather than the caller's — and the
+            # vendor now documents that: files copied into a local sandbox from
+            # Linux or macOS "retain their source numeric UID, GID, and
+            # permissions" (https://docs.docker.com/reference/cli/sbx/cp/,
+            # accessed 2026-12-10T14:58:37Z). Measured the same way on 0.56.0
             # (2b95432640d336c41dba1c8fe465a6d10d05468d): a 1000:1000 mode-604
             # host file copied by a uid-1001 caller landed in-guest
-            # 1000:1000 mode 604, not the caller's (#564; cell:
-            # wave78-specs-20261207/flash4-sbx-verification-report-20261209.md
-            # §5). The vendor page says nothing about uid/mode. In production
-            # the source is staged daemon-owned, so a daemon-owned 0400 secret
-            # would land 0400 daemon-owned in-guest — unreadable by the
-            # uid-1000 runner; that is why secrets ride stdin, not cp.
+            # 1000:1000 mode 604, not the caller's (#564; cells:
+            # wave78-specs-20261207/flash4-report-5140-564-guest-assumptions-20261210.md §2
+            # and wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §5).
+            # In production the source is staged daemon-owned, so a daemon-owned
+            # 0400 secret would land 0400 daemon-owned in-guest — unreadable by
+            # the uid-1000 runner; that is why secrets ride stdin, not cp.
             with open(mount.path, "rb") as fh:
                 secret_bytes = fh.read()
             result = subprocess.run(  # nosec
