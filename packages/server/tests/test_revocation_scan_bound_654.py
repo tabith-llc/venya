@@ -336,6 +336,13 @@ _UNRESOLVED_SITE_BASELINE = (
     # it, and again no new label VALUE is reachable: the caller passes ADMIN_MTLS_REVOCATION_SITE.
     "revocation_read.py labels(site=site) [5 sites]",
     "revocation_snapshot.py labels(site=site) [1 site]",
+    # #743 (leg 2775): the C-1 admission check emits venya_agent_admission_refusals_total
+    # with `site=site` — a function parameter the two door call sites resolve at run time,
+    # each passing a fixed literal ("dial/create-session", "dial/execute"). Same reason as
+    # every entry above: the collector cannot read a literal and counts the site instead of
+    # skipping it. No new label VALUE is reachable from it beyond those two, and the reason
+    # and actor_type vocabularies beside it are pinned by the #743 door test file.
+    "routes/executors.py labels(site=site) [1 site]",
 )
 
 

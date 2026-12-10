@@ -801,8 +801,9 @@ class TestMigrationAndModelAgree:
         # invariant is ONE head, and the identifier is the acknowledgement that a
         # migration landed. 040 -> 041 (#684 admin credential registry)
         # -> 042 (#689 relay CN column-comment scrub) -> 043 (PB-597T2 revocation epoch
-        # counter) -> 044 (#670 init supersede-churn cap counter on users).
-        assert heads == ["044"], f"the version tree has more than one head: {heads}"
+        # counter) -> 044 (#670 init supersede-churn cap counter on users)
+        # -> 045 (#743 agent attestation registry, its credential type, audit actor columns).
+        assert heads == ["045"], f"the version tree has more than one head: {heads}"
 
 
 def core_alembic_dir() -> str:

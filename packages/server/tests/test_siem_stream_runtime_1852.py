@@ -344,7 +344,12 @@ class TestOneFeedPointAndNoSelfFeeding:
         #: restatement on the record, not slack: removing the warrant must redden this cell.
         DOCUMENTED_WRITER_ADDITIONS = {
             # #702 AC5a (leg 2540): _record_relay_transport_audit — the family arm's ledger row.
-            "executors.py": 1,
+            # #743 (leg 2775): the agent attestation door's four named ledger writers —
+            # agent_minted, agent_renewal_challenged, agent_credential_issued and the
+            # C-1 refusal row agent_admission_refused. All four are named on the schema
+            # page and in the class map's PARKED set; removing any warrant reddens here.
+            # 1 -> 5: one #702 arm plus the four #743 writers.
+            "executors.py": 5,
         }
 
         def sites_at(ref):

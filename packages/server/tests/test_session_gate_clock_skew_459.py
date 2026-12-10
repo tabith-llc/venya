@@ -261,15 +261,16 @@ def test_no_construction_site_omits_the_tolerance():
 
 
 def test_the_builder_is_the_only_config_assembler():
-    """Positive half of the interlock: the nine sites exist and they call the builder.
+    """Positive half of the interlock: the ten sites exist and they call the builder.
 
     Guards against an implementation that deletes call sites instead of fixing
     them. The count is the shipped session-gate surface (#459: nine sites in
-    four files — the ticket body's five was a grep under-count).
+    four files — the ticket body's five was a grep under-count; #743's C-1
+    admission check is the tenth — it consults the session state at the door).
     """
     total = 0
     for path in sorted(SRC_ROOT.rglob("*.py")):
         if path.name == "session_gate_config.py":
             continue  # the builder itself (definition + docstring)
         total += path.read_text(encoding="utf-8").count("build_core_session_config(")
-    assert total == 9, f"expected nine builder call sites, counted {total}"
+    assert total == 10, f"expected ten builder call sites, counted {total}"

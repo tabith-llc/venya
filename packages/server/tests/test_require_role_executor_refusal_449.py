@@ -261,6 +261,13 @@ def test_no_require_role_route_is_executor_reachable():
         "/api/v1/secrets",
         "/api/v1/secrets/{key}",
         "/api/v1/secrets/{key}/metadata",
+        # #743 adjudicated before landing: the agent mint and renew are the grantor's own
+        # human ceremonies (constraint 2 — the human act stays human), state-changing
+        # authorization acts on the same read-write tier that creates a session. Neither
+        # path is executor-reachable (the predicate above names the executor surface),
+        # and the offender check below still proves it.
+        "/api/v1/agents/mint",
+        "/api/v1/agents/renew",
     }
     assert set(read_write) == expected_read_write, (
         f"the read-write gate set moved — a new tiered route must be adjudicated "

@@ -77,6 +77,11 @@ NO_ROLE_ROUTES = frozenset(
         # now carries require_admin_when_initialized (_venya_guard = "admin"),
         # so the net above covers it.
         "/api/v1/init/complete",
+        # --- #743: the agent redemption is public by design — the enrollment token IS the
+        # credential for this one call (b1: single-use, hashed at rest, short-lived, bound to
+        # one registry row), and the agent host never holds the owner's session, so no role
+        # exists to gate. The attestation evidence and the C-1 check guard what follows. ---
+        "/api/v1/agents/redeem",
         # --- break-glass: recovery code + FIDO2 assertion + 5/hr per-IP limit ---
         "/api/v1/recovery",
         # --- executor / mTLS: identity is the client cert, no user_id/role ---
