@@ -318,15 +318,17 @@ def create_parser() -> argparse.ArgumentParser:
         "list",
         help="List all registered users",
         description=(
-            "Reaches the core and lists every registered user. Four environment "
+            "Reaches the core and lists every registered user. Five environment "
             "inputs are read: the address is resolved in the order VENYA_SERVER_URL, "
             "then config.json (managed by `venya config`), then the built-in default "
             "http://localhost:8000 — this verb has no --server-url flag, so with "
             "nothing set the default is dialed. VENYA_ADMIN_CERT and VENYA_ADMIN_KEY "
             "name the admin certificate pair: when both are set and readable the "
             "command authenticates with the certificate and no ceremony is needed, "
-            "otherwise it asks for a security key. SSL_CERT_FILE names the CA bundle "
-            "used to verify the core's TLS certificate; when it is unset the CA "
+            "otherwise it asks for a security key. VENYA_CA_CERT names the CA bundle "
+            "used to verify the core's TLS certificate (the variable the installer "
+            "advertises); SSL_CERT_FILE names it too and is read when VENYA_CA_CERT "
+            "is unset; when neither is set the CA "
             "installed by `venya setup` is used, and when neither resolves the dial "
             "is refused. --json changes only the output format. "
             "The admin-gate outcome, named here and in the generated "

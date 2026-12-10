@@ -365,8 +365,9 @@ def _anchor_refusal_text(searched: str, *, transport: str = "token-bearing call"
         f"Venya does not fall back to the host's system trust store on a {transport}: "
         "a certificate for this hostname issued by any public CA is not proof "
         "you reached your core. Repair: run `venya setup <core>` on this workstation, "
-        "or set SSL_CERT_FILE to a CA bundle you trust — a core served by a public "
-        "certificate is the operator naming that bundle, never an implicit host store."
+        "or set VENYA_CA_CERT or SSL_CERT_FILE to a CA bundle you trust — a core "
+        "served by a public certificate is the operator naming that bundle, never "
+        "an implicit host store."
     )
 
 
@@ -616,8 +617,8 @@ def _build_ssl_context(
         raise APIClientError(
             f"TLS trust file {cafile!r} is present but could not be loaded as a "
             "certificate (corrupt, empty, or not PEM). Repair: run "
-            "`venya setup <core>` to reinstall the core CA, or set SSL_CERT_FILE "
-            f"to a valid bundle. Underlying OpenSSL error: {e}"
+            "`venya setup <core>` to reinstall the core CA, or set VENYA_CA_CERT "
+            f"or SSL_CERT_FILE to a valid bundle. Underlying OpenSSL error: {e}"
         ) from e
     if certfile and keyfile:
         offered: dict[str, bool] = {}
@@ -925,7 +926,9 @@ class APIClient:
             # its mode bits matter: warn (never block) if group or other can read it.
             # The cert is public — no mode warning there.
             _warn_if_loose_admin_key(key_path)
-        # Server-TLS verification precedence: SSL_CERT_FILE env wins (the
+        # Server-TLS verification precedence: VENYA_CA_CERT env wins (the
+        # variable the installer advertises as required at startup, and the
+        # one the MCP client honors — #912); then SSL_CERT_FILE (the
         # full-lifecycle and cert-rotation runs drive the CLI
         # that way); then the CA installed by `venya setup` beside config.json.
         # Ticket cli-bearer-dial-falls-back-to-host-store (#530) removed the
@@ -974,9 +977,21 @@ class APIClient:
     def _resolve_tls_anchor(self) -> tuple[str | None, str]:
         """The Venya trust anchor for this workstation, or None + what was searched.
 
-        Order is the landed one (SSL_CERT_FILE, then the `venya setup` CA beside
-        config.json). Nothing here ever consults the host trust store.
+        Order: VENYA_CA_CERT first — the variable the installer's own output
+        advertises as required at startup (install-venya-cli.sh, the MCP
+        block) and the one the MCP client already honors — then SSL_CERT_FILE,
+        then the `venya setup` CA beside config.json. Nothing here ever
+        consults the host trust store. A VENYA_CA_CERT that is set but does
+        not point at a file resolves to NO anchor with the searched text
+        naming the variable and the path: loud at the dial seam, never a
+        silent fall-through to another variable (root §4 — no silent trust
+        downgrade in any form).
         """
+        venya_ca = os.environ.get("VENYA_CA_CERT")
+        if venya_ca:
+            if os.path.isfile(venya_ca):
+                return venya_ca, f"VENYA_CA_CERT={venya_ca!r}"
+            return None, f"VENYA_CA_CERT={venya_ca!r} is set but that file does not exist"
         env_ca = os.environ.get("SSL_CERT_FILE")
         if env_ca:
             return env_ca, f"SSL_CERT_FILE={env_ca!r}"
