@@ -207,15 +207,16 @@ def sbx_policy_timeout() -> float:
 
 # The floor NUMBER is vendor-documented: "The -e/--env and --env-file flags
 # require sbx version 0.39.0 or later" (docs.docker.com/ai/sandboxes/usage/,
-# read 2026-10-09). The MECHANISM the refusal message states — a pre-floor CLI
-# accepts `sbx exec --env-file` and injects nothing — is OUR observation, not
-# a vendor statement: a 2026-09-21 spike, then physically re-measured on the
-# real 0.38.0 package (docker-sbx 0.38.0-1~ubuntu.24.04~noble) — the flag is
-# accepted and injects nothing, `-e` works, and a MISSING env file is silent
-# rc 0 (cells: wave78-specs-20261207/flash4-sbx-verification-report-20261209.md
-# §3; #560 AC1). The refusal message's wording is pinned by
-# packages/executor/tests/test_sbx_version_floor_430.py, so the attribution
-# lives here rather than in a vendor voice inside the message.
+# read 2026-10-09, re-read 2026-12-10: HTTP 200, same sentence). The
+# MECHANISM — a pre-floor CLI accepts `sbx exec --env-file` and injects
+# nothing — is OUR observation, not a vendor statement: a 2026-09-21 spike,
+# then physically re-measured on the real 0.38.0 package (docker-sbx
+# 0.38.0-1~ubuntu.24.04~noble) — the flag is accepted and injects nothing,
+# `-e` works, and a MISSING env file is silent rc 0 (cells:
+# wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §3;
+# #560 AC1). The refusal message states the same split in its own words —
+# floor vendor-documented, mechanism our observation — and
+# packages/executor/tests/test_sbx_version_floor_430.py pins both halves.
 SBX_MIN_VERSION = (0, 39, 0)  # refs ticket sbx-exec-env-file-noop
 
 
@@ -339,8 +340,9 @@ def require_supported_sbx(timeout: float = 10.0) -> str:
     if version < SBX_MIN_VERSION:
         too_old = "v" + ".".join(map(str, version))
         raise SbxVersionError(
-            f"sbx CLI {too_old} is below the required 0.39.0 — secret injection would be "
-            "silently ignored. The site administrator should upgrade the vendor package "
+            f"sbx CLI {too_old} is below the required 0.39.0 — the floor is "
+            "vendor-documented, and on pre-floor CLIs we observed that secret injection "
+            "is silently ignored. The site administrator should upgrade the vendor package "
             "docker-sbx (Venya does not manage vendor packages); the executor starts "
             "once the CLI is >= 0.39.0. (refs ticket sbx-exec-env-file-noop)"
         )
