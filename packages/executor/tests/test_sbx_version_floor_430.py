@@ -6,8 +6,10 @@
 
 """Tests for the sbx version floor (ticket sbx-exec-env-file-noop, fix A).
 
-Below 0.39.0, `sbx exec --env-file` is a silent no-op, so the executor must
-refuse to boot LOUD instead of running with secrets that never land.
+Below 0.39.0, `sbx exec --env-file` is a silent no-op — OUR observation,
+re-measured on the real 0.38.0 package (#560 AC1; the floor itself is
+vendor-documented) — so the executor must refuse to boot LOUD instead of
+running with secrets that never land.
 Negative halves of the truth table: below-floor, garbage output, missing CLI
 — all three must fail loud.
 """
@@ -52,7 +54,9 @@ class TestRequireSupportedSbx:
                 require_supported_sbx()
         msg = str(exc.value)
         assert "sbx CLI v0.38.0 is below the required 0.39.0" in msg
-        assert "secret injection would be silently ignored" in msg
+        # #560: both halves attributed — floor vendor-documented, mechanism ours.
+        assert "the floor is vendor-documented" in msg
+        assert "we observed that secret injection is silently ignored" in msg
         assert "The site administrator should upgrade the vendor package docker-sbx" in msg
         assert "Venya does not manage vendor packages" in msg
         assert "refs ticket sbx-exec-env-file-noop" in msg
@@ -114,7 +118,8 @@ class TestDaemonStartGuardWiring:
 
     def test_boot_refused_and_logged_once(self, tmp_path, caplog):
         refusal = SbxVersionError(
-            "sbx CLI v0.38.0 is below the required 0.39.0 — secret injection would be silently ignored."
+            "sbx CLI v0.38.0 is below the required 0.39.0 — the floor is vendor-documented, "
+            "and on pre-floor CLIs we observed that secret injection is silently ignored."
         )
         d = ExecutorDaemon(self._config(tmp_path))
         d.cert_manager = MagicMock()
