@@ -357,6 +357,19 @@ class SessionManager:
         Returns:
             False if session has expired (requires re-auth), True if still active.
         """
+        # SQLite reads DateTime(timezone=True) columns back naive (tzinfo is a
+        # PG-only storage flag), and a naive value compared against the aware
+        # `now` below raises TypeError into a 500 (ticket #911). Normalize
+        # naive values to aware UTC IN PLACE — the model's own default stamps
+        # UTC and the bearer-tier gate does the same replace() — so every
+        # later reader of the row (the middleware's extend check and exp
+        # stamp) sees the same instant. PostgreSQL rows read back aware and
+        # are never touched; no admission decision changes on either face.
+        for attr in ("created_at", "expires_at"):
+            value = getattr(session, attr)
+            if value is not None and value.tzinfo is None:
+                setattr(session, attr, value.replace(tzinfo=UTC))
+
         now = datetime.now(UTC)
         now_minus_tolerance = now - timedelta(seconds=self.config.clock_skew_tolerance_seconds)
 
