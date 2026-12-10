@@ -26,8 +26,9 @@ from venya_cli.cli import create_parser
 # The derived set, read from the code path — not from memory:
 #   commands.py run_command: os.environ.get("VENYA_SERVER_URL")
 #   api_client.py APIClient.__init__: VENYA_ADMIN_CERT / VENYA_ADMIN_KEY
-#   api_client.py APIClient._resolve_tls_anchor: SSL_CERT_FILE
-ENV_NAMES = {"VENYA_SERVER_URL", "VENYA_ADMIN_CERT", "VENYA_ADMIN_KEY", "SSL_CERT_FILE"}
+#   api_client.py APIClient._resolve_tls_anchor: VENYA_CA_CERT, then
+#     SSL_CERT_FILE (#912 — the installer-advertised var the door honors)
+ENV_NAMES = {"VENYA_SERVER_URL", "VENYA_ADMIN_CERT", "VENYA_ADMIN_KEY", "SSL_CERT_FILE", "VENYA_CA_CERT"}
 DEFAULT_ADDRESS = "http://localhost:8000"
 FABRICATED = (
     "VENYA_CORE_URL",
