@@ -1660,10 +1660,14 @@ class SbxStrategy(InjectionStrategy):
         """Apply egress allowlist to sandbox.
 
         Reads the configured allowlist file (default /etc/venya/egress-allowlist.txt) and
-        allows each entry via sbx policy allow network <host>. DNS resolver is always
-        allowed.
+        allows each entry via sbx policy allow network <host>. The rules are written for TCP,
+        and TCP is enough for name resolution: the sandbox's own resolver enforces this policy
+        per domain, so an entry makes its name resolve inside the sandbox (measured at
+        docker-sbx 0.56.0, #557). The DNS resolver is allowed as well, which carries direct
+        queries to that address rather than the resolution of entries.
 
-        Missing/empty allowlist -> only DNS resolver allowed (fail-closed).
+        Missing/empty allowlist -> only DNS resolver allowed (fail-closed), and no name
+        resolves: the sandbox's resolver answers empty for every name the file does not carry.
 
         Args:
             sandbox_name: Name of the sandbox to apply policies to.

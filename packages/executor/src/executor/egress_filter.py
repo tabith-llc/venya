@@ -11,6 +11,13 @@ Returns a list of hosts (IPs, CIDRs, hostnames) to allow via sbx policy.
 
 Fail-closed: missing or empty file -> only DNS resolver is allowed.
 
+What an entry buys inside the sandbox, measured at docker-sbx 0.56.0 (#557): the
+sandbox's own resolver enforces this policy per DOMAIN, so a name resolves once it is
+an entry -- on any protocol face, TCP included -- and a name the file does not carry
+comes back as a well-formed empty answer (NOERROR, zero records). That empty answer IS
+the deny. The resolver address this module always appends carries direct queries to
+that address; it is not what makes entries resolve.
+
 Four doors make a closed set observable, because a deny that reports nothing
 reads to the caller as somebody else's broken network: ``describe()`` names the
 path, the entry count and the resolver at start and at every create,
@@ -275,6 +282,10 @@ class EgressFilter:
       - CIDRs: 203.0.113.0/24
       - Hostnames: web-server-3
     Lines starting with # are comments. Blank lines are ignored.
+
+    A hostname entry is also that hostname's resolution door: the sandbox's own
+    resolver enforces this file per domain, so an entry makes the name resolve inside
+    the sandbox, and a name the file does not carry answers empty.
     """
 
     def __init__(
@@ -351,8 +362,16 @@ class EgressFilter:
     def get_allowed_hosts(self) -> list[str]:
         """Return all hosts to allow in the sandbox, including DNS resolver.
 
-        DNS resolver is always included -- without it, hostname-based
-        allowlist entries cannot resolve inside the sandbox.
+        The resolver is always included so a command inside the sandbox can query that
+        address directly -- over TCP under the rule written for it, and over UDP only
+        once the runtime's own UDP gate is open, which is an operator act on the
+        runtime's settings and one that needs a vendor daemon restart to reach the data
+        path.
+
+        It is NOT what makes hostname entries resolve. Measured at docker-sbx 0.56.0
+        (#557): the sandbox's own resolver enforces this policy per domain, so a
+        hostname entry resolves because it IS an entry -- measured with no rule for the
+        resolver address at all -- and a name the file does not carry answers empty.
         """
         hosts = self.read_allowlist()
         if self.dns_resolver not in hosts:
