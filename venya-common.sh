@@ -1061,7 +1061,7 @@ venya_resolve_server_url() {
         exit 1
     fi
 
-    # #828: ungated, the shape venvya_resolve_dns_resolver already used for its own
+    # #828: ungated, the shape venya_resolve_dns_resolver already used for its own
     # format check — validate every value, and gate on the road only for what to say.
     if ! _venya_valid_server_url "$SERVER_URL"; then
         if [ "${SERVER_URL_REUSED}" -eq 1 ]; then
