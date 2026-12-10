@@ -6701,7 +6701,9 @@ def cmd_agent_mint(client: APIClient, args: Any) -> int:
     # 3. Attest: sign the server-issued, domain-separated message with the new key.
     signature = private_key.sign(
         mint["attestation_message"].encode("utf-8"),
-        ec.ECDSA(_agent_sign_hash(_MINT_CURVE_NAME)),
+        # The resolver returns the hash CLASS; ECDSA takes an instance — the server's
+        # verifier instantiates the same way (hash_cls()).
+        ec.ECDSA(_agent_sign_hash(_MINT_CURVE_NAME)()),
     )
 
     # 4. Redeem: the server verifies the signature, stores the evidence, issues the
