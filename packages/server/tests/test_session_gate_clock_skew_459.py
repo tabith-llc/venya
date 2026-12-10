@@ -261,16 +261,21 @@ def test_no_construction_site_omits_the_tolerance():
 
 
 def test_the_builder_is_the_only_config_assembler():
-    """Positive half of the interlock: the ten sites exist and they call the builder.
+    """Positive half of the interlock: the nine sites exist and they call the builder.
 
     Guards against an implementation that deletes call sites instead of fixing
     them. The count is the shipped session-gate surface (#459: nine sites in
     four files — the ticket body's five was a grep under-count; #743's C-1
-    admission check is the tenth — it consults the session state at the door).
+    admission check was the tenth; PB-367 agent-renew un-chained the door — C-1
+    reads the owning session's ROW existence and the grantor's active state
+    directly and no longer assembles a session config, so the count is back to
+    nine). The tenth site's removal is the un-chaining itself, not a lost gate:
+    the C-1 composition and its paired negatives live in
+    test_agent_attestation_door_743.py.
     """
     total = 0
     for path in sorted(SRC_ROOT.rglob("*.py")):
         if path.name == "session_gate_config.py":
             continue  # the builder itself (definition + docstring)
         total += path.read_text(encoding="utf-8").count("build_core_session_config(")
-    assert total == 10, f"expected ten builder call sites, counted {total}"
+    assert total == 9, f"expected nine builder call sites, counted {total}"

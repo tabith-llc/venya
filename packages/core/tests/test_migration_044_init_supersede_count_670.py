@@ -77,5 +77,7 @@ class TestModelAndMigrationAgree:
             if mod.down_revision:
                 downs.add(mod.down_revision)
         heads = revisions - downs
-        assert heads == {"045"}, f"the chain has unexpected heads: {sorted(heads)}"
+        # head identifier is the acknowledgement that a migration landed; 046 is PB-367
+        # agent-renew's superseded rotation column on agent_credentials.
+        assert heads == {"046"}, f"the chain has unexpected heads: {sorted(heads)}"
         assert downs <= revisions, f"dangling down_revisions: {sorted(downs - revisions)}"

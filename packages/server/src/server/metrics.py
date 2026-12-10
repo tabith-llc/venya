@@ -227,7 +227,8 @@ AGENT_ADMISSION_REFUSALS_TOTAL = Counter(
     "venya_agent_admission_refusals_total",
     "Agent-credential admissions refused at the door by the C-1 check (refs #743): 'site' names "
     "which door, 'actor_type' the principal vocabulary (closed, 'agent' today), 'reason' which arm "
-    "of the composition refused — session liveness, derived expiry, or cap",
+    "of the composition refused — grant standing (binding, session row, grantor active), "
+    "supersession, the credential's own expiry, or cap",
     ["site", "actor_type", "reason"],
 )
 
@@ -235,14 +236,18 @@ AGENT_ADMISSION_REFUSALS_TOTAL = Counter(
 #: refusal arm of the C-1 check names one of these; a refusal that names no reason is a defect,
 #: not a new value. "binding_unverified" is the fail-closed arm for a credential whose registry
 #: row carries no verified attestation — the #730 stubbed-gate class refuses HERE, at the door.
+#: "superseded" was added by PB-367 agent-renew under the settled design (decisions.md
+#: ~21:0xZ): rotation stamps the credential a renewal re-issued from, and only the newest is
+#: admitted. The pinning cell in test_agent_attestation_door_743.py is where the ruling shows.
 AGENT_ADMISSION_REFUSAL_REASONS: tuple[str, ...] = (
     "binding_unverified",  # registry row absent, or verified bit false / evidence incomplete
-    "session_absent",  # the owning session record is gone — fail-closed: absent refuses
-    "session_dead",  # the owning session is expired or its user is no longer active
-    "derived_expiry",  # now >= the credential's derived lifetime (fixed at mint)
+    "session_absent",  # the owning session ROW is gone — revoked (logout/user deletion removes it) or purged; fail-closed: absent refuses
+    "session_dead",  # the grantor user is no longer active (PB-367 agent-renew: session idle expiry no longer maps here)
+    "derived_expiry",  # now >= the credential's OWN lifetime clock, set at issuance/renewal (PB-367 agent-renew un-chained it from the anchor)
     "cap_exceeded",  # now >= issued_at + the deployment cap
     "cap_unreadable",  # the stored cap is not a usable policy value — refuse, never guess
     "core_unavailable",  # the check could not consult the state it guards — fail-closed
+    "superseded",  # a newer renewal re-issued from this credential (PB-367 agent-renew rotation) — only the newest is admitted
 )
 
 # --- Core metrics ---

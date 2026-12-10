@@ -108,8 +108,9 @@ def test_chain_is_linear_with_one_head():
     # -> 040 (#597 core relay credential registry) -> 041 (#684 admin credential registry)
     # -> 042 (#689 relay CN column-comment scrub) -> 043 (PB-597T2 revocation epoch counter)
     # -> 044 (#670 init supersede-churn cap counter on users)
-    # -> 045 (#743 agent attestation registry, credential type, audit actor columns).
-    assert heads == ["045"], f"expected exactly one head (045), got {heads}"
+    # -> 045 (#743 agent attestation registry, credential type, audit actor columns)
+    # -> 046 (PB-367 agent-renew: the superseded rotation column on agent_credentials).
+    assert heads == ["046"], f"expected exactly one head (046), got {heads}"
 
     # walk back from the head: everything reachable, no cycle
     seen = set()

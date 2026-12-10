@@ -442,6 +442,12 @@ EXAMPLES: dict[tuple[str, ...], list[tuple[list[str], str]]] = {
             "authorise a named agent: generate its host key on this machine, answer the attestation challenge, print the verified binding",
         ),
     ],
+    ("agent", "renew"): [
+        (
+            ["agent", "renew", "--credential", "agent-cred"],
+            "renew this agent's own credential from core — run on the agent's host; the new token is written back to the credential file (0600)",
+        ),
+    ],
 }
 
 # ---------------------------------------------------------------------------

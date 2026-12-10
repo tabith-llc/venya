@@ -6624,7 +6624,9 @@ def _exec_url_from_host_config(args: Any) -> str | None:
 # that minted it), open the binding with the server, answer the server-issued challenge
 # with the new key, redeem, and PRINT THE VERIFIED BINDING — the registry's attestation
 # evidence (what was challenged, against which session credential, when) beside the
-# credential whose lifetime is derived from the owning session and fixed at mint.
+# credential, whose lifetime is its OWN clock (PB-367 agent-renew). `venya agent renew`
+# (below) is the agent's own surface on its host: the credential renews itself from core
+# and the new token lands there, so the manual copy happens once, at the grant.
 
 
 def _agent_sign_hash(curve_name: str):
@@ -6646,11 +6648,71 @@ def cmd_agent(client: APIClient, args: Any) -> int:
     sub = getattr(args, "agent_command", None)
     if sub == "mint":
         return cmd_agent_mint(client, args)
+    if sub == "renew":
+        return cmd_agent_renew(client, args)
     print(
-        "Error: venya agent needs a subcommand — `mint` (see `venya agent --help`).",
+        "Error: venya agent needs a subcommand — `mint` or `renew` (see `venya agent --help`).",
         file=sys.stderr,
     )
     return 1
+
+
+def cmd_agent_renew(client: APIClient, args: Any) -> int:
+    """Agent-initiated renewal: present the current credential, land the new one HERE.
+
+    Run on the agent's own host — typically the harness box. Reads the credential token
+    from --credential, posts to the renew door as that credential's bearer, and writes the
+    new token back to the same file (0600). That is the mechanism by which the renewed
+    credential reaches this machine directly from core: in the steady state nothing flows
+    through the grantor's workstation, and the owner's FIDO2 keypress stays the GRANT (the
+    mint ceremony), not a heartbeat.
+
+    Exit codes: 0 renewed; 1 on any refusal (the server's reason and the named repair both
+    print). A refusal at or after the credential's own lifetime means the re-grant ceremony
+    — `venya agent mint` with the owner's keypress — is the only repair; there is no late
+    renewal.
+    """
+    cred_path = Path(args.credential)
+    if not cred_path.exists():
+        print(
+            f"Error: no credential file at {cred_path} — point --credential at the file holding the agent credential token.",
+            file=sys.stderr,
+        )
+        return 1
+    token = cred_path.read_text(encoding="utf-8").strip()
+    if not token:
+        print(f"Error: {cred_path} is empty — it must hold the agent credential token.", file=sys.stderr)
+        return 1
+
+    try:
+        resp = client.post(
+            "/api/v1/agents/renew",
+            extra_headers={"Authorization": f"Bearer {token}"},
+        )
+    except APIClientError as e:
+        print(f"Error: renewal refused: {e}", file=sys.stderr)
+        if "expired" in str(e).lower():
+            print(
+                "The credential's own lifetime has passed — the re-grant ceremony is required: "
+                "run `venya agent mint` with the owner's FIDO2 keypress.",
+                file=sys.stderr,
+            )
+        return 1
+
+    cred = resp["credential"]
+    # The new token lands here, 0600, through the same restricted-fd idiom mint uses for keys.
+    fd = os.open(cred_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(cred["token"] + "\n")
+    os.chmod(cred_path, 0o600)
+
+    print(f"Renewed: agent {resp['agent_id']} ({resp['agent_name']})")
+    print(f"  new credential written to {cred_path} (0600) — the old token is superseded")
+    print(
+        f"  issued: {cred['issued_at']}  expires: {cred['expires_at']} "
+        "(own 15-minute clock — renew before it passes)"
+    )
+    return 0
 
 
 def cmd_agent_mint(client: APIClient, args: Any) -> int:
@@ -6738,11 +6800,11 @@ def cmd_agent_mint(client: APIClient, args: Any) -> int:
     print(f"  attestation verified: {att['verified']} at {att['attested_at']}")
     print(f"  challenged:          {att['challenge']}")
     print(f"  anchor session:     {att['anchor_session_id']} (token jti {att['anchor_token_jti']})")
-    print("Agent credential — shown ONCE; carry it to the agent host (the server never returns it again):")
-    print(f"  token:              {cred['token']}")
     print(
-        f"  derived expiry:     {cred['expires_at']} (fixed at mint from the owning session; a session refresh does not extend it)"
+        "Agent credential — shown ONCE; carry it to the agent host once (`venya agent renew` on that host keeps it alive):"
     )
+    print(f"  token:              {cred['token']}")
+    print(f"  credential expiry:  {cred['expires_at']} (own 15-minute clock — renew before it passes)")
     print(f"  owning session:     {cred['owning_session_id']}")
     print(f"Host private key written: {key_out} (0600) — it never leaves this machine.")
     return 0

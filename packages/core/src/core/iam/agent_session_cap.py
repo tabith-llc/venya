@@ -23,15 +23,19 @@ happens in this file. A reader that expects a gate here is looking in the wrong 
 THE RELATION, AND WHERE THE UPPER BOUND IS ENFORCED. R1.6 states
 ``skew tolerance <= cap <= credential lifetime``. The lower bound is checkable at write time and is
 checked on every write. The UPPER bound became checkable when #743 introduced the agent credential
-type with a real lifetime: ``AgentCredential.expires_at`` is the derived lifetime — the owning
-session's expiry at mint, fixed there (Decision 4 of R-3334). Because that lifetime is derived
+type with a real lifetime: ``AgentCredential.expires_at`` is the credential's OWN clock —
+``issued_at`` + the lifetime constant, set at issuance and re-set at every renewal (PB-367
+agent-renew un-chained it from the owning session's expiry; R-3334 Decision 4's derived-lifetime
+wording is superseded for this attribute, the anchor columns staying as grant evidence). Because
+that lifetime is derived
 PER CREDENTIAL rather than a deployment constant, the upper bound is enforced at the door, not at
 write time: the C-1 admission check
 (``packages/server/src/server/routes/executors.py``) refuses an agent admission unless
-``session live AND now < derived expiry AND now < cap`` — the effective ceiling is
-``min(cap, derived lifetime)``, so a credential whose session died young is refused at its derived
-expiry even while the cap still has hours left, and the cap never silently widens a derived
-lifetime.
+``binding verified AND owning-session row present AND grantor active AND now < the credential's
+own expiry AND now < cap`` — the effective ceiling is
+``min(cap, own lifetime)``, so a credential past its own clock is refused at that expiry even while
+the cap still has hours left, and the cap never silently widens a
+credential's own lifetime.
 
 THE READ IS FAIL-CLOSED, AND THE DIRECTION IS DELIBERATE. An absent row is the normal pre-ceremony
 state, so it answers the default. A row whose bytes will not decode, or whose value is not a positive

@@ -261,8 +261,9 @@ def test_no_require_role_route_is_executor_reachable():
         "/api/v1/secrets",
         "/api/v1/secrets/{key}",
         "/api/v1/secrets/{key}/metadata",
-        # #743 adjudicated before landing: the agent mint and renew are the grantor's own
-        # human ceremonies (constraint 2 — the human act stays human), state-changing
+        # #743 adjudicated before landing: the agent mint is the grantor's own
+        # human ceremony (constraint 2 — the human act stays human); renewal is
+        # agent-initiated under PB-367 agent-renew — both state-changing
         # authorization acts on the same read-write tier that creates a session. Neither
         # path is executor-reachable (the predicate above names the executor surface),
         # and the offender check below still proves it.

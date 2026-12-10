@@ -965,7 +965,8 @@ class SessionMiddleware(BaseHTTPMiddleware):
             # to the agent registry before the 401: an agent credential is a distinct credential
             # type presented at the same door (AC-D — the authorization decision distinguishes
             # AGENT from OWNER at the same route, with no per-request ceremony). Identification
-            # ONLY — every admission decision (session live, derived expiry, cap) belongs to the
+            # ONLY — every admission decision (grant standing, supersession, the
+            # credential's own expiry, cap) belongs to the
             # C-1 check at the route, which carries the named refusal family; a credential that
             # exists is identified even when expired, so the refusal reads as EXPIRY on the
             # operator-visible face instead of a generic 401.
@@ -1312,15 +1313,16 @@ class SessionMiddleware(BaseHTTPMiddleware):
         (its scope is the grantor's scope by construction, and ``require_role``
         re-reads the grantor's standing live at every call, so a grantor who lost
         the role is refused at the next admission), while the C-1 check at the
-        route polices the agent-ness itself (session live, derived expiry, cap)
+        route polices the agent-ness itself (grant standing, supersession, the
+        credential's own expiry, cap)
         with the named refusal family. Returns None when the token names no agent
         credential — dispatch then answers the shipped 401, unchanged.
 
-        IDENTIFICATION ONLY, on purpose: expiry, session liveness and the cap are
-        the C-1 check's decisions, and a refusal that reads as EXPIRY on the
+        IDENTIFICATION ONLY, on purpose: the credential's own expiry, the grant's standing
+        and the cap are the C-1 check's decisions, and a refusal that reads as EXPIRY on the
         operator-visible face (PB-367 (c) §4.1's hard constraint) needs the
         credential to REACH the door check. A credential that exists is identified
-        even when its derived lifetime has passed; the door refuses it with the
+        even when its own lifetime clock has passed; the door refuses it with the
         reason, the metric and the audit row.
 
         FAIL-CLOSED: any exception while consulting the registry refuses

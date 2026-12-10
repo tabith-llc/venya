@@ -101,6 +101,7 @@ the path named, and no built-in server URL is printed in its place.
   - [`venya config clear-token`](#venya-config-clear-token)
 - [`venya agent`](#venya-agent) *(group)*
   - [`venya agent mint`](#venya-agent-mint)
+  - [`venya agent renew`](#venya-agent-renew)
 - [`venya credential`](#venya-credential) *(group)*
   - [`venya credential list`](#venya-credential-list)
   - [`venya credential add`](#venya-credential-add)
@@ -1598,6 +1599,7 @@ venya agent
 Subcommands:
 
 - [`venya agent mint`](#venya-agent-mint) — Authorise a named agent: generate its host key, answer the attestation challenge, print the verified binding
+- [`venya agent renew`](#venya-agent-renew) — Renew this agent's own credential from core — run on the agent's host; the new token lands here
 
 ### `venya agent mint`
 
@@ -1617,6 +1619,24 @@ venya agent mint --name NAME --posture {plain-disk|encrypted-volume|hardware-bac
 
 ```bash
 venya agent mint --name backup-bot --posture plain-disk --key-out agent-key.pem  # authorise a named agent: generate its host key on this machine, answer the attestation challenge, print the verified binding
+```
+
+### `venya agent renew`
+
+Renew this agent's own credential from core — run on the agent's host; the new token lands here
+
+```
+venya agent renew --credential CREDENTIAL
+```
+
+| Argument | Required | Type / choices | Default | Description |
+|----------|----------|----------------|---------|-------------|
+| `--credential` | **yes** | string | — | The file holding the agent credential token; the renewed token is written back to it (0600) |
+
+**Examples**
+
+```bash
+venya agent renew --credential agent-cred  # renew this agent's own credential from core — run on the agent's host; the new token is written back to the credential file (0600)
 ```
 
 ## `venya credential`

@@ -114,7 +114,7 @@ def test_mint_refuses_an_existing_key_out_path(tmp_path, capsys):
 def test_mint_prints_the_verified_binding(tmp_path, capsys):
     """The ceremony's whole point: the key is generated HERE at 0600, the server-issued
     message is signed with it, and the verified binding prints — the evidence face beside
-    the credential whose expiry is fixed at mint."""
+    the credential whose expiry is its own 15-minute clock."""
     client = _FakeClient()
     args = _args(tmp_path)
     rc = cmd_agent_mint(client, args)
@@ -123,7 +123,7 @@ def test_mint_prints_the_verified_binding(tmp_path, capsys):
     assert "attestation verified: True" in out
     assert "challenge-nonce" in out
     assert "jti-grantor-1" in out
-    assert "fixed at mint" in out
+    assert "own 15-minute clock" in out
     assert "shown ONCE" in out
     # The key was written 0600 and is a real private key.
     key_path = tmp_path / "agent-key.pem"

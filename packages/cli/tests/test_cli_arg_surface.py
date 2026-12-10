@@ -307,7 +307,10 @@ EXPECTED_SUBCOMMAND_COUNTS: dict[tuple[str, ...], int] = {
     ("credential",): 3,
     # #743: new nesting level — one leaf today, `mint`. A second verb at this level moves this
     # count on purpose.
-    ("agent",): 1,
+    # 1→2 at PB-367 agent-renew: `agent renew` added — the agent's own credential renews itself
+    # from core on its host (deliberate interlock update, cli-reference regenerated and its
+    # EXAMPLES entry added in the same commit).
+    ("agent",): 2,
 }
 
 

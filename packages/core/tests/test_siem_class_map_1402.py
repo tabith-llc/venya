@@ -43,7 +43,9 @@ _SCOPED = ["packages/server/src", "packages/core/src", "packages/executor/src"]
 
 #: Names the ledger writes and this map deliberately does NOT assign: suppressed by the rule above and named by
 #: `audit_suppressed`. #743 parked FOUR: the agent attestation door (#743) gained four ledger writers — the
-#: ceremony pair (mint, renewal challenge), the issuance row, and the C-1 admission refusal. Which class an
+#: ceremony pair (mint, credential renewal — the renewal writer arrived as `agent_renewal_challenged` and was
+#: renamed `agent_credential_renewed` by PB-367 agent-renew when renewal became credential-borne), the issuance
+#: row, and the C-1 admission refusal. Which class an
 #: authorization ceremony or a door refusal ships is a ruling (R-2963 cl.1 keeps an assignment and its reason
 #: together; R-3027's adoption of the three late names is the precedent), so the builder names them here and on
 #: the schema page and they ship no bytes until their class is ruled. The operator-alerting half of the refusal
@@ -51,7 +53,7 @@ _SCOPED = ["packages/server/src", "packages/core/src", "packages/executor/src"]
 #: Empty before #743 — R-3027 cl.3 had adopted all three of its names onto `security`.
 PARKED: set[str] = {
     "agent_minted",
-    "agent_renewal_challenged",
+    "agent_credential_renewed",
     "agent_credential_issued",
     "agent_admission_refused",
 }

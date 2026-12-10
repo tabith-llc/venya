@@ -82,7 +82,7 @@ ORPHANS = {
 #: ruled exemptions are unchanged and the count cell below is what makes a new exemption impossible.
 # 43→44 at leg 2174: `AdminRestoreNameRequest` is the mint road's own request model (`iid 846`,
 # R-3221) — it carries a name and nothing else, and `extra="forbid"` is why it must be counted here.
-EXPECTED_DEFINED_REQUEST_MODELS = 47  # 44→47 at #743: AgentMintRequest, AgentRenewRequest, AgentRedeemRequest — the ceremony's three bodies, each extra=forbid (#357)
+EXPECTED_DEFINED_REQUEST_MODELS = 46  # 44→47 at #743: AgentMintRequest, AgentRenewRequest, AgentRedeemRequest — the ceremony's three bodies, each extra=forbid (#357). 47→46 at PB-367 agent-renew: AgentRenewRequest is gone — renewal is bearer-borne (the credential the middleware names IS the body), so the door takes no request model.
 
 
 def _route_modules():
@@ -189,7 +189,9 @@ def test_inventory_count_pin():
     # 43→46 at #743: the agent ceremony's three request models join the forbid-shipped set —
     # a mint/renew/redeem body carries exactly its named fields, and a stray key is refused at
     # validation rather than quietly ignored (the repo-wide extra=forbid ruling, #357).
-    assert len(forbidden) == 46, f"forbidden defined models: {len(forbidden)} != 46 (post-#743)"
+    # 46→45 at PB-367 agent-renew: AgentRenewRequest leaves the set — renewal is bearer-borne,
+    # the credential the middleware names IS the proof, so the door carries no body to forbid.
+    assert len(forbidden) == 45, f"forbidden defined models: {len(forbidden)} != 45 (post-PB-367 agent-renew)"
 
 
 def test_orphan_flag_still_listed():

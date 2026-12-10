@@ -1189,6 +1189,16 @@ def create_parser() -> argparse.ArgumentParser:
         "and never leaves it; only its public half is registered in the binding",
     )
 
+    agent_renew_parser = agent_sub.add_parser(
+        "renew",
+        help="Renew this agent's own credential from core — run on the agent's host; the new token lands here",
+    )
+    agent_renew_parser.add_argument(
+        "--credential",
+        required=True,
+        help="The file holding the agent credential token; the renewed token is written back to it (0600)",
+    )
+
     credential_parser = subparsers.add_parser("credential", help="Manage credentials (security keys)")
     credential_sub = credential_parser.add_subparsers(dest="credential_command")
 

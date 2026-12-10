@@ -1839,10 +1839,12 @@ async def create_execution_session(
     # live path today (:1417, :1437, :1442, :1465, :1479). Kept in-body so the
     # 403-not-500 contract does not depend on dependency ordering.
     require_user_identity(auth_user)
-    # #743 C-1 admission (refs #743, PB-367 C-1): an AGENT caller is admitted only
-    # while its binding is attested, its owning session is live, and both the
-    # derived expiry and the deployment cap still hold. Fail-closed, named refusal
-    # family, audit row on refusal. A human caller returns before any read.
+    # #743 C-1 admission (refs #743, PB-367 C-1; composition amended by PB-367
+    # agent-renew): an AGENT caller is admitted only while its binding is attested,
+    # its credential is not superseded, its owning-session ROW stands and the grantor is
+    # active, and both the credential's OWN expiry and the deployment cap still hold.
+    # Fail-closed, named refusal family, audit row on refusal. A human caller returns
+    # before any read.
     _c1_agent_admission(request, db, auth_user, "dial/create-session")
     from core.iam.models import ExecutionSession, Executor, SessionSecret
 
@@ -2678,6 +2680,11 @@ def _relay_detail_shape(detail: object) -> str:
 #   Decision 4 — the credential's expires_at is DERIVED from the owning session's expiry
 #       at mint and fixed there; C-1 is session live AND now < derived expiry AND
 #       now < cap; the effective ceiling is min(cap, derived lifetime).
+#       AMENDED by PB-367 agent-renew (the settled design, decisions.md ~21:0xZ):
+#       expires_at is the credential's OWN clock — issued_at + the lifetime constant, set
+#       at issuance and re-set at every renewal; C-1 reads the owning session's ROW
+#       EXISTENCE (revocation deletes it — the kill switch) and the grantor's active state,
+#       never the session's liveness; the ceiling is min(cap, own lifetime).
 # ---------------------------------------------------------------------------------------
 
 #: The posture closed set — the same four literals the registry's CHECK constraint names
@@ -2692,6 +2699,12 @@ _AGENT_POSTURE_CLASSES: tuple[str, ...] = (
 #: b1: the enrollment token is SHORT-lived. Ten minutes matches the execution-session TTL
 #: precedent already in this file; the ceremony completes or the token dies.
 _AGENT_ENROLLMENT_TTL = timedelta(minutes=10)
+
+#: PB-367 agent-renew: the credential's OWN lifetime clock — set at issuance (redemption) and
+#: re-set at every renewal, no longer the anchor session's expiry. The settled word (decisions.md,
+#: ~21:0xZ): "15 mins sounds reasonable. do it." — the fix is the UN-CHAINING plus agent-initiated
+#: renewal, NOT a longer lifetime: the credential stays short-lived on the harness box.
+_AGENT_CREDENTIAL_LIFETIME = timedelta(minutes=15)
 
 #: The attestation message the host key signs: domain-separated, bound to the agent and to
 #: the server-issued nonce. Signing anything else proves nothing about THIS redemption.
@@ -2797,14 +2810,6 @@ class AgentMintRequest(BaseModel):
         return v
 
 
-class AgentRenewRequest(BaseModel):
-    """Request body for POST /agents/renew — a fresh ceremony on an existing principal."""
-
-    model_config = {"extra": "forbid"}
-
-    agent_id: str = Field(..., min_length=1, max_length=64, description="The registry row to renew")
-
-
 class AgentRedeemRequest(BaseModel):
     """Request body for POST /agents/redeem — the host answers the challenge.
 
@@ -2821,17 +2826,17 @@ class AgentRedeemRequest(BaseModel):
 
 
 def _agent_ceremony_guard(auth_user: dict) -> None:
-    """Mint and renew are HUMAN acts (constraint 2: the human act stays human).
+    """Mint is a HUMAN act (constraint 2: the human act stays human).
 
     An agent credential acts as its grantor at the role gate — that is the derived
-    authority this feature rules — so the ceremony routes refuse the agent plane
-    explicitly here: a renewal presented by the agent's own credential is "renewal
-    without the same proof", and the proof is the grantor's own session.
+    authority this feature rules — so the mint route refuses the agent plane explicitly
+    here. Renewal is no longer behind this guard: PB-367 agent-renew made renewal the
+    agent's OWN act with its own credential, and the renew route gates its plane itself.
     """
     if auth_user.get("actor_type") == "agent":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Agent credentials cannot mint or renew — the ceremony is the grantor's own human act",
+            detail="Agent credentials cannot mint — the ceremony is the grantor's own human act",
         )
 
 
@@ -2935,52 +2940,79 @@ async def mint_agent(
 
 @router.post("/agents/renew")
 async def renew_agent(
-    req: AgentRenewRequest,
     request: Request,
     db: Session = Depends(get_db),
     auth_user: dict = Depends(require_role("read-write")),
 ) -> dict:
-    """Renewal is a fresh ceremony (c1): the grantor's own session, a new challenge, and
-    the host key re-proving the SAME binding at redemption.
+    """Renewal is the AGENT'S OWN ACT with its own credential (PB-367 agent-renew).
 
-    The verified bit is NOT reset here — a renewal that is never answered must not lock
-    out the credential that already stands; the redeem below re-proves the key (the
-    re-presented public key must hash to the registered fingerprint: d1 §4's no-silent-
-    re-binding) and answers the NEW nonce, so a replayed proof from the old ceremony is
-    refused. A different host key requires a new mint — a new ceremony.
+    The agent presents its current credential — the bearer the middleware identified, named
+    here as ``agent_credential_id``. The shipped C-1 admission check runs at this door
+    (site ``agents/renew``) and answers whether the grant is in force and the credential
+    usable: verified binding, owning-session ROW present (revocation deletes it — the kill
+    switch stays live), grantor user active, before the credential's OWN expiry, under the
+    cap, and not superseded. Only when that check passes does core re-issue: a fresh
+    credential on a fresh lifetime clock, the presented one stamped superseded, the
+    registry row UNTOUCHED — no re-anchor, no re-challenge. The old ceremony made the host
+    key re-prove the binding at redemption; this door proves possession of the credential,
+    and a different host key still requires a new mint.
+
+    A human caller is refused here: the grantor's surface is the mint ceremony. At or after
+    the credential's own expiry the same C-1 arm refuses with the expiry sentence — the
+    re-grant ceremony (the owner's keypress) is the repair, never a late renewal.
     """
     require_user_identity(auth_user)
-    _agent_ceremony_guard(auth_user)
-
-    agent = db.query(Agent).filter(Agent.agent_id == req.agent_id).first()
-    if agent is None:
-        raise HTTPException(status_code=404, detail="Agent not found")
-    if agent.grantor_user_id != auth_user["user_id"]:
+    if auth_user.get("actor_type") != "agent":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the grantor whose ceremony authorised this agent may renew it",
+            detail="Renewal is the agent's own act with its own credential — a human re-grant is a new mint ceremony",
         )
-    owner = _mint_anchor(db, auth_user)
-    now = datetime.now(UTC)
 
-    # A renewal re-anchors: the new credential's derived lifetime comes from the session
-    # presented at THIS ceremony (Decision 4 — re-mint is the ceremony).
-    agent.anchor_session_id = owner.id
-    agent.anchor_token_jti = owner.access_token_jti
-    agent.anchor_session_expires_at = _as_utc(owner.expires_at)
-    token = _issue_ceremony_token(db, agent, now)
+    # Grant-in-force and credential-usable IS the shipped door check: one composition, one
+    # refusal family, one audit trail — the renew door adds no second opinion.
+    _c1_agent_admission(request, db, auth_user, "agents/renew")
+
+    now = datetime.now(UTC)
+    cred = db.query(AgentCredential).filter(AgentCredential.id == auth_user.get("agent_credential_id")).first()
+    if cred is None:
+        # C-1 read this row seconds ago in the same session; a row gone now is a state the
+        # door cannot re-issue from — refuse, never guess.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The presenting credential row is no longer readable — run the re-grant ceremony",
+        )
+    agent = db.query(Agent).filter(Agent.id == cred.agent_pk).first()
+    if agent is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The credential's registry row is gone — run the re-grant ceremony",
+        )
+
+    renewed = AgentCredential(
+        agent_pk=agent.id,
+        token=get_secure_token(32),
+        issued_at=now,
+        # The OWN clock: set at this renewal, independent of any session's state.
+        expires_at=now + _AGENT_CREDENTIAL_LIFETIME,
+        # The anchor evidence carries forward unchanged — the grant ceremony's record.
+        owning_session_id=cred.owning_session_id,
+        owning_token_jti=cred.owning_token_jti,
+    )
+    cred.superseded_at = now
+    db.add(renewed)
+    db.flush()
     db.add(
         AuditEvent(
-            event_type="agent_renewal_challenged",
-            user_id=auth_user["user_id"],
-            actor_type="human",
+            event_type="agent_credential_renewed",
+            user_id=agent.grantor_user_id,
+            actor_type="agent",
+            actor_agent_id=agent.agent_id,
             fields={
                 "agent_id": agent.agent_id,
-                "anchor_session_id": owner.id,
-                "anchor_token_jti": owner.access_token_jti,
-                "enrollment_expires_at": (
-                    agent.enrollment_expires_at.isoformat() if agent.enrollment_expires_at else None
-                ),
+                "credential_id": renewed.id,
+                "superseded_credential_id": cred.id,
+                "issued_at": renewed.issued_at.isoformat(),
+                "expires_at": renewed.expires_at.isoformat(),
             },
             timestamp=now,
         )
@@ -2991,12 +3023,12 @@ async def renew_agent(
         "agent_id": agent.agent_id,
         "agent_name": agent.agent_name,
         "grantor_user_id": agent.grantor_user_id,
-        "posture_class": agent.posture_class,
-        "keypair_fingerprint": agent.keypair_fingerprint,
-        "enrollment_token": token,
-        "enrollment_expires_at": agent.enrollment_expires_at.isoformat() if agent.enrollment_expires_at else None,
-        "challenge": agent.attestation_challenge,
-        "attestation_message": _attestation_message(agent.agent_id, agent.attestation_challenge),
+        "credential": {
+            "token": renewed.token,
+            "issued_at": renewed.issued_at.isoformat(),
+            "expires_at": renewed.expires_at.isoformat(),
+            "superseded_credential_id": cred.id,
+        },
     }
 
 
@@ -3012,8 +3044,9 @@ async def redeem_agent(
     Public by design (the middleware's PUBLIC_PATHS): the enrollment token IS the
     credential for this one call — single-use, hashed at rest, ten minutes, bound to one
     registry row. The agent host never holds the owner's session (constraint 1). The
-    credential issued here carries the DERIVED lifetime fixed at mint from the anchor —
-    a redemption does not re-derive it (Decision 4).
+    credential issued here carries its OWN lifetime clock — issued_at + the lifetime
+    constant (PB-367 agent-renew un-chained it from the anchor; the anchor columns remain
+    as the grant ceremony's evidence).
     """
     now = datetime.now(UTC)
     agent = db.query(Agent).filter(Agent.enrollment_token_hash == _hash_enrollment_token(req.enrollment_token)).first()
@@ -3053,12 +3086,13 @@ async def redeem_agent(
             detail="Attestation signature does not verify against the challenged nonce — refusing to attest",
         )
 
-    # Fail-closed on the anchor: an issuance without a complete mint anchor would mint a
-    # credential with no derived lifetime and no session to check — refuse, never guess.
+    # Fail-closed on the anchor: an issuance without a complete mint anchor would leave the
+    # credential no owning-session row for the C-1 check to read and no evidence to read
+    # back — refuse, never guess.
     if agent.anchor_session_id is None or agent.anchor_token_jti is None or agent.anchor_session_expires_at is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Registry row carries no mint anchor — refusing to issue a credential with no derived lifetime",
+            detail="Registry row carries no mint anchor — refusing to issue a credential with no owning-session row for the door to check",
         )
 
     # ATTEST: the evidence face is written in the same transaction as the verified bit.
@@ -3070,9 +3104,11 @@ async def redeem_agent(
         agent_pk=agent.id,
         token=get_secure_token(32),
         issued_at=now,
-        # Decision 4: the DERIVED lifetime — the owning session's expiry AT MINT, fixed
-        # there. A later session refresh never moves it; re-mint is the ceremony.
-        expires_at=_as_utc(agent.anchor_session_expires_at),
+        # PB-367 agent-renew: the credential's OWN clock — set at issuance, re-set at every
+        # renewal. The anchor session's expiry no longer derives it; the anchor stays as the
+        # grant ceremony's evidence, and C-1 reads the owning-session ROW's existence (the
+        # kill switch), never its liveness.
+        expires_at=now + _AGENT_CREDENTIAL_LIFETIME,
         owning_session_id=agent.anchor_session_id,
         owning_token_jti=agent.anchor_token_jti,
     )
@@ -3130,8 +3166,13 @@ def _agent_refusal_detail(reason: str, expires_at: datetime | None = None, cap: 
     the host, and a rebuild changes the key and invalidates the credential further.
     """
     if reason == "derived_expiry":
-        when = expires_at.strftime("%Y-%m-%d %H:%M UTC") if expires_at is not None else "its mint-time bound"
+        when = expires_at.strftime("%Y-%m-%d %H:%M UTC") if expires_at is not None else "its issuance-time bound"
         return f"Agent authorization expired on {when}; a new ceremony at the workstation is required."
+    if reason == "superseded":
+        return (
+            "Agent admission refused: this credential was superseded by a newer renewal — present the "
+            "newest credential; if it is lost, a new ceremony at the workstation is required."
+        )
     if reason == "cap_exceeded":
         cap_s = f" ({int(cap.total_seconds())}s)" if cap is not None else ""
         return (
@@ -3140,11 +3181,15 @@ def _agent_refusal_detail(reason: str, expires_at: datetime | None = None, cap: 
         )
     if reason == "session_absent":
         return (
-            "Agent admission refused: the owning session record is absent — refusing fail-closed; "
+            "Agent admission refused: the owning session record is absent — the grant was revoked "
+            "(logout or user deletion removes the row) or the row was purged; refusing fail-closed; "
             "a new ceremony at the workstation is required."
         )
     if reason == "session_dead":
-        return "Agent admission refused: the owning session is no longer live (expired, or its user is not active)."
+        return (
+            "Agent admission refused: the grantor user is no longer active (disabled, pending, or "
+            "gone); a new ceremony at the workstation is required."
+        )
     if reason == "binding_unverified":
         return (
             "Agent admission refused: the credential's attestation binding is not verified — "
@@ -3205,16 +3250,20 @@ def _record_agent_refusal_audit(
 
 
 def _c1_agent_admission(request: Request, db: Session, auth_user: dict, site: str) -> None:
-    """The C-1 admission check (refs #743, PB-367 C-1 / R-3334 Decision 3+4).
+    """The C-1 admission check (refs #743, PB-367 C-1 / R-3334 Decision 3+4; composition
+    amended by PB-367 agent-renew under the settled design (decisions.md ~21:0xZ)).
 
     For an AGENT caller this door admits the act only while ALL of hold:
 
-        session live  AND  now < derived expiry  AND  now < cap
+        binding verified  AND  not superseded  AND  owning-session row present
+        AND  grantor user active  AND  now < the credential's OWN expiry  AND  now < cap
 
-    — the effective ceiling is min(cap, derived lifetime), and liveness is CHECKED, not
-    assumed: the owning session row is read at every contact, so a session revoked or
-    idle-expired an hour after mint shortens the agent's reach at the next door contact
-    even though the derived timestamp alone would not (Decision 4 condition 2).
+    — the effective ceiling is min(cap, the credential's own lifetime). The session-liveness
+    probe Decision 4 condition 2 mandated is REMOVED by that same settled design: the door
+    reads the owning session's EXISTENCE (revocation deletes the row — the kill switch stays
+    live, and absence still refuses fail-closed) and the grantor's active state; the session's
+    idle expiry no longer ends the agent's reach. The credential's own clock (issued_at + the
+    lifetime constant, re-set at every renewal) is what bounds it.
 
     FAIL-CLOSED, in the ruling's own words: when the door cannot consult the session
     state — core unreachable, session record absent — the check REFUSES. Every refusal
@@ -3225,8 +3274,8 @@ def _c1_agent_admission(request: Request, db: Session, auth_user: dict, site: st
     nothing on the human plane.
 
     The residual this composition does NOT close, named per Decision 4 condition 3:
-    between admission checks an agent under a dead session lives until its next door
-    contact — zeroing that window is a revocation-propagation question for its own row,
+    between admission checks a revoked agent lives until its next door contact — zeroing
+    that window is a revocation-propagation question for its own row (#910 / PB-367 C-4),
     never smuggled into this check.
     """
     if auth_user.get("actor_type") != "agent":
@@ -3259,26 +3308,18 @@ def _c1_agent_admission(request: Request, db: Session, auth_user: dict, site: st
             )
             if not evidence_complete:
                 reason = "binding_unverified"
+            elif cred.superseded_at is not None:
+                # PB-367 agent-renew rotation: a renewal re-issues from the credential it
+                # presents and stamps it here; only the newest credential is admitted.
+                reason = "superseded"
             else:
                 owner = db.get(IamSession, cred.owning_session_id)
                 if owner is None:
                     reason = "session_absent"
                 else:
-                    from core.iam.session_manager import SessionManager, is_user_active
+                    from core.iam.session_manager import is_user_active
 
-                    from ..session_gate_config import build_core_session_config
-
-                    manager = SessionManager(db, build_core_session_config(request.app.state.config))
-                    # #342: SQLite rows read back naive; check_expiry compares created_at and
-                    # expires_at against an aware `now`. The probe is a transient row carrying
-                    # the two normalized instants — an aware/naive comparison must never
-                    # TypeError into the fail-closed arm — and the mapped row is never dirtied,
-                    # so the refusal path's audit commit carries no session-row write with it.
-                    probe = IamSession(
-                        created_at=_as_utc(owner.created_at),
-                        expires_at=_as_utc(owner.expires_at),
-                    )
-                    if not manager.check_expiry(probe) or not is_user_active(owner.user):
+                    if not is_user_active(owner.user):
                         reason = "session_dead"
                     else:
                         expires_at = _as_utc(cred.expires_at)

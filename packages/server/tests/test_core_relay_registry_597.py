@@ -802,8 +802,9 @@ class TestMigrationAndModelAgree:
         # migration landed. 040 -> 041 (#684 admin credential registry)
         # -> 042 (#689 relay CN column-comment scrub) -> 043 (PB-597T2 revocation epoch
         # counter) -> 044 (#670 init supersede-churn cap counter on users)
-        # -> 045 (#743 agent attestation registry, its credential type, audit actor columns).
-        assert heads == ["045"], f"the version tree has more than one head: {heads}"
+        # -> 045 (#743 agent attestation registry, its credential type, audit actor columns)
+        # -> 046 (PB-367 agent-renew: the superseded rotation column on agent_credentials).
+        assert heads == ["046"], f"the version tree has more than one head: {heads}"
 
 
 def core_alembic_dir() -> str:

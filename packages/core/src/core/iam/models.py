@@ -1039,7 +1039,7 @@ class Agent(Base):
     anchor_session_expires_at = Column(
         DateTime(timezone=True),
         nullable=True,
-        comment="The owning session's expires_at AS OF MINT — the derived-lifetime source, fixed at mint (Decision 4: a later session refresh does NOT extend the agent; re-mint is the ceremony)",
+        comment="The owning session's expires_at AS OF MINT — EVIDENCE of the grant ceremony only. PB-367 agent-renew (refs the filed iid) un-chained the credential lifetime: the credential now carries its OWN clock (issued_at + the lifetime constant), so this column no longer derives anything; it stays readable back as what the ceremony saw",
     )
 
     # --- the verified binding's evidence face ---
@@ -1066,17 +1066,22 @@ class AgentCredential(Base):
     attested one would split the record; this one splits nothing.
 
     The bearer ``token`` follows the sessions-plane shape (the value a door lookup matches on,
-    returned once at issuance). ``expires_at`` is the DERIVED lifetime — the owning session's
-    expiry at mint, fixed there (Decision 4) — and ``issued_at`` anchors the cap check
-    (``now < issued_at + cap``). The C-1 admission check composes both with the session's live
-    state: effective ceiling is min(cap, derived lifetime), liveness CHECKED not assumed.
+    returned once at issuance). ``expires_at`` is the credential's OWN lifetime clock —
+    ``issued_at`` + the lifetime constant, set at issuance and re-set at every renewal
+    (PB-367 agent-renew un-chained it from the anchor session's expiry; the anchor columns
+    remain as grant evidence). ``issued_at`` anchors the cap check (``now < issued_at + cap``).
+    The C-1 admission check composes the credential's own state with the grant's standing: the
+    owning session ROW must exist (revocation deletes it — the kill switch) and the grantor user
+    must be active; session idle expiry no longer ends the credential's reach.
 
     ``owning_session_id`` / ``owning_token_jti`` are FK-free by the same C-2 reasoning as the
     registry's anchor columns: the C-1 check refuses when the session record is ABSENT
     (fail-closed), and a cascade would erase the row that proves the agent existed under it.
 
-    No revocation column, deliberately — the epoch-census law (043) and PB-367 C-4 put the agent
-    revocation arm in the leg that also adds its trigger.
+    ``superseded_at`` is ROTATION bookkeeping, not a revocation surface: a renewal stamps the
+    credential it re-issues from, and only the newest credential is admitted and renews. It is
+    deliberately NOT named ``revoked_at`` and enters no revocation census — the epoch-census law
+    (043) and PB-367 C-4 still put the agent REVOCATION arm in the leg that also adds its trigger.
     """
 
     __tablename__ = "agent_credentials"
@@ -1103,7 +1108,7 @@ class AgentCredential(Base):
     expires_at = Column(
         DateTime(timezone=True),
         nullable=False,
-        comment="The DERIVED lifetime, fixed at mint from the owning session's expiry at that moment (Decision 4). Never moved by a session refresh; re-mint is the ceremony",
+        comment="The credential's OWN lifetime clock: issued_at + the lifetime constant, set at issuance and re-set at every renewal (PB-367 agent-renew). No session refresh or idle expiry moves it; at/after it, the re-grant ceremony is required",
     )
     owning_session_id = Column(
         Integer,
@@ -1114,4 +1119,9 @@ class AgentCredential(Base):
         String(64),
         nullable=False,
         comment="The session credential the binding was anchored to — evidence, readable back (NO FK, C-2 posture)",
+    )
+    superseded_at = Column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When a renewal re-issued from THIS credential — stamped, never a revocation (the C-4 arm is separate). NULL = the newest credential; only the newest is admitted and renews",
     )

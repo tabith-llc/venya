@@ -4,7 +4,7 @@
 # Change Date listed there, the work is available under MPL 2.0.
 # SPDX-License-Identifier: BUSL-1.1
 
-"""#743 — the agent attestation door: the C-1 admission check, its named refusal family,
+r"""#743 — the agent attestation door: the C-1 admission check, its named refusal family,
 and the mint/renew/redeem ceremony.
 
 TWO FACES, each with the instrument its claim needs:
@@ -20,16 +20,21 @@ refusal names one reason from the frozen vocabulary, increments
 venya_agent_admission_refusals_total, and writes its audit row in its own transaction.
 
 The CEREMONY face exercises the real mint/renew/redeem routes over the real store with the
-grantor's identity presented at the dependency seam (the test_executor_enrollment.py idiom —
+caller's identity presented at the dependency seam (the test_executor_enrollment.py idiom —
 the middleware's token validation is the shipped plane's own claim, witnessed by its own
 suite; a latent human-plane defect on the SQLite face is reported beside this file, not
-silent-fixed here). The ceremony cells carry Decisions 1, 2 and 4: the evidence face reads
-back, the challenge covers redemption AND renewal, the credential's lifetime is DERIVED from
-the anchor at mint and fixed there, and a refused redemption leaves the row UNATTESTED.
+silent-fixed here). The ceremony cells carry Decision 1, Decision 2 and PB-367 agent-renew:
+the evidence face reads back, the credential's lifetime is its OWN clock (set at issuance,
+re-set at every renewal), renewal is the AGENT'S OWN ACT with its credential (the
+grantor-session ceremony at the renew door is gone; the human caller is its paired
+negative), and a refused redemption leaves the row UNATTESTED.
 
 Door state for this leg: the diff touches no ``revocation_read.py`` line and no ``bounded_read``
-call site (re-derived at the tip: ``git diff <base>..HEAD | grep -c bounded_read`` reads 0), so
-the door-OFF SQLite face is evidence at this seam; the run names its state.
+call site, so the door-OFF SQLite face is evidence at this seam; the run names its state. The
+re-derive predicate is ``git diff <base>..HEAD -- 'packages/*/src' | grep -c 'bounded_read\|revocation_read'``
+scoped to SOURCE — this file's own docstring quotes the predicate, so a whole-diff grep reads
+this paragraph, not a call site (measured at PB-367 agent-renew: the unscoped count read 2 and
+both hits were this sentence; the src-scoped count reads 0).
 """
 
 from __future__ import annotations
@@ -318,8 +323,9 @@ def test_explicit_cap_row_refuses_when_exceeded():
 
 
 def test_derived_expiry_refuses_with_the_expiry_sentence():
-    """Decision 4's door half: now >= the derived lifetime refuses, and the wording is the
-    (c) §4.1 shape — EXPIRY plus the named repair — not a generic denial."""
+    """The door half of the expiry law (PB-367 agent-renew: the clock is the credential's
+    OWN): now >= its lifetime refuses, and the wording is the (c) §4.1 shape — EXPIRY plus
+    the named repair — not a generic denial."""
     db, engine = _session()
     try:
         _plant(db, cred_expires_at=datetime.now(UTC) - timedelta(seconds=1))
@@ -334,8 +340,9 @@ def test_derived_expiry_refuses_with_the_expiry_sentence():
 
 
 def test_a_live_session_does_not_rescue_an_expired_credential():
-    """The effective ceiling is min(cap, derived lifetime): the owning session is refreshed
-    and live, but the derived expiry is fixed at mint — the refusal does not move."""
+    """The effective ceiling is min(cap, the credential's own lifetime): the owning session
+    is live and long-lived, but the credential's OWN clock has passed — the refusal does not
+    move."""
     db, engine = _session()
     try:
         _plant(
@@ -368,16 +375,53 @@ def test_absent_session_record_refuses_fail_closed():
         engine.dispose()
 
 
-def test_dead_session_is_refused():
-    """Liveness is CHECKED, not assumed: the owning session expired an hour ago, so the
-    agent's reach ends at the next door contact even though its derived expiry still holds."""
+def test_idle_expired_session_no_longer_refuses():
+    """The un-chaining cell (PB-367 agent-renew, the settled design — the dogfood
+    failure fixed): the owning session IDLE-EXPIRED an hour ago, but its ROW stands and the
+    credential's own clock still holds — the door ADMITS. The agent's reach no longer ends
+    with the grantor's idle session; revocation (which DELETES the row) still does."""
     db, engine = _session()
     try:
         _plant(db, session_alive=False)
         resp = _bearer(_door_app(db), "agent-token-743").post("/api/v1/probe-c1")
+        assert resp.status_code == 200, (resp.status_code, resp.text)
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_grantor_user_inactive_is_refused():
+    """session_dead now names the grantor's standing: a disabled user's agent dies at the
+    next door contact even while the credential's own clock holds — the kill switch the
+    settled design keeps on the user plane."""
+    db, engine = _session()
+    try:
+        _plant(db)
+        db.query(User).filter(User.user_id == "grantor-1").first().status = "disabled"
+        db.commit()
+        resp = _bearer(_door_app(db), "agent-token-743").post("/api/v1/probe-c1")
         assert resp.status_code == 403
         assert _refusal_count(reason="session_dead") >= 1
         assert _fields(_refusal_rows(db)[0])["reason"] == "session_dead"
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_superseded_credential_is_refused_at_the_door():
+    """The rotation arm (PB-367 agent-renew): a credential a newer renewal re-issued from is
+    stamped superseded and refused HERE — only the newest bearer reaches a door."""
+    db, engine = _session()
+    try:
+        _plant(db)
+        cred = db.query(AgentCredential).first()
+        cred.superseded_at = datetime.now(UTC)
+        db.commit()
+        resp = _bearer(_door_app(db), "agent-token-743").post("/api/v1/probe-c1")
+        assert resp.status_code == 403
+        assert "superseded" in resp.json()["detail"].lower()
+        assert _refusal_count(reason="superseded") >= 1
+        assert _fields(_refusal_rows(db)[0])["reason"] == "superseded"
     finally:
         db.close()
         engine.dispose()
@@ -450,10 +494,11 @@ def test_unknown_bearer_still_answers_401():
         engine.dispose()
 
 
-def test_mint_and_renew_refuse_the_agent_plane():
-    """Constraint 2's paired negative: the ceremony is the grantor's own human act. An agent
-    credential presenting at mint or renew is refused — a renewal presented by the agent's
-    own credential is renewal without the same proof."""
+def test_mint_refuses_the_agent_plane():
+    """Constraint 2's paired negative STANDS for MINT: the grant ceremony is the human's
+    own act. An agent credential presenting at mint is refused. (Renewal is no longer behind
+    this guard — PB-367 agent-renew made it the agent's own act; its paired negative is the
+    human caller, beside the renewal cells.)"""
     db, engine = _session()
     try:
         _plant(db)
@@ -464,8 +509,6 @@ def test_mint_and_renew_refuse_the_agent_plane():
         )
         assert mint.status_code == 403
         assert "human act" in mint.json()["detail"].lower()
-        renew = client.post("/api/v1/agents/renew", json={"agent_id": "a" * 32})
-        assert renew.status_code == 403
     finally:
         db.close()
         engine.dispose()
@@ -474,7 +517,9 @@ def test_mint_and_renew_refuse_the_agent_plane():
 def test_refusal_family_vocabulary_is_closed_and_pinned():
     """Decision 3 condition 3: the label vocabulary is decided HERE, never added silently
     later (#654's re-split warning). A new reason or a new label is a ruling — this cell is
-    where the ruling shows."""
+    where the ruling shows. "superseded" was added by PB-367 agent-renew under the owner's
+    settled design (decisions.md ~21:0xZ): rotation stamps the credential a renewal
+    re-issued from."""
     assert metrics.AGENT_ADMISSION_REFUSAL_REASONS == (
         "binding_unverified",
         "session_absent",
@@ -483,6 +528,7 @@ def test_refusal_family_vocabulary_is_closed_and_pinned():
         "cap_exceeded",
         "cap_unreadable",
         "core_unavailable",
+        "superseded",
     )
     assert tuple(metrics.AGENT_ADMISSION_REFUSALS_TOTAL._labelnames) == ("site", "actor_type", "reason")
 
@@ -500,10 +546,11 @@ def _mint(client, name="ci-agent", posture="plain-disk", pem=None):
 
 
 def test_full_ceremony_mint_redeem_stores_the_evidence_face():
-    """Decisions 1+2+4 in one run: the mint captures the anchor (the session's expiry AT
-    THAT MOMENT), the host key answers the domain-separated challenge, the redemption stores
-    the evidence face in the same transaction as the verified bit, and the credential's
-    lifetime is DERIVED from the anchor — fixed there."""
+    """Decisions 1+2 in one run (PB-367 agent-renew amends Decision 4's lifetime half): the
+    mint captures the anchor (the session's expiry AT THAT MOMENT, kept as evidence), the
+    host key answers the domain-separated challenge, the redemption stores the evidence face
+    in the same transaction as the verified bit, and the credential carries its OWN clock —
+    issued_at + 15 minutes, NOT the anchor's expiry."""
     db, engine = _session()
     try:
         _, session = _plant_grantor(db)
@@ -533,9 +580,11 @@ def test_full_ceremony_mint_redeem_stores_the_evidence_face():
         assert agent.attestation_verified is True
         assert agent.attested_at is not None
         assert agent.attestation_challenge == body["challenge"]
-        # Decision 4: the credential's expiry IS the anchor's expiry at mint.
+        # PB-367 agent-renew: the credential's expiry is its OWN clock — issued + 15 min —
+        # NOT the anchor's expiry (the anchor stays as the grant ceremony's evidence).
         cred = db.query(AgentCredential).filter(AgentCredential.agent_pk == agent.id).one()
-        assert _as_utc(cred.expires_at) == _as_utc(anchor_expiry)
+        assert abs((_as_utc(cred.expires_at) - _as_utc(cred.issued_at)) - timedelta(minutes=15)) < timedelta(seconds=2)
+        assert _as_utc(cred.expires_at) != _as_utc(anchor_expiry)
         assert cred.owning_session_id == session.id
     finally:
         db.close()
@@ -543,9 +592,10 @@ def test_full_ceremony_mint_redeem_stores_the_evidence_face():
 
 
 def test_a_session_refresh_does_not_extend_the_credential():
-    """Decision 4 condition 1: the anchor is the token presented at mint. The owning session
-    refreshes into a longer life AFTER the mint — the credential's derived expiry does not
-    move; a longer reach requires re-mint."""
+    """PB-367 agent-renew: the credential's expiry is its OWN clock — issued_at + 15
+    minutes, set at issuance. The anchor session's expiry (fixed at mint, kept as evidence)
+    derives nothing: a session refresh after the mint moves neither the anchor evidence nor
+    the credential's expiry."""
     db, engine = _session()
     try:
         _, session = _plant_grantor(db, expires_in_hours=1)
@@ -564,9 +614,12 @@ def test_a_session_refresh_does_not_extend_the_credential():
         )
         assert redeem.status_code == 200, (redeem.status_code, redeem.text)
         agent = db.query(Agent).one()
+        # The anchor stays the mint-time evidence — the refresh does not move it.
         assert _as_utc(agent.anchor_session_expires_at) != _as_utc(session.expires_at)
         cred = db.query(AgentCredential).one()
-        assert _as_utc(cred.expires_at) == _as_utc(agent.anchor_session_expires_at)
+        # Its OWN clock: exactly the lifetime constant from issuance, and NOT the anchor's.
+        assert abs((_as_utc(cred.expires_at) - _as_utc(cred.issued_at)) - timedelta(minutes=15)) < timedelta(seconds=2)
+        assert _as_utc(cred.expires_at) != _as_utc(agent.anchor_session_expires_at)
     finally:
         db.close()
         engine.dispose()
@@ -600,37 +653,39 @@ def test_redeem_refuses_a_different_host_key():
         engine.dispose()
 
 
-def test_redeem_refuses_a_replayed_old_nonce():
-    """Decision 1 condition 2: the challenge covers renewal. A renew re-issues the nonce;
-    a proof signed against the OLD challenge answers a nonce the row no longer holds."""
+def test_redeem_refuses_a_proof_from_another_ceremony():
+    """The replay class that survives the renewal change: the attestation message is
+    domain-separated to THIS agent and its challenge — a proof signed against ANOTHER
+    ceremony's message answers a nonce the row does not hold and is refused. (The old cell
+    drove the nonce rotation through the grantor renew ceremony; PB-367 agent-renew made
+    renewal credential-borne, and a renewal no longer rotates the challenge — the registry
+    row is untouched.)"""
     db, engine = _session()
     try:
         _, session = _plant_grantor(db)
         client = _ceremony_app(db, _identity("grantor-1", session))
         first = _mint(client).json()
-        renew = client.post("/api/v1/agents/renew", json={"agent_id": first["agent_id"]})
-        assert renew.status_code == 200, (renew.status_code, renew.text)
-        second = renew.json()
+        second = _mint(client, name="other-agent").json()
         assert second["challenge"] != first["challenge"]
-        # The replayed proof: signed against the FIRST ceremony's message.
+        # The replayed proof: signed against the OTHER ceremony's message, at THIS row.
         replay = client.post(
             "/api/v1/agents/redeem",
             json={
-                "enrollment_token": second["enrollment_token"],
+                "enrollment_token": first["enrollment_token"],
                 "public_key_pem": _pem(_HOST_KEY),
-                "signature": _sign(_HOST_KEY, first["attestation_message"]),
+                "signature": _sign(_HOST_KEY, second["attestation_message"]),
             },
         )
         assert replay.status_code == 403
         detail = replay.json()["detail"].lower()
         assert "nonce" in detail or "signature" in detail
-        # The new nonce answers correctly.
+        # This row's own nonce answers correctly.
         fresh = client.post(
             "/api/v1/agents/redeem",
             json={
-                "enrollment_token": second["enrollment_token"],
+                "enrollment_token": first["enrollment_token"],
                 "public_key_pem": _pem(_HOST_KEY),
-                "signature": _sign(_HOST_KEY, second["attestation_message"]),
+                "signature": _sign(_HOST_KEY, first["attestation_message"]),
             },
         )
         assert fresh.status_code == 200, (fresh.status_code, fresh.text)
@@ -686,42 +741,169 @@ def test_expired_enrollment_token_is_refused():
         engine.dispose()
 
 
-def test_renew_by_a_non_grantor_is_refused():
-    """The ceremony belongs to the grantor: another authenticated human renewing someone
-    else's agent is refused."""
+def _agent_identity(agent, cred):
+    """The user_info shape the middleware's agent-credential validation produces (#743 AC-D):
+    the grantor's standing plus the plane discriminator and the named credential row."""
+    return {
+        "user_id": agent.grantor_user_id,
+        "session_id": cred.owning_session_id,
+        "roles": [],
+        "exp": int(_as_utc(cred.expires_at).timestamp()),
+        "actor_type": "agent",
+        "agent_id": agent.agent_id,
+        "agent_credential_id": cred.id,
+        "caller": "agent",
+    }
+
+
+def test_renew_refuses_a_human_caller():
+    """The renew door's paired negative: renewal is the agent's own act with its own
+    credential. A human — even the grantor — is refused here and named the re-grant path."""
     db, engine = _session()
     try:
-        _, g1_session = _plant_grantor(db, user_id="grantor-1")
-        _, other_session = _plant_grantor(db, user_id="other-1")
-        # Both identities built before any request: the request's get_db closes the session,
-        # detaching the planted rows.
-        g1_identity = _identity("grantor-1", g1_session)
-        other_identity = _identity("other-1", other_session)
-        g1 = _ceremony_app(db, g1_identity)
-        agent_id = _mint(g1).json()["agent_id"]
-        other = _ceremony_app(db, other_identity)
-        resp = other.post("/api/v1/agents/renew", json={"agent_id": agent_id})
+        _, session, _agent, _cred = _plant(db)
+        client = _ceremony_app(db, _identity("grantor-1", session))
+        resp = client.post("/api/v1/agents/renew")
         assert resp.status_code == 403
-        assert "grantor" in resp.json()["detail"].lower()
+        assert "mint" in resp.json()["detail"].lower()
     finally:
         db.close()
         engine.dispose()
 
 
-def test_renew_does_not_reset_the_verified_bit():
-    """An unanswered renewal must not lock out the credential that already stands: the
-    verified bit survives the renew ceremony, and the challenge is re-issued."""
+def test_renew_before_expiry_succeeds_and_supersedes():
+    """The settled design's positive: the agent presents its own still-valid credential;
+    core re-issues on a fresh OWN clock, stamps the presented one superseded, and leaves the
+    registry row UNTOUCHED — no re-anchor, no re-challenge, verified bit intact."""
     db, engine = _session()
     try:
-        _, session, agent, _cred = _plant(db)
-        assert agent.attestation_verified is True
-        client = _ceremony_app(db, _identity("grantor-1", session))
-        renew = client.post("/api/v1/agents/renew", json={"agent_id": agent.agent_id})
-        assert renew.status_code == 200, (renew.status_code, renew.text)
-        # Re-query: the request's get_db closed the session, detaching the planted object.
-        fresh = db.query(Agent).filter(Agent.agent_id == agent.agent_id).one()
-        assert fresh.attestation_verified is True
-        assert fresh.attestation_challenge == renew.json()["challenge"]
+        _, session, agent, cred = _plant(db)
+        client = _ceremony_app(db, _agent_identity(agent, cred))
+        anchor_id = session.id  # captured before the request detaches the planted rows
+        resp = client.post("/api/v1/agents/renew")
+        assert resp.status_code == 200, (resp.status_code, resp.text)
+        body = resp.json()
+        new = body["credential"]
+        assert body["agent_id"] == agent.agent_id
+        assert new["token"] != cred.token
+        # A fresh OWN clock: ~15 minutes from issuance.
+        issued = datetime.fromisoformat(new["issued_at"])
+        expires = datetime.fromisoformat(new["expires_at"])
+        assert abs((expires - issued) - timedelta(minutes=15)) < timedelta(seconds=2)
+        # The presented credential is stamped; the registry row is untouched.
+        fresh_cred = db.query(AgentCredential).filter(AgentCredential.id == cred.id).one()
+        assert fresh_cred.superseded_at is not None
+        fresh_agent = db.query(Agent).filter(Agent.id == agent.id).one()
+        assert fresh_agent.attestation_verified is True
+        assert fresh_agent.attestation_challenge == "challenge-nonce-743"
+        assert fresh_agent.anchor_session_id == anchor_id
+        # The trail names the rotation.
+        ev = db.query(AuditEvent).filter(AuditEvent.event_type == "agent_credential_renewed").one()
+        assert _fields(ev)["superseded_credential_id"] == cred.id
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_renew_with_a_superseded_credential_is_refused():
+    """The rotation's paired negative at the renew door: the OLD bearer cannot renew —
+    only the newest credential does."""
+    db, engine = _session()
+    try:
+        _, _, agent, cred = _plant(db)
+        identity = _agent_identity(agent, cred)
+        first = _ceremony_app(db, identity).post("/api/v1/agents/renew")
+        assert first.status_code == 200, (first.status_code, first.text)
+        # The same (now superseded) credential presents again.
+        second = _ceremony_app(db, identity).post("/api/v1/agents/renew")
+        assert second.status_code == 403
+        assert "superseded" in second.json()["detail"].lower()
+        assert _refusal_count(site="agents/renew", reason="superseded") >= 1
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_renew_at_or_after_expiry_requires_the_ceremony():
+    """The pinned renewal-window semantics: at/after the credential's OWN expiry the
+    re-grant ceremony — the owner's keypress — is required. The renew door refuses with the
+    expiry sentence; there is no late renewal and no grace window."""
+    db, engine = _session()
+    try:
+        _, _, agent, cred = _plant(db)
+        # The credential's own clock has passed; the owning session row still stands.
+        cred.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        db.commit()
+        resp = _ceremony_app(db, _agent_identity(agent, cred)).post("/api/v1/agents/renew")
+        assert resp.status_code == 403
+        detail = resp.json()["detail"].lower()
+        assert "expired" in detail and "ceremony" in detail
+        assert _refusal_count(site="agents/renew", reason="derived_expiry") >= 1
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_renew_with_a_revoked_grant_is_refused():
+    """The kill switch the settled design keeps: the owning session ROW is GONE (logout or
+    user deletion deletes it) — the renewal refuses fail-closed, and the registry row is
+    untouched (no credential issued from a revoked grant)."""
+    db, engine = _session()
+    try:
+        _, session, agent, cred = _plant(db)
+        identity = _agent_identity(agent, cred)
+        db.delete(session)
+        db.commit()
+        resp = _ceremony_app(db, identity).post("/api/v1/agents/renew")
+        assert resp.status_code == 403
+        assert _refusal_count(site="agents/renew", reason="session_absent") >= 1
+        creds = db.query(AgentCredential).all()
+        assert len(creds) == 1 and creds[0].superseded_at is None
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_renewal_touches_only_its_own_agent():
+    """The unauthorized-principal negative, structural: the credential names its registry
+    row — renewing agent A leaves agent B's credential unstamped and B's row untouched, and
+    a credential can only ever renew the agent it was issued against."""
+    db, engine = _session()
+    try:
+        _, session, agent_a, cred_a = _plant(db)
+        agent_b = Agent(
+            agent_id="b" * 32,
+            agent_name="other-agent",
+            grantor_user_id="grantor-1",
+            keypair_fingerprint="e" * 64,
+            posture_class="plain-disk",
+            created_at=datetime.now(UTC),
+            attestation_challenge="nonce-b",
+            anchor_session_id=session.id,
+            anchor_token_jti="jti-anchor-1",
+            anchor_session_expires_at=_as_utc(session.expires_at),
+            attestation_verified=True,
+            attested_at=datetime.now(UTC),
+        )
+        db.add(agent_b)
+        db.flush()
+        cred_b = AgentCredential(
+            agent_pk=agent_b.id,
+            token="token-b",
+            issued_at=datetime.now(UTC) - timedelta(minutes=1),
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+            owning_session_id=session.id,
+            owning_token_jti="jti-anchor-1",
+        )
+        db.add(cred_b)
+        db.commit()
+        resp = _ceremony_app(db, _agent_identity(agent_a, cred_a)).post("/api/v1/agents/renew")
+        assert resp.status_code == 200, (resp.status_code, resp.text)
+        assert resp.json()["agent_id"] == agent_a.agent_id
+        fresh_b = db.query(AgentCredential).filter(AgentCredential.token == "token-b").one()
+        assert fresh_b.superseded_at is None
+        fresh_a = db.query(AgentCredential).filter(AgentCredential.id == cred_a.id).one()
+        assert fresh_a.superseded_at is not None
     finally:
         db.close()
         engine.dispose()
