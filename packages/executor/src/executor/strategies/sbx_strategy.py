@@ -29,6 +29,7 @@ RuntimeError), never silent. Network access is restricted via
 `sbx policy allow/deny` rules.
 """
 
+import json
 import logging
 import os
 import pwd
@@ -307,34 +308,50 @@ def sbx_memory_refusal_shape(stderr: str | None) -> str | None:
 
 
 def _parse_sbx_version(raw: str) -> tuple[int, int, int]:
-    """The FIRST `v?X.Y.Z` token in the output, taken as the CLI version.
+    """The CLI version from the PLAIN `sbx version` face, anchored to its label.
 
-    The boot gate rides the PLAIN `sbx version` output shape, which the vendor
-    does not document (the published page documents only `--json`; #562). The
-    field assumed: the first bare version token — which on both observed faces
-    IS the CLI version. Observed on 0.56.0 (2b95432640d336c41dba1c8fe465a6d10d05468d):
-    plain form "sbx version v0.56.0 2b954326... (build 48147773567.1)" — the
-    build token does not match the pattern and the plain form carries no second
-    version; the 0.38.0 colon form parses the same way (cells:
-    wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §4).
-    First-match wins regardless of label: a planted multi-version stdout whose
-    first token is the daemon's reads the daemon's number — #562 AC3's cell
-    guards the fail side, and the daemon-first-high hazard is named in §4, not
-    fixed here; moving to `--json` and selecting the CLI field by name is its
-    own change.
+    #562: the plain output shape is the one face the vendor does not document,
+    so this fallback accepts only the leading `sbx version[:] vX.Y.Z` token —
+    both phrasings observed (0.56.0 "sbx version v0.56.0 …" and 0.38.0
+    "sbx version: v0.38.0 …"; cells:
+    wave78-specs-20261207/flash3-report-5139-562-parse-shape-20261210.md §2
+    and flash4-sbx-verification-report-20261209.md §4). A version number
+    printed without that label — a daemon or runtime number on its own line,
+    or a planted multi-version print — does not feed the floor: the gate
+    refuses instead of guessing. The primary face is `--json` with the CLI
+    field selected by name (require_supported_sbx).
     """
-    m = re.search(r"v?(\d+)\.(\d+)\.(\d+)", raw)
+    m = re.search(r"^sbx version:?\s+v?(\d+)\.(\d+)\.(\d+)", raw, re.MULTILINE)
     if not m:
         raise SbxVersionError(f"cannot read sbx version from output: {raw.strip()!r}")
     return (int(m[1]), int(m[2]), int(m[3]))
 
 
-def require_supported_sbx(timeout: float = 10.0) -> str:
-    """Refuse boot on sbx < SBX_MIN_VERSION (silent env-file no-op class)."""
+def _sbx_cli_version_from_json(raw: str) -> tuple[int, int, int] | None:
+    """Select the CLI version from `sbx version --json` bytes BY NAME.
+
+    #562: the JSON face carries more than one version — client.version plus
+    the server/runtime fields (observed on 0.56.0: client v0.56.0 with
+    server.api_version 0.61.0; report 5139 §2) — so the gate reads
+    client.version and nothing else. None means "not usable JSON" and the
+    caller falls back to the anchored plain form.
+    """
+    try:
+        version = json.loads(raw)["client"]["version"]
+        m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", version.strip())
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if not m:
+        return None
+    return (int(m[1]), int(m[2]), int(m[3]))
+
+
+def _run_sbx_version_probe(argv: list[str], timeout: float) -> subprocess.CompletedProcess:
+    """One `sbx version` probe; a CLI that cannot run at all is the same refusal."""
     try:
         # check=False: nonzero exit is still parsed below — unparseable output is a refusal.
-        result = subprocess.run(  # nosec
-            ["sbx", "version"],
+        return subprocess.run(  # nosec
+            argv,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -345,7 +362,24 @@ def require_supported_sbx(timeout: float = 10.0) -> str:
             "sbx CLI not runnable — install/upgrade the vendor package docker-sbx; "
             "the executor starts once sbx version >= 0.39.0 is available."
         ) from exc
-    version = _parse_sbx_version(result.stdout + result.stderr)
+
+
+def require_supported_sbx(timeout: float = 10.0) -> str:
+    """Refuse boot on sbx < SBX_MIN_VERSION (silent env-file no-op class).
+
+    #562: the floor reads the CLI version BY NAME from `sbx version --json`
+    (client.version). The plain form — the face the vendor does not document
+    — stays as the fallback, anchored to its label so a daemon or runtime
+    number printed anywhere else cannot feed the gate. Unparseable on both
+    faces is a refusal.
+    """
+    result = _run_sbx_version_probe(["sbx", "version", "--json"], timeout)
+    version = _sbx_cli_version_from_json(result.stdout)
+    if version is None:
+        # The JSON face is missing or unreadable (an old CLI, or a build
+        # without it): fall back to the plain form, anchored to its label.
+        result = _run_sbx_version_probe(["sbx", "version"], timeout)
+        version = _parse_sbx_version(result.stdout + result.stderr)
     if version < SBX_MIN_VERSION:
         too_old = "v" + ".".join(map(str, version))
         raise SbxVersionError(
