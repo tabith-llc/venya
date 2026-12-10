@@ -48,15 +48,15 @@ consults a certificate revocation list at the TLS handshake —
 `ssl_ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF`
 (`packages/server/src/server/routes/executors.py:788-789`). The list is minted fresh for
 every dial by `_ensure_dial_crl_store` (`packages/server/src/server/routes/executors.py:814`), which the relay path calls
-at `packages/server/src/server/routes/executors.py:2387`, and the context carrying it is built at
-`packages/server/src/server/routes/executors.py:2408`. In operator language: when the core is about to send a command to
+at `packages/server/src/server/routes/executors.py:2389`, and the context carrying it is built at
+`packages/server/src/server/routes/executors.py:2410`. In operator language: when the core is about to send a command to
 an executor, it will not complete that handshake against a credential the list says is
 revoked, and it will not complete it against a list it cannot refresh either. The three
 answers are distinct and deliberately named apart — a revoked leaf is refused with 403 and
 says so (`packages/server/src/server/routes/executors.py:936`); a stale or unavailable list is refused with 503 whose text
 says **"no revocation asserted"** (`packages/server/src/server/routes/executors.py:811`) and never claims a revocation that
 did not happen; a missing CA anchor keeps the pre-existing TLS-misconfiguration wording
-(`packages/server/src/server/routes/executors.py:2401`, and the same wording again at `packages/server/src/server/routes/executors.py:2411` for a context that cannot be
+(`packages/server/src/server/routes/executors.py:2403`, and the same wording again at `packages/server/src/server/routes/executors.py:2413` for a context that cannot be
 built) rather than being relabelled as a revocation event.
 
 **What is NOT enforced.** The other door — the LISTENER, the executor's `:8443` side that
@@ -167,7 +167,7 @@ can present as a client.
 **One boundary is settled and is not on the plan: work already in flight is NOT terminated by a
 revocation.** That boundary is recorded in the shipped source
 (`packages/server/src/server/routes/executors.py:818-823` and the scope note at
-`packages/server/src/server/routes/executors.py:2376-2378`); fail-closed on a stale list applies
+`packages/server/src/server/routes/executors.py:2378-2380`); fail-closed on a stale list applies
 at the dial, and killing live sessions is ruled AGAINST, not deferred. The accept point already
 matches that boundary: a refusal happens after the handshake and before any request byte
 (`packages/executor/src/executor/relay_listener.py:373-395`), and the RF-3 admission permit is
@@ -220,8 +220,8 @@ and it is named here as a trade rather than as a task.
 the page should not let the peer-revocation gap hide them. First, the core's own application gate
 refuses a revoked EXECUTOR serial per request, on the inbound plane, in
 `_validate_executor_mtls` → `executor_revocation_state` with the presented serial
-(`packages/server/src/server/middleware/auth.py:1016`, lookup at
-`packages/server/src/server/middleware/auth.py:1131`). Second, the executor daemon stops
+(`packages/server/src/server/middleware/auth.py:1017`, lookup at
+`packages/server/src/server/middleware/auth.py:1132`). Second, the executor daemon stops
 cooperatively on a bounded outage rather than serving on an unanswered question —
 `max_revocation_failures`, default 3
 (`packages/executor/src/executor/config.py`, `CertificateRotationConfig.max_revocation_failures`), fed at

@@ -73,13 +73,13 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # refused the clobber (leg 2550, #688): the orphan is removed, no live pin is lost, and the
     # duplicate-key audit read 92/92 with no conflicting pair at that face.
     # ---- the `.../executors.py:N` short forms the #586 entry prints
-    "packages/server/src/server/routes/executors.py:2387": (
+    "packages/server/src/server/routes/executors.py:2389": (
         E,
         "crl_capath = await _dial_crl_store_offloaded(request, db)",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2408": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:2410": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
     "packages/server/src/server/routes/executors.py:936": (E, "Executor certificate revoked", 1, "pin"),
     "packages/server/src/server/routes/executors.py:811": (
         E,
@@ -87,8 +87,8 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2401": (E, "Server TLS misconfiguration", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:2411": (E, "Server TLS misconfiguration", 2, "pin"),
+    "packages/server/src/server/routes/executors.py:2403": (E, "Server TLS misconfiguration", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:2413": (E, "Server TLS misconfiguration", 2, "pin"),
     "packages/server/src/server/routes/executors.py:769": (E, "VERIFY_X509_STRICT", 1, "pin"),
     "packages/server/src/server/routes/executors.py:818-823": (
         E,
@@ -96,7 +96,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2376-2378": (E, "Scope note (ruled boundary)", 1, "pin"),
+    "packages/server/src/server/routes/executors.py:2378-2380": (E, "Scope note (ruled boundary)", 1, "pin"),
     "packages/server/src/server/routes/executors.py:1789": (
         E,
         "is_online = 0.0 <= delta.total_seconds() < 60",
@@ -191,8 +191,8 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/core/src/core/iam/models.py:416": (M, "Revoked executor certificate serial numbers", 1, "pin"),
     # #725 pruned f"{M}:379" and f"{M}:613": the page prints the full-path forms of neither;
     # the b92bb00 "did not move" roster in the maintenance block carries the roster's own tokens.
-    "packages/server/src/server/middleware/auth.py:1016": (A, "async def _validate_executor_mtls", 1, "pin"),
-    "packages/server/src/server/middleware/auth.py:1131": (A, "rev = executor_revocation_state(", 1, "pin"),
+    "packages/server/src/server/middleware/auth.py:1017": (A, "async def _validate_executor_mtls", 1, "pin"),
+    "packages/server/src/server/middleware/auth.py:1132": (A, "rev = executor_revocation_state(", 1, "pin"),
     "packages/server/src/server/middleware/auth.py:612": (
         A,
         "ssl_crl, so this lookup is the enforcement point",
