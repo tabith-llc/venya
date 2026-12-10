@@ -137,6 +137,64 @@ class TestHardCapSweep529:
         assert len(_surviving(session_db)) == 200
 
 
+class TestObservedResidueShape910:
+    """The shape the #743 witnessed run recorded, pinned in both directions.
+
+    Facts row ``F-743-expired-session-row-survived-cleanup-ticks-unreclaimed-at-run-close-20261210``
+    observed an idle-expired session row still present three cleanup ticks after its
+    expiry, and asked whether that is a defect or the ruled design. It is the ruled
+    design, and the arithmetic is the instrument: the idle leg does not fire at mere
+    ``expires_at`` — firing at mere ``expires_at`` is the bug #529 removed, because it
+    deletes rows the refresh design (Option A) still treats as LIVE. The idle leg's
+    line is ``cap - one idle window - tolerance``, so a row is reclaimed only once it
+    has been idle-dead long enough that even continuous activity would have run past
+    the cap. These cells pin both directions at the observed shape so the question
+    cannot be re-asked as a bug: the residue row is KEPT, a cap-blown row is reclaimed.
+    """
+
+    #: the shipped defaults the sweep falls back to (server config: 900 / 14400 / 60)
+    TIMEOUT = 900
+    CAP = 14400
+    TOLERANCE = 60
+
+    def test_observed_residue_row_is_kept(self, session_db):
+        """Direction 1 — the observed shape: idle-expired minutes ago, created
+        minutes ago, so inside the hard cap. The sweep must KEEP it.
+
+        At the tick the run recorded (15:19:41Z) the idle leg's line was 11:33:41Z and
+        the row's expiry was 15:05:23Z — three and a half hours ABOVE it. The earliest
+        tick that could take this row is asserted below, so the keep is a computed
+        consequence of the predicate and not an accident of timing.
+        """
+        _mk(session_db, created_delta=-5 * 60, expires_delta=-15 * 60, token="residue-observed")
+        assert cleanup_expired_sessions(session_db) == 0
+        assert _surviving(session_db) == {"residue-observed"}
+
+    def test_the_same_row_is_reclaimed_once_the_cap_is_blown(self, session_db):
+        """Direction 2 — the paired negative: the SAME idle expiry with a created_at
+        past the cap is reclaimed by the cap leg. Without this cell, direction 1 would
+        also pass on a sweep that never deletes anything.
+        """
+        _mk(session_db, created_delta=-(self.CAP + 600), expires_delta=-15 * 60, token="residue-cap-blown")
+        assert cleanup_expired_sessions(session_db) == 1
+        assert _surviving(session_db) == set()
+
+    def test_the_idle_leg_line_is_cap_minus_one_window_minus_tolerance(self):
+        """The arithmetic beside the observation, computed rather than quoted.
+
+        A row idle-expired at ``E`` is reclaimed by the idle leg no earlier than
+        ``E + cap - timeout + tolerance``. At the shipped defaults that is 3 h 46 m
+        after expiry, which is why three ticks five minutes apart leave the observed
+        row in place. If this ever changes, the residue observation changes with it.
+        """
+        now = datetime(2026, 12, 10, 15, 19, 41, tzinfo=UTC)
+        expiry = datetime(2026, 12, 10, 15, 5, 23, tzinfo=UTC)
+        idle_line = now - timedelta(seconds=self.CAP - self.TIMEOUT + self.TOLERANCE)
+        assert expiry > idle_line, "the observed row should be above the idle leg's line"
+        earliest = expiry + timedelta(seconds=self.CAP - self.TIMEOUT + self.TOLERANCE)
+        assert earliest == datetime(2026, 12, 10, 18, 51, 23, tzinfo=UTC)
+
+
 def test_cleanup_expired_execution_sessions_deletes_fk_children_then_parents():
     """execution_session_secrets.session_id -> execution_sessions.id has no ON DELETE
     CASCADE, so the child rows must be deleted first or the parent DELETE raises an

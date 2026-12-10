@@ -62,6 +62,35 @@ def is_user_active(user: User | None) -> bool:
 _DEFAULT_CLOCK_SKEW_SECONDS = 60
 
 
+def normalize_session_datetimes(session: SessionModel) -> None:
+    """Stamp aware UTC onto a session row's naive datetimes, in place.
+
+    SQLite has no timestamptz — the model's ``timezone=True`` is a PG-only
+    storage flag — so a row read back from SQLite carries NAIVE ``created_at``
+    / ``expires_at`` while every gate in this class builds an aware ``now``.
+    Two things follow from comparing the two (ticket #911):
+
+    * the comparison raises ``TypeError: can't compare offset-naive and
+      offset-aware datetimes``, which on a request path surfaces as a 500 at
+      the session gate — and it is not one gate but four, so the normalization
+      lives here once and every gate calls it rather than each carrying its
+      own copy (root §13: all datetimes are offset-aware UTC);
+    * ``.timestamp()`` on a naive value silently assumes the HOST's local zone,
+      so a middleware that stamps an ``exp`` claim from the row reads the wrong
+      instant on any machine not set to UTC.
+
+    Naive is read as UTC, matching the model's own default stamp and the
+    bearer-tier gate's ``replace()`` precedent. PostgreSQL rows read back aware
+    and never enter the branch, so no admission decision changes on either
+    face. In place, because later readers of the SAME row object (the
+    middleware's extend check and exp stamp) must see the same instant.
+    """
+    for attr in ("created_at", "expires_at"):
+        value = getattr(session, attr)
+        if value is not None and value.tzinfo is None:
+            setattr(session, attr, value.replace(tzinfo=UTC))
+
+
 @dataclass
 class SessionConfig:
     """Session configuration.
@@ -170,6 +199,9 @@ class SessionManager:
         if session is None:
             return False
 
+        # #911: the SQLite naive face, normalized before the aware comparisons below.
+        normalize_session_datetimes(session)
+
         now = datetime.now(UTC)
         now_minus_tolerance = now - timedelta(seconds=self.config.clock_skew_tolerance_seconds)
 
@@ -189,6 +221,9 @@ class SessionManager:
         session = self.db.query(SessionModel).filter(SessionModel.id == session_id).first()
         if session is None:
             return False
+
+        # #911: the SQLite naive face, normalized before the aware cap comparison below.
+        normalize_session_datetimes(session)
 
         now = datetime.now(UTC)
 
@@ -214,6 +249,8 @@ class SessionManager:
         UNCHANGED — API calls from idle-expired sessions still 401, and that
         401 is what triggers the client refresh path.
         """
+        # #911: the SQLite naive face, normalized before the aware cap comparison below.
+        normalize_session_datetimes(session)
         return session.created_at + self.config.max_session_duration >= datetime.now(UTC)
 
     def refresh_token(self, access_token: str) -> AccessToken | None:
@@ -357,18 +394,10 @@ class SessionManager:
         Returns:
             False if session has expired (requires re-auth), True if still active.
         """
-        # SQLite reads DateTime(timezone=True) columns back naive (tzinfo is a
-        # PG-only storage flag), and a naive value compared against the aware
-        # `now` below raises TypeError into a 500 (ticket #911). Normalize
-        # naive values to aware UTC IN PLACE — the model's own default stamps
-        # UTC and the bearer-tier gate does the same replace() — so every
-        # later reader of the row (the middleware's extend check and exp
-        # stamp) sees the same instant. PostgreSQL rows read back aware and
-        # are never touched; no admission decision changes on either face.
-        for attr in ("created_at", "expires_at"):
-            value = getattr(session, attr)
-            if value is not None and value.tzinfo is None:
-                setattr(session, attr, value.replace(tzinfo=UTC))
+        # #911: the SQLite naive face, normalized in place before the aware
+        # comparisons below — one shared helper, because the same comparison in
+        # the other three gates of this class needs the same normalization.
+        normalize_session_datetimes(session)
 
         now = datetime.now(UTC)
         now_minus_tolerance = now - timedelta(seconds=self.config.clock_skew_tolerance_seconds)
