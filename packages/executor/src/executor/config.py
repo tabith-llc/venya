@@ -172,7 +172,7 @@ class CommandValidatorConfig(BaseModel):
     )
     dangerous_patterns: list[str] | None = Field(
         default=None,
-        description="Patterns to block using word-boundary matching (e.g., 'sudo', 'mount'). Matches 'sudo' not 'mysudo'.",
+        description="Patterns to block using word-boundary matching (e.g., 'rm -rf', 'mount'). Matches 'mount' not 'amount'.",
     )
     match_word_boundaries: bool = Field(
         default=True,
