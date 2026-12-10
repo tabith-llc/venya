@@ -83,8 +83,11 @@ class TestTheRoutedPathsCarryNoLiteralMint:
         text = _cli_text()
         hits = _LITERAL_KEYGEN.findall(text)
         assert not hits, f"literal mint constructor back in the CLI: {hits}"
-        assert text.count(_ROUTED_KEYGEN_CALL) == 5, (
-            "the five keygens must all ask _mint_curve(); " f"found {text.count(_ROUTED_KEYGEN_CALL)} routed calls"
+        # 5→6 at #743: the agent mint ceremony generated the host keypair at redemption (d1),
+        # routed through _mint_curve() like every other keygen — the census moved with the
+        # product, and the no-literal assert above is the check that still binds.
+        assert text.count(_ROUTED_KEYGEN_CALL) == 6, (
+            "the six keygens must all ask _mint_curve(); " f"found {text.count(_ROUTED_KEYGEN_CALL)} routed calls"
         )
 
     def test_installer_mint_lines_name_no_curve_outright(self):

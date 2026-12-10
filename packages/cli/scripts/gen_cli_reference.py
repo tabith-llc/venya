@@ -436,6 +436,12 @@ EXAMPLES: dict[tuple[str, ...], list[tuple[list[str], str]]] = {
     ("credential", "remove"): [
         (["credential", "remove", "3"], "remove a credential by ID (touch required)"),
     ],
+    ("agent", "mint"): [
+        (
+            ["agent", "mint", "--name", "backup-bot", "--posture", "plain-disk", "--key-out", "agent-key.pem"],
+            "authorise a named agent: generate its host key on this machine, answer the attestation challenge, print the verified binding",
+        ),
+    ],
 }
 
 # ---------------------------------------------------------------------------

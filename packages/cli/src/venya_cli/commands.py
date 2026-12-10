@@ -6734,7 +6734,7 @@ def cmd_agent_mint(client: APIClient, args: Any) -> int:
     print(f"  name:               {redeem['agent_name']}")
     print(f"  grantor:            {redeem['grantor_user_id']}")
     print(f"  posture:            {redeem['posture_class']}")
-    print(f"  host key fingerprint: {redeem['keypair_fingerprint']}")
+    print(f"  host key:           ECDSA {_mint_curve_display()}, fingerprint {redeem['keypair_fingerprint']}")
     print(f"  attestation verified: {att['verified']} at {att['attested_at']}")
     print(f"  challenged:          {att['challenge']}")
     print(f"  anchor session:     {att['anchor_session_id']} (token jti {att['anchor_token_jti']})")

@@ -260,7 +260,9 @@ EXPECTED_SUBCOMMAND_COUNTS: dict[tuple[str, ...], int] = {
     # top 17→18: `siem` added by leg 2249 (iid 882, `R-3240` A3 — the collector-side
     # reconciliation: two files in, one report out, read-local; deliberate interlock update,
     # cli-reference regenerated and its EXAMPLES entry added in the same commit).
-    (): 18,
+    # top 18→19: `agent` added by #743 (the agent principal ceremony — mint; deliberate
+    # interlock update, cli-reference regenerated and its EXAMPLES entry added in the same commit).
+    (): 19,
     # admin 24→25: `admin remove-executor` added by
     # feature/admin-executor-removal-391 (deliberate interlock update,
     # cli-reference regenerated in the same commit).
@@ -303,6 +305,9 @@ EXPECTED_SUBCOMMAND_COUNTS: dict[tuple[str, ...], int] = {
     ("exec", "cert"): 3,
     ("config",): 3,
     ("credential",): 3,
+    # #743: new nesting level — one leaf today, `mint`. A second verb at this level moves this
+    # count on purpose.
+    ("agent",): 1,
 }
 
 

@@ -99,6 +99,8 @@ the path named, and no built-in server URL is printed in its place.
   - [`venya config show`](#venya-config-show)
   - [`venya config set-server`](#venya-config-set-server)
   - [`venya config clear-token`](#venya-config-clear-token)
+- [`venya agent`](#venya-agent) *(group)*
+  - [`venya agent mint`](#venya-agent-mint)
 - [`venya credential`](#venya-credential) *(group)*
   - [`venya credential list`](#venya-credential-list)
   - [`venya credential add`](#venya-credential-add)
@@ -1583,6 +1585,38 @@ venya config clear-token
 
 ```bash
 venya config clear-token  # drop the stored access token (forces re-auth on next call)
+```
+
+## `venya agent`
+
+Agent principal ceremonies (authorise a named agent to act under your session)
+
+```
+venya agent
+```
+
+Subcommands:
+
+- [`venya agent mint`](#venya-agent-mint) — Authorise a named agent: generate its host key, answer the attestation challenge, print the verified binding
+
+### `venya agent mint`
+
+Authorise a named agent: generate its host key, answer the attestation challenge, print the verified binding
+
+```
+venya agent mint --name NAME --posture {plain-disk|encrypted-volume|hardware-backed-tpm|hardware-backed-vtpm} --key-out KEY_OUT
+```
+
+| Argument | Required | Type / choices | Default | Description |
+|----------|----------|----------------|---------|-------------|
+| `--name` | **yes** | string | — | The agent name being authorised (bar 3 'named') |
+| `--posture` | **yes** | one of: `plain-disk`, `encrypted-volume`, `hardware-backed-tpm`, `hardware-backed-vtpm` | — | The declared key-persistence shape (R1.3 — the declaration is the durable artifact) |
+| `--key-out` | **yes** | string | — | Where to write the generated host private key (0600). The key is generated on this machine (d1) and never leaves it; only its public half is registered in the binding |
+
+**Examples**
+
+```bash
+venya agent mint --name backup-bot --posture plain-disk --key-out agent-key.pem  # authorise a named agent: generate its host key on this machine, answer the attestation challenge, print the verified binding
 ```
 
 ## `venya credential`
