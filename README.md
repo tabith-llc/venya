@@ -417,7 +417,7 @@ the per-release records, not here (they rot with every merge).
 
 **Is Venya open source?**
 
-Venya is licensed under the Business Source License (BSL) 1.1 — source-available, not OSI open source. You may use, modify, and create derivative works (including for production), provided your organization's total consolidated revenue is below **US $10 million** per year and you do not offer Venya to third parties on a hosted or embedded basis in order to compete with Tabith LLC's commercial offerings. At or above the revenue threshold — or for competing hosted/embedded offerings — a commercial license is required: **info@tabith.com**.
+Venya is licensed under the Business Source License (BSL) 1.1 — source-available, not OSI open source. You may use, modify, and create derivative works (including for production), provided your organization's total consolidated revenue is below **US $10 million** per year and you do not offer Venya to third parties on a hosted or embedded basis in order to compete with Tabith LLC's commercial offerings, unless you are a government entity. At or above the revenue threshold, for competing hosted/embedded offerings, or for any government entity at any size — a commercial license is required: **info@tabith.com**.
 
 Each version converts to **MPL 2.0** four years after that version's first public distribution (the Change Date is defined per version) — older versions become open source over time.
 
@@ -518,7 +518,7 @@ The following are planned for future releases:
 
 ## License
 
-Venya is licensed under the Business Source License (BSL) 1.1, Copyright © 2026 Tabith LLC. Free to use, modify, and build on (including in production) below the **US $10M** total-revenue threshold and for non-competing use; a commercial license is required above it or for competing hosted/embedded offerings. Each version converts to **MPL 2.0** four years after its first public distribution.
+Venya is licensed under the Business Source License (BSL) 1.1, Copyright © 2026 Tabith LLC. Free to use, modify, and build on (including in production) below the **US $10M** total-revenue threshold and for non-competing use, unless you are a government entity; a commercial license is required above it, for competing hosted/embedded offerings, or for any government entity at any size. Each version converts to **MPL 2.0** four years after its first public distribution.
 
 See [LICENSE](LICENSE) for the full terms. Contributions are accepted under the same license — see [CONTRIBUTING.md](CONTRIBUTING.md). Third-party components Venya depends on — including the required, proprietary Docker Sandboxes (sbx) runtime, governed by the Docker Subscription Service Agreement — are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 

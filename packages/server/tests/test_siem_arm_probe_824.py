@@ -97,12 +97,18 @@ class _Open:
 
     `listen` is held open for the cell and shut down on teardown, so the connect completes the way a
     real collector's does at the TCP layer.
+
+    The bind is ephemeral, like `_Stalled`'s: a fixed port in a test file is one a peer run can hold
+    first, and the claim here is a destination that answers rather than the number it answers on. A
+    cell holding one as the syslog peer moves `core.siem_stream.SIEM_TLS_PORT` to `port` — the `iid
+    842` pattern, the port being a constant and not a knob (`R-2941`). The production port is graded
+    unpatched by `test_the_syslog_probe_dials_the_pair_send_lines_connects_to`.
     """
 
-    def __init__(self, port=SIEM_TLS_PORT):
+    def __init__(self):
         self._listener = socket.socket()
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._listener.bind(("127.0.0.1", port))
+        self._listener.bind(("127.0.0.1", 0))
         self._listener.listen(16)
         self.port = self._listener.getsockname()[1]
 
@@ -161,8 +167,9 @@ def _messages(caplog, needle):
 class TestReachableDestinationKeepsTheShippedLine:
     """The negative that keeps this repair from being noise: a good road must look exactly as it did."""
 
-    def test_an_answered_destination_prints_the_existing_armed_line_unchanged(self, tmp_path, caplog):
+    def test_an_answered_destination_prints_the_existing_armed_line_unchanged(self, tmp_path, caplog, monkeypatch):
         up = _Open()
+        monkeypatch.setattr("core.siem_stream.SIEM_TLS_PORT", up.port)
         try:
             stream = _armed(tmp_path)
             with caplog.at_level(logging.INFO, logger="venya.server"):
@@ -183,9 +190,10 @@ class TestReachableDestinationKeepsTheShippedLine:
         )
         assert "unreachable" not in " ".join(r.getMessage() for r in caplog.records)
 
-    def test_two_answered_destinations_are_still_one_line(self, tmp_path, caplog):
+    def test_two_answered_destinations_are_still_one_line(self, tmp_path, caplog, monkeypatch):
         up = _Open()
-        side = _Open(port=0)
+        side = _Open()
+        monkeypatch.setattr("core.siem_stream.SIEM_TLS_PORT", up.port)
         try:
             stream = _armed(tmp_path, webhook_url=f"https://127.0.0.1:{side.port}/ingest")
             with caplog.at_level(logging.INFO, logger="venya.server"):
@@ -223,13 +231,15 @@ class TestUnreachableDestinationSaysSo:
             caplog, "SIEM stream armed: syslog+webhook to collector"
         ), f"a dead road still printed the bare armed line: {text!r}"
 
-    def test_a_stalled_destination_is_reported_within_the_bound(self, tmp_path, caplog):
-        """The stalled road alone is down here: 6514 is held open, so the webhook line is the finding.
+    def test_a_stalled_destination_is_reported_within_the_bound(self, tmp_path, caplog, monkeypatch):
+        """The stalled road alone is down here: the syslog arm's own peer is held open, so the webhook
+        line is the finding.
 
         Without the open syslog arm this cell would see two warnings and could not tell a stall from a
         refused port — the instrument has to isolate the one road it claims to measure.
         """
         up = _Open()
+        monkeypatch.setattr("core.siem_stream.SIEM_TLS_PORT", up.port)
         stalled = _Stalled()
         assert stalled.stalled, "the accept queue did not fill; this instrument is not measuring a stall"
         stream = _armed(tmp_path, webhook_url=f"https://127.0.0.1:{stalled.port}/ingest")
@@ -295,8 +305,9 @@ class TestUnreachableDestinationSaysSo:
 
 
 class TestMixedDestinationsGetTheirOwnLines:
-    def test_one_up_and_one_down_is_two_lines_and_no_crash(self, tmp_path, caplog):
-        up = _Open()  # the syslog arm dials TLS 6514, so this cell holds it open
+    def test_one_up_and_one_down_is_two_lines_and_no_crash(self, tmp_path, caplog, monkeypatch):
+        up = _Open()  # the syslog arm's own road: an ephemeral peer this cell holds open
+        monkeypatch.setattr("core.siem_stream.SIEM_TLS_PORT", up.port)
         try:
             closed = _closed_port()
             stream = _armed(tmp_path, webhook_url=f"https://127.0.0.1:{closed}/ingest")
@@ -305,9 +316,9 @@ class TestMixedDestinationsGetTheirOwnLines:
         finally:
             up.close()
 
-        up = _messages(caplog, "syslog to 127.0.0.1:6514, which answered")
+        heard = _messages(caplog, f"syslog to 127.0.0.1:{up.port}, which answered")
         down = _messages(caplog, "webhook to 127.0.0.1:")
-        assert len(up) == 1, f"the healthy arm lost its own sentence: {[r.getMessage() for r in caplog.records]!r}"
+        assert len(heard) == 1, f"the healthy arm lost its own sentence: {[r.getMessage() for r in caplog.records]!r}"
         assert len(down) == 1 and "unreachable" in down[0], down
         assert [r.levelno for r in caplog.records] == [logging.INFO, logging.WARNING], [
             (r.levelname, r.getMessage()) for r in caplog.records

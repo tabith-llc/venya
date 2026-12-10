@@ -142,6 +142,34 @@ is no evidence that the relay arm is receiving. The boot read is `systemctl is-e
 arm you did not choose has to be disabled, not stopped, or it re-arms at boot and races the other one for
 the socket.
 
+## Before the arm: the Ubuntu `syslog.socket` refusal (iid 908)
+
+On Ubuntu 26.04 the relay face can be held at the platform's socket before rsyslog is involved at all.
+`rsyslog.service` carries `Requires=syslog.socket` and `Alias=syslog.service`, but the alias symlink
+never materialized, so starting the socket refuses with the platform's own line — verbatim from the
+measuring guest's journal:
+
+```
+syslog.socket: Socket service syslog.service not loaded, refusing.
+```
+
+That is Ubuntu's packaging face — the rsyslog package's alias symlink is simply absent — and NOT a venya
+misconfiguration. The recognition criterion is that journal string, read from `journalctl -u
+syslog.socket`; it fails on a healthy face: after the fix below, the same read carries zero hits for
+`not loaded` (both directions measured on the same guest, refused face and fixed face).
+
+The proven one-line fix — the alias symlink only, no boot-enable. Derive the real unit path on the box
+(`readlink -f /lib/systemd/system/rsyslog.service`; on the measured face it reads
+`/usr/lib/systemd/system/rsyslog.service`), then:
+
+```bash
+sudo ln -s /usr/lib/systemd/system/rsyslog.service /etc/systemd/system/syslog.service && sudo systemctl daemon-reload
+sudo systemctl start syslog.socket    # then: systemctl is-active syslog.socket → active
+```
+
+To undo it: stop the socket, remove the symlink, `sudo systemctl daemon-reload`, and
+`sudo systemctl reset-failed syslog.socket` — the socket returns to the refusing face it started from.
+
 ## The two-arm stream: both named destinations of one armed stream
 
 Every file above configures one destination — the syslog collector. The same armed stream can name a
