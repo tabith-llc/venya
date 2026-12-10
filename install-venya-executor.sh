@@ -451,8 +451,12 @@ else
     #
     # WHY a pre-floor CLI is refused is OUR observation, not a vendor statement:
     # on 2026-09-21 a pre-floor sbx accepted `sbx exec --env-file` and injected
-    # nothing, which is why the executor refuses to start rather than run without
-    # secrets. The vendor's 0.39.0 release note credits `sbx run` and `sbx create`
+    # nothing, and the claim was re-measured on the real 0.38.0 package
+    # (docker-sbx 0.38.0-1~ubuntu.24.04~noble): the flag is accepted and injects
+    # nothing, `-e` works, and a MISSING env file is silent rc 0 (cells:
+    # wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §3).
+    # That is why the executor refuses to start rather than run without secrets.
+    # The vendor's 0.39.0 release note credits `sbx run` and `sbx create`
     # and says nothing about pre-floor behaviour, so this half must never be read
     # as vendor-documented. The admin upgrades the vendor package on their own
     # policy. This path NEVER runs apt — Venya does not manage vendor packages on

@@ -22,14 +22,17 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # entries (GIT_ASKPASS/SSH_ASKPASS). Shared constant so both ends of the wire
 # agree on the path without a stringly-typed duplicate.
 #
-# It lives under /usr/local/bin, NOT /run/secrets: the sbx runtime mounts
-# /run/secrets rw,noexec,nosuid (the runtime's own injected-mount default — the
-# executor never passes a mount flag), so a helper there could be read but not
-# exec'd and the git/ssh clone shape died rc=128 (ticket
-# askpass-helper-noexec-mount-conflict). /usr/local/bin is exec-capable and
-# root-owned, so the uid-1000 sandbox agent cannot write or replace the file;
-# the secret VALUE stays in /run/secrets and the helper reads it at exec time
-# via VENYA_ASKPASS_SECRET.
+# It lives under /usr/local/bin, NOT /run/secrets: a helper there could be
+# read but not exec'd and the git/ssh clone shape died rc=128 (ticket
+# askpass-helper-noexec-mount-conflict). The mount behind that is OUR
+# observation on 0.56.0 (2b95432640d336c41dba1c8fe465a6d10d05468d), not a
+# vendor interface — the vendor publishes no mount table: /run/secrets is in
+# the image by default (1777 tmpfs), mounted rw,nosuid,noexec, the executor
+# passes no mount flag, and a file placed there and chmod 755 fails to exec
+# with rc 126 (#559; cell: wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §2).
+# /usr/local/bin is exec-capable and root-owned, so the uid-1000 sandbox
+# agent cannot write or replace the file; the secret VALUE stays in
+# /run/secrets and the helper reads it at exec time via VENYA_ASKPASS_SECRET.
 ASKPASS_HELPER_PATH = "/usr/local/bin/venya-askpass"
 
 
