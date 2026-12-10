@@ -42,14 +42,16 @@ class TestRequireSupportedSbx:
         assert "0.46.0" in out
 
     def test_boundary_version_returns(self):
-        """Paired positive at the floor: exactly 0.39.0 is GREEN."""
-        with patch("executor.strategies.sbx_strategy.subprocess.run", return_value=_completed("0.39.0")):
+        """Paired positive at the floor: exactly 0.39.0 is GREEN. The fixture
+        carries the label — #562: an unlabeled bare token no longer feeds the
+        gate, and every observed vendor face prints the `sbx version` label."""
+        with patch("executor.strategies.sbx_strategy.subprocess.run", return_value=_completed("sbx version 0.39.0")):
             out = require_supported_sbx()
         assert SBX_MIN_VERSION == (0, 39, 0)
         assert "0.39.0" in out
 
     def test_below_floor_refuses_loud(self):
-        with patch("executor.strategies.sbx_strategy.subprocess.run", return_value=_completed("0.38.0")):
+        with patch("executor.strategies.sbx_strategy.subprocess.run", return_value=_completed("sbx version 0.38.0")):
             with pytest.raises(SbxVersionError) as exc:
                 require_supported_sbx()
         msg = str(exc.value)

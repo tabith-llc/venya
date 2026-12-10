@@ -4,17 +4,18 @@
 # Change Date listed there, the work is available under MPL 2.0.
 # SPDX-License-Identifier: BUSL-1.1
 
-"""#562 AC3 paired-negative cell: the boot gate rides the PLAIN `sbx version`
-output shape the vendor does not document, so these cells guard the OUTCOME —
-which outputs must fail the gate — with the shapes measured on 0.56.0
-(2b95432640d336c41dba1c8fe465a6d10d05468d).
+"""#562 parse-hardening cells: the boot gate reads the CLI version BY NAME from
+`sbx version --json` (client.version); the plain form — the one face the vendor
+does not document — is the fallback, anchored to its `sbx version[:]` label so
+a daemon or runtime number cannot feed the floor. Shapes pinned here are the
+measured ones on 0.56.0 (2b95432640d336c41dba1c8fe465a6d10d05468d).
 
-Raw material: wave78-specs-20261207/flash4-sbx-verification-report-20261209.md
-§4 (both layouts verbatim) and §3 (the 0.38.0 downgrade). The missing-token
-fail side is already pinned by tests/test_sbx_version_floor_430.py
-(test_unparseable_output_refuses); this file adds the label cell AC3 asks for
-and pins the observed faces. Door OFF, no guest: every cell feeds captured
-bytes through the patched probe.
+Raw material: wave78-specs-20261207/flash3-report-5139-562-parse-shape-20261210.md
+(§2 verbatim captures, §3 the RED planted cell against the shipped first-match
+parser) and flash4-sbx-verification-report-20261209.md §4 (both layouts, the
+0.38.0 downgrade). The missing-token fail side is already pinned by
+tests/test_sbx_version_floor_430.py (test_unparseable_output_refuses). Door
+OFF, no guest: every cell feeds captured bytes through the patched probe.
 """
 
 import json
@@ -26,6 +27,7 @@ from executor.strategies.sbx_strategy import (
     SBX_MIN_VERSION,
     SbxVersionError,
     _parse_sbx_version,
+    _sbx_cli_version_from_json,
     require_supported_sbx,
 )
 
@@ -86,32 +88,63 @@ class TestParseGateOutcome:
             with pytest.raises(SbxVersionError, match="below the required 0.39.0"):
                 require_supported_sbx()
 
-    def test_daemon_first_print_below_floor_fails_not_passes(self):
-        """#562 AC3's cell: a planted multi-version stdout whose FIRST version
-        is the daemon's must fail the floor rather than pass it — the gate reads
-        the first token and refuses; it does not reach for a passing CLI token
-        behind the daemon's. The mirror hazard — daemon first at a HIGH version
-        ("server v0.61.0 client v0.38.0", which first-match reads as (0, 61, 0)
-        and the gate passes) — is measured in report §4 and is the
-        order-dependency an --json move must fix by selecting the CLI field by
-        name; it is named here, not asserted, because asserting it would
-        launder the hazard into doctrine."""
-        planted = "server v0.38.0 client v0.56.0\n"
-        assert _parse_sbx_version(planted) == (0, 38, 0)
+    def test_daemon_first_print_no_longer_feeds_the_floor(self):
+        """The resolution of report 5139 §3's RED cell: an UNLABELED
+        multi-version plain print no longer hands the gate a number to read.
+        Before the hardening the first token won regardless of label — a
+        daemon-first print at a HIGH version passed the floor on the daemon's
+        number. Now the plain fallback only accepts the labeled `sbx version`
+        token, so both orderings of the planted print refuse; the JSON face
+        (cells below) is how a server/runtime version is read, by name."""
+        for planted in (
+            "server v0.38.0 client v0.56.0\n",
+            "server v0.61.0 client v0.38.0\n",
+        ):
+            with patch(
+                "executor.strategies.sbx_strategy.subprocess.run",
+                return_value=_completed(planted),
+            ):
+                with pytest.raises(SbxVersionError, match="cannot read sbx version from output"):
+                    require_supported_sbx()
+
+    def test_json_face_selects_the_client_version_by_name(self):
+        """The JSON face carries client.version AND the server/runtime fields
+        (observed 0.56.0: client v0.56.0, server.api_version 0.61.0 — report
+        5139 §2). The gate reads client.version by name; a differing server
+        number never feeds the floor."""
         with patch(
             "executor.strategies.sbx_strategy.subprocess.run",
-            return_value=_completed(planted),
+            return_value=_completed(JSON_0560),
         ):
-            with pytest.raises(SbxVersionError) as exc:
-                require_supported_sbx()
-        assert "v0.38.0" in str(exc.value)
-
-    def test_json_face_reads_the_client_version_by_ordering(self):
-        """Characterization pin, report §4: raw --json bytes through the current
-        first-match regex read client.version — (0, 56, 0) — ONLY because client
-        is ordered first; server.api_version (0.61.0) is a third version in play
-        and is not what the gate reads. An --json move must select the CLI field
-        by name; this cell going red when that change lands is the point — the
-        dependency is named, not inherited."""
-        assert _parse_sbx_version(JSON_0560) == (0, 56, 0)
+            out = require_supported_sbx()
+        assert _sbx_cli_version_from_json(JSON_0560) == (0, 56, 0)
         assert SBX_MIN_VERSION == (0, 39, 0)
+        assert "0.56.0" in out
+
+    def test_json_client_below_floor_refuses_despite_higher_server(self):
+        """Paired negative on the primary face: client.version below the floor
+        REFUSES even though the server number is above it — selection by name,
+        not by max and not by ordering."""
+        json_below = json.dumps(
+            {
+                "client": {"version": "v0.38.0"},
+                "server": {"state": "running", "version": "v0.61.0", "api_version": "0.61.0"},
+            }
+        )
+        with patch(
+            "executor.strategies.sbx_strategy.subprocess.run",
+            return_value=_completed(json_below),
+        ):
+            with pytest.raises(SbxVersionError, match="below the required 0.39.0"):
+                require_supported_sbx()
+
+    def test_json_garbage_with_no_labeled_plain_refuses(self):
+        """A `--json` call whose stdout is not usable JSON falls back to the
+        anchored plain form; with no labeled token anywhere the gate refuses
+        rather than guessing — a check that cannot fail is not a check."""
+        with patch(
+            "executor.strategies.sbx_strategy.subprocess.run",
+            return_value=_completed("not json at all\nv0.99.0\n"),
+        ):
+            with pytest.raises(SbxVersionError, match="cannot read sbx version from output"):
+                require_supported_sbx()
