@@ -31,10 +31,13 @@ negative), and a refused redemption leaves the row UNATTESTED.
 
 Door state for this leg: the diff touches no ``revocation_read.py`` line and no ``bounded_read``
 call site, so the door-OFF SQLite face is evidence at this seam; the run names its state. The
-re-derive predicate is ``git diff <base>..HEAD -- 'packages/*/src' | grep -c 'bounded_read\|revocation_read'``
-scoped to SOURCE — this file's own docstring quotes the predicate, so a whole-diff grep reads
-this paragraph, not a call site (measured at PB-367 agent-renew: the unscoped count read 2 and
-both hits were this sentence; the src-scoped count reads 0).
+re-derive predicate is ``git diff <base>..HEAD -- packages | grep -c 'bounded_read\|revocation_read'``
+scoped to the source tree. Two corrections measured at the R-3348 reconcile (refs #916), both
+recorded here so the next seat does not re-make them: (1) the earlier ``-- 'packages/*/src'``
+form was VACUOUS — a pathspec matching a directory does not include the files beneath it, so it
+reads 0 for any diff (measured: 0 lines of diff vs 94948 for ``-- packages``); (2) an UNSCOPED
+whole-diff grep reads this docstring quoting the predicate. Scope to ``packages`` and read the
+hits, not the count alone.
 """
 
 from __future__ import annotations

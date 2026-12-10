@@ -182,7 +182,7 @@ class TestTheFacesAreReadAndPrinted:
     def test_equal_head_admits_and_names_both_faces(self, tmp_path, real_tarball):
         """The healthy same-version re-run: stored stamp IS the incoming head. This is the case the
         string arm called safe by accident, and the compare proves it on purpose."""
-        head = "046"  # the shipped chain's head at this face (045->046 at PB-367 agent-renew) — see test_the_head_is_the_shipped_one
+        head = "047"  # the shipped chain's head at this face (046->047 across the R-3348 reconcile renumber, refs #916) — see test_the_head_is_the_shipped_one
         proc = _run(
             tmp_path,
             _compare_block(),
@@ -209,7 +209,7 @@ class TestTheFacesAreReadAndPrinted:
         index = [ln for ln in out.stdout.splitlines() if ln.startswith(("revision", "down_revision"))]
         assert len(index) == 2 * len(list(REAL_CHAIN.glob("*.py")))
         assert 'revision: str = "011_admin_cert_revocations"' in out.stdout
-        assert 'revision = "046"' in out.stdout
+        assert 'revision = "047"' in out.stdout
 
     def test_ancestor_stamp_admits_but_moves_the_backup_gate(self, tmp_path, real_tarball):
         """AC2, the silent half: stored 042 with an INCOMING == INSTALLED label. The strings say
@@ -222,7 +222,7 @@ class TestTheFacesAreReadAndPrinted:
         )
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert "verdict: ancestor" in proc.stdout, proc.stdout
-        assert "Schema moves this run: stored 042 -> incoming 046" in proc.stdout, proc.stdout
+        assert "Schema moves this run: stored 042 -> incoming 047" in proc.stdout, proc.stdout
         assert "BACKUP_REQUIRED=yes" in proc.stdout, proc.stdout
         assert "EXTRACTED=1" in proc.stdout
 
@@ -238,8 +238,8 @@ class TestTheAheadFaceRefusesAndStillBacksUp:
             tmp_path,
             _compare_block(),
             stub_bin=_stub_dir(
-                tmp_path, stamp="047"
-            ),  # one past the head (046 at PB-367 agent-renew); a position the chain has never heard of
+                tmp_path, stamp="048"
+            ),  # one past the head (047 at the R-3348 reconcile); a position the chain has never heard of
             env={"TEST_TARBALL": str(real_tarball)},
         )
         assert proc.returncode == 1, f"the ahead face did not refuse: {proc.stdout}{proc.stderr}"
@@ -268,7 +268,7 @@ class TestTheAheadFaceRefusesAndStillBacksUp:
         opted = _run(
             tmp_path,
             _compare_block(),
-            stub_bin=_stub_dir(tmp_path, stamp="047"),  # one past the head (046 at PB-367 agent-renew)
+            stub_bin=_stub_dir(tmp_path, stamp="048"),  # one past the head (047 at the R-3348 reconcile)
             env={"TEST_TARBALL": str(real_tarball), "VENYA_ALLOW_AHEAD_SCHEMA": "yes"},
         )
         assert opted.returncode == 0, opted.stdout + opted.stderr
@@ -278,7 +278,7 @@ class TestTheAheadFaceRefusesAndStillBacksUp:
         old_knob = _run(
             tmp_path,
             _compare_block(),
-            stub_bin=_stub_dir(tmp_path, stamp="047"),  # one past the head (046 at PB-367 agent-renew)
+            stub_bin=_stub_dir(tmp_path, stamp="048"),  # one past the head (047 at the R-3348 reconcile)
             env={"TEST_TARBALL": str(real_tarball), "VENYA_ALLOW_DOWNGRADE": "yes"},
         )
         assert old_knob.returncode == 1, f"the label knob opened the schema gate:\n{old_knob.stdout}"

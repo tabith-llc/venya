@@ -426,13 +426,17 @@ class TestHandlerTrustsClaimNotRead:
 
 
 class TestRetainedRefusalsRealDB:
-    """AC4 paired negatives on the real stack: expiry/binding/revocation/
-    ownership refuse with their existing statuses — and never claim the row."""
+    """AC4 paired negatives on the real stack: expiry refuses with the ruled #367
+    past-expiry 403, binding/revocation/ownership keep their existing statuses — and
+    none of them ever claims the row."""
 
-    def test_expired_session_400_marker_stays_null(self, tmp_path):
+    def test_expired_session_403_past_expiry_marker_stays_null(self, tmp_path):
+        """#367: past expiry the door refuses NEW work with its ruled 403 sentence and
+        still never claims the row. This cell read a bare 400 before the refusal."""
         with relay_stack(tmp_path, "sess-exp", expires_in_min=-5) as (client, SessionLocal, relay):
             resp = client.post("/api/v1/executors/exec-1/execute", json=_body("sess-exp"))
-            assert resp.status_code == 400, resp.text
+            assert resp.status_code == 403, resp.text
+            assert "new work refused past expiry" in resp.json()["detail"].lower(), resp.text
             assert relay.post.await_count == 0
             with SessionLocal() as s:
                 assert s.query(ExecutionSession).filter(ExecutionSession.id == "sess-exp").one().completed_at is None

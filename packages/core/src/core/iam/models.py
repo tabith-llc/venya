@@ -928,8 +928,10 @@ class Agent(Base):
 
     IT IS A PRINCIPAL, NOT A USER, AND NEVER A ROLE MEMBER. ``Agent`` lives in its own relation
     and holds no ``users`` row, so ``role_members.user_id`` — which foreign-keys to
-    ``users.user_id`` — refuses an agent id at the database door. Its ceiling comes from
-    ``grantor_user_id``: the agent acts DERIVED from the grantor, and the C-1 admission check
+    ``users.user_id`` — refuses an agent id at the database door. That is the whole of A3's
+    constraint 1, and it is enforced by a FK rather than by convention: an agent holding its own
+    role row would hold authority of its own, which is the thing A3 rules out. Its ceiling comes
+    from ``grantor_user_id``: the agent acts DERIVED from the grantor, and the C-1 admission check
     re-evaluates that standing at every door contact.
 
     WHY THERE IS NO REVOCATION OR LIFECYCLE COLUMN HERE. Deliberate sequencing: ``043``'s
@@ -947,6 +949,11 @@ class Agent(Base):
     The anchor columns are FK-free by the C-2 posture (self-describing, survive a registry
     purge) and because the binding is to the SESSION, not to the session's continued existence
     at ceremony time — liveness is CHECKED at the door (C-1), never assumed from this row.
+
+    THE BINDING UNIT IS THE KEYPAIR, AND THE COLUMN IS NAMED FOR THAT AND FOR NOTHING ELSE — no
+    deployment shape in the name (R3.2, R3.5). It is NOT unique, by design: (d1) point 3 rules one
+    keypair per host, so several agents authorised on one host legitimately share a fingerprint,
+    and a unique constraint would refuse the shape the ruling describes.
     """
 
     __tablename__ = "agents"
@@ -1113,7 +1120,7 @@ class AgentCredential(Base):
     owning_session_id = Column(
         Integer,
         nullable=False,
-        comment="The owning session's row id — C-1 reads its LIVE state at every door contact (NO FK: absence is a refusal, not a cascade)",
+        comment="The owning session's row id — C-1 reads its ROW EXISTENCE at every door contact, the revocation kill switch (NO FK: absence is a refusal, not a cascade)",
     )
     owning_token_jti = Column(
         String(64),

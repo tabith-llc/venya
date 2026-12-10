@@ -638,15 +638,21 @@ def _record_relay_refusal_audit(
     executor_id: str,
     auth_user: dict,
     reason: str,
+    outcome: str = "refused_executor_credential",
 ) -> None:
-    """Best-effort ledger row for a relay dial the core refuses on credential state (#586).
+    """Best-effort ledger row for a relay dial the core refuses before admission (#586, #367).
 
     A silent refusal is invisible to the customer whose premise is the trail, so both
-    new 503 arms (no registered certificate / expired certificate) record their own
-    cause here. Same standalone-transaction posture as ``_record_relay_timeout_audit``
-    (#407) and ``_record_rejection_audit`` (#424): the request's get_db session rolls
-    back when the HTTPException unwinds, so the write uses its own session, and an
-    audit failure is logged, never swallowed into the response.
+    new 503 arms (no registered certificate / expired certificate) and the past-expiry
+    refusal record their own cause here. Same standalone-transaction posture as
+    ``_record_relay_timeout_audit`` (#407) and ``_record_rejection_audit`` (#424): the
+    request's get_db session rolls back when the HTTPException unwinds, so the write
+    uses its own session, and an audit failure is logged, never swallowed into the
+    response.
+
+    ``outcome`` names which refusal this was, so a reader of the ledger can tell the
+    credential-state arms from the expiry arm without parsing the reason text. It
+    defaults to the #586 value, which leaves both existing call sites byte-equivalent.
 
     Value-free by construction: session id, executor id, the refusal reason, and the
     caller. No command text, no secret keys. The caller dict is passed whole (not an
@@ -667,7 +673,7 @@ def _record_relay_refusal_audit(
                     "session_id": session_id,
                     "executor_id": executor_id,
                     "reason": f"relay refused: {reason}",
-                    "outcome": "refused_executor_credential",
+                    "outcome": outcome,
                 },
                 timestamp=datetime.now(UTC),
             )
@@ -2146,7 +2152,7 @@ async def execute_command_on_executor(
 ) -> RelayResponse:
     """Relay command to executor over mTLS.
 
-    1. Verify session exists and is not expired
+    1. Verify session exists and is not expired — past expiry this refuses NEW work only
     2. Verify session ownership/binding, executor not revoked, and claim the
        session atomically (single-use — completed sessions are refused, #513)
     3. Load wrapped secrets from session
@@ -2169,10 +2175,6 @@ async def execute_command_on_executor(
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    # Check expiration
-    if datetime.now(UTC) > session.expires_at:
-        raise HTTPException(status_code=400, detail="Session expired")
-
     # Verify session ownership
     if session.user_id != auth_user["user_id"]:
         raise HTTPException(status_code=403, detail="Session does not belong to user")
@@ -2180,6 +2182,40 @@ async def execute_command_on_executor(
     # Verify session is bound to this executor
     if session.executor_id != id:
         raise HTTPException(status_code=403, detail="Session was created for a different executor")
+
+    # PB-367 door-side refusal (#367). Past its expiry a work-session cannot START new
+    # work: this is the whole reach of a check at this door. A command already admitted
+    # at the relay below is not observable from here — the core's request ends at its own
+    # relay fuse and the session marker rolls back with it — so nothing here stops or
+    # interrupts a running command, and nothing here needs to: this refusal binds work
+    # that has not started. It sits after the ownership/binding checks (so it never
+    # describes another caller's session) and before the #513 claim (so a refusal never
+    # burns the caller's single-use session), the same window the dial gates occupy.
+    #
+    # ``expires_at`` is read aware-once before it is compared. ``DateTime(timezone=True)``
+    # hands back an aware value on PostgreSQL and a naive one on SQLite, and an aware >
+    # naive comparison raises TypeError rather than refusing — the same normalization the
+    # bearer-tier token gate performs in ``middleware/auth.py::_validate_token`` (#342).
+    session_expiry = session.expires_at
+    if session_expiry.tzinfo is None:
+        session_expiry = session_expiry.replace(tzinfo=UTC)
+    if session_expiry <= datetime.now(UTC):
+        _record_relay_refusal_audit(
+            request,
+            session.id,
+            id,
+            auth_user,
+            f"execution session expired at {session_expiry.isoformat()} — new work refused past expiry",
+            outcome="refused_new_work_past_expiry",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"Execution session expired at {session_expiry.isoformat()} — new work refused "
+                "past expiry. Start a new execution session; a command already running is not "
+                "affected by this refusal."
+            ),
+        )
 
     # Load executor hostname (required for mTLS relay, non-nullable)
     executor = db.query(Executor).filter(Executor.id == id).first()
