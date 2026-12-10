@@ -130,3 +130,101 @@ def test_aware_rows_keep_their_verdicts(db):
     assert manager.check_expiry(stale) is False
     capped = SessionModel(user_id="u911", created_at=now - timedelta(hours=5), expires_at=now + timedelta(minutes=15))
     assert manager.check_expiry(capped) is False
+
+
+# --- the same comparison in the class's other three gates -------------------------------------
+#
+# #911's first fix normalized ``check_expiry`` alone. The naive-vs-aware comparison it
+# names is not one gate but four in this class: ``validate_session``, ``extend_session``
+# and ``check_refresh_window`` build the same aware ``now`` and compare the same row
+# columns. All three are reached from production paths (the refresh route on both
+# planes calls ``check_refresh_window``; ``refresh_token`` calls it and then
+# ``extend_session``), so a SQLite-face row met them the same way it met the
+# middleware. The normalization now lives in one shared helper and all four gates
+# call it, so these cells pin the other three — each in both directions, because a
+# gate that merely stops raising proves nothing about what it decides.
+
+
+def test_naive_row_admitted_by_validate_session(db):
+    """Direction 1: a fresh naive row is ADMITTED — no TypeError."""
+    row = _issued_row(db)
+    assert SessionManager(db, SessionConfig()).validate_session(row.id) is True
+
+
+def test_naive_idle_expired_row_refused_by_validate_session(db):
+    """Direction 2: an idle-expired naive row is still REFUSED."""
+    row = _issued_row(db)
+    row = _restamp(db, row.id, expires_at=datetime.now(UTC) - timedelta(hours=1))
+    assert SessionManager(db, SessionConfig()).validate_session(row.id) is False
+
+
+def test_naive_past_cap_row_refused_by_validate_session(db):
+    """Direction 3: a row past the hard cap is REFUSED even with a future idle expiry."""
+    now = datetime.now(UTC)
+    row = _issued_row(db)
+    row = _restamp(db, row.id, created_at=now - timedelta(hours=5), expires_at=now + timedelta(minutes=15))
+    assert SessionManager(db, SessionConfig()).validate_session(row.id) is False
+
+
+def test_naive_row_inside_cap_admitted_by_extend_session(db):
+    """Direction 1: extending a fresh naive row succeeds and slides the idle window.
+
+    The aware-ness is read off the row object the gate wrote, not off a second
+    round trip: SQLite is the storage face here and it drops tzinfo on the way
+    out, so a re-query would answer naive for ANY value and would prove nothing.
+    """
+    row = _issued_row(db)
+    before = row.expires_at
+    assert SessionManager(db, SessionConfig()).extend_session(row.id) is True
+    assert row.expires_at.tzinfo is not None, "the slid value must be offset-aware (root §13)"
+    assert row.expires_at > before.replace(tzinfo=UTC), "the idle window did not move forward"
+
+
+def test_naive_past_cap_row_refused_by_extend_session(db):
+    """Direction 2: a row past the hard cap is NOT extended — the cap still binds."""
+    now = datetime.now(UTC)
+    row = _issued_row(db)
+    row = _restamp(db, row.id, created_at=now - timedelta(hours=5), expires_at=now + timedelta(minutes=15))
+    assert SessionManager(db, SessionConfig()).extend_session(row.id) is False
+
+
+def test_naive_row_inside_cap_admitted_by_check_refresh_window(db):
+    """Direction 1: the refresh gate (HARD CAP only, Option A) admits a naive row
+    whose idle window has already passed but whose cap has not."""
+    now = datetime.now(UTC)
+    row = _issued_row(db)
+    row = _restamp(db, row.id, created_at=now - timedelta(minutes=5), expires_at=now - timedelta(minutes=15))
+    assert SessionManager(db, SessionConfig()).check_refresh_window(row) is True
+
+
+def test_naive_past_cap_row_refused_by_check_refresh_window(db):
+    """Direction 2: past the cap the refresh gate refuses — re-auth required."""
+    now = datetime.now(UTC)
+    row = _issued_row(db)
+    row = _restamp(db, row.id, created_at=now - timedelta(hours=5), expires_at=now + timedelta(minutes=15))
+    assert SessionManager(db, SessionConfig()).check_refresh_window(row) is False
+
+
+def test_aware_rows_keep_their_verdicts_in_the_other_three_gates(db):
+    """The PostgreSQL face by construction: aware rows never enter the
+    normalization branch, and all three gates keep their verdicts."""
+    now = datetime.now(UTC)
+    manager = SessionManager(db, SessionConfig())
+    _mk_user(db)  # the FK pragma is on (house shape, #634), so the user must exist
+    live = SessionModel(user_id="u911", created_at=now, expires_at=now + timedelta(minutes=15))
+    db.add(live)
+    db.commit()
+    assert manager.validate_session(live.id) is True
+    assert manager.check_refresh_window(live) is True
+    assert manager.extend_session(live.id) is True
+
+    dead = SessionModel(
+        user_id="u911",
+        created_at=now - timedelta(hours=5),
+        expires_at=now + timedelta(minutes=15),
+    )
+    db.add(dead)
+    db.commit()
+    assert manager.validate_session(dead.id) is False
+    assert manager.check_refresh_window(dead) is False
+    assert manager.extend_session(dead.id) is False
