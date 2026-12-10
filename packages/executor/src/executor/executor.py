@@ -1096,8 +1096,8 @@ class Executor:
         try:
             # Create the sandbox. When cwd is None the strategy creates a
             # per-run disk-backed workspace (a missing path makes sbx create
-            # prompt and fail with "user cancelled operation" in a non-TTY
-            # subprocess).
+            # refuse outright — observed on 0.56.0, rc 1, no prompt; #564 —
+            # so the path is always created before the call).
             logger.info("Creating Docker Sandbox: %s", sandbox_name)
             strategy.create_sandbox(sandbox_name, cwd, session_id=self.session_id)
 

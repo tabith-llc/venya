@@ -11,8 +11,13 @@ hypervisor-level isolation and built-in network policies.
 
 Secrets are written to host tmpfs (/dev/shm) and injected into
 the sandbox over stdin (`sbx exec -i ... tee`) so the in-sandbox
-file is owned by the secret-reading user. Network access is
-restricted via `sbx policy allow/deny` rules.
+file is owned by the secret-reading user. The guest-side `tee` is
+OUR observation on 0.56.0 (2b95432640d336c41dba1c8fe465a6d10d05468d),
+not a vendor guarantee — the vendor publishes no guest file inventory
+(#564; cells: wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §5).
+A missing `tee` fails the injection loud (nonzero rc becomes
+RuntimeError), never silent. Network access is restricted via
+`sbx policy allow/deny` rules.
 """
 
 import logging
@@ -200,6 +205,17 @@ def sbx_policy_timeout() -> float:
         return float(SBX_POLICY_TIMEOUT)
 
 
+# The floor NUMBER is vendor-documented: "The -e/--env and --env-file flags
+# require sbx version 0.39.0 or later" (docs.docker.com/ai/sandboxes/usage/,
+# read 2026-10-09). The MECHANISM the refusal message states — a pre-floor CLI
+# accepts `sbx exec --env-file` and injects nothing — is OUR observation, not
+# a vendor statement: a 2026-09-21 spike, then physically re-measured on the
+# real 0.38.0 package (docker-sbx 0.38.0-1~ubuntu.24.04~noble) — the flag is
+# accepted and injects nothing, `-e` works, and a MISSING env file is silent
+# rc 0 (cells: wave78-specs-20261207/flash4-sbx-verification-report-20261209.md
+# §3; #560 AC1). The refusal message's wording is pinned by
+# packages/executor/tests/test_sbx_version_floor_430.py, so the attribution
+# lives here rather than in a vendor voice inside the message.
 SBX_MIN_VERSION = (0, 39, 0)  # refs ticket sbx-exec-env-file-noop
 
 
@@ -281,6 +297,22 @@ def sbx_memory_refusal_shape(stderr: str | None) -> str | None:
 
 
 def _parse_sbx_version(raw: str) -> tuple[int, int, int]:
+    """The FIRST `v?X.Y.Z` token in the output, taken as the CLI version.
+
+    The boot gate rides the PLAIN `sbx version` output shape, which the vendor
+    does not document (the published page documents only `--json`; #562). The
+    field assumed: the first bare version token — which on both observed faces
+    IS the CLI version. Observed on 0.56.0 (2b95432640d336c41dba1c8fe465a6d10d05468d):
+    plain form "sbx version v0.56.0 2b954326... (build 48147773567.1)" — the
+    build token does not match the pattern and the plain form carries no second
+    version; the 0.38.0 colon form parses the same way (cells:
+    wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §4).
+    First-match wins regardless of label: a planted multi-version stdout whose
+    first token is the daemon's reads the daemon's number — #562 AC3's cell
+    guards the fail side, and the daemon-first-high hazard is named in §4, not
+    fixed here; moving to `--json` and selecting the CLI field by name is its
+    own change.
+    """
     m = re.search(r"v?(\d+)\.(\d+)\.(\d+)", raw)
     if not m:
         raise SbxVersionError(f"cannot read sbx version from output: {raw.strip()!r}")
@@ -1007,7 +1039,10 @@ def reap_orphan_sandboxes(names: list[str] | None = None) -> int:
 # STATIC content — carries no secret. Staged 0555 on the host and copied to
 # ASKPASS_HELPER_PATH (/usr/local/bin — an exec-capable, root-owned dir the
 # uid-1000 sandbox user cannot write) via `sbx cp`. NOT tee'd into /run/secrets,
-# which the sbx runtime mounts noexec and where git/ssh could not exec it (ticket
+# whose noexec mount is OUR observation on 0.56.0 (2b95432640d336c41dba1c8fe465a6d10d05468d),
+# not a vendor interface — the vendor publishes no mount table: a file placed
+# there and chmod 755 fails to exec rc 126 (#559; cell:
+# wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §2; ticket
 # askpass-helper-noexec-mount-conflict).
 ASKPASS_HELPER_CONTENT = """#!/bin/sh
 if [ -z "${VENYA_ASKPASS_SECRET:-}" ] || [ ! -r "${VENYA_ASKPASS_SECRET:-}" ]; then
@@ -1031,7 +1066,9 @@ class SbxStrategy(InjectionStrategy):
 
     Creates a Docker Sandbox (microVM with separate kernel) for
     each command execution. Secrets are written to host tmpfs and
-    injected into the sandbox over stdin (`sbx exec -i ... tee`).
+    injected into the sandbox over stdin (`sbx exec -i ... tee`) —
+    the guest-side `tee` is an observation on 0.56.0, not a vendor
+    guarantee (#564).
     Network access is controlled via `sbx policy` rules
     (deny-by-default).
 
@@ -1212,9 +1249,18 @@ class SbxStrategy(InjectionStrategy):
 
         created_workspace = False
         if workspace is None:
-            # Existing path is mandatory: sbx create prompts interactively
-            # ("create it? (y/N)") for a missing workspace, which reads EOF
-            # in a non-TTY subprocess and fails with "user cancelled operation".
+            # Existing path is mandatory. The mechanism sentence this comment
+            # used to carry — sbx create prompts ("create it? (y/N)") and a
+            # non-TTY subprocess fails "user cancelled operation" — is
+            # CONTRADICTED at 0.56.0 (2b95432640d336c41dba1c8fe465a6d10d05468d):
+            # measured, create with a missing workspace path refuses outright,
+            # rc 1, "workspace directory ... does not exist: stdin is not a
+            # terminal; run the command in an interactive terminal to be asked
+            # about creating it" — no prompt, no "user cancelled operation"
+            # (#564; cell: wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §5).
+            # The direction of the failure is unchanged either way — fail-closed,
+            # rc nonzero, no sandbox — so makedirs-before-create is right under
+            # EITHER vendor shape; the code does not move.
             os.makedirs(WORKSPACE_BASE, mode=0o700, exist_ok=True)
             workspace = tempfile.mkdtemp(prefix="ws_", dir=WORKSPACE_BASE)
             self._workspace_dir = workspace
@@ -1367,9 +1413,17 @@ class SbxStrategy(InjectionStrategy):
 
             # Pipe the secret over stdin to `tee`: the file is created as the
             # sandbox exec user (uid 1000) and so stays readable by the command
-            # that runs as uid 1000. `sbx cp` would tar-preserve the host uid
-            # (the daemon user), leaving a 0400 file the uid-1000 runner cannot
-            # open. stdin (not argv) keeps the secret out of process listings.
+            # that runs as uid 1000. stdin (not argv) keeps the secret out of
+            # process listings. `sbx cp` is not used because it preserves the
+            # SOURCE FILE's uid/gid/mode — observed on 0.56.0
+            # (2b95432640d336c41dba1c8fe465a6d10d05468d): a 1000:1000 mode-604
+            # host file copied by a uid-1001 caller landed in-guest
+            # 1000:1000 mode 604, not the caller's (#564; cell:
+            # wave78-specs-20261207/flash4-sbx-verification-report-20261209.md
+            # §5). The vendor page says nothing about uid/mode. In production
+            # the source is staged daemon-owned, so a daemon-owned 0400 secret
+            # would land 0400 daemon-owned in-guest — unreadable by the
+            # uid-1000 runner; that is why secrets ride stdin, not cp.
             with open(mount.path, "rb") as fh:
                 secret_bytes = fh.read()
             result = subprocess.run(  # nosec
@@ -1425,9 +1479,13 @@ class SbxStrategy(InjectionStrategy):
         """Stage the static askpass helper on the host and copy it to an
         exec-capable path in the sandbox (0555).
 
-        The sbx runtime mounts /run/secrets rw,noexec,nosuid, so a helper
-        tee'd into the secrets dir could be read but not exec'd and the
-        git/ssh clone shape died at rc=128 (ticket
+        The /run/secrets mount is noexec — OUR observation on 0.56.0
+        (2b95432640d336c41dba1c8fe465a6d10d05468d), not a vendor interface
+        (the vendor publishes no mount table): findmnt reads rw,nosuid,noexec
+        and an exec attempt from a file there fails rc 126 (#559; cell:
+        wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §2).
+        A helper tee'd into the secrets dir could be read but not exec'd, and
+        the git/ssh clone shape died at rc=128 (ticket
         askpass-helper-noexec-mount-conflict). The static script is therefore
         staged on the host (mkstemp -> write -> fchmod 0555) and copied to
         ASKPASS_HELPER_PATH (a root-owned, exec-capable system dir the
