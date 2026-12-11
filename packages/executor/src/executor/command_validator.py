@@ -320,8 +320,12 @@ class CommandValidator:
         for prefix in ("sudo ", "su "):
             cmd = cmd.removeprefix(prefix)
 
-        # Get the first word (command)
-        first_word = cmd.split()[0] if cmd.split() else cmd
+        # Take the first NON-flag token: `sudo -S <cmd>` wraps the stdin-password flag
+        # between the wrapper and the command, and the flag token is not a path (refs #596).
+        # A bare `sudo -S` holds no command token and stays a refusal.
+        first_word = next((t for t in cmd.split() if not t.startswith("-")), "")
+        if not first_word:
+            return ""
 
         # If it's an absolute path, normalize (handles ".": "/usr/bin/./ls" -> "/usr/bin/ls")
         if first_word.startswith("/"):
