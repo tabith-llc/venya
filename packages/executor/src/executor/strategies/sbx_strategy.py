@@ -215,19 +215,26 @@ def sbx_policy_timeout() -> float:
         return float(SBX_POLICY_TIMEOUT)
 
 
-# The floor NUMBER is vendor-documented: "The -e/--env and --env-file flags
-# require sbx version 0.39.0 or later" (docs.docker.com/ai/sandboxes/usage/,
-# read 2026-10-09, re-read 2026-12-10: HTTP 200, same sentence). The
-# MECHANISM — a pre-floor CLI accepts `sbx exec --env-file` and injects
+# The vendor documents its SECRET-INJECTION FLAGS at 0.39.0 — "The -e/--env and
+# --env-file flags require sbx version 0.39.0 or later" (docs.docker.com/ai/
+# sandboxes/usage/, read 2026-10-09, re-read 2026-12-10: HTTP 200, same
+# sentence). The floor enforced here sits ABOVE that flag requirement and the
+# higher number is our own pin (R-3354), not a vendor statement: 0.56.0 is the
+# version the product was measured end to end on — package docker-sbx
+# 0.56.0-1~ubuntu.26.04~resolute, CLI bytes `sbx version v0.56.0 2b954326...` —
+# so a guest that clears the floor is a guest the product has been run on.
+#
+# The MECHANISM — a pre-floor CLI accepts `sbx exec --env-file` and injects
 # nothing — is OUR observation, not a vendor statement: a 2026-09-21 spike,
 # then physically re-measured on the real 0.38.0 package (docker-sbx
 # 0.38.0-1~ubuntu.24.04~noble) — the flag is accepted and injects nothing,
 # `-e` works, and a MISSING env file is silent rc 0 (cells:
 # wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §3;
 # #560 AC1). The refusal message states the same split in its own words —
-# floor vendor-documented, mechanism our observation — and
-# packages/executor/tests/test_sbx_version_floor_430.py pins both halves.
-SBX_MIN_VERSION = (0, 39, 0)  # refs ticket sbx-exec-env-file-noop
+# vendor cite for the flags, our pin for the floor, our observation for the
+# mechanism — and packages/executor/tests/test_sbx_version_floor_430.py pins
+# all three halves.
+SBX_MIN_VERSION = (0, 56, 0)  # refs ticket sbx-exec-env-file-noop
 
 
 class SbxVersionError(RuntimeError):
@@ -358,9 +365,10 @@ def _run_sbx_version_probe(argv: list[str], timeout: float) -> subprocess.Comple
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
+        floor = ".".join(map(str, SBX_MIN_VERSION))
         raise SbxVersionError(
             "sbx CLI not runnable — install/upgrade the vendor package docker-sbx; "
-            "the executor starts once sbx version >= 0.39.0 is available."
+            f"the executor starts once sbx version >= {floor} is available."
         ) from exc
 
 
@@ -382,12 +390,17 @@ def require_supported_sbx(timeout: float = 10.0) -> str:
         version = _parse_sbx_version(result.stdout + result.stderr)
     if version < SBX_MIN_VERSION:
         too_old = "v" + ".".join(map(str, version))
+        # The floor is DERIVED from the constant, never typed a second time: a
+        # hand-typed number in this sentence is how the old 0.39.0 wording
+        # survived the pin above it.
+        floor = ".".join(map(str, SBX_MIN_VERSION))
         raise SbxVersionError(
-            f"sbx CLI {too_old} is below the required 0.39.0 — the floor is "
-            "vendor-documented, and on pre-floor CLIs we observed that secret injection "
-            "is silently ignored. The site administrator should upgrade the vendor package "
-            "docker-sbx (Venya does not manage vendor packages); the executor starts "
-            "once the CLI is >= 0.39.0. (refs ticket sbx-exec-env-file-noop)"
+            f"sbx CLI {too_old} is below the required {floor} — the vendor documents "
+            "its --env-file flags at 0.39.0 and this floor is pinned above that, and on "
+            "pre-floor CLIs we observed that secret injection is silently ignored. The "
+            "site administrator should upgrade the vendor package docker-sbx (Venya does "
+            "not manage vendor packages); the executor starts "
+            f"once the CLI is >= {floor}. (refs ticket sbx-exec-env-file-noop)"
         )
     return (result.stdout + result.stderr).strip()
 
@@ -1610,7 +1623,7 @@ class SbxStrategy(InjectionStrategy):
         The 2026-09-21 exec-1 spike predated the correction: on the 0.38.0
         build of that day the flag is accepted and ignored (silent no-op,
         refs ticket sbx-exec-env-file-noop), which is why the boot floor in
-        require_supported_sbx now refuses sbx < 0.39.0. Values never ride
+        require_supported_sbx refuses a CLI below SBX_MIN_VERSION. Values never ride
         host argv, unlike the former
         `-e K=V` form which exposed them in `/proc/<pid>/cmdline` for the
         command's duration. The format is line-based: CR/LF/NUL in a value is

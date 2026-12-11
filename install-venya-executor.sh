@@ -445,9 +445,17 @@ else
     # Two claims live here and they are not the same kind of fact, so they are
     # attributed separately (refs #560).
     #
-    # The FLOOR is vendor-documented and stays on the vendor cite:
+    # The vendor documents its SECRET-INJECTION FLAGS at 0.39.0, and that number
+    # stays the vendor cite:
     #   "The -e/--env and --env-file flags require sbx version 0.39.0 or later"
     #   docs.docker.com/ai/sandboxes/usage/, accessed 2026-10-09 19:26:13Z
+    #
+    # The FLOOR this installer enforces sits ABOVE the vendor's flag requirement,
+    # and the higher number is our own pin (R-3354), not a vendor statement:
+    # 0.56.0 is the version the product was measured end to end on — package
+    # docker-sbx 0.56.0-1~ubuntu.26.04~resolute, CLI bytes `sbx version v0.56.0
+    # 2b954326...` — so a guest that clears this floor is a guest the product has
+    # been run on.
     #
     # WHY a pre-floor CLI is refused is OUR observation, not a vendor statement:
     # on 2026-09-21 a pre-floor sbx accepted `sbx exec --env-file` and injected
@@ -461,7 +469,7 @@ else
     # as vendor-documented. The admin upgrades the vendor package on their own
     # policy. This path NEVER runs apt — Venya does not manage vendor packages on
     # customer machines.
-    SBX_MIN_VERSION="0.39.0"
+    SBX_MIN_VERSION="0.56.0"
     # `|| true` inside the substitution: grep-no-match would fail the
     # pipeline at the assignment under set -o pipefail (same guard class as
     # the build-id block above).

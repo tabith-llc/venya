@@ -2035,8 +2035,8 @@ class ExecutorDaemon:
             self.config.dns_resolver,
         )
         # refs ticket sbx-exec-env-file-noop: refuse boot on an sbx CLI below
-        # the version floor — below 0.39.0 `sbx exec --env-file` is a silent
-        # no-op, so secrets would never land. Checked BEFORE registration so
+        # the version floor — on a pre-floor CLI `sbx exec --env-file` is a
+        # silent no-op, so secrets would never land. Checked BEFORE registration so
         # the one-shot enrollment token is never consumed on a doomed boot.
         try:
             sbx_ver = require_supported_sbx()

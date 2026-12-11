@@ -123,7 +123,7 @@ vendor's repository serves on the day of the install.
 
 | Component | Floor enforced | How to read the installed version |
 |-----------|----------------|-----------------------------------|
-| docker-sbx | `0.39.0` | `dpkg-query -W -f='${Version}' docker-sbx` |
+| docker-sbx | `0.56.0` | `dpkg-query -W -f='${Version}' docker-sbx` |
 | rust-toolchain | `1.83` | `grep '^rust-version' packages/executor/Cargo.toml` |
 
 ### Install-time only — no version is knowable at build time
