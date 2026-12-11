@@ -85,7 +85,8 @@ The arm that works, unattended, with key auth:
   another token — `'<file'`, `sudo -S<file` — is refused before the sandbox starts, and the
   refusal names the fix: `Argument 0 carries a fused '<': this character is accepted only as its
   own standalone element`.
-- `sudo` belongs on the REMOTE side of an ssh command.
+- `sudo` is allowed by default — the executor's dangerous-pattern set no longer blocks it. The
+  remote-side shape above is the proven arm for password sudo.
 - The pair does NOT work behind `sshpass`: the guest shell binds `<` to the first process it
   starts, which is `sshpass`, so the remote `sudo -S` is answered by nothing. Keep the redirect
   and authenticate ssh with a key, or keep `sshpass` and drop the redirect.
