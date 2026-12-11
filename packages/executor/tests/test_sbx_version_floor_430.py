@@ -12,6 +12,14 @@ vendor-documented) — so the executor must refuse to boot LOUD instead of
 running with secrets that never land.
 Negative halves of the truth table: below-floor, garbage output, missing CLI
 — all three must fail loud.
+
+The floor moved to 0.56.0 by pin (R-3354). The pinned number is the version the
+product was measured end to end on: package docker-sbx
+0.56.0-1~ubuntu.26.04~resolute, CLI bytes `sbx version v0.56.0 2b954326...`
+(cells: flash4-sbx-verification-report-20261209.md §4, and the #562 parse shapes
+in test_sbx_version_parse_shape_562.py). 0.39.0 — the floor this file started
+at, and the vendor's documented requirement for its `--env-file` flags — is now a
+NEGATIVE below the enforced floor, so a CLI that used to boot is refused.
 """
 
 import logging
@@ -37,27 +45,39 @@ def _completed(stdout: str = "", stderr: str = "") -> MagicMock:
 
 class TestRequireSupportedSbx:
     def test_supported_version_returns(self):
-        with patch("executor.strategies.sbx_strategy.subprocess.run", return_value=_completed("sbx version 0.46.0\n")):
+        """The green path returns the CLI's own output. The vendor's current
+        candidate IS the floor today (0.56.0), so no above-floor capture exists
+        to feed here; the version is not the property under test, the return
+        path is — the boundary itself is the paired cell below."""
+        with patch("executor.strategies.sbx_strategy.subprocess.run", return_value=_completed("sbx version 0.56.0\n")):
             out = require_supported_sbx()
-        assert "0.46.0" in out
+        assert "0.56.0" in out
 
     def test_boundary_version_returns(self):
-        """Paired positive at the floor: exactly 0.39.0 is GREEN. The fixture
+        """Paired positive at the floor: exactly 0.56.0 is GREEN. The fixture
         carries the label — #562: an unlabeled bare token no longer feeds the
         gate, and every observed vendor face prints the `sbx version` label."""
-        with patch("executor.strategies.sbx_strategy.subprocess.run", return_value=_completed("sbx version 0.39.0")):
+        with patch("executor.strategies.sbx_strategy.subprocess.run", return_value=_completed("sbx version 0.56.0")):
             out = require_supported_sbx()
-        assert SBX_MIN_VERSION == (0, 39, 0)
-        assert "0.39.0" in out
+        assert SBX_MIN_VERSION == (0, 56, 0)
+        assert "0.56.0" in out
 
-    def test_below_floor_refuses_loud(self):
-        with patch("executor.strategies.sbx_strategy.subprocess.run", return_value=_completed("sbx version 0.38.0")):
+    @pytest.mark.parametrize("old", ["0.38.0", "0.39.0"])
+    def test_below_floor_refuses_loud(self, old):
+        """0.39.0 is the OLD floor and is a paired NEGATIVE now: the pin moved the
+        enforced floor above it, so the version that used to boot is refused."""
+        with patch(
+            "executor.strategies.sbx_strategy.subprocess.run",
+            return_value=_completed(f"sbx version {old}"),
+        ):
             with pytest.raises(SbxVersionError) as exc:
                 require_supported_sbx()
         msg = str(exc.value)
-        assert "sbx CLI v0.38.0 is below the required 0.39.0" in msg
-        # #560: both halves attributed — floor vendor-documented, mechanism ours.
-        assert "the floor is vendor-documented" in msg
+        assert f"sbx CLI v{old} is below the required 0.56.0" in msg
+        # #560: every half attributed to its owner — the vendor's cite is for its
+        # FLAGS, the floor is our pin, the mechanism is our observation.
+        assert "the vendor documents its --env-file flags at 0.39.0" in msg
+        assert "this floor is pinned above that" in msg
         assert "we observed that secret injection is silently ignored" in msg
         assert "The site administrator should upgrade the vendor package docker-sbx" in msg
         assert "Venya does not manage vendor packages" in msg
@@ -120,8 +140,9 @@ class TestDaemonStartGuardWiring:
 
     def test_boot_refused_and_logged_once(self, tmp_path, caplog):
         refusal = SbxVersionError(
-            "sbx CLI v0.38.0 is below the required 0.39.0 — the floor is vendor-documented, "
-            "and on pre-floor CLIs we observed that secret injection is silently ignored."
+            "sbx CLI v0.38.0 is below the required 0.56.0 — the vendor documents its "
+            "--env-file flags at 0.39.0 and this floor is pinned above that, and on "
+            "pre-floor CLIs we observed that secret injection is silently ignored."
         )
         d = ExecutorDaemon(self._config(tmp_path))
         d.cert_manager = MagicMock()

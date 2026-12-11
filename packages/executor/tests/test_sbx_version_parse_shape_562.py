@@ -85,7 +85,7 @@ class TestParseGateOutcome:
             "executor.strategies.sbx_strategy.subprocess.run",
             return_value=_completed(COLON_0380),
         ):
-            with pytest.raises(SbxVersionError, match="below the required 0.39.0"):
+            with pytest.raises(SbxVersionError, match="below the required 0.56.0"):
                 require_supported_sbx()
 
     def test_daemon_first_print_no_longer_feeds_the_floor(self):
@@ -118,7 +118,9 @@ class TestParseGateOutcome:
         ):
             out = require_supported_sbx()
         assert _sbx_cli_version_from_json(JSON_0560) == (0, 56, 0)
-        assert SBX_MIN_VERSION == (0, 39, 0)
+        # The pinned floor (R-3354) is 0.56.0, so this captured face sits exactly
+        # ON the floor and the gate reads it green by name.
+        assert SBX_MIN_VERSION == (0, 56, 0)
         assert "0.56.0" in out
 
     def test_json_client_below_floor_refuses_despite_higher_server(self):
@@ -135,7 +137,7 @@ class TestParseGateOutcome:
             "executor.strategies.sbx_strategy.subprocess.run",
             return_value=_completed(json_below),
         ):
-            with pytest.raises(SbxVersionError, match="below the required 0.39.0"):
+            with pytest.raises(SbxVersionError, match="below the required 0.56.0"):
                 require_supported_sbx()
 
     def test_json_garbage_with_no_labeled_plain_refuses(self):
