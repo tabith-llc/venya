@@ -11,6 +11,8 @@ Notable changes to Venya will be documented in this file.
 ### Added
 
 - A session-status query answers "did it actually run?" — give it the retained session id and it says ran (with the stored exit code), did-not-run, or still-running, so a dropped connection never has to be guessed at (ticket 723)
+- A new shipped page, `venya-agent-operations`, is the operating skill for an agent working through Venya: renewing your own credential, using secrets without ever seeing their values, running a remote sudo, and the failure faces the product itself names (ticket 743)
+- The documentation now says an agent may renew its own credential — the human's session stays the human's — and recommends the passphrase-protected key with its passphrase companion as the default for agent-consumed keys (ticket 743)
 
 ### Changed
 
