@@ -15,7 +15,7 @@ Notable changes to Venya will be documented in this file.
 ### Changed
 
 - The executor now allows `sudo` and `su` by default for the agent operator — sudo's own safeguards are the guard, and the destructive-pattern set around it is unchanged (ticket 917)
-- The executor installer disables the sbx model server at install time, so a fresh executor does not carry a model surface it was never asked for (ticket 915)
+- The executor installer disables llmman, the model server bundled inside docker-sbx, at install time — a fresh executor no longer carries a model surface it was never asked for (ticket 915)
 - The run door now honors `VENYA_CA_CERT`, the variable the installer advertises, so an isolated config names its CA once and every call uses it (ticket 912)
 - All four session gates normalize naive datetime rows, so a stale row cannot slip past one gate while the others hold (tickets 910, 911)
 - The sbx version floor is read by name from the sandbox client's `--json` output and the parse gate is hardened, so a version string can no longer pass as a number it is not (ticket 562)
