@@ -85,7 +85,7 @@ POST /api/v1/admin/command-policy
   "custom_dangerous_patterns": [
     "rm -rf", "dd ", "dd if=", "mkfs", "fdisk", "shred",
     "nc", "ncat",
-    "sudo", "su ", "su:", "chmod 4755", "setuid",
+    "chmod 4755", "setuid",
     "mount", "insmod", "modprobe"
   ]
 }
