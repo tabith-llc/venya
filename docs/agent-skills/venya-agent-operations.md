@@ -89,8 +89,12 @@ venya run --secret tabith_agent_ssh_key --secret tabith_agent_ssh_password \
 The arm that works, unattended, with key auth:
 
 ```
-… ssh -i /run/secrets/venya/<key-id> … agent@host 'sudo -S <command>' '<' /run/secrets/venya/<password-id>
+… ssh -i /run/secrets/venya/2 … agent@host 'sudo -S <command>' '<' /run/secrets/venya/1
 ```
+
+The decimal ids are the ones YOUR binding assigned — copy them from the `list_secrets` usage
+template; they are never names or placeholders, and a redirect target that is not a real decimal
+id can never validate.
 
 - The `<` must be its OWN argv element, immediately followed by the injected path. Fusing it into
   another token — `'<file'`, `sudo -S<file` — is refused before the sandbox starts, and the
