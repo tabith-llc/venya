@@ -537,6 +537,13 @@ EGRESS_LOG_UNRECOGNISED = "unrecognised"
 #: says which sandbox it belongs to. Read from the captures in `tests/fixtures/`, not from a
 #: version table: a version test would be a guess about a release nobody has met.
 POLICY_LOG_LIST_KEYS: tuple[str, ...] = ("blocked_hosts", "blocked")
+#: A sibling name measured on the newest runtime face (sbx v0.56.0, refs #596): rows under
+#: `allowed` are the runtime's ALLOW records — the v0.50.1 capture already carries the key,
+#: empty — and never refusals. The name is known so an empty refusal list beside allow records
+#: reads as a clean run instead of an unreadable one. It is deliberately NOT in
+#: POLICY_LOG_LIST_KEYS: that tuple feeds the refusal scan, and an allow row read as a refusal
+#: would be the one false claim this reader must never make.
+POLICY_LOG_ALLOW_KEYS: tuple[str, ...] = ("allowed",)
 POLICY_LOG_SANDBOX_KEYS: tuple[str, ...] = ("vm_name", "sandbox_id")
 POLICY_LOG_COUNT_KEYS: tuple[str, ...] = ("count_since", "count")
 
@@ -596,6 +603,7 @@ def _unrecognised_row_lists(parsed: Any) -> list[str]:
         str(key)
         for key, value in parsed.items()
         if key not in POLICY_LOG_LIST_KEYS
+        and key not in POLICY_LOG_ALLOW_KEYS
         and isinstance(value, list)
         and value
         and all(isinstance(row, dict) for row in value)
