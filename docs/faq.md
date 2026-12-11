@@ -103,8 +103,9 @@ so ceremonies are typed at the machine's own console).
 Python 3.14 is pinned and provisioned automatically — you do not install it.
 
 **Can Venya run air-gapped?**
-Not in beta1 — air-gapped installation is marked **coming soon**, and no
-scheduled release carries it yet. Beta1's installers fetch toolchains and
+Not in beta1 — air-gapped installation is marked **coming soon**; beta7 is
+the planned carrying release, and the install-time mechanism work is in
+progress. Beta1's installers fetch toolchains and
 packages at install time, so a beta1 install needs internet. A local
 mirror procedure exists for beta sites — contact info@tabith.com.
 

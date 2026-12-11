@@ -1161,7 +1161,8 @@ history you already wrote down; see `docs/BACKUPS.md`.
 
 Offline installation — installers that fetch nothing at install time, for
 customers on air-gapped networks — is **coming soon**: it is **not part of
-beta1**, and no scheduled release carries it yet. Beta1's installers fetch
+beta1**; beta7 is the planned carrying release, and the install-time mechanism
+work is in progress. Beta1's installers fetch
 Python toolchains and package dependencies at install time, so a beta1
 install requires internet.
 For air-gapped beta sites, contact info@tabith.com — a local mirror
