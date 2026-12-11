@@ -164,6 +164,58 @@ class TestDefaultValidatorPairedNegatives:
 # ---------------------------------------------------------------------------
 
 
+class TestSudoFlagTokenSkip:
+    """#596 (R-3353): a flag token between the sudo/su wrapper and the command is
+    skipped when extracting the command path — `sudo -S <cmd>` was refused as
+    "Command not in trusted paths: '-S'". Only flag tokens are skipped; the
+    trusted-paths gate and the dangerous-pattern gate are unchanged."""
+
+    def test_sudo_dash_S_trusted_command_valid(self):
+        v = CommandValidator()
+        valid, reason = v.validate("sudo -S /usr/bin/ls")
+        assert valid is True
+        assert reason == ""
+
+    def test_sudo_dash_S_untrusted_command_still_refused(self):
+        """Paired negative: the flag skip does not widen the trusted-paths gate —
+        the reason names the real command, not the flag token."""
+        v = CommandValidator()
+        valid, reason = v.validate("sudo -S /opt/custom/tool")
+        assert valid is False
+        assert "not in trusted paths" in reason
+        assert "'/opt/custom/tool'" in reason
+
+    def test_bare_sudo_dash_S_still_refused(self):
+        """Paired negative: no command token after the flags stays a refusal."""
+        v = CommandValidator()
+        valid, reason = v.validate("sudo -S")
+        assert valid is False
+        assert "Cannot extract command path" in reason
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "sudo -S rm -rf /",
+            "sudo setuid 0",
+            "sudo chmod 4755 /tmp/backdoor",
+        ],
+    )
+    def test_dangerous_pattern_gate_unchanged(self, command):
+        """Paired negative: the dangerous-pattern gate is a separate check and
+        still refuses these with the flag or wrapper in front."""
+        v = CommandValidator()
+        valid, reason = v.validate(command)
+        assert valid is False
+        assert "Dangerous pattern" in reason
+
+    def test_su_flag_token_skipped_the_same_way(self):
+        """The prefix strip covers both sudo and su; the skip is prefix-agnostic."""
+        v = CommandValidator()
+        valid, reason = v.validate("su -S /usr/bin/ls")
+        assert valid is True
+        assert reason == ""
+
+
 class TestEmptyCommands:
     """Tests for empty and whitespace-only commands."""
 
@@ -536,9 +588,10 @@ class TestEdgeCases:
         assert reason == ""
 
     def test_su_in_balanced_falls_to_trusted_path_not_pattern(self):
-        """#917: the su dangerous-pattern is gone; "su -c ..." still fails the
-        balanced trusted-path check — the first token after the stripped 'su '
-        prefix ('-c') is not a binary — but not via a dangerous pattern."""
+        """#917: the su dangerous-pattern is gone; "su -c '/usr/bin/ls'" still fails the
+        balanced trusted-path check — with the #596 flag skip in place the extracted token
+        is the quoted string `'/usr/bin/ls'`, which is not a trusted path — but not via a
+        dangerous pattern."""
         v = CommandValidator()
         valid, reason = v.validate("su -c '/usr/bin/ls'")
         assert valid is False
