@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use base64::Engine;
 
-use crate::hashes::{sha256_digest, fnv1a_hash};
+use crate::hashes::{sha256_digest, fnv1a_hash, WHITESPACE_BYTES};
 
 #[derive(Debug, Clone)]
 pub struct SecretEntry {
@@ -16,21 +16,17 @@ pub struct SecretEntry {
     pub secret_value: Vec<u8>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct FilterEntry {
     pub key: [u8; 32],
-    pub sid: [u8; 64],
     pub len: usize,
     pub first_byte: u8,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct FnvEntry {
     pub hash: u32,
     pub len: usize,
-    pub sid: [u8; 64],
     pub next: Option<usize>,
     pub data: Vec<u8>,
 }
@@ -70,7 +66,6 @@ impl FnvTable {
         let entry = FnvEntry {
             hash,
             len: data.len(),
-            sid: *sid,
             next: None,
             data: data.to_vec(),
         };
@@ -82,6 +77,10 @@ impl FnvTable {
         self.buckets[bucket] = Some(idx);
     }
 
+    /// Prefilter only: matches on (fnv hash, length) WITHOUT comparing the
+    /// stored data. Safe in the cascade because SHA-256 verifies every
+    /// candidate before a redaction; never call this as an authoritative
+    /// match on its own.
     pub fn get(&self, data: &[u8], len: usize) -> Option<&FnvEntry> {
         use crate::hashes::fnv1a_hash;
         let hash = fnv1a_hash(data);
@@ -136,7 +135,7 @@ impl FilterState {
             .secret_value
             .iter()
             .copied()
-            .filter(|&c| c != b' ' && c != b'\t' && c != b'\n' && c != b'\r')
+            .filter(|&c| !WHITESPACE_BYTES.contains(&c))
             .collect();
         if trimmed.len() < entry.secret_value.len() {
             self.add_variant(&trimmed, &sid);
@@ -151,16 +150,21 @@ impl FilterState {
         let hash = sha256_digest(value);
         let len = value.len();
 
+        // hash_map dedupes by SHA-256 digest, so a variant already in the map
+        // needs no fnv_table.add — the table's own dedupe scan was only ever
+        // exact against itself, and skipping it removes the quadratic build.
+        let known = self.hash_map.contains_key(&hash);
         self.hash_map.insert(hash, *sid);
 
         self.filter_entries.push(FilterEntry {
             key: hash,
-            sid: *sid,
             len,
             first_byte: value[0],
         });
 
-        self.fnv_table.add(fnv1a_hash(value), value, sid);
+        if !known {
+            self.fnv_table.add(fnv1a_hash(value), value, sid);
+        }
     }
 
     fn rebuild_first_byte_index(&mut self) {
@@ -173,17 +177,30 @@ impl FilterState {
     }
 }
 
-pub fn redact(result: &mut Vec<u8>, sid: &[u8; 64], max: usize) {
+/// Insert the redaction marker for `sid` into `result` while it fits under
+/// `max`. Returns false when the cap forced the marker to be dropped — the
+/// caller records that so the output carries a truncation notice instead of
+/// silence.
+pub fn redact(result: &mut Vec<u8>, sid: &[u8; 64], max: usize) -> bool {
     let trimmed = sid.split(|&b| b == 0).next().unwrap_or(sid);
     let marker = format!("[REDACTED:{}]", String::from_utf8_lossy(trimmed));
     let marker_len = marker.len();
 
     if result.len() + marker_len <= max || max == 0 {
         result.extend_from_slice(marker.as_bytes());
+        true
+    } else {
+        false
     }
 }
 
 pub fn extract_ids(result: &[u8]) -> Vec<String> {
+    // Test/diagnostic helper: rescans a buffer for [REDACTED:id] markers.
+    // filter_output no longer uses it for its id list (that list is built
+    // from the actual redaction points in the scan loop, so pre-existing
+    // markers in command output are not reported). Note: an unclosed
+    // "[REDACTED:" prefix advances p by 1 per position — worst case O(n^2),
+    // bounded by the output cap.
     const MARKER_START: &[u8] = b"[REDACTED:";
     const MARKER_START_LEN: usize = MARKER_START.len();
     let len = result.len();
@@ -212,13 +229,16 @@ pub fn extract_ids(result: &[u8]) -> Vec<String> {
 
 /// Check all known secrets at position `i`. Returns new position if match found.
 /// Checks longest secrets first to handle nested/prefix cases correctly.
+/// Records every redaction point in `redacted_sids` and sets `truncated` when
+/// the output cap forced a marker to be dropped.
 fn scan_at_position(
     output: &[u8],
     state: &FilterState,
     i: usize,
     max_output: usize,
     result: &mut Vec<u8>,
-    last_sid: &mut [u8; 64],
+    redacted_sids: &mut Vec<[u8; 64]>,
+    truncated: &mut bool,
 ) -> Option<usize> {
     let first_byte = output[i];
     for &entry_idx in &state.first_byte_filter_idx[first_byte as usize] {
@@ -233,8 +253,10 @@ fn scan_at_position(
 
         let digest = sha256_digest(&output[i..i + fe.len]);
         if let Some(sid) = state.hash_map.get(&digest) {
-            redact(result, sid, max_output);
-            *last_sid = *sid;
+            if !redact(result, sid, max_output) {
+                *truncated = true;
+            }
+            redacted_sids.push(*sid);
             return Some(i + fe.len);
         }
     }
@@ -250,23 +272,43 @@ pub fn filter_output(
     }
 
     let mut result = Vec::with_capacity(output.len() + 2048);
-    let mut last_sid: [u8; 64] = [0u8; 64];
+    let mut redacted_sids: Vec<[u8; 64]> = Vec::new();
+    let mut truncated = false;
     let mut i = 0;
     let max_output = output.len() + 2048;
 
     while i < output.len() {
-        if let Some(new_i) = scan_at_position(output, state, i, max_output, &mut result, &mut last_sid) {
+        if let Some(new_i) = scan_at_position(output, state, i, max_output, &mut result, &mut redacted_sids, &mut truncated) {
             i = new_i;
             continue;
         }
 
         if result.len() < max_output - 1 {
             result.push(output[i]);
+        } else {
+            truncated = true;
         }
         i += 1;
     }
 
-    let ids = extract_ids(&result);
+    // The cap bounds memory; the marker makes the overflow loud instead of
+    // silent. One notice, appended once.
+    if truncated {
+        result.extend_from_slice(b"...[output truncated]");
+    }
+
+    // Ids come from the actual redaction points recorded in the scan loop,
+    // not a rescan of the output: pre-existing [REDACTED:...] text in the
+    // command's own output must not be reported as this pass's ids.
+    let mut seen: HashSet<[u8; 64]> = HashSet::new();
+    let mut ids: Vec<String> = Vec::new();
+    for sid in &redacted_sids {
+        if seen.insert(*sid) {
+            let trimmed = sid.split(|&b| b == 0).next().unwrap_or(sid);
+            ids.push(String::from_utf8_lossy(trimmed).into_owned());
+        }
+    }
+    ids.sort();
     (result, ids)
 }
 
@@ -731,7 +773,7 @@ mod tests {
         assert_ne!(sha_a, sha_b);
         assert_ne!(sha_b, sha_c);
         assert_ne!(sha_a, sha_c);
-        let raw_count = state.filter_entries.iter().filter(|fe| fe.len == 17 && fe.sid != [0u8; 64]).count();
+        let raw_count = state.filter_entries.iter().filter(|fe| fe.len == 17).count();
         assert!(raw_count >= 3, "filter_entries must have at least 3 entries of length 17, got {}", raw_count);
         let input = b"SHARED_PREFIX_AAA and SHARED_PREFIX_BBB and SHARED_PREFIX_CCC";
         let (result, ids) = filter_output(input, &state);
@@ -1183,14 +1225,6 @@ mod tests {
         let s15_len = format!("multi-secret-value-{:04}-xyz", 15).len();
         eprintln!("s-00015 raw len: {}", s15_len);
 
-        // Find filter_entries for s-00015
-        for (idx, fe) in state.filter_entries.iter().enumerate() {
-            let sid_str = String::from_utf8_lossy(&fe.sid[..fe.sid.iter().position(|&b| b == 0).unwrap_or(64)]);
-            if sid_str.starts_with("s-00015") {
-                eprintln!("  filter_entries[{}] sid={} len={}", idx, sid_str, fe.len);
-            }
-        }
-
         // Find where s-00015 appears in output
         let s15_bytes = format!("multi-secret-value-{:04}-xyz", 15).into_bytes();
         let mut found_pos = None;
@@ -1219,7 +1253,7 @@ mod tests {
                 while let Some(ci) = current {
                     let entry = &state.fnv_table.entries[ci];
                     chain_len += 1;
-                    eprintln!("  Chain[{}] hash=0x{:08x} len={} sid={}", chain_len, entry.hash, entry.len, String::from_utf8_lossy(&entry.sid[..entry.sid.iter().position(|&b| b == 0).unwrap_or(64)]));
+                    eprintln!("  Chain[{}] hash=0x{:08x} len={}", chain_len, entry.hash, entry.len);
                     current = entry.next;
                 }
                 eprintln!("  Total chain length: {}", chain_len);
@@ -1284,5 +1318,72 @@ mod tests {
         assert!(output_str.contains("[REDACTED:s1]"), "s1 should be redacted");
         assert!(output_str.contains("[REDACTED:s2]"), "s2 should be redacted");
         assert_eq!(ids.len(), 3, "Should have 3 unique IDs");
+    }
+
+    #[test]
+    fn test_output_cap_truncation_is_loud() {
+        // High match density on a short-id secret drives the result past the
+        // cap; the overflow must carry one truncation notice, not silence.
+        let entries = vec![SecretEntry {
+            secret_id: "t".to_string(),
+            secret_value: b"AAAA".to_vec(),
+        }];
+        let state = FilterState::new(&entries);
+        let input = b"AAAA".repeat(2000);
+        let (result, ids) = filter_output(&input, &state);
+        let marker_count = result
+            .windows(b"...[output truncated]".len())
+            .filter(|w| *w == b"...[output truncated]")
+            .count();
+        assert_eq!(marker_count, 1, "exactly one truncation notice when the cap fires");
+        assert!(result.ends_with(b"...[output truncated]"), "notice sits at the end");
+        assert_eq!(ids, vec!["t".to_string()], "the id is still reported even when markers were dropped");
+        assert!(!result.windows(4).any(|w| w == b"AAAA"), "no raw secret bytes survive");
+    }
+
+    #[test]
+    fn test_pre_existing_redaction_marker_not_reported() {
+        // A [REDACTED:...] string already present in the command output is
+        // not this pass's redaction and must not appear in the id list.
+        let entries = vec![SecretEntry {
+            secret_id: "s1".to_string(),
+            secret_value: b"secret-value".to_vec(),
+        }];
+        let state = FilterState::new(&entries);
+        let input = b"[REDACTED:old-id] plain text";
+        let (result, ids) = filter_output(input, &state);
+        assert_eq!(result, input, "output passes through unchanged");
+        assert!(ids.is_empty(), "pre-existing marker id must not be reported");
+    }
+
+    #[test]
+    fn test_fnv_table_holds_one_entry_per_unique_digest() {
+        // Duplicate values dedupe through hash_map: each unique variant
+        // (raw, base64, hex) carries one fnv entry, and the build stays linear.
+        let entries = vec![
+            SecretEntry { secret_id: "a".to_string(), secret_value: b"shared-value".to_vec() },
+            SecretEntry { secret_id: "b".to_string(), secret_value: b"shared-value".to_vec() },
+        ];
+        let state = FilterState::new(&entries);
+        assert_eq!(state.hash_map.len(), 3, "three unique variant digests");
+        assert_eq!(state.fnv_table.entries.len(), 3, "one fnv entry per unique digest, duplicates skipped");
+    }
+
+    #[test]
+    fn test_vt_ff_padded_secret_variant_redacted() {
+        // The strip variant covers VT/FF padding with the shared 6-byte set.
+        let entries = vec![SecretEntry {
+            secret_id: "ws2".to_string(),
+            secret_value: b"\x0b\x0cpadded\x0c\x0b".to_vec(),
+        }];
+        let state = FilterState::new(&entries);
+        let input = b"before \x0b\x0cpadded\x0c\x0b after";
+        let (result, ids) = filter_output(input, &state);
+        let output = String::from_utf8_lossy(&result);
+        assert!(output.contains("[REDACTED:ws2]"), "raw padded secret redacted");
+        assert_eq!(ids, vec!["ws2".to_string()]);
+        // The compact variant (all whitespace removed) is registered too.
+        let compact = state.hash_map.contains_key(&sha256_digest(b"padded"));
+        assert!(compact, "whitespace-free variant registered with the 6-byte set");
     }
 }
