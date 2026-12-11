@@ -40,12 +40,12 @@ and they are not interchangeable — quote one without its predicate and you hav
 
 | Number | What it counts | Where it comes from |
 |---|---|---|
-| **20** | entries in the shipped tuple | `packages/executor/src/executor/command_validator.py::DEFAULT_DANGEROUS_PATTERNS` — `"rm -rf"` and `"rm -rf "` are two entries, and `" nc "`/`" ncat "` are padded forms |
-| **16** | distinct command **names** an operator is told about | the Default blocklist sentence in `docs/agents.md` (`scp`, `rsync`, `nc`, `ncat`, `sudo`, `su`, `dd`, `rm -rf`, `mkfs`, `fdisk`, `shred`, `mount`, `insmod`, `modprobe`, `chmod 4755`, `setuid`) |
+| **16** | entries in the shipped tuple | `packages/executor/src/executor/command_validator.py::DEFAULT_DANGEROUS_PATTERNS` — `"rm -rf"` and `"rm -rf "` are two entries, and `" nc "`/`" ncat "` are padded forms |
+| **14** | distinct command **names** an operator is told about | the Default blocklist sentence in `docs/agents.md` (`scp`, `rsync`, `nc`, `ncat`, `dd`, `rm -rf`, `mkfs`, `fdisk`, `shred`, `mount`, `insmod`, `modprobe`, `chmod 4755`, `setuid`) |
 | 5 | examples, of a list it does not enumerate | an earlier sales-page draft, superseded by this page |
 
-A reader who runs `grep -c` on the tuple gets **20** and is right. A reader who counts the documented
-commands gets **16** and is also right. This page cites the **16 names**, because that is the surface an
+A reader who runs `grep -c` on the tuple gets **16** and is right. A reader who counts the documented
+commands gets **14** and is also right. This page cites the **14 names**, because that is the surface an
 operator can act on.
 
 ## Command policy scope — the row most likely to be read too broadly
@@ -55,8 +55,9 @@ operator can act on.
 | On an `ssh`/`sshpass` remote-exec command **only the LOCAL (sandbox) half is scanned**; tokens after the destination are remote-side and pass. Any other command is scanned whole. A blocked verb therefore refuses its local form and accepts the same payload written as `ssh <host> <verb>` — this is shipped design with a guarding test, not a bug. | `packages/executor/src/executor/command_validator.py::_split_local_remote` | `564583eb` | `git -c safe.directory='*' grep -n _split_local_remote 564583eb195c5292221319df733079bac574bc2c -- packages/executor/src/executor/command_validator.py` |
 | The scope above is asserted by a named test class, so a future merge that widens or narrows it reddens a cell instead of quietly changing the guarantee. | `packages/executor/tests/test_command_validator.py::TestHostScopedValidation::test_ssh_remote_sudo_allowed` | `564583eb` | `.venv/bin/python -m pytest 'packages/executor/tests/test_command_validator.py::TestHostScopedValidation::test_ssh_remote_sudo_allowed' -q` |
 
-Read the scope sentence and the blocklist together: **`sudo` belongs on the REMOTE side of an ssh
-command only.** `docs/agents.md` states this in full, and this page deliberately links rather than
+Read the scope sentence with the blocklist: a blocked verb refuses its LOCAL form and passes when
+written as `ssh <host> <verb>`; `sudo` and `su` are allowed by default and need no such reading.
+`docs/agents.md` states the scope in full, and this page deliberately links rather than
 restates it — duplication is how the next merge ends up with two truths and one drift.
 
 ## Command resolution and the one ruled exception
