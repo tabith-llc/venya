@@ -27,6 +27,8 @@ Notable changes to Venya will be documented in this file.
 ### Fixed
 
 - The egress record reader now recognizes the unrecognised-name shape it met on the sandbox face, so a policy decision is no longer reported as unreadable on that shape (ticket 809)
+- The egress record reader now recognizes the `allowed` rows sbx 0.56.0 writes, so a run on that face no longer reports its policy record as unreadable
+- `sudo -S <command>` passes the executor validator: the flag token is no longer mistaken for the command name (ticket 917)
 - The executor writer guard pairs are corrected, so a write refusal and its audit row agree (ticket 905)
 - The install manifest's executor row is regenerated to its committed bytes, ending the drift between the manifest and the script it describes (tickets 902, 907)
 - The SIEM arm probe no longer collides with its own port on a busy host (ticket 824)
