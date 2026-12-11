@@ -46,10 +46,10 @@ DEFAULT_DANGEROUS_PATTERNS: tuple[str, ...] = (
     "scp ",
     "rsync ",
     # Privilege escalation
-    "sudo ",
-    "sudo",
-    "su ",
-    "su:",
+    # #917: the sudo/su entries were removed from this set — the product
+    # decision (O1835) is that sudo is allowed by default for the venya agent
+    # operator, sudo's own built-in safeguards being the guard. The
+    # setuid-bit and chmod-4755 entries stay, and so does everything above.
     "chmod 4755",
     "setuid",
     # Device access

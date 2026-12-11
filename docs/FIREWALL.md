@@ -95,6 +95,32 @@ certificate verified from inside a sandbox is verified **against that proxy**, n
 against the endpoint an operator assumes was reached. The deny-by-default guarantee
 above is unchanged by this; what it governs is payload.
 
+**What an allowlist entry buys, and why a name can fail to resolve.** Measured on the test bed at
+docker-sbx v0.56.0 (ticket 557): a DNS query inside a sandbox goes to the runtime's **internal
+resolver**, and that resolver enforces the same network policy **per domain**. A name resolves
+once it is an entry in the allowlist file — on any protocol face, a TCP-only entry resolves —
+and a name the file does not carry comes back as a well-formed **empty answer** (`NOERROR`,
+zero records) instead of an error. That empty answer *is* the deny, and it is the shape an
+operator sees when the file is empty: every name fails to resolve, and nothing on the surface
+looks broken.
+
+The resolver address venya auto-allows is a separate door: it carries **direct queries to that
+address** (a `dig @<resolver>` from inside the sandbox), not the resolution of entries —
+measured with no rule for it at all, an entry still resolved. So the allowlist file is the
+whole of the operator's DNS knob: empty means no name resolves, and adding a domain means that
+domain resolves from the next run, with no restart and no reload. Outbound UDP is a further
+door the runtime keeps shut by default; opening it is an operator act on the runtime's own
+settings, it needs a vendor daemon restart before the data path sees it, and it governs direct
+UDP egress to allowed destinations — not name resolution. Venya changes neither setting.
+
+The vendor's own statements behind this: "DNS queries use the sandbox's internal resolver,
+which enforces network policy" and "Outbound UDP is disabled by default. To use it, turn on
+the experimental UDP feature and add UDP allow rules"
+(https://docs.docker.com/ai/sandboxes/security/defaults/, accessed 2026-12-10); and "A rule
+names a destination and says whether to allow or deny it … Most rules match a hostname"
+(https://docs.docker.com/ai/governance/local/, accessed 2026-12-10 — the current face of the
+path `/ai/sandboxes/governance/access-controls/local/`, which now redirects here).
+
 **How a refusal reaches the operator.** The proxy answers a denied request as a
 **completed HTTP 403 of its own**, so the caller's exit code is its own client's verdict on
 a response it did receive: plain `curl` exits 0 and `curl --fail` exits 22 over one and the

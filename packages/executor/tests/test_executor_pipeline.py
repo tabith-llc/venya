@@ -144,8 +144,11 @@ class TestExecute:
 
     def test_execute_validates_command_first(self, executor: Executor):
         """Validation happens before injection preparation."""
+        # #917: the refusing command moved off sudo (allowed by default now)
+        # to a pattern the default set still carries; the cell's point — the
+        # policy gate runs before injection preparation — is unchanged.
         with pytest.raises(ValueError, match="Command rejected"):
-            executor.execute(["sudo", "cat", "/etc/shadow"], [_make_secret("s1", b"secret")])
+            executor.execute(["dd", "if=/dev/zero", "of=/dev/sda"], [_make_secret("s1", b"secret")])
 
     def test_execute_cleanup_runs_even_on_error(self, executor: Executor):
         """Cleanup runs even if command fails."""
@@ -1025,7 +1028,8 @@ class TestStructuralGate:
     def test_structural_gate_precedes_policy(self):
         """Ordering ruling: the reason string proves the structural gate got
         the first word — `;` is caught structurally, not as a policy
-        'Dangerous pattern' (sudo sits in the same command)."""
+        'Dangerous pattern' (with the metachar gone the rest would pass the
+        policy layer entirely; #917 removed sudo from that set)."""
         ex, _strategy = self._executor()
         with pytest.raises(ValueError) as exc:
             ex.execute(["/usr/bin/sudo", "ls;", "rm", "x"], [])
@@ -1059,7 +1063,10 @@ class TestStructuralGate:
 
         ex, _strategy = self._executor()
         with pytest.raises(CommandRejected, match="Command rejected: Dangerous pattern"):
-            ex.execute(["/usr/bin/sudo", "ls"], [])
+            # #917: sudo is allowed by default; the refusing command is a
+            # pattern the default set still carries. The cell's point — the
+            # policy veto shares the CommandRejected class — is unchanged.
+            ex.execute(["/usr/bin/rm", "-rf", "/"], [])
 
     def test_structural_rejection_emits_command_rejected_audit(self):
         """Ruling condition 2: explicit audit assertion, not an assumption —
@@ -1081,7 +1088,7 @@ class TestStructuralGate:
         audit = MagicMock()
         ex, _strategy = self._executor(audit=audit)
         with pytest.raises(ValueError, match="Dangerous pattern"):
-            ex.execute(["/usr/bin/sudo", "ls"], [])
+            ex.execute(["/usr/bin/rm", "-rf", "/"], [])  # #917: sudo no longer refuses
         args, kwargs = audit.emit.call_args
         assert args == ("command_rejected",)
         assert "metacharacters" not in kwargs["reason"]
@@ -1653,11 +1660,12 @@ class TestArgvDirectPosture322:
 
     def test_policy_rejection_still_precedes_dispatch(self):
         """Gate ordering unchanged by the switch: the policy gate still sees
-        the rendered string and still vetoes dispatch (sudo + Dangerous
-        pattern shape from the policy preset)."""
+        the rendered string and still vetoes dispatch (rm -rf + Dangerous
+        pattern shape from the policy preset; #917 moved the refusing
+        command off sudo, which is allowed by default now)."""
         ex, strategy = self._executor()
         with pytest.raises(ValueError, match="Dangerous pattern"):
-            self._execute(ex, ["/usr/bin/sudo", "ls"])
+            self._execute(ex, ["/usr/bin/rm", "-rf", "/"])
         strategy.execute_command.assert_not_called()
 
 

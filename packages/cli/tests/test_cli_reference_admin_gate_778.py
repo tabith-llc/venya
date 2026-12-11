@@ -141,4 +141,5 @@ def test_the_outcome_sentence_names_no_fabricated_env_input():
         "VENYA_ADMIN_CERT",
         "VENYA_ADMIN_KEY",
         "SSL_CERT_FILE",
+        "VENYA_CA_CERT",
     }, f"admin list description env-name set drifted: {found}"

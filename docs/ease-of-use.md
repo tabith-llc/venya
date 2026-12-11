@@ -120,8 +120,11 @@ files.internal.example
 
 - One entry per line: an IP, an IPv4 CIDR, or a hostname. `#` starts a
   comment; blank lines are ignored.
-- A hostname entry also needs DNS: the configured DNS resolver is always
-  allowed inside the sandbox for exactly this purpose.
+- A hostname entry is what makes that name resolve inside the sandbox: the
+  runtime's own resolver enforces this file per domain, so the entry opens the
+  name, and a name the file does not carry answers empty rather than erroring.
+  The configured DNS resolver is allowed too, which carries direct queries to
+  that address (see `docs/FIREWALL.md`, sandbox egress).
 - No restart, no reload. The file is read at every sandbox creation, so the
   edit applies to the very next command run.
 - Invalid entries are refused at install time if you seed the file with

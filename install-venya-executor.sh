@@ -451,8 +451,12 @@ else
     #
     # WHY a pre-floor CLI is refused is OUR observation, not a vendor statement:
     # on 2026-09-21 a pre-floor sbx accepted `sbx exec --env-file` and injected
-    # nothing, which is why the executor refuses to start rather than run without
-    # secrets. The vendor's 0.39.0 release note credits `sbx run` and `sbx create`
+    # nothing, and the claim was re-measured on the real 0.38.0 package
+    # (docker-sbx 0.38.0-1~ubuntu.24.04~noble): the flag is accepted and injects
+    # nothing, `-e` works, and a MISSING env file is silent rc 0 (cells:
+    # wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §3).
+    # That is why the executor refuses to start rather than run without secrets.
+    # The vendor's 0.39.0 release note credits `sbx run` and `sbx create`
     # and says nothing about pre-floor behaviour, so this half must never be read
     # as vendor-documented. The admin upgrades the vendor package on their own
     # policy. This path NEVER runs apt — Venya does not manage vendor packages on
@@ -1175,6 +1179,30 @@ else
         fi
         exit 1
     fi
+fi
+
+# --- Disable the bundled llmman model server (runs every install; refs #915) ---
+# sandboxd starts the llmman model server by default (model.server.enabled=true,
+# verified against docker-sbx 0.56.0's own `sbx settings ls`). An executor guest
+# has no docker/podman runtime by design, so llmman finds none, exits 1, and the
+# daemon restarts it every 30 s for the life of the host (measured: 723 exits in
+# the guest's daemon.log before this block existed). Executor guests do not
+# serve models, so the installer sets the override itself — under the daemon's
+# own account (venya), because the override is per-user. `sbx settings set` is
+# idempotent: re-setting false over an existing false is rc 0 (verified on
+# 0.56.0), so repair re-runs neither error nor flap. The key is marked
+# RESTART=yes; the sandboxd restart in the next block brings the daemon up with
+# the model server already off (the daemon logs "model.server.enabled is false;
+# not starting llmman" and llmman-status.json reads {"state":"disabled"}).
+# Sandbox create/exec/rm are unaffected with it off (verified on 0.56.0).
+# A failure here is not fatal — an admin constraint may pin the key true — and
+# the guest is fully functional without it; only the daemon log stays busy.
+MODEL_SERVER_OUT="$(sudo -H -u venya sbx settings set model.server.enabled false < /dev/null 2>&1)" && MODEL_SERVER_RC=0 || MODEL_SERVER_RC=$?
+if [ "$MODEL_SERVER_RC" -eq 0 ]; then
+    info "sbx model server disabled (model.server.enabled=false override, re-applied on every install)"
+else
+    warn "could not set model.server.enabled=false (rc $MODEL_SERVER_RC) — llmman may keep restart-looping in the daemon log until an admin lifts the constraint; the setting's answer:"
+    printf '%s\n' "$MODEL_SERVER_OUT" | tail -n 3 | sed 's/^/  /' >&2
 fi
 
 # --- sandboxd daemon (system-managed, persists across reboots) ---
