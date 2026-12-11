@@ -47,7 +47,7 @@ The blessed taxonomy is `BUILTIN_SHAPES` in
 | Shape | Consumption | Example command (path canon only — `{secret_path}` = the injected file `/run/secrets/venya/<decimal-id>`) |
 |---|---|---|
 | `ssh-password` | sshpass reads the password file. Available in **balanced** and **permissive** policy; refused under **strict**, and by the empty allowlist (`STRICT_DEFAULT_COMMANDS`), not by a named pattern. Not supported in the same command as a remote `sudo -S` — see [beta-known-limitations.md](beta-known-limitations.md) | `sshpass -f {secret_path} ssh -o StrictHostKeyChecking=accept-new bot@web-server-3 uptime` |
-| `ssh-key` | key material presented to ssh from the file. **If the key is passphrase-protected, the `askpass` secret holding that passphrase must be bound in the SAME call** — the pairing is by what you bind, not by any name convention, and a passphrase-protected key bound alone does not work; see note 1 below the table | `ssh -i {secret_path} -o StrictHostKeyChecking=accept-new bot@web-server-3 uptime` (see the operator note in architecture.md: ssh-carried commands must avoid space-bearing argument traps) |
+| `ssh-key` | key material presented to ssh from the file. **Recommended default for any key an agent consumes: generate it passphrase-protected and bind the `askpass` companion in the same call — a bare key works and is the weaker shape.** **If the key is passphrase-protected, the `askpass` secret holding that passphrase must be bound in the SAME call** — the pairing is by what you bind, not by any name convention, and a passphrase-protected key bound alone does not work; see note 1 below the table | `ssh -i {secret_path} -o StrictHostKeyChecking=accept-new bot@web-server-3 uptime` (see the operator note in architecture.md: ssh-carried commands must avoid space-bearing argument traps) |
 | `http-netrc` | curl/netrc credential file | `curl -n --netrc-file {secret_path} https://api.example.com/data` |
 | `http-header-file` | header lives INSIDE the file; curl reads the config | `curl -K {secret_path} https://api.example.com/data` — the file carries the `header = …` line |
 | `mysql-defaults` | client option file | `mysql --defaults-file={secret_path} -e "status"` |
@@ -61,9 +61,12 @@ Every shape is mediated through the same per-session tmpfs staging file;
 agents can discover it.
 
 **Note 1 — a passphrase-protected `ssh-key` only works when an `askpass` secret holding its passphrase
-is bound in the same call.** Nothing links the two by name: the server wires the helper for any secret
+is bound in the same call.** This pairing is the RECOMMENDED DEFAULT for any key an agent
+consumes: generate the key passphrase-protected and bind the askpass companion in the same call;
+a bare key works and is the weaker shape. Nothing links the two by name: the server wires the helper for any secret
 whose stored `shape` is `askpass`, so the key and the passphrase are paired only by both appearing in
-one `--secret` list. This is written as a note rather than inside the table because it is a rule about
+one `--secret` list. The helper is written after the secret files on the same create call — there
+is no window where the helper outruns its credential. This is written as a note rather than inside the table because it is a rule about
 pairing two secrets, not about a shape's syntax, and the failure it prevents reads like a target-side
 fault.
 

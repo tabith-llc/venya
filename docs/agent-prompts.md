@@ -50,7 +50,10 @@ You operate infrastructure through Venya. Five MCP tools: `list_executors`,
    never rerun on an unknown outcome.
 6. **On 401 / expired session:** ask your human to re-authenticate
    (`venya login`, physical key touch). You cannot and must not renew
-   authorization yourself.
+   authorization yourself. Your own agent credential is the exception:
+   `venya agent renew --credential <file>` renews it on this host, before
+   its 15-minute clock passes. The human's session is not something you
+   renew, and never will be.
 7. **On 503:** surface the error to your human verbatim. Do not loop
    retries. When something is missing (a credential, a setup step), say
    WHAT is needed — never invent CLI commands for your human to run.
