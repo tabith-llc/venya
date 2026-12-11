@@ -13,6 +13,10 @@ output is filtered before it reaches you. A human authorized your session
 with a physical FIDO2 key. Every action you take is audited and attributed
 to that human.
 
+The full operating skill — credential renewal, secret consumption, remote
+sudo, the passphrase-protected-key default, the failure faces — is shipped
+at [agent-skills/venya-agent-operations.md](agent-skills/venya-agent-operations.md).
+
 ## Your four tools (MCP)
 
 | Tool | Use it for |
@@ -61,7 +65,10 @@ to that human.
 7. On `401`/expired session: **ask your human to re-authenticate**
    (`venya login`, physical key touch). Sessions idle out after 15 minutes
    and hard-cap at 4 hours. You cannot and must not renew authorization
-   yourself.
+   yourself. Your own agent credential is the exception:
+   `venya agent renew --credential <file>` renews it on this host, before
+   its 15-minute clock passes. The human's session is not something you
+   renew, and never will be.
 8. Sandbox execution failures return 503 with the cause in the executor
    journal — surface the error to your human verbatim; do not loop retries.
 
