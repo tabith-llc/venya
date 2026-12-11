@@ -2,6 +2,8 @@
 
 **Current release: 0.1.0beta5, released 2026-12-08**
 
+**Agent harnesses no longer need to run from the operator's workstation: authorize an agent remotely, and it operates on a secure machine of its own.**
+
 > **AI agents:** start at **[docs/agents.md](docs/agents.md)** — how to install, configure, and operate
 >
 > **Wiring an agent?** paste the operating contract from **[docs/agent-prompts.md](docs/agent-prompts.md)** into its instruction file (AGENTS.md / CLAUDE.md / Cursor rules)
