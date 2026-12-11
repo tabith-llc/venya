@@ -20,9 +20,10 @@ Every mechanism named on this page is in the open: what a control enforces is wr
 the doc that governs it, and you can hold the code to it.
 
 - **Command policy, before execution.** The default blocklist — `scp`, `rsync`, `nc`,
-  `ncat`, `sudo`, `su`, `dd`, `rm -rf`, `mkfs`, `fdisk`, `shred`, `mount`, `insmod`,
-  `modprobe`, `chmod 4755`, `setuid` — ships on every executor, and an administrator can
-  replace it wholesale —
+  `ncat`, `dd`, `rm -rf`, `mkfs`, `fdisk`, `shred`, `mount`, `insmod`,
+  `modprobe`, `chmod 4755`, `setuid` — ships on every executor, and the rules can be
+  relaxed if the site owner chooses: an administrator replaces the set wholesale with the
+  policy the site's work needs.
   [docs/agents.md](docs/agents.md) "Hard rules" is the authority for what it covers, and
   it covers the **local (sandbox) half** of an `ssh`/`sshpass` command: tokens past the
   destination are remote-side and are not scanned by it. Name that scope when you depend

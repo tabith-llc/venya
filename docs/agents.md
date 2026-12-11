@@ -108,12 +108,15 @@ rediscover them:
   ssh/sshpass remote-exec commands only the LOCAL (sandbox) portion is
   scanned — tokens after the ssh destination are remote-side and pass;
   any other command is scanned whole. Default blocklist: `scp`, `rsync`,
-  `nc`, `ncat`, `sudo`, `su`, `dd`, `rm -rf`, `mkfs`, `fdisk`, `shred`,
+  `nc`, `ncat`, `dd`, `rm -rf`, `mkfs`, `fdisk`, `shred`,
   `mount`, `insmod`, `modprobe`, `chmod 4755`, `setuid`. This is the
-  **default** list — an administrator can replace it wholesale via the
+  **default** list — the rules can be relaxed if the site owner chooses: an
+  administrator can replace it wholesale via the
   command policy, and the change reaches executors on the next
-  heartbeat. Until they do, the blocklist stands. `sudo` therefore
-  belongs on the REMOTE side of an ssh command only.
+  heartbeat. Until they do, the blocklist stands. `sudo` and `su` are
+  allowed by default — they left the set when privilege escalation became
+  the operator's own call; the setuid-bit and `chmod 4755` entries still
+  block.
 - **There is no file-transfer channel into the sandbox** (scp/rsync/nc
   blocked, pipes and redirects rejected, no stdin); results come back
   only as redacted stdout. If a task needs real file transfer, report
