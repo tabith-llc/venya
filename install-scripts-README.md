@@ -98,6 +98,17 @@ terminal prompt is the recommended shape.
 | `VENYA_ADMIN_MTLS_ENABLED` | `true` | Enforce admin mTLS (admin client cert required) |
 | `VENYA_ADMIN_IDENTITY` | (empty) | Admin CN identity for the admin CA |
 | `VENYA_ADMIN_CA_PASSPHRASE` | (empty) | Passphrase protecting the admin CA key |
+| `VENYA_WHEELHOUSE_DIR` | (empty) | Air-gapped install (#5): a directory of wheels/sdists staged inside the enclave. When set, the requirements install runs `uv pip install --find-links <dir> --no-index` — no registry request fires. Unset: today's registry install, unchanged |
+| `UV_PYTHON_INSTALL_MIRROR` | (empty) | uv's own variable, forwarded through the installer's sudo boundary (#5). When set, `uv python install 3.14` takes the interpreter from this mirror (`file://` path or enclave URL) instead of the internet. No-download alternative: pre-stage a uv-managed 3.14 under `$INSTALL_DIR/.local/share/uv/python` — the install finds it and fetches nothing |
+| `VENYA_LOCAL_DEB_DIR` | (empty) | Air-gapped install (#5): a directory of `.deb` files staged inside the enclave. When set, `apt-get update` is skipped and the package plan is the staged set, installed once per run with `dpkg -i` (dependency-ordered; every dependency must be in the directory). Unset: today's apt path, unchanged |
+
+**Air-gapped installs (#5).** The three variables above are the mechanism doors for an
+enclave-staged install: stage the wheels, the interpreter source and the `.deb` set inside
+the gap, set the three variables, and the venv, Python and system-package steps resolve
+from the staged material with no outbound fetch for those classes. Each door is independent
+and unset-by-default: with all three unset every install path is the one shipped today. The
+`uv` binary bootstrap (`astral.sh`) and the Rust toolchain are not covered by these doors
+and still need their own offline route.
 
 ### `install-venya-executor.sh`
 
@@ -172,6 +183,9 @@ run it from an interactive session so the key is entered at the hidden prompt
 | `VENYA_SKIP_DOCKER_LOGIN` | (empty) | `yes` = degraded install (on a from-scratch host the executor unit does not boot until Docker auth exists — complete `sudo -H -u venya sbx login` BEFORE the first boot) |
 | `VENYA_EGRESS_ALLOW` | (empty) | Optional seed for `/etc/venya/egress-allowlist.txt` — comma/space-separated IPs, CIDRs, hostnames (e.g. `203.0.113.0/24,nas.example.com`). Unset: file written empty by design (fail-closed: all sandbox egress blocked except DNS; edit it, effective on the next command run). Any invalid entry aborts the install — never half-applied |
 | `VENYA_DNS_RESOLVER` | (required, no default; re-runs reuse the stored toml value) | Resolver IP always allowed for sandbox egress — strict IPv4, validated before any write; find it via `resolvectl status` / `/etc/resolv.conf` |
+| `VENYA_WHEELHOUSE_DIR` | (empty) | Air-gapped install (#5): a directory of wheels/sdists staged inside the enclave. When set, the requirements install runs `uv pip install --find-links <dir> --no-index` — no registry request fires. Unset: today's registry install, unchanged |
+| `UV_PYTHON_INSTALL_MIRROR` | (empty) | uv's own variable, forwarded through the installer's sudo boundary (#5). When set, `uv python install 3.14` takes the interpreter from this mirror (`file://` path or enclave URL) instead of the internet. No-download alternative: pre-stage a uv-managed 3.14 under `$INSTALL_DIR/.local/share/uv/python` — the install finds it and fetches nothing |
+| `VENYA_LOCAL_DEB_DIR` | (empty) | Air-gapped install (#5): a directory of `.deb` files staged inside the enclave. When set, `apt-get update` is skipped and the package plan is the staged set, installed once per run with `dpkg -i` (dependency-ordered; every dependency must be in the directory). Unset: today's apt path, unchanged |
 
 ### `install-venya-cli.sh`
 

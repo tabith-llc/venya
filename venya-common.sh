@@ -303,7 +303,53 @@ venya_create_user() {
 # unattended-upgrades lock race makes apt-get exit 100 pre-transaction with zero
 # diagnostics (ticket installer-apt-lock-silent-fail). On failure the log is kept
 # and its path printed. Override the wait with VENYA_APT_LOCK_TIMEOUT (seconds).
+# Air-gap door (#5): VENYA_LOCAL_DEB_DIR names a directory of .deb files staged
+# inside the enclave. When it is set, apt never touches the network from this
+# wrapper: `update` is skipped (offline there are no package lists to refresh)
+# and `install` unpacks the staged set with dpkg -i, once per run — the staged
+# directory IS the package plan, so the requested package names are
+# informational. dpkg has no network code path, so the install leg cannot fetch;
+# dpkg orders setup by dependency within one invocation (measured: a reverse-
+# ordered Depends pair installs rc 0). The fail-closed guards refuse a missing
+# directory or one holding no .deb. With the variable unset, every line of
+# venya_apt below is the shipped code.
+venya_install_local_debs() {
+    if [ -n "${VENYA_LOCAL_DEB_INSTALLED:-}" ]; then
+        info "Local deb set already installed this run — nothing to do."
+        return 0
+    fi
+    if [ ! -d "$VENYA_LOCAL_DEB_DIR" ]; then
+        error "VENYA_LOCAL_DEB_DIR is set to '$VENYA_LOCAL_DEB_DIR' but it is not a directory."
+        exit 1
+    fi
+    local debs=("$VENYA_LOCAL_DEB_DIR"/*.deb)
+    if [ ! -e "${debs[0]}" ]; then
+        error "VENYA_LOCAL_DEB_DIR is set to '$VENYA_LOCAL_DEB_DIR' but it holds no .deb files."
+        exit 1
+    fi
+    info "Offline mode: installing ${#debs[@]} local deb(s) from $VENYA_LOCAL_DEB_DIR with dpkg -i."
+    local rc=0
+    dpkg -i "${debs[@]}" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        error "dpkg -i of the local deb set failed (exit $rc) — the staged directory is the package plan; every dependency must be in it (#5)."
+        return "$rc"
+    fi
+    VENYA_LOCAL_DEB_INSTALLED=1
+}
+
 venya_apt() {
+    if [ -n "${VENYA_LOCAL_DEB_DIR:-}" ]; then
+        case "${1:-}" in
+            update)
+                info "VENYA_LOCAL_DEB_DIR set — skipping apt-get update (offline: no package lists to refresh)."
+                return 0
+                ;;
+            install)
+                venya_install_local_debs
+                return $?
+                ;;
+        esac
+    fi
     local log rc=0
     log=$(mktemp /tmp/venya-apt-XXXXXX.log)
     # #475: deliberately NOT registered with INSTALL_CLEANUP_TEMPS. The failure
@@ -384,10 +430,24 @@ venya_install_python314() {
     # UV_PYTHON_INSTALL_DIR tells uv where to find the managed Python 3.14
     # installation. UV_NO_PROGRESS + < /dev/null prevent the progress-display
     # hang in non-interactive (piped) contexts.
-    sudo -H -u venya env \
-        HOME=/home/venya \
-        UV_NO_PROGRESS=1 \
-        UV_PYTHON_INSTALL_DIR="$INSTALL_DIR/.local/share/uv/python" \
+    # Air-gap door (#5): UV_PYTHON_INSTALL_MIRROR is uv's own variable for the
+    # interpreter download source (uv python install --help: --mirror). sudo's
+    # env_reset drops it on the way to the venya user, so forward it explicitly
+    # when set: an operator-staged mirror (file:// path or enclave URL) then
+    # serves the download instead of the internet. With the variable unset the
+    # assignments below are exactly the shipped set, in the shipped order. A
+    # third offline route needs no variable at all: pre-stage a uv-managed 3.14
+    # under UV_PYTHON_INSTALL_DIR and the install finds it and fetches nothing.
+    local -a py_install_env=(
+        HOME=/home/venya
+        UV_NO_PROGRESS=1
+        UV_PYTHON_INSTALL_DIR="$INSTALL_DIR/.local/share/uv/python"
+    )
+    if [ -n "${UV_PYTHON_INSTALL_MIRROR:-}" ]; then
+        info "Offline mode: interpreter downloads resolve from UV_PYTHON_INSTALL_MIRROR=$UV_PYTHON_INSTALL_MIRROR"
+        py_install_env+=(UV_PYTHON_INSTALL_MIRROR="$UV_PYTHON_INSTALL_MIRROR")
+    fi
+    sudo -H -u venya env "${py_install_env[@]}" \
         bash -c 'cd /tmp && exec "$0" python install 3.14' "$SU_UV_BIN" < /dev/null
 
     chown -R venya:venya "$INSTALL_DIR/.local/share/uv/python"
@@ -581,6 +641,13 @@ venya_create_venv() {
     shift || true
     local extra_paths="$@"
 
+    # Air-gap door (#5) — validated before any mutation: a VENYA_WHEELHOUSE_DIR
+    # that is not a directory would fail deep inside uv with a cryptic error.
+    if [ -n "${VENYA_WHEELHOUSE_DIR:-}" ] && [ ! -d "$VENYA_WHEELHOUSE_DIR" ]; then
+        error "VENYA_WHEELHOUSE_DIR is set to '$VENYA_WHEELHOUSE_DIR' but it is not a directory."
+        exit 1
+    fi
+
     # Build PATH for the venya user: uv bin + cargo bin + system paths + extras
     local venv_path="/home/venya/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     if [ -n "$extra_paths" ]; then
@@ -615,14 +682,32 @@ venya_create_venv() {
 
     if [ -n "$requirements_file" ] && [ -f "$INSTALL_DIR/$requirements_file" ]; then
         info "Installing requirements from $requirements_file..."
-        sudo -H -u venya env \
-            HOME=/home/venya \
-            PATH="$INSTALL_DIR/.venv/bin:$venv_path" \
-            UV_NO_PROGRESS=1 \
-            UV_NO_CACHE=1 \
-            UV_PYTHON_INSTALL_DIR="$INSTALL_DIR/.local/share/uv/python" \
-            bash -c 'cd "$1" && exec "$0" pip install --force-reinstall -r "$2"' \
-                /home/venya/.local/bin/uv "$INSTALL_DIR" "$requirements_file" < /dev/null
+        # Air-gap door (#5): VENYA_WHEELHOUSE_DIR names a directory of wheels
+        # staged inside the enclave; uv installs from it with --find-links +
+        # --no-index (uv pip install --help: --no-index ignores the registry),
+        # so no registry request fires. The unset branch below is kept
+        # byte-identical to the shipped call, so the paired negative can diff
+        # the resolved command lines and show zero delta on the default path.
+        if [ -n "${VENYA_WHEELHOUSE_DIR:-}" ]; then
+            info "Offline mode: requirements resolve from local wheelhouse $VENYA_WHEELHOUSE_DIR (--no-index)."
+            sudo -H -u venya env \
+                HOME=/home/venya \
+                PATH="$INSTALL_DIR/.venv/bin:$venv_path" \
+                UV_NO_PROGRESS=1 \
+                UV_NO_CACHE=1 \
+                UV_PYTHON_INSTALL_DIR="$INSTALL_DIR/.local/share/uv/python" \
+                bash -c 'cd "$1" && exec "$0" pip install --force-reinstall --find-links "$3" --no-index -r "$2"' \
+                    /home/venya/.local/bin/uv "$INSTALL_DIR" "$requirements_file" "$VENYA_WHEELHOUSE_DIR" < /dev/null
+        else
+            sudo -H -u venya env \
+                HOME=/home/venya \
+                PATH="$INSTALL_DIR/.venv/bin:$venv_path" \
+                UV_NO_PROGRESS=1 \
+                UV_NO_CACHE=1 \
+                UV_PYTHON_INSTALL_DIR="$INSTALL_DIR/.local/share/uv/python" \
+                bash -c 'cd "$1" && exec "$0" pip install --force-reinstall -r "$2"' \
+                    /home/venya/.local/bin/uv "$INSTALL_DIR" "$requirements_file" < /dev/null
+        fi
     elif [ -n "$requirements_file" ]; then
         warn "Requirements file $requirements_file not found — skipping dependency install"
     fi
