@@ -27,7 +27,18 @@ hour lost twice.
 ## 2. Your own credential runs on a 15-minute clock. You renew it yourself.
 
 An agent credential is minted under a human's session and carries its own expiry, independent of
-that session:
+that session. Its life has four beats — **mint → redeem → renew → lapse**. `venya agent mint`
+opens the binding and redeems the enrollment token as its last step, printing the verified
+binding beside the credential. A ceremony whose redemption leg was refused is completed by hand
+with the manual re-present path — the same door, performed directly:
+
+```bash
+venya agent redeem --enrollment-token-file <token-file> --key <host-key-file> \
+  --message "<the attestation message the mint response carried>"   # the door's own checks are the checks
+```
+
+A spent or expired enrollment token is not re-presentable — the repair is a fresh ceremony.
+After the grant, the credential renews itself:
 
 ```bash
 venya agent renew --credential /path/to/agent-credential   # run on the agent's own host

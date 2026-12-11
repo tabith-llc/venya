@@ -102,6 +102,7 @@ the path named, and no built-in server URL is printed in its place.
 - [`venya agent`](#venya-agent) *(group)*
   - [`venya agent mint`](#venya-agent-mint)
   - [`venya agent renew`](#venya-agent-renew)
+  - [`venya agent redeem`](#venya-agent-redeem)
 - [`venya credential`](#venya-credential) *(group)*
   - [`venya credential list`](#venya-credential-list)
   - [`venya credential add`](#venya-credential-add)
@@ -1600,6 +1601,7 @@ Subcommands:
 
 - [`venya agent mint`](#venya-agent-mint) — Authorise a named agent: generate its host key, answer the attestation challenge, print the verified binding
 - [`venya agent renew`](#venya-agent-renew) — Renew this agent's own credential from core — run on the agent's host; the new token lands here
+- [`venya agent redeem`](#venya-agent-redeem) — Complete a ceremony's redemption by hand: present the enrollment token, the host key, and the attestation message the mint response carried
 
 ### `venya agent mint`
 
@@ -1637,6 +1639,26 @@ venya agent renew --credential CREDENTIAL
 
 ```bash
 venya agent renew --credential agent-cred  # renew this agent's own credential from core — run on the agent's host; the new token is written back to the credential file (0600)
+```
+
+### `venya agent redeem`
+
+Complete a ceremony's redemption by hand: present the enrollment token, the host key, and the attestation message the mint response carried
+
+```
+venya agent redeem --enrollment-token-file ENROLLMENT_TOKEN_FILE --key KEY --message MESSAGE
+```
+
+| Argument | Required | Type / choices | Default | Description |
+|----------|----------|----------------|---------|-------------|
+| `--enrollment-token-file` | **yes** | string | — | The file holding the single-use enrollment token the mint response carried (the token never rides the command line) |
+| `--key` | **yes** | string | — | The host private key file the mint ceremony wrote (0600) — its public half must BE the registered key |
+| `--message` | **yes** | string | — | The attestation message the mint response carried (the `attestation_message` field) — the host key signs that exact string |
+
+**Examples**
+
+```bash
+venya agent redeem --enrollment-token-file enroll-token --key agent-key.pem --message 'venya-agent-redemption:<agent-id>:<challenge>'  # complete a ceremony's redemption by hand: present the enrollment token (file), the host key the mint wrote, and the attestation message the mint response carried — the door's own checks are the checks, and a spent or expired token is not re-presentable
 ```
 
 ## `venya credential`

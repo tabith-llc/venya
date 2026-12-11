@@ -448,6 +448,21 @@ EXAMPLES: dict[tuple[str, ...], list[tuple[list[str], str]]] = {
             "renew this agent's own credential from core — run on the agent's host; the new token is written back to the credential file (0600)",
         ),
     ],
+    ("agent", "redeem"): [
+        (
+            [
+                "agent",
+                "redeem",
+                "--enrollment-token-file",
+                "enroll-token",
+                "--key",
+                "agent-key.pem",
+                "--message",
+                "venya-agent-redemption:<agent-id>:<challenge>",
+            ],
+            "complete a ceremony's redemption by hand: present the enrollment token (file), the host key the mint wrote, and the attestation message the mint response carried — the door's own checks are the checks, and a spent or expired token is not re-presentable",
+        ),
+    ],
 }
 
 # ---------------------------------------------------------------------------

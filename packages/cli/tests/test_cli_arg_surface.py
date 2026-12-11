@@ -310,7 +310,10 @@ EXPECTED_SUBCOMMAND_COUNTS: dict[tuple[str, ...], int] = {
     # 1→2 at PB-367 agent-renew: `agent renew` added — the agent's own credential renews itself
     # from core on its host (deliberate interlock update, cli-reference regenerated and its
     # EXAMPLES entry added in the same commit).
-    ("agent",): 2,
+    # 2→3 at #913: `agent redeem` added — the manual redeem/re-present path, the ceremony's
+    # redemption door performed by hand (deliberate interlock update, cli-reference regenerated
+    # in the same commit).
+    ("agent",): 3,
 }
 
 

@@ -1201,6 +1201,30 @@ def create_parser() -> argparse.ArgumentParser:
         help="The file holding the agent credential token; the renewed token is written back to it (0600)",
     )
 
+    # #913: the manual redeem/re-present path — the ceremony's redemption door performed by
+    # hand. The door itself is unchanged and public by design; the verb names it on the CLI
+    # surface so the re-present path is reachable from the customer box, not only from inside
+    # `venya agent mint`.
+    agent_redeem_parser = agent_sub.add_parser(
+        "redeem",
+        help="Complete a ceremony's redemption by hand: present the enrollment token, the host key, and the attestation message the mint response carried",
+    )
+    agent_redeem_parser.add_argument(
+        "--enrollment-token-file",
+        required=True,
+        help="The file holding the single-use enrollment token the mint response carried (the token never rides the command line)",
+    )
+    agent_redeem_parser.add_argument(
+        "--key",
+        required=True,
+        help="The host private key file the mint ceremony wrote (0600) — its public half must BE the registered key",
+    )
+    agent_redeem_parser.add_argument(
+        "--message",
+        required=True,
+        help="The attestation message the mint response carried (the `attestation_message` field) — the host key signs that exact string",
+    )
+
     credential_parser = subparsers.add_parser("credential", help="Manage credentials (security keys)")
     credential_sub = credential_parser.add_subparsers(dest="credential_command")
 

@@ -65,10 +65,13 @@ at [agent-skills/venya-agent-operations.md](agent-skills/venya-agent-operations.
 7. On `401`/expired session: **ask your human to re-authenticate**
    (`venya login`, physical key touch). Sessions idle out after 15 minutes
    and hard-cap at 4 hours. You cannot and must not renew authorization
-   yourself. Your own agent credential is the exception:
-   `venya agent renew --credential <file>` renews it on this host, before
-   its 15-minute clock passes. The human's session is not something you
-   renew, and never will be.
+   yourself. Your own agent credential is the exception: its life is
+   mint → redeem → renew → lapse — your human's `venya agent mint`
+   ceremony redeems it at the grant (a refused redemption leg is completed
+   by hand with `venya agent redeem`), and `venya agent renew
+   --credential <file>` renews it on this host before its 15-minute clock
+   passes. The human's session is not something you renew, and never will
+   be.
 8. Sandbox execution failures return 503 with the cause in the executor
    journal — surface the error to your human verbatim; do not loop retries.
 

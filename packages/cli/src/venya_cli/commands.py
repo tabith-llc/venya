@@ -6643,15 +6643,27 @@ def _agent_sign_hash(curve_name: str):
         ) from None
 
 
+def _hand_key_curve_display(key) -> str:
+    """The operator-facing curve name for the key IN HAND — the manual redeem verb's derivation
+    (#913), the mirror of ``_mint_curve_display()`` keyed by the key's own curve name instead of
+    the mint policy constant: the manual verb must never claim the policy's curve for a key it
+    did not generate. A name with no bit-size entry is returned verbatim: the print never
+    guesses a digit (refs #893 AC3, extended for the #913 surface)."""
+    bits = _MINT_CURVE_DISPLAY_BITS.get(key.curve.name)
+    return f"P-{bits}" if bits is not None else key.curve.name
+
+
 def cmd_agent(client: APIClient, args: Any) -> int:
     """Dispatch `venya agent <subcommand>`."""
     sub = getattr(args, "agent_command", None)
     if sub == "mint":
         return cmd_agent_mint(client, args)
+    if sub == "redeem":
+        return cmd_agent_redeem(client, args)
     if sub == "renew":
         return cmd_agent_renew(client, args)
     print(
-        "Error: venya agent needs a subcommand — `mint` or `renew` (see `venya agent --help`).",
+        "Error: venya agent needs a subcommand — `mint`, `redeem`, or `renew` (see `venya agent --help`).",
         file=sys.stderr,
     )
     return 1
@@ -6712,6 +6724,122 @@ def cmd_agent_renew(client: APIClient, args: Any) -> int:
         f"  issued: {cred['issued_at']}  expires: {cred['expires_at']} "
         "(own 15-minute clock — renew before it passes)"
     )
+    return 0
+
+
+def cmd_agent_redeem(client: APIClient, args: Any) -> int:
+    """The manual redeem/re-present path (#913): the ceremony's redemption door, performed by hand.
+
+    `venya agent mint` redeems internally as its last step, so the primary redemption is
+    customer-reachable through the product; THIS verb is the same door (`POST
+    /api/v1/agents/redeem`) for the operator who holds the ceremony's pieces and needs the
+    re-present path performed directly — the enrollment token the mint response carried,
+    the attestation message the mint response carried (the exact string the host key signs),
+    and the host private key the mint ceremony wrote. No server behavior is invented: the
+    door's own checks ARE the checks, and a refusal prints the server's reason beside the
+    named repair. No credential exists until the door attests.
+
+    The credential file convention follows `venya agent renew`: the token is read from a
+    file, never taken on the command line, so it never rides a shell history or a process
+    list. The printed credential is shown ONCE, the mint ceremony's shape.
+
+    Exit codes: 0 when the binding is verified and the credential issued; 1 on any refusal
+    (missing/empty inputs, an unreadable key, or the server's refusal — each names its repair).
+    """
+    from cryptography.hazmat.primitives import serialization
+
+    token_path = Path(args.enrollment_token_file)
+    if not token_path.exists():
+        print(
+            f"Error: no enrollment-token file at {token_path} — point --enrollment-token-file at the "
+            "file holding the single-use token the mint response carried.",
+            file=sys.stderr,
+        )
+        return 1
+    token = token_path.read_text(encoding="utf-8").strip()
+    if not token:
+        print(f"Error: {token_path} is empty — it must hold the enrollment token.", file=sys.stderr)
+        return 1
+
+    key_path = Path(args.key)
+    if not key_path.exists():
+        print(
+            f"Error: no host key file at {key_path} — point --key at the private key the mint "
+            "ceremony wrote (0600).",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        private_key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+    except Exception:
+        print(
+            f"Error: {key_path} is not a readable PEM private key — the ceremony refuses a claim it cannot sign with.",
+            file=sys.stderr,
+        )
+        return 1
+    public_pem = (
+        private_key.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode("ascii")
+    )
+
+    message = args.message
+    if not message:
+        print(
+            "Error: --message is empty — it is the attestation message the mint response carried "
+            "(the `attestation_message` field); the host key signs that exact string.",
+            file=sys.stderr,
+        )
+        return 1
+
+    # The signing hash follows the key's OWN curve through the CLI's mirror of the server-side
+    # map — the same resolver `venya agent mint` uses, keyed by the key in hand. A curve outside
+    # the mirror refuses rather than guesses.
+    try:
+        hash_cls = _agent_sign_hash(private_key.curve.name)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    signature = private_key.sign(message.encode("utf-8"), ec.ECDSA(hash_cls()))
+
+    try:
+        redeem = client.post(
+            "/api/v1/agents/redeem",
+            json={
+                "enrollment_token": token,
+                "public_key_pem": public_pem,
+                "signature": base64.b64encode(signature).decode("ascii"),
+            },
+        )
+    except APIClientError as e:
+        print(f"Error: the redemption was refused: {e}", file=sys.stderr)
+        print(
+            "The door's own checks are the refusal reasons: an unknown, spent, or expired enrollment "
+            "token; a host key that is not the registered one; or a signature that does not answer "
+            "the challenged nonce. Repair: run the ceremony again (`venya agent mint` with a fresh "
+            "--key-out) — a spent or expired token is not re-presentable.",
+            file=sys.stderr,
+        )
+        return 1
+
+    att = redeem["attestation"]
+    cred = redeem["credential"]
+    print(f"Redeemed: agent {redeem['agent_id']}")
+    print(f"  name:               {redeem['agent_name']}")
+    print(f"  grantor:            {redeem['grantor_user_id']}")
+    print(f"  posture:            {redeem['posture_class']}")
+    print(
+        f"  host key:           ECDSA {_hand_key_curve_display(private_key)}, fingerprint {redeem['keypair_fingerprint']}"
+    )
+    print(f"  attestation verified: {att['verified']} at {att['attested_at']}")
+    print(f"  challenged:          {att['challenge']}")
+    print(f"  anchor session:     {att['anchor_session_id']} (token jti {att['anchor_token_jti']})")
+    print(
+        "Agent credential — shown ONCE; carry it to the agent host once (`venya agent renew` on that host keeps it alive):"
+    )
+    print(f"  token:              {cred['token']}")
+    print(f"  credential expiry:  {cred['expires_at']} (own 15-minute clock — renew before it passes)")
+    print(f"  owning session:     {cred['owning_session_id']}")
     return 0
 
 
