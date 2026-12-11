@@ -15,7 +15,7 @@ The two faces differ in **names, not meaning**: the refusal list sits under `blo
 v0.46.0 and under `blocked` at v0.50.1, and the sandbox is named `vm_name` on one and
 `sandbox_id` on the other. `egress_filter` reads both through
 `sandbox_shape.rows_from_any_face`, and nothing in the product branches on a version number —
-the installer requires a vendor version **floor** (`SBX_MIN_VERSION="0.39.0"`) and no ceiling, and
+the installer requires a vendor version **floor** (`SBX_MIN_VERSION="0.56.0"`) and no ceiling, and
 the vendor repository on that guest offered **0.51.0** the same afternoon, so an unseen release is
 the normal case, not the exception.
 
