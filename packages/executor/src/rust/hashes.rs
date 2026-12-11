@@ -30,6 +30,11 @@ pub fn fnv1a_hash(data: &[u8]) -> u32 {
     hash
 }
 
+/// The six ASCII whitespace bytes Python's `bytes.strip()` removes.
+/// Both Rust trim sites share this set so the detection hashes and the
+/// filter variants agree with the Python implementations byte for byte.
+pub(crate) const WHITESPACE_BYTES: [u8; 6] = [b' ', b'\t', b'\n', b'\x0b', b'\x0c', b'\r'];
+
 /// Compute all 4 detection hashes for a secret value.
 pub fn compute_detection_hashes(secret: &[u8]) -> Vec<String> {
     // [0] raw
@@ -44,8 +49,8 @@ pub fn compute_detection_hashes(secret: &[u8]) -> Vec<String> {
     let hex_hash = sha256_hex(hex_str.as_bytes());
 
     // [3] trimmed (leading/trailing whitespace only, like Python strip())
-    let start = secret.iter().position(|&c| c != b' ' && c != b'\t' && c != b'\n' && c != b'\r').unwrap_or(secret.len());
-    let end = secret.iter().rposition(|&c| c != b' ' && c != b'\t' && c != b'\n' && c != b'\r').map(|i| i + 1).unwrap_or(0);
+    let start = secret.iter().position(|&c| !WHITESPACE_BYTES.contains(&c)).unwrap_or(secret.len());
+    let end = secret.iter().rposition(|&c| !WHITESPACE_BYTES.contains(&c)).map(|i| i + 1).unwrap_or(0);
     let trimmed = &secret[start..end];
     let trimmed_hash = if trimmed.len() < secret.len() {
         sha256_hex(trimmed)
@@ -127,6 +132,25 @@ mod tests {
         let hashes = compute_detection_hashes(secret);
         let trimmed_hash = sha256_hex(b"hello");
         assert_eq!(hashes[3], trimmed_hash);
+    }
+
+    #[test]
+    fn test_compute_detection_hashes_vt_ff_trimmed() {
+        // Python strip() also removes VT (\x0b) and FF (\x0c); parity with
+        // the server-side value.strip() requires both to trim.
+        let secret = b"\x0b\x0csecret\x0c\x0b";
+        let hashes = compute_detection_hashes(secret);
+        assert_eq!(hashes.len(), 4, "VT/FF padding must produce the trimmed fourth hash");
+        assert_eq!(hashes[3], sha256_hex(b"secret"));
+    }
+
+    #[test]
+    fn test_compute_detection_hashes_vt_ff_padded_matches_unpadded() {
+        // A VT/FF-padded secret carries the same trimmed hash as its
+        // unpadded form — the cell the Python suite was missing.
+        let padded = compute_detection_hashes(b"\x0bvalue\x0c");
+        let plain = compute_detection_hashes(b"value");
+        assert_eq!(padded[3], plain[0], "trimmed hash of padded secret == raw hash of unpadded");
     }
 
     #[test]

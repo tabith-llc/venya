@@ -42,6 +42,11 @@ fn parse_entries(entries: &Bound<'_, PyList>) -> PyResult<Vec<filter::SecretEntr
 }
 
 /// filter_output(output: bytes, entries: list[dict]) -> tuple[bytes, list[str]]
+///
+/// Build the filter state once and reuse it: use filter_outputs for streams.
+/// This single-stream form rebuilds the whole FilterState per call, which is
+/// correct for one-shot use but lands the build cost per chunk if looped
+/// over stream chunks.
 #[pyfunction]
 #[pyo3(signature = (output, entries))]
 fn filter_output<'py>(

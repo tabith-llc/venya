@@ -74,6 +74,15 @@ class TestHashComputation:
         expected = hashlib.sha256(b"trimmed value").hexdigest()
         assert hashes[3] == expected
 
+    def test_trimmed_hash_strips_vt_ff(self):
+        """Python strip() also removes VT (\\x0b) and FF (\\x0c); the Rust
+        trim set must match byte for byte."""
+        secret = b"\x0b\x0ctr\x0c\x0b"
+        hashes = _compute_detection_hashes(secret)
+        assert len(hashes) == 4, "VT/FF padding must produce the trimmed fourth hash"
+        expected = hashlib.sha256(b"tr").hexdigest()
+        assert hashes[3] == expected
+
     def test_empty_secret(self):
         """Empty secret produces 3 hashes (trimmed == original, skipped)."""
         hashes = _compute_detection_hashes(b"")
@@ -225,6 +234,15 @@ class TestFilterOutput:
         masked, masked_ids = _filter_output(output, entries)
         assert secret not in masked
         assert "big" in masked_ids
+
+    def test_pre_existing_redaction_marker_not_reported(self):
+        """A [REDACTED:...] string already in the output is not this pass's
+        redaction and must not appear in the reported id list."""
+        entries = self._make_entries("s1", b"secret-value")
+        output = b"[REDACTED:old-id] plain text"
+        masked, masked_ids = _filter_output(output, entries)
+        assert masked == output
+        assert "old-id" not in masked_ids
 
 
 # ---------------------------------------------------------------------------
