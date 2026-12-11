@@ -2,6 +2,38 @@
 
 Notable changes to Venya will be documented in this file.
 
+## [0.1.0beta6] - 2026-12-11
+
+### New features
+
+- Your AI agent can now be authorized by its human owner and renew its own credential on its own clock — the owner attests the agent once at the workstation, and the agent runs between ceremonies without a keypress (ticket 743)
+
+### Added
+
+- A session-status query answers "did it actually run?" — give it the retained session id and it says ran (with the stored exit code), did-not-run, or still-running, so a dropped connection never has to be guessed at (ticket 723)
+
+### Changed
+
+- The executor now allows `sudo` and `su` by default for the agent operator — sudo's own safeguards are the guard, and the destructive-pattern set around it is unchanged (ticket 917)
+- The executor installer disables the sbx model server at install time, so a fresh executor does not carry a model surface it was never asked for (ticket 915)
+- The run door now honors `VENYA_CA_CERT`, the variable the installer advertises, so an isolated config names its CA once and every call uses it (ticket 912)
+- All four session gates normalize naive datetime rows, so a stale row cannot slip past one gate while the others hold (tickets 910, 911)
+- The sbx version floor is read by name from the sandbox client's `--json` output and the parse gate is hardened, so a version string can no longer pass as a number it is not (ticket 562)
+- The egress documentation names the measured per-domain DNS mechanism instead of the assumed one (ticket 557)
+- The sbx floor text is attributed to the vendor and the silent env-file no-op is named as our own observation (tickets 559, 560)
+
+### Fixed
+
+- The egress record reader now recognizes the unrecognised-name shape it met on the sandbox face, so a policy decision is no longer reported as unreadable on that shape (ticket 809)
+- The executor writer guard pairs are corrected, so a write refusal and its audit row agree (ticket 905)
+- The install manifest's executor row is regenerated to its committed bytes, ending the drift between the manifest and the script it describes (tickets 902, 907)
+- The SIEM arm probe no longer collides with its own port on a busy host (ticket 824)
+- The dependency census no longer skips untracked files, so the count matches the tree (ticket 901)
+- The admin door evaluates in the recorded order, and the docstring caveat beside it is corrected (ticket 797)
+- The machine-path compare is exact, and the beta-terms pins are re-struck against the tree they claim (tickets 492, 788)
+- Two product-source misspellings in a comment and a test message are corrected (ticket 914)
+- The shipped pages resolve their issue references, the sweep age ties to its knob, and the CA digest labels are corrected (tickets 767, 737, 788)
+
 ## [0.1.0beta5] - 2026-12-08
 
 ### Added
