@@ -93,7 +93,9 @@ def _require_path_id(value: object, *, kind: str) -> str:
     if not isinstance(value, str) or not value:
         raise ValueError(f"{kind} must be a non-empty string")
     pattern = _EXECUTOR_ID_RE if kind == "executor_id" else _SESSION_ID_RE
-    if not pattern.match(value):
+    # fullmatch, not match: CPython's re gives $ the before-trailing-newline meaning,
+    # so match admitted 'ab\n' (refs #922).
+    if not pattern.fullmatch(value):
         raise ValueError(
             f"{kind} {value!r} is not a valid {kind} — it must match {pattern.pattern}. "
             "The id is interpolated into the request path, so only the product's own "

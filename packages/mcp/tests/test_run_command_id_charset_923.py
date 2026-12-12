@@ -82,6 +82,8 @@ def _client(tmp_path: Path) -> tuple[VenyaClient, list[str]]:
         "-lead",  # leading hyphen
         "trail-",  # trailing hyphen
         "web..server",  # a dot run inside an otherwise good-looking id
+        "web-server-3\n",  # #922 (leg 5240): trailing newline — ``re.match`` + ``$`` admits it, ``fullmatch`` refuses
+        "we\nb-server-3",  # #922 (leg 5240): an interior newline, always refused
     ],
 )
 @pytest.mark.asyncio
