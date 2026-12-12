@@ -29,8 +29,9 @@ DOC = REPO_ROOT / "docs" / "agent-prompts.md"
 # could carry the claim "shell builtins are rejected (503) by design" and stay green —
 # which it did until leg 199 fixed the wording. This guard reads the SENTENCE against
 # what the shipped validator does (`packages/executor/src/executor/command_validator.py`:
-# `_extract_command_path` resolves the token with shutil.which, `_validate_balanced`
-# compares it to policy.trusted_paths, and the only refusal this gate emits reads
+# `_extract_judged_path` resolves the token through `_resolve_path` (shutil.which for a
+# bare name), `_validate_balanced` compares it to policy.trusted_paths, and the
+# trusted-paths refusal reads
 # "Command not in trusted paths"; there is no builtin table in the package at all).
 # So a true statement of the rule (a) ties refusal to resolution into a trusted
 # directory and (b) never says builtins are refused as a class.

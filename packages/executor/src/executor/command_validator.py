@@ -365,10 +365,17 @@ class CommandValidator:
         interpreter cannot carry an unlisted payload past the gate (#919).
         A command the walk cannot judge — untokenizable, or a chain deeper
         than ``_MAX_WRAPPER_DEPTH`` — is refused: strict mode admits only
-        what is explicitly allowed, and an unjudgeable command is not.
+        what is explicitly allowed, and an unjudgeable command is not. A
+        sudo/su that holds no command at all is a different case and gets
+        its own reason (#919).
         """
         allowed = self.policy.allowed_commands
-        cmd_path, wrapped = self._extract_judged_path(command, allowed.__contains__)
+        cmd_path, wrapped, no_command = self._extract_judged_path(command, allowed.__contains__)
+        if no_command:
+            # A tokenizable, in-depth sudo/su that holds no command is empty,
+            # not unjudgeable — the reason names that case, and the
+            # unjudgeable disjunction is not spent on it.
+            return False, "Bare sudo/su holds no command to judge"
         if not cmd_path:
             return False, "Cannot judge command: untokenizable or chain deeper than the wrapper bound"
         if cmd_path not in allowed:
@@ -401,10 +408,12 @@ class CommandValidator:
 
     def _extract_balanced_path(self, command: str) -> tuple[str, bool]:
         """The path the trusted-paths gate must judge, plus whether it was wrapped."""
-        return self._extract_judged_path(command, self._in_trusted_paths)
+        path, wrapped, _no_command = self._extract_judged_path(command, self._in_trusted_paths)
+        return path, wrapped
 
-    def _extract_judged_path(self, command: str, judge) -> tuple[str, bool]:
-        """The path the gate must judge, plus whether it was wrapped.
+    def _extract_judged_path(self, command: str, judge) -> tuple[str, bool, bool]:
+        """The path the gate must judge, whether it was wrapped, and whether
+        the walk landed on a sudo/su that holds no command at all (refs #596).
 
         Walks past the wrappers that take a command in a later token (sudo/su,
         env, nohup, nice, timeout, xargs, and ``sh -c`` forms) so one trusted
@@ -414,27 +423,29 @@ class CommandValidator:
         predicate (trusted paths in balanced mode, the allowlist in strict
         mode) — one walk, one set of wrapper semantics, so the presets cannot
         drift about what a chain means. An empty path — an untokenizable
-        command or a chain deeper than ``_MAX_WRAPPER_DEPTH`` — is a refusal.
+        command or a chain deeper than ``_MAX_WRAPPER_DEPTH`` — is a refusal;
+        the no-command sudo/su case is the one empty path that is not a
+        judgment failure, and the third element names it.
         """
         try:
             tokens = shlex.split(command)
         except ValueError:
-            return "", False
+            return "", False, False
         wrapped = False
         for _ in range(_MAX_WRAPPER_DEPTH + 1):
             if not tokens:
-                return "", wrapped
+                return "", wrapped, False
             base = os.path.basename(tokens[0])
             if base in SHELL_WRAPPERS:
                 payload = self._shell_c_payload(tokens)
                 if payload is None:
                     # No ``-c``: the script body is not in the command string,
                     # so this stays the unchanged first-token ruling.
-                    return self._resolve_path(tokens[0]), wrapped
+                    return self._resolve_path(tokens[0]), wrapped, False
                 try:
                     tokens = shlex.split(payload)
                 except ValueError:
-                    return "", wrapped
+                    return "", wrapped, False
                 wrapped = True
                 continue
             if base in SUDO_WRAPPERS:
@@ -442,12 +453,12 @@ class CommandValidator:
             elif base in WRAPPER_OPTS_WITH_VALUE:
                 opts = WRAPPER_OPTS_WITH_VALUE[base]
             else:
-                return self._resolve_path(tokens[0]), wrapped
+                return self._resolve_path(tokens[0]), wrapped, False
             inner = self._skip_wrapper_options(tokens, base, opts)
             if inner >= len(tokens):
                 if base in SUDO_WRAPPERS:
-                    return "", wrapped  # a bare sudo holds no command (refs #596)
-                return self._resolve_path(tokens[0]), wrapped
+                    return "", wrapped, True  # a bare sudo holds no command (refs #596)
+                return self._resolve_path(tokens[0]), wrapped, False
             if base in SUDO_WRAPPERS:
                 # sudo/su parse options with getopt, which permutes: a second
                 # `-c` anywhere in the token list can override the first, so
@@ -456,26 +467,26 @@ class CommandValidator:
                 for payload in self._sudo_payloads(tokens):
                     inner_tokens = self._retokenize(payload)
                     if inner_tokens is None:
-                        return "", True
+                        return "", True, False
                     judged = self._resolve_path(inner_tokens[0])
                     if not judge(judged):
-                        return judged, True
+                        return judged, True, False
             else:
                 wrapper_path = self._resolve_path(tokens[0])
                 if not judge(wrapper_path):
-                    return wrapper_path, True
+                    return wrapper_path, True, False
             # A sudo/su payload is one command string, so it is tokenized
             # again; every other wrapper carries the command as the tokens
             # after its options, which are already tokens.
             if base in SUDO_WRAPPERS:
                 retokenized = self._retokenize(tokens[inner])
                 if retokenized is None:
-                    return "", True
+                    return "", True, False
                 tokens = retokenized
             else:
                 tokens = tokens[inner:]
             wrapped = True
-        return "", wrapped
+        return "", wrapped, False
 
     def _sudo_payloads(self, tokens: list[str]) -> list[str]:
         """Every command string a sudo/su command-carrying flag holds."""
@@ -521,28 +532,6 @@ class CommandValidator:
         if token.startswith("/"):
             return os.path.normpath(token)
         return shutil.which(token) or token
-
-    def _extract_command_path(self, command: str) -> str:
-        """Extract the base command path from a command string."""
-        # Strip leading sudo/su if present
-        cmd = command.strip()
-        for prefix in ("sudo ", "su "):
-            cmd = cmd.removeprefix(prefix)
-
-        # Take the first NON-flag token: `sudo -S <cmd>` wraps the stdin-password flag
-        # between the wrapper and the command, and the flag token is not a path (refs #596).
-        # A bare `sudo -S` holds no command token and stays a refusal.
-        first_word = next((t for t in cmd.split() if not t.startswith("-")), "")
-        if not first_word:
-            return ""
-
-        # If it's an absolute path, normalize (handles ".": "/usr/bin/./ls" -> "/usr/bin/ls")
-        if first_word.startswith("/"):
-            return os.path.normpath(first_word)
-
-        # Otherwise, resolve via PATH (e.g., "ls" -> "/usr/bin/ls")
-        resolved = shutil.which(first_word)
-        return resolved if resolved else first_word
 
     def update_policy(self, policy: CommandPolicy) -> None:
         """Update the current command policy.
