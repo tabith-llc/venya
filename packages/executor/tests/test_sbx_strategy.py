@@ -640,12 +640,20 @@ class TestSbxStrategyNetworkPolicy:
             # 2 allowlist entries + 1 DNS resolver
             assert mock_run.call_count == 3
             # Pin the exact argv: no sudo (daemon-user context), --sandbox
-            # scoping (sbx 0.38 rejects --name).
-            calls = [c[0][0] for c in mock_run.call_args_list]
-            expected = [
-                ["sbx", "policy", "allow", "network", host, "--sandbox", "venya-test123"]
+            # scoping (sbx 0.38 rejects --name). Compared as a SET, not a
+            # sequence: under the concurrent registration (#919 E-A) the order
+            # the children are LAUNCHED in is thread-scheduling-dependent and
+            # carries no meaning — the vendor's rule store is a union keyed by
+            # sandbox name — so the contract is each call's argv and the SET of
+            # them, not their order. The set comparison still reddens on a
+            # missing entry (a host's argv absent) or a differing argv (sudo,
+            # --name), so the discrimination survives the reship; the per-rule
+            # BOUND is pinned by test_sbx_policy_timeout_598.py, not here.
+            calls = {tuple(c[0][0]) for c in mock_run.call_args_list}
+            expected = {
+                ("sbx", "policy", "allow", "network", host, "--sandbox", "venya-test123")
                 for host in ["198.51.100.50", "198.51.100.100", "192.0.2.1"]
-            ]
+            }
             assert calls == expected
 
     def test_apply_network_policy_raises_on_registration_failure(self, tmp_path: Path):

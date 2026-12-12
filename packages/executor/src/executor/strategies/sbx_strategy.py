@@ -39,6 +39,7 @@ import subprocess  # nosec B404 — sandbox strategy requires subprocess for sbx
 import tempfile
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -222,6 +223,19 @@ def sbx_create_timeout() -> float:
 # waiting the default out.
 SBX_POLICY_TIMEOUT = 30
 SBX_POLICY_TIMEOUT_ENV = "VENYA_SBX_POLICY_TIMEOUT"
+
+# #919 E-A: how many `sbx policy allow network` children may be in flight at once
+# inside one `apply_network_policy` call. The registrations are independent (one
+# rule per host, scoped to THIS sandbox's name), so they run concurrently instead
+# of serially — the serial chain cost ~469 ms PER entry on the executor guest's
+# capture (the measurement block under SBX_POLICY_TIMEOUT), and a 20-entry
+# allowlist added ~9 s to every command's setup. 8 is the bound, and the reasons
+# are: a 24-entry allowlist finishes in 3 waves; the daemon never sees more than
+# 8 concurrent registration clients from one command (the executor holds one
+# admission permit at a time, so this is the only concurrency on that path);
+# and each child still carries its OWN full 30 s bound, so the bound's meaning
+# is unchanged by the concurrency — worst case is ceil(N/8) bounds, not N.
+EGRESS_REGISTRATION_CONCURRENCY = 8
 
 
 def sbx_policy_timeout() -> float:
@@ -1764,6 +1778,11 @@ class SbxStrategy(InjectionStrategy):
         Missing/empty allowlist -> only DNS resolver allowed (fail-closed), and no name
         resolves: the sandbox's resolver answers empty for every name the file does not carry.
 
+        Entries register concurrently (#919 E-A): at most ``EGRESS_REGISTRATION_CONCURRENCY``
+        children in flight, each inside the SAME per-rule bound, so the setup cost tracks the
+        slowest entry rather than their sum. A failed or hung entry still fails the whole
+        registration — no silent degradation on the parallel path.
+
         Args:
             sandbox_name: Name of the sandbox to apply policies to.
         """
@@ -1803,11 +1822,18 @@ class SbxStrategy(InjectionStrategy):
         # shortcut: one scoped rule per run is never explicitly removed;
         # if the daemon does not GC rules for dead sandboxes, sweep with
         # `sbx policy rm` when `sbx policy ls` grows unbounded.
-        for host in egress.get_allowed_hosts():
+        hosts = egress.get_allowed_hosts()
+        # The empty-entry refusal runs before ANY child is launched, so a bad file
+        # registers nothing at all and the message's "refusing to apply policy" is
+        # literally true (#919 E-A). The serial loop this replaced could register
+        # the hosts before the empty one before refusing.
+        for host in hosts:
             if not host:
                 raise RuntimeError(
                     f"Egress allowlist contains an empty entry; " f"refusing to apply policy for sandbox {sandbox_name}"
                 )
+
+        def _register(host: str) -> None:
             cmd = [
                 "sbx",
                 "policy",
@@ -1869,6 +1895,24 @@ class SbxStrategy(InjectionStrategy):
                     f"{sandbox_name} (cmd: {' '.join(cmd)}): {result.stderr.strip()}"
                 )
             logger.debug("Allowed network %s for sandbox %s", host, sandbox_name)
+
+        # #919 E-A: the registrations run concurrently, each inside the SAME
+        # per-rule bound. Explicit submit + in-order result() rather than
+        # ``pool.map`` on purpose: map's result iterator CANCELS the futures it
+        # has not reached when one raises, so whether a sibling was attempted
+        # after a failure would depend on thread scheduling — a race no gate can
+        # pin. Here every entry is attempted under its own bound, the pool is
+        # drained, and the first failing host IN ALLOWLIST ORDER is the error
+        # the caller gets: deterministic, and a hung entry still hits its bound
+        # exactly as the serial loop did. The drained siblings' rules are keyed
+        # to a sandbox the teardown is about to remove — the residue the
+        # `shortcut:` note above already names.
+        with ThreadPoolExecutor(
+            max_workers=EGRESS_REGISTRATION_CONCURRENCY, thread_name_prefix="egress-reg"
+        ) as pool:
+            futures = [pool.submit(_register, host) for host in hosts]
+            for future in futures:
+                future.result()
 
     def execute_command(
         self,
