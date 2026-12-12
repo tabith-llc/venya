@@ -255,12 +255,18 @@ class Fido2Auth:
     """Headless FIDO2/WebAuthn client for CLI authentication.
 
     Usage:
-        auth = Fido2Auth(server_url="http://localhost:8000")
+        auth = Fido2Auth(server_url=client.config.server_url, ca_path=client.config.ca_path)
         result = auth.authenticate(user_id="admin")
         # result = {"user_id": "...", "session_token": "..."}
     """
 
-    def __init__(self, server_url: str = "http://localhost:8000", ca_path: Path | None = None) -> None:
+    def __init__(self, server_url: str, ca_path: Path | None = None) -> None:
+        # #16: server_url is REQUIRED. The old default was a value that always raised
+        # (it carries "://" so the fills-only branch below never fires, and the https
+        # guard refuses it) — an unconstructable default reading as though plaintext
+        # were accepted input on the one transport whose docstring says plaintext is
+        # refused. Every production caller passes the config-resolved URL, so nothing
+        # loses a working call.
         # #521: the ceremony transport dials the core with the RP challenge and
         # the assertion, and its URL comes straight from config — the same
         # resolved value the bearer path uses. Plaintext is refused here, at the
