@@ -162,6 +162,26 @@ class Fido2UserInteractionRequiredError(Fido2ClientError):
     """User interaction (key touch) required."""
 
 
+def _require_rp_id(rp_id: str | None, *, ceremony: str) -> str:
+    """The rpId this challenge carries, or the refusal that replaces a default.
+
+    The rpId is the relying party an assertion is bound to, and the normalizer
+    deliberately preserves the ABSENCE of one (a browser-shaped challenge folds
+    rpId into ``rp.id`` and may carry neither). Answering that absence with a
+    plausible name would mint a binding that looks correct and binds to a name
+    nobody configured, so the ceremony stops here instead — at the consumer,
+    which is where the binding is used.
+    """
+    if not rp_id:
+        raise Fido2ClientError(
+            f"The {ceremony} challenge carries no rpId, so this workstation "
+            "cannot tell which relying party the credential is bound to. "
+            "Refusing rather than defaulting one: the core that issued the "
+            "challenge must name its rpId (or rp.id)."
+        )
+    return rp_id
+
+
 def _make_webauthn_client(collector: DefaultClientDataCollector) -> Any:
     """Return the platform-appropriate WebAuthn client.
 
@@ -902,8 +922,12 @@ class Fido2Auth:
             AssertionSelection from python-fido2.
         """
         public_key = request_options.public_key
-        rp_id = public_key.rp_id or "localhost"
-        origin = f"https://{rp_id}" if not self.server_url.startswith("http") else self.server_url
+        # The gate, not a value: the origin below is the dialled core, so the
+        # rpId is needed only to refuse a challenge that carries none.
+        _require_rp_id(public_key.rp_id, ceremony="assertion")
+        # One shape: ``__init__`` refuses any server_url that is not https://, so
+        # the origin the collector verifies against is the dialled core itself.
+        origin = self.server_url
         collector = DefaultClientDataCollector(origin, verify_rp_id)
 
         if sys.platform == "win32":
@@ -1034,7 +1058,7 @@ class Fido2Auth:
         # Negotiate PIN/UV protocol
         pin_protocol = Fido2Auth._negotiate_pin_protocol(ctap2)
 
-        rp_id = public_key.rp_id or "localhost"
+        rp_id = _require_rp_id(public_key.rp_id, ceremony="assertion")
         pin = interaction.request_pin(ClientPin.PERMISSION.GET_ASSERTION, rp_id)
         if not pin:
             raise Fido2ClientError("No PIN entered; a clientPin-only key requires the key PIN to assert.")
@@ -1120,7 +1144,7 @@ class Fido2Auth:
 
         public_key = request_options.public_key
         rp = public_key.get("rp", {})
-        rp_id = rp.get("id", "localhost")
+        rp_id = _require_rp_id(rp.get("id"), ceremony="registration")
         # Ticket cli-add-credential-ctap-unexpected-type (#294): NEVER source
         # bytes-bearing fields via public_key Mapping reads — that re-enters
         # python-fido2's JSON view (_JsonDataObject.__getitem__,
