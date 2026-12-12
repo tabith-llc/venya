@@ -326,8 +326,11 @@ if [ -n "${VENYA_RUST_HOME_DIR:-}" ] || [ -n "${VENYA_CARGO_VENDOR_DIR:-}" ]; th
     fi
     # The install dir must exist before any landing: the rust block runs BEFORE
     # the tarball extract creates it (measured: cp into a missing /opt/venya).
-    install -d -m 0755 "$INSTALL_DIR"
-    # The toolchain pair is staged once, under the shipped idempotency guard.
+    # The toolchain pair is staged once, under the shipped idempotency guard —
+    # outside the install dir, where the extract's stale-file pass cannot reach
+    # it. The vendor/config landing is staged AFTER the extract (see its block
+    # there): anything pre-staged under the install dir is pruned by it (the
+    # gate measured the pre-extract vendor tree deleted mid-flight).
     if [ ! -f "$SU_CARGO" ]; then
         info "Offline mode: staging the Rust toolchain from $VENYA_RUST_HOME_DIR (class: Rust toolchain)."
         cp -aT "$VENYA_RUST_HOME_DIR/rustup" /home/venya/.rustup
@@ -335,24 +338,6 @@ if [ -n "${VENYA_RUST_HOME_DIR:-}" ] || [ -n "${VENYA_CARGO_VENDOR_DIR:-}" ]; th
         cp -a "$VENYA_RUST_HOME_DIR/cargo-home/." /home/venya/.cargo/
         chown -R venya:venya /home/venya/.rustup /home/venya/.cargo
     fi
-    # The vendor tree and the source-replacement config are staged on EVERY run
-    # with the doors set: a first run that died after the toolchain copy left
-    # cargo on PATH WITHOUT them, and the guard shape above would then skip the
-    # build's whole offline wiring (the partial state measured at the gate).
-    # cp -aT merges over an existing target instead of nesting inside it.
-    cp -aT "$VENYA_CARGO_VENDOR_DIR" "$INSTALL_DIR/.cargo-vendor"
-    mkdir -p "$INSTALL_DIR/.cargo"
-    # The source-replacement directory is rewritten absolute: cargo resolves a
-    # relative `directory` against the config file's own location, and the vendor
-    # tree sits beside .cargo/ here, not inside it. A snippet without the line is
-    # a refusal, never an online build.
-    sed "s|directory = \"vendor\"|directory = \"$INSTALL_DIR/.cargo-vendor\"|" \
-        "$VENYA_RUST_HOME_DIR/cargo-config.toml" > "$INSTALL_DIR/.cargo/config.toml"
-    if ! grep -q "directory = \"$INSTALL_DIR/.cargo-vendor\"" "$INSTALL_DIR/.cargo/config.toml"; then
-        error "cargo-config.toml carries no 'directory = \"vendor\"' line to rewrite — refusing a build that would go online (class: Rust vendor config, #5)."
-        exit 1
-    fi
-    chown -R venya:venya "$INSTALL_DIR/.cargo-vendor" "$INSTALL_DIR/.cargo"
     RUST_BUILD_FLAGS="--frozen"
 else
     if [ ! -f "$SU_CARGO" ]; then
@@ -373,6 +358,27 @@ venya_extract_tarball
 
 # --- Apply shared code fixes (patch source BEFORE building) ---
 venya_apply_code_fixes
+
+# Air-gap doors (#5 option B), landing half: the vendor tree and the
+# source-replacement config are staged AFTER the tarball extract, because the
+# extract's stale-file pass removes anything under the install dir the incoming
+# release does not carry (measured at the gate: the pre-extract vendor tree was
+# pruned mid-flight — cargo --frozen then failed on a missing crate). The
+# toolchain half stages earlier, outside the install dir. cp -aT merges over an
+# existing target instead of nesting inside it; the config's directory is
+# rewritten absolute (cargo resolves a relative one against the config file's
+# location, and the vendor tree sits beside .cargo/, not inside it).
+if [ -n "${VENYA_RUST_HOME_DIR:-}" ] && [ -n "${VENYA_CARGO_VENDOR_DIR:-}" ]; then
+    cp -aT "$VENYA_CARGO_VENDOR_DIR" "$INSTALL_DIR/.cargo-vendor"
+    mkdir -p "$INSTALL_DIR/.cargo"
+    sed "s|directory = \"vendor\"|directory = \"$INSTALL_DIR/.cargo-vendor\"|" \
+        "$VENYA_RUST_HOME_DIR/cargo-config.toml" > "$INSTALL_DIR/.cargo/config.toml"
+    if ! grep -q "directory = \"$INSTALL_DIR/.cargo-vendor\"" "$INSTALL_DIR/.cargo/config.toml"; then
+        error "cargo-config.toml carries no 'directory = \"vendor\"' line to rewrite — refusing a build that would go online (class: Rust vendor config, #5)."
+        exit 1
+    fi
+    chown -R venya:venya "$INSTALL_DIR/.cargo-vendor" "$INSTALL_DIR/.cargo"
+fi
 
 # --- Build Python venv ---
 venya_create_venv "venya-executor-requirements.txt" "/home/venya/.cargo/bin"
