@@ -15,7 +15,7 @@ the control that returns the opposite of these cells' assertions.
 
 The fix keeps the Stage-1 fallback (better than none) and adds the signal on
 two sides: the INTERNAL `CommandResult.stage2_filter_failed` field (the relay
-wire is frozen — venvy_contract's freeze policy makes even an added wire field
+wire is frozen — venya_contract's freeze policy makes even an added wire field
 a coordinated two-sided deploy — so the flag does NOT ride the wire body) and
 the named audit event `stage2_filter_failed`, which the forwarder spools and
 the core writes to the trail.

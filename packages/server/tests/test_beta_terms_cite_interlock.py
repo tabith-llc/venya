@@ -253,7 +253,7 @@ _spec.loader.exec_module(gen)
 #: `routes/admin.py` and `routes/executors.py` moved with the branch's own insertions; the
 #: generator re-pinned 107 cites and re-keyed the 10 manifest keys at e7ad9ac2 (the functional
 #: commit, this commit's parent per the rule). The ten sit in the four files commit A touched —
-#: routes/admin.py 1, routes/executors.py 5, venva_cli/cli.py 1, venva_cli/commands.py 3 — the
+#: routes/admin.py 1, routes/executors.py 5, venya_cli/cli.py 1, venya_cli/commands.py 3 — the
 #: branch's own insertions above each cited symbol; no key elsewhere moved.
 #: The #753/#702 reconciliation strike (leg 2548): this branch met the transport-family arm at
 #: merge time, and both had re-pointed coordinates in `routes/executors.py`. The two
