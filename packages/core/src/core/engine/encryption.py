@@ -196,15 +196,23 @@ def _aes_kw_wrap(kek: bytes | memoryview, plaintext: bytes) -> bytes:
     # IV per RFC 5649
     a = b"\xa6\xa6\xa6\xa6\xa6\xa6\xa6\xa6"
 
+    # #920 E2: ONE ECB cipher serves all n blocks — ECB is stateless per block, so
+    # a single construction answers every round identically to n constructions
+    # (byte-identity at block counts 2..100 proven at the fix; the count is pinned
+    # by test_keywrap_single_cipher_920.py). The per-iteration input rebind is gone
+    # because each round reads the ORIGINAL block i and only ever writes the right
+    # half of its own result: the output blocks accumulate in a list.
+    cipher = PyCryptoAES.new(kek, PyCryptoAES.MODE_ECB)  # nosec B305 — AES-KW per RFC 5649 requires ECB
+    output_blocks: list[bytes] = []
+
     # AES-KW wrap algorithm (RFC 5649 Section 2.2.3)
     for i in range(1, n + 1):
         # Encrypt A || R[i]
-        cipher = PyCryptoAES.new(kek, PyCryptoAES.MODE_ECB)  # nosec B305 — AES-KW per RFC 5649 requires ECB
         encrypted = cipher.encrypt(a + plaintext[(i - 1) * 8 : i * 8])
 
         # Split result
         a = encrypted[:8]
-        plaintext = plaintext[: (i - 1) * 8] + encrypted[8:] + plaintext[i * 8 :]
+        output_blocks.append(encrypted[8:])
 
         # XOR A with (t + i) where t = n * 64
         a_int = int.from_bytes(a, "big")
@@ -212,7 +220,7 @@ def _aes_kw_wrap(kek: bytes | memoryview, plaintext: bytes) -> bytes:
         a = a_int.to_bytes(8, "big")
 
     # Output: A || R[1] || R[2] || ... || R[n]
-    return a + plaintext
+    return a + b"".join(output_blocks)
 
 
 def _aes_kw_unwrap(kek: bytes | memoryview, ciphertext: bytes) -> bytes:
