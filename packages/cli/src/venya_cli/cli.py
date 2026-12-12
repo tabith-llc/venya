@@ -1281,10 +1281,16 @@ def create_parser() -> argparse.ArgumentParser:
 # must not persist verbatim in venya.log. Positionals that carry secret
 # material in the store/enroll/recovery family are replaced with <redacted>
 # and known secret-flag VALUES are masked; everything else stays verbatim so
-# the log keeps its forensic value for non-secret ops. The tee runs BEFORE
-# argparse, so this is a raw-argv heuristic: subcommand = first non-flag
-# token; positional indexes count the non-flag tokens after it (unusual
-# flag/value orderings may over-redact a neighbor — the safe direction).
+# the log keeps its forensic value for non-secret ops.
+#
+# A positional index counts the tokens that are POSITIONALS, not every token
+# that lacks a leading dash: a flag's value does not start with "-", so the
+# naive reading shifts every real positional one slot right whenever a flag
+# precedes it, and the mask then lands on the harmless neighbor while the
+# secret survives into the log (#922). Which options consume a following token
+# is read off the parser's own action declarations and never hand-carried — a
+# hand list drifts the moment an option is added, and a drift here IS the
+# shift this fixes.
 _SECRET_POSITIONALS: dict[str, set[int]] = {
     "store": {1},  # store KEY [VALUE] — key stays (ticket cell), value goes
     "enroll": {0},  # enroll TOKEN
@@ -1293,17 +1299,89 @@ _SECRET_POSITIONALS: dict[str, set[int]] = {
 _SECRET_FLAGS = frozenset({"--enrollment-token", "--new-key"})
 _ARGV_REDACTED = "<redacted>"
 
+#: Option strings that consume the token(s) after them, read once off the parser
+#: and cached for the process. ``nargs == 0`` is the store_true / store_const /
+#: count / help family and consumes nothing; every other nargs shape — None, '?',
+#: '+', '*', an int, or REMAINDER — consumes at least one. Both families were
+#: enumerated across every option in ``create_parser()`` before this predicate
+#: was written, so it reads a declaration rather than guessing at one.
+_VALUE_OPTIONS: frozenset[str] | None = None
+
+
+def _value_taking_options() -> frozenset[str] | None:
+    """Every option string that consumes a following token, or None if unreadable.
+
+    ``None`` is the honest answer when the parser cannot be introspected, and the
+    caller reads it as "unknown": a secret-bearing command with no trusted index
+    masks EVERY positional after the subcommand. Over-redaction costs a log
+    reader a key name; a miss costs the secret itself (#922).
+
+    Cached because building the parser costs about as much as the rest of a cold
+    ``venya`` start, and only a secret-bearing command ever asks.
+    """
+    global _VALUE_OPTIONS
+    if _VALUE_OPTIONS is None:
+        names: set[str] = set()
+        visited: list[int] = []
+
+        def walk(parser: argparse.ArgumentParser) -> None:
+            if id(parser) in visited:
+                return
+            visited.append(id(parser))
+            for action in parser._actions:
+                if action.option_strings and action.nargs != 0:
+                    names.update(action.option_strings)
+                choices = getattr(action, "choices", None)
+                if isinstance(choices, dict):
+                    for child in choices.values():
+                        if isinstance(child, argparse.ArgumentParser):
+                            walk(child)
+
+        try:
+            walk(create_parser())
+        except Exception:
+            return None
+        _VALUE_OPTIONS = frozenset(names)
+    return _VALUE_OPTIONS
+
+
+def _positional_indexes(tokens: list[str], value_options: frozenset[str]) -> list[int]:
+    """Indexes of the POSITIONAL tokens, skipping the values of value-taking options.
+
+    The equals form carries its own value and consumes nothing. A
+    space-separated form consumes the next token unless that token is itself an
+    option, which is the reading argparse gives it.
+    """
+    indexes: list[int] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.startswith("-"):
+            if "=" not in tok and tok in value_options and i + 1 < len(tokens) and not tokens[i + 1].startswith("-"):
+                i += 1
+            i += 1
+            continue
+        indexes.append(i)
+        i += 1
+    return indexes
+
 
 def _redact_argv(argv: list[str]) -> list[str]:
     """Return argv with secret-bearing positionals and secret-flag values masked."""
     out = list(argv)
+    # The subcommand is the first non-flag token; no global option takes a value
+    # (every one of them is nargs=0), so this read needs no option knowledge.
     nonflag = [i for i, tok in enumerate(out) if not tok.startswith("-")]
     if nonflag:
         cmd = out[nonflag[0]]
         idxs = _SECRET_POSITIONALS.get(cmd)
         if idxs:
-            for pos, i in enumerate(nonflag[1:]):
-                if pos in idxs:
+            value_options = _value_taking_options()
+            positions = nonflag if value_options is None else _positional_indexes(out, value_options)
+            for pos, i in enumerate(positions[1:]):
+                # An untrusted index set masks every positional after the
+                # subcommand rather than compute one that could land wrong.
+                if value_options is None or pos in idxs:
                     out[i] = _ARGV_REDACTED
     i = 0
     while i < len(out):
