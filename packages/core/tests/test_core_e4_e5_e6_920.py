@@ -22,7 +22,7 @@ The harness is the #842 file's armed-stream collector; its suites run unmodified
 beside these cells, and no parameter anywhere in this leg turns a posture off.
 """
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -32,11 +32,12 @@ from core.engine.encryption import derive_kek
 from core.engine.secure_memory import KekCache
 from core.iam.models import Base, KekSentinel, Role, RoleMember, User
 from core.iam.role_manager import RoleManager
-from core.siem_stream import SiemSender, SiemSenderCredential, SiemSenderIdentity
+from core.siem_stream import SiemSender, SiemSenderCredential, SiemSenderIdentity, SiemStreamConfig
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from tests.test_siem_sender_identity_842 import (
+    _anchor,
     _cert,
     _key,
     _kpem,
@@ -85,17 +86,34 @@ def _count(statements: list[str], needle: str) -> int:
 
 def _db(tmp_path: Path, name: str):
     engine = create_engine(f"sqlite:///{tmp_path / name}")
+    _enable_fk(engine)
     Base.metadata.create_all(engine)
     return engine, sessionmaker(bind=engine)
+
+
+def _enable_fk(engine) -> None:
+    """#634 (leg 5330 D-4): PRAGMA foreign_keys=ON on every connect — the shape
+    the ratchet's own cure names (test_secret_delete_fk.py). An exemption is
+    wrong here: blindness is not this file's subject."""
+
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
 
 
 class TestE4BatchedAdminReads:
     def _core_env(self, tmp_path: Path, name: str):
         url = f"sqlite:///{tmp_path / name}"
         engine = create_engine(url)
+        _enable_fk(engine)
         Base.metadata.create_all(engine)
         sessions = sessionmaker(bind=engine)
         s = sessions()
+        # secrets.created_by is an FK to users (#634 listener makes it fire):
+        # the put cells write as "alice", so alice must exist.
+        s.add(User(user_id="alice", status="active"))
         for role_name, tier in (("admin", "read-write"), ("user", "read"), ("viewer", "read")):
             s.add(Role(name=role_name, permissions=tier))
         s.commit()
@@ -215,6 +233,7 @@ class TestE5SentinelMemo:
     def _core_env(self, tmp_path: Path, name: str):
         url = f"sqlite:///{tmp_path / name}"
         engine = create_engine(url)
+        _enable_fk(engine)
         Base.metadata.create_all(engine)
         kek, _ = derive_kek(b"passphrase", b"\x01" * 16)
         backend = Backend(BackendConfig(database_url=url, kek=kek))
@@ -293,3 +312,68 @@ class TestE6TlsContextCache:
         assert len(loads) == 2, "the rotated credential was presented from the stale context"
         assert identity.mint_count == 1, "a content change is not a mint"
         assert collector.refusals == [], collector.refusals
+
+
+class TestE6ForwardFixes:
+    """Leg 5330's two product fixes, each with the face that fails without it.
+
+    RED half of each pair: at e52358c7 with the D-3 import fix ONLY, both cells
+    below fail — the first because the hit face never re-mints (the mint count
+    stays at 1 while the clock stands inside the margin), the second because the
+    path key serves the cached context with the OLD anchor after an in-place
+    rotation. GREEN at this tip.
+    """
+
+    def test_cache_hit_inside_the_margin_remints(self, tmp_path: Path, pki):
+        """D-1: a cache hit serves the cached context only while the held
+        credential is OUTSIDE the re-mint margin. Inside the margin the call
+        falls through to the rebuild, and the rebuild calls current() — the
+        holder's proactive re-mint fires again (R-3171 cl.5)."""
+        anchor = _anchor(tmp_path, pki)
+        clock_now = [datetime(2026, 12, 12, 12, 0, 0, tzinfo=UTC)]
+        life = timedelta(hours=2)
+        margin_seconds = 3600.0
+
+        def _mint():
+            return (pki["cert_pem"], pki["key_pem"], clock_now[0] + life)
+
+        config = SiemStreamConfig(collector_host="127.0.0.1", ca_cert_path=anchor)
+        identity = SiemSenderIdentity(_mint, margin_seconds=margin_seconds, clock=lambda: clock_now[0])
+        config.attach_sender_identity(identity)
+
+        ctx1 = config._cached_tls_context()
+        assert identity.mint_count == 1, "the first build mints once"
+        # Stand inside the margin: 2h life, 1h margin — at +1.5h the remaining
+        # life is under the margin, and current() would re-mint.
+        clock_now[0] += timedelta(hours=1, minutes=30)
+        ctx2 = config._cached_tls_context()
+        assert identity.mint_count == 2, (
+            "the cache-hit face starved the holder's proactive re-mint (D-1): "
+            "the in-margin hit served the cached context and never called current()"
+        )
+        assert ctx2 is not ctx1, "the in-margin rebuild returned the stale context"
+
+    def test_in_place_anchor_rotation_forces_a_rebuild(self, tmp_path: Path, pki):
+        """D-2: the key's anchor half is the file's CONTENTS. An in-place
+        rotation (a second CA at the same path) forces a rebuild, and the
+        served context presents the NEW anchor."""
+        anchor_path = _anchor(tmp_path, pki)
+        config = SiemStreamConfig(collector_host="127.0.0.1", ca_cert_path=anchor_path)
+        identity = SiemSenderIdentity(lambda: (pki["cert_pem"], pki["key_pem"], pki["not_after"]))
+        config.attach_sender_identity(identity)
+        ctx1 = config._cached_tls_context()
+        before = {str(entry["subject"]) for entry in ctx1.get_ca_certs()}
+        # Rotate the anchor IN PLACE: a second CA at the same path.
+        ca2_key = _key()
+        ca2_cert = _cert("rotated-ca-B-5330", ca2_key, is_ca=True, san=False)
+        Path(anchor_path).write_bytes(_pem(ca2_cert))
+        ctx2 = config._cached_tls_context()
+        after = {str(entry["subject"]) for entry in ctx2.get_ca_certs()}
+        assert ctx2 is not ctx1, (
+            "the anchor rotated in place but the cache served the old context (D-2): "
+            "the path key cannot see a same-path rotation"
+        )
+        assert any(
+            "rotated-ca-B-5330" in subject for subject in after
+        ), f"the served context still presents the old anchor: {after}"
+        assert before != after
