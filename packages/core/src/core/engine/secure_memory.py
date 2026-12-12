@@ -160,8 +160,11 @@ def secure_munlock(data: bytearray) -> None:
 def secure_zero(data: bytearray) -> None:
     """Zero out a buffer in memory.
 
-    Writes zeros byte-by-byte in a plain Python loop (``data[i] = 0``), so
-    the erase goes through the object that owns the bytes.
+    Slice assignment (``data[:] = b"\x00" * n``) — a memset the optimiser
+    cannot elide, where the per-byte Python loop it replaced (#920 E3,
+    measured ~9x slower at 1 MiB) went through the object that owns the
+    bytes one byte at a time. The zeroization contract is unchanged: the
+    owning buffer holds zeros after the call.
 
     Args:
         data: The bytearray to zero.
@@ -174,9 +177,7 @@ def secure_zero(data: bytearray) -> None:
     """
     if isinstance(data, memoryview):
         raise TypeError("secure_zero needs the owning bytearray, not a memoryview")
-    n = len(data)
-    for i in range(n):
-        data[i] = 0
+    data[:] = b"\x00" * len(data)
 
 
 class SecureBufferReleasedError(RuntimeError):
@@ -280,9 +281,11 @@ class SecureBuffer:
         """Objective check that every byte reads as zero.
 
         Asked after :meth:`clear` so the release report describes what the
-        buffer holds, not what the code intended.
+        buffer holds, not what the code intended. One comparison (#920 E3)
+        where the per-byte ``all(...)`` generator was — same answer, the
+        shape the optimiser can carry.
         """
-        return all(byte == 0 for byte in self._data)
+        return self._data == b"\x00" * len(self._data)
 
     def write(self, data: bytes, offset: int = 0) -> None:
         """Write data into the buffer.

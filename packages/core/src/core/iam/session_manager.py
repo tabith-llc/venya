@@ -290,7 +290,8 @@ class SessionManager:
         """
         # Find session by access token (#920 H3: match the hash of the presented
         # bearer; the stored column is sha256, never the token itself).
-        session = self.db.query(SessionModel).filter(SessionModel.token_hash == hash_token(access_token)).first()
+        old_hash = hash_token(access_token)
+        session = self.db.query(SessionModel).filter(SessionModel.token_hash == old_hash).first()
         if session is None:
             return None
 
@@ -306,21 +307,59 @@ class SessionManager:
                 None if session.user is None else session.user.status,
             )
 
-        # Extend session
-        self.extend_session(session.id)
-
         # Create new access token
         new_token = AccessToken(
             token=get_secure_token(32),
             user_id=session.user_id,
             expires_at=datetime.now(UTC) + self.config.access_token_ttl,
         )
+        new_hash = hash_token(new_token.token)
 
-        session.token_hash = hash_token(new_token.token)
+        # #920 H6: claim the rotation with the house shape — an atomic UPDATE
+        # whose WHERE carries the OLD token's hash, with a rowcount check
+        # (elevation_tokens.used / enrollment_tokens.state, named in
+        # models.py's ElevationChallenge docstring; the claim at
+        # server auth_elevation.py is the same shape). Find-by-token →
+        # rotate is not atomic: two concurrent refreshes carrying the SAME
+        # old token both read the row, both mint, and the last flush wins —
+        # the first client is handed a token the second overwrote, and the
+        # stolen-token detection the ruled design relies on (this module's
+        # check_refresh_window docstring) stops working exactly where it
+        # matters. With the claim, exactly one refresh matches, mints and
+        # extends; the other sees rowcount 0, mints NOTHING, and its client's
+        # next 401 leads to re-auth — the detection stays reliable.
+        claimed = (
+            self.db.query(SessionModel)
+            .filter(
+                SessionModel.id == session.id,
+                SessionModel.token_hash == old_hash,
+            )
+            .update(
+                {
+                    "token_hash": new_hash,
+                    "access_token_jti": new_token.jti,
+                    "access_token_expires_at": new_token.expires_at,
+                },
+                synchronize_session=False,
+            )
+        )
+        if claimed != 1:
+            # A concurrent refresh carrying the same old token claimed it
+            # first: this client's token would be dead on arrival. Refuse —
+            # the winner's token is the live one.
+            return None
+
+        # The winner's in-memory row carries what the claim persisted, so a
+        # caller holding the object sees the live shape. #342: refresh
+        # rotates the persisted bearer expiry with the token. The loser
+        # touched nothing — no rotation, no extension, nothing minted.
+        session.token_hash = new_hash
         session.access_token_jti = new_token.jti
-        # #342: refresh rotates the persisted bearer expiry with the token.
         session.access_token_expires_at = new_token.expires_at
         self.db.flush()
+
+        # Extend session — the winner only.
+        self.extend_session(session.id)
 
         return new_token
 
