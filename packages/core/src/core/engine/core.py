@@ -639,11 +639,15 @@ class Core:
                 # path refuses a key envelope of the wrong length with a
                 # KeyDerivationError, which is an EncryptionError and so neither
                 # member of the callers' (CoreAccessError, DecryptionError) arm:
-                # it escaped past the counter and the audit record uncounted. A
-                # stored envelope of the wrong size is corrupt data like any other
-                # decrypt failure, so the callers' arm sees it and the counter and
-                # audit record hear about it (#920 F1). The refusal is the house
-                # class and the original rides along as the cause.
+                # it escaped past the counter uncounted. A stored envelope of the
+                # wrong size is corrupt data like any other decrypt failure, so
+                # the callers' arm sees it and the counter counts it (#920 F1).
+                # The counter is the whole of what hears here: FailureRecord
+                # carries no message, cause or class, and no audit row is written
+                # on this path — the audit event vocabulary names no
+                # decrypt-failure event. The refusal is the house class and the
+                # original rides along as the cause, so the failure is legible in
+                # the log through that chain and nowhere else.
                 raise DecryptionError(
                     "Decryption failed: the stored key envelope is not usable (corrupted data)"
                 ) from e
