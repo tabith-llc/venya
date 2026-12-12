@@ -779,8 +779,20 @@ class Config:
                 tmp_path = fd.name
                 fd.write(json.dumps(self._data).encode())
                 fd.flush()
+                # The house standard for at-rest writes (at_rest_key.atomic_write_key) fsyncs the
+                # data before the rename publishes it, so a crash cannot leave a truncated or
+                # zero-length file behind a completed name (#922).
+                os.fsync(fd.fileno())
                 os.fchmod(fd.fileno(), 0o600)
             os.replace(tmp_path, self.config_file)
+            # The rename itself is durable only once the directory's own record is fsynced. This
+            # step is new even to the house standard, which fsyncs the file but not the directory;
+            # that gap in atomic_write_key is booked forward (review finding 14), not worked here.
+            dir_fd = os.open(self.config_file.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
         except BaseException:
             if tmp_path is not None:
                 try:
