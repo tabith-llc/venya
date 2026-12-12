@@ -194,12 +194,15 @@ class TestAttributionOnEveryExit:
         assert "(executor=exec-1)" in out
 
     def test_missing_exit_code_still_names_the_executor(self, capsys):
-        """A reply that carries no `exit_code` key must not lose the attribution too."""
+        """A reply that carries no `exit_code` key is a refusal now (#922 finding 13:
+        an unreported code is not a success), and the refusal must not lose the
+        attribution either — 'which box' is asked precisely when the call did not work."""
         client = MagicMock()
         client.post.side_effect = [{"session_id": "s1"}, {"stdout": "ok"}]
         with _ABSENT_TOML:
-            cmd_run(client, _args(executor_id="exec-1"))
-        assert "(executor=exec-1)" in capsys.readouterr().out
+            rc = cmd_run(client, _args(executor_id="exec-1"))
+        assert rc == 1
+        assert "(executor=exec-1)" in capsys.readouterr().err
 
     def test_session_creation_failure_names_the_executor(self, capsys):
         """The failure paths carry it as well: 'which box' is the question an operator
