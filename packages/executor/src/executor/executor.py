@@ -100,6 +100,17 @@ class CommandResult:
     # refused" apart from "I could not tell", which is the one question a denied run and a clean
     # run used to answer with the same bytes.
     egress_log_unreadable: bool = False
+    # Stage 2 (the definitive server-side masker) was ATTEMPTED and could not run:
+    # its call raised, and the run below fell back to the Stage-1 masked output
+    # (#919). The fallback is kept on purpose — Stage-1 masking is better than
+    # none — but the result used to carry no statement of it, so a core outage or
+    # a TTL-reaped session silently widened what the output could carry and the
+    # trail could not say which runs were filtered by which instrument. This is
+    # an INTERNAL field: the relay wire shape is frozen (venya_contract's freeze
+    # policy makes even an added field a coordinated two-sided deploy), so the
+    # signal rides the audit event (EVENT_TYPES "stage2_filter_failed"), which the
+    # forwarder spools and the core writes to the trail — NOT the wire body.
+    stage2_filter_failed: bool = False
 
 
 MAX_OUTPUT_BYTES = 262144  # 256 KB per stream
@@ -1280,6 +1291,7 @@ class Executor:
         stage2_stdout = masked_stdout
         stage2_stderr = masked_stderr
         stage2_masked_ids = all_masked_ids
+        stage2_filter_failed = False
 
         if self.http_client is not None:
             try:
@@ -1287,8 +1299,18 @@ class Executor:
                     stdout,
                     stderr,
                 )
-            except Exception:
+            except Exception as exc:
+                # #919: the fallback stays, but the degradation now speaks. The event
+                # carries the failure CLASS only — an exception message may echo the
+                # Stage-2 response body, and a bad body is exactly the case that can
+                # contain raw output material.
+                stage2_filter_failed = True
                 logger.exception("Stage 2 filter failed — using Stage 1 results")
+                if self.audit_logger:
+                    self.audit_logger.emit(
+                        "stage2_filter_failed",
+                        error_class=type(exc).__name__,
+                    )
 
         # Truncation metadata derives from the TRUE pre-slice sizes, never
         # from the already-capped payload (which would always compare ≤ cap).
@@ -1317,6 +1339,7 @@ class Executor:
             egress_denied=egress_denial is not None,
             egress_denied_host=str(getattr(egress_denial, "host", "") or ""),
             egress_log_unreadable=egress_log_unreadable,
+            stage2_filter_failed=stage2_filter_failed,
         )
 
     # ================================================================
