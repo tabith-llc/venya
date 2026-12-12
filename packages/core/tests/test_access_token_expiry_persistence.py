@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from core.iam.session_manager import SessionConfig, SessionManager
+from core.iam.token_hash import hash_token
 
 
 def _mgr(rows):
@@ -53,7 +54,7 @@ def test_refresh_rotates_persisted_expiry():
         user=SimpleNamespace(user_id="u1", status="active"),
         created_at=datetime.now(UTC) - timedelta(minutes=5),
         expires_at=datetime.now(UTC) + timedelta(minutes=10),
-        access_token="tok-old",
+        token_hash=hash_token("tok-old"),
         access_token_jti="jti-old",
         access_token_expires_at=stale,
     )
@@ -61,6 +62,6 @@ def test_refresh_rotates_persisted_expiry():
     manager = SessionManager(db, cfg)
     new_token = manager.refresh_token("tok-old")
     assert new_token is not None
-    assert session.access_token == new_token.token
+    assert session.token_hash == hash_token(new_token.token)
     assert session.access_token_expires_at == new_token.expires_at
     assert session.access_token_expires_at > stale

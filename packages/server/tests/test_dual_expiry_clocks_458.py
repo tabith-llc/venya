@@ -56,6 +56,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from core.iam.token_hash import hash_token
 from fastapi import FastAPI
 from server.middleware.auth import SessionMiddleware
 from server.routes import auth_browser
@@ -63,6 +64,7 @@ from server.routes import static as static_routes
 from starlette.testclient import TestClient
 
 SESSION_TIMEOUT = 900
+TOKEN = "tok-458"  # the plaintext the rows are built from; the door is presented it
 ACCESS_TOKEN_TTL = 300
 MAX_SESSION_DURATION = 14400  # 4 h — the shipped default
 
@@ -78,7 +80,7 @@ def _config():
     )
 
 
-def _row(*, created_hours_ago, idle_past_seconds, token_expiry_delta, token="tok-458", status="active"):
+def _row(*, created_hours_ago, idle_past_seconds, token_expiry_delta, token=TOKEN, status="active"):
     """One session row; every gate reads this same object."""
     now = datetime.now(UTC)
     return SimpleNamespace(
@@ -86,7 +88,7 @@ def _row(*, created_hours_ago, idle_past_seconds, token_expiry_delta, token="tok
         user_id="u-458",
         created_at=now - timedelta(hours=created_hours_ago),
         expires_at=now + timedelta(seconds=idle_past_seconds * -1),
-        access_token=token,
+        token_hash=hash_token(token),
         access_token_jti="jti-458",
         access_token_expires_at=now + timedelta(seconds=token_expiry_delta),
         user=SimpleNamespace(user_id="u-458", status=status),
@@ -115,7 +117,7 @@ def _bearer_app(row):
     db.query.return_value.filter.return_value.first.return_value = row
     app.state.backend = _backend(db)
     client = TestClient(app, raise_server_exceptions=False)
-    client.cookies.set(auth_browser.COOKIE_NAME, row.access_token)
+    client.cookies.set(auth_browser.COOKIE_NAME, TOKEN)
     return app, client
 
 
@@ -132,7 +134,7 @@ def _browser_gate_verdict(row, token=None):
     db.query.return_value.filter.return_value.first.return_value = row
     request = SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(backend=_backend(db), config=_config())),
-        cookies={auth_browser.COOKIE_NAME: token if token is not None else row.access_token},
+        cookies={auth_browser.COOKIE_NAME: token if token is not None else TOKEN},
     )
     with patch("core.iam.role_manager.RoleManager") as mock_rm:
         mock_rm.return_value.get_user_roles.return_value = []
@@ -150,7 +152,7 @@ def _refresh_app(row):
     app.state.backend = _backend(db)
     app.include_router(auth_browser.router, prefix="/api/v1")
     client = TestClient(app, raise_server_exceptions=False)
-    client.cookies.set(auth_browser.COOKIE_NAME, row.access_token)
+    client.cookies.set(auth_browser.COOKIE_NAME, TOKEN)
     return app, client, db
 
 
@@ -177,8 +179,11 @@ def test_ac1_same_verdict_from_both_gates_after_the_shipped_refresh():
     _, r_client, _ = _refresh_app(row)
     resp = r_client.post("/api/v1/auth/refresh/browser")
     assert resp.status_code == 200, resp.text
-    new_token = row.access_token
+    # The rotated plaintext exists only in the response cookie now (#920 H3:
+    # the row carries the hash) — read it back from where the route put it.
+    new_token = resp.headers["set-cookie"].split("venya_access_token=", 1)[1].split(";")[0]
     assert new_token != "tok-458", "the refresh must rotate the token on the row"
+    assert row.token_hash == hash_token(new_token), "the row carries the hash of the new token"
 
     # Same verdict from both gates, after the refresh: bearer ALIVE, cookie
     # plane ALIVE — one row, one answer.
@@ -213,8 +218,8 @@ def test_ac2_genuinely_expired_session_is_refused_by_both_gates_and_by_refresh()
     db = MagicMock()
     db.query.return_value.filter.return_value.first.return_value = row
     manager = SessionManager(db, SessionConfig())
-    assert manager.refresh_token(row.access_token) is None
-    assert row.access_token == "tok-458", "a refused refresh must not rotate anything"
+    assert manager.refresh_token(TOKEN) is None
+    assert row.token_hash == hash_token("tok-458"), "a refused refresh must not rotate anything"
 
 
 def test_refresh_rotates_on_the_same_row_with_unchanged_cookie_flags():
@@ -227,7 +232,10 @@ def test_refresh_rotates_on_the_same_row_with_unchanged_cookie_flags():
     assert resp.status_code == 200
 
     header = resp.headers["set-cookie"]
-    assert f"venya_access_token={row.access_token}" in header
+    # #920 H3: the cookie carries the NEW plaintext; the row carries its hash.
+    new_cookie = header.split("venya_access_token=", 1)[1].split(";")[0]
+    assert row.token_hash == hash_token(new_cookie)
+    assert new_cookie != "tok-458"
     assert "HttpOnly" in header
     assert "Secure" in header
     assert "SameSite=lax" in header
@@ -249,7 +257,7 @@ def test_disabled_user_cannot_refresh_even_inside_the_cap():
         resp = r_client.post("/api/v1/auth/refresh/browser")
     assert resp.status_code == 401
     assert resp.json()["detail"] == "Invalid or expired session"
-    assert row.access_token == "tok-458", "a refused refresh must not rotate the token"
+    assert row.token_hash == hash_token("tok-458"), "a refused refresh must not rotate the token"
     assert mock_record.call_count == 1, "the denial-side audit row is part of the gate"
 
 

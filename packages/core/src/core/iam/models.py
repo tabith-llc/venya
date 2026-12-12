@@ -161,7 +161,12 @@ class Session(Base):
     )
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
-    access_token = Column(String(128), nullable=True, unique=True)
+    # #920 H3: the bearer is stored HASHED (sha256 hexdigest, core.iam.token_hash),
+    # never plaintext — the value crosses the wire once at issuance and the DB,
+    # the highest-value artifact in the deployment, carries only the hash. Door
+    # lookups match the hash of the presented token; the column keeps the
+    # enrollment family's name and shape (token_hash String(64), unique).
+    token_hash = Column(String(64), nullable=True, unique=True)
     access_token_jti = Column(String(64), nullable=True, unique=True)
     # #342: persisted bearer-token expiry (now + access_token_ttl at issue).
     # Validated fail-closed by the middleware; NULL means "no timestamp" ->
@@ -1072,8 +1077,10 @@ class AgentCredential(Base):
     evidence lives. A credential type that stored a declared owner while the registry stores an
     attested one would split the record; this one splits nothing.
 
-    The bearer ``token`` follows the sessions-plane shape (the value a door lookup matches on,
-    returned once at issuance). ``expires_at`` is the credential's OWN lifetime clock —
+    The bearer follows the sessions-plane shape (#920 H3): the column stores
+    ``sha256(token)`` (``core.iam.token_hash.hash_token``), the door lookup
+    matches the hash of the presented token, and the plaintext crosses the wire
+    ONCE at issuance. ``expires_at`` is the credential's OWN lifetime clock —
     ``issued_at`` + the lifetime constant, set at issuance and re-set at every renewal
     (PB-367 agent-renew un-chained it from the anchor session's expiry; the anchor columns
     remain as grant evidence). ``issued_at`` anchors the cap check (``now < issued_at + cap``).
@@ -1101,11 +1108,11 @@ class AgentCredential(Base):
         index=True,
         comment="The registry row this credential was issued against — the verified binding, referenced not restated",
     )
-    token = Column(
-        String(128),
+    token_hash = Column(
+        String(64),
         unique=True,
         nullable=False,
-        comment="The bearer the agent presents at the door (sessions-plane shape: the lookup value, returned once at issuance)",
+        comment="sha256 of the bearer the agent presents at the door (sessions-plane shape, #920 H3: the lookup value, returned once at issuance, never at rest)",
     )
     issued_at = Column(
         DateTime(timezone=True),

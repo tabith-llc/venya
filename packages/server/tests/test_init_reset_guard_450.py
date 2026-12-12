@@ -37,6 +37,7 @@ from core.iam.models import (
 from core.iam.models import (
     Session as SessionModel,
 )
+from core.iam.token_hash import hash_token
 from fastapi import FastAPI
 from server.config import ServerConfig
 from server.middleware.auth import SessionMiddleware
@@ -174,7 +175,7 @@ def _seed_enrolled(session, bearer=None, admin=True, credential=True):
         session.add(
             SessionModel(
                 user_id="admin-450",
-                access_token=bearer,
+                token_hash=hash_token(bearer),
                 access_token_jti=f"jti-{bearer}",
                 created_at=now,
                 expires_at=now + timedelta(minutes=15),

@@ -163,11 +163,13 @@ def _get_session_from_cookie(
         from core.iam.models import Session as SessionModel
         from core.iam.role_manager import RoleManager
         from core.iam.session_manager import SessionManager
+        from core.iam.token_hash import hash_token
 
         session_config = build_core_session_config(request.app.state.config)
         manager = SessionManager(db, session_config)
 
-        session = db.query(SessionModel).filter(SessionModel.access_token == token).first()
+        # #920 H3: match the hash of the presented bearer.
+        session = db.query(SessionModel).filter(SessionModel.token_hash == hash_token(token)).first()
         if session is None:
             return None
 
@@ -351,6 +353,7 @@ async def browser_refresh(
     """
     from core.iam.models import Session as SessionModel
     from core.iam.session_manager import SessionManager, UserNotActiveError
+    from core.iam.token_hash import hash_token
 
     current_token = request.cookies.get(COOKIE_NAME, "")
     if not current_token:
@@ -359,7 +362,7 @@ async def browser_refresh(
             detail="Invalid or expired session",
         )
 
-    session_model = db.query(SessionModel).filter(SessionModel.access_token == current_token).first()
+    session_model = db.query(SessionModel).filter(SessionModel.token_hash == hash_token(current_token)).first()
     if session_model is None:
         metrics.AUTH_REFRESH_TOTAL.labels(result="invalid").inc()
         raise HTTPException(
@@ -429,7 +432,8 @@ def _logout_when_session_unresolved(request: Request) -> Response:
     keeps an IDLE-EXPIRED session refreshable until the hard cap, so a logout
     that only clears the cookie leaves a credential the next person at a
     shared browser can re-mint. Resolve the token with the same lookup the
-    rest of this module uses — ``SessionModel.access_token`` — with NO expiry
+    rest of this module uses — ``SessionModel.token_hash`` (#920 H3: the hash of
+    the presented bearer) — with NO expiry
     gate, and revoke the row if it exists.
 
     Why the direct lookup is safe when the row may already be gone: it is a
@@ -442,6 +446,7 @@ def _logout_when_session_unresolved(request: Request) -> Response:
     """
     from core.iam.models import Session as SessionModel
     from core.iam.session_manager import SessionManager
+    from core.iam.token_hash import hash_token
 
     from server.dependencies import get_backend
 
@@ -456,7 +461,7 @@ def _logout_when_session_unresolved(request: Request) -> Response:
     session_jti = None
     revoked_ok = True
     try:
-        row = db.query(SessionModel).filter(SessionModel.access_token == token).first()
+        row = db.query(SessionModel).filter(SessionModel.token_hash == hash_token(token)).first()
         if row is None:
             return _cookie_cleared_response()
 

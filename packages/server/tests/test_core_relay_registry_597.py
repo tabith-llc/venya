@@ -805,8 +805,9 @@ class TestMigrationAndModelAgree:
         # -> 045 (PB-367 agent principal registry + the audit actor columns — renumbered
         # from its own 044 by the R-3348 reconcile ruling, decisions.md ~23:15Z, refs #916)
         # -> 046 (#743 agent attestation face + credential type, rebuilt as the extension
-        # of 045's table) -> 047 (PB-367 agent-renew: the superseded rotation column).
-        assert heads == ["047"], f"the version tree has more than one head: {heads}"
+        # of 045's table) -> 047 (PB-367 agent-renew: the superseded rotation column)
+        # -> 048 (#920 H3: the bearer tokens at rest become hashes).
+        assert heads == ["048"], f"the version tree has more than one head: {heads}"
 
 
 def core_alembic_dir() -> str:

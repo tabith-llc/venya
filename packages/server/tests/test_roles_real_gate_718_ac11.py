@@ -38,6 +38,7 @@ from core.engine.encryption import KEK_SIZE
 from core.iam.models import Base, User
 from core.iam.models import Session as SessionModel
 from core.iam.role_manager import RoleManager
+from core.iam.token_hash import hash_token
 from fastapi import FastAPI
 from server.middleware.auth import SessionMiddleware
 from server.role_seed import ingest_seed_roles
@@ -97,7 +98,7 @@ def _seed_human_session(session):
             user_id=HUMAN,
             created_at=now - timedelta(minutes=1),
             expires_at=now + timedelta(minutes=10),
-            access_token=BEARER,
+            token_hash=hash_token(BEARER),
             access_token_jti="jti-ac11",
             access_token_expires_at=now + timedelta(seconds=300),
         )

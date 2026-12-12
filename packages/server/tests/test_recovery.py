@@ -9,6 +9,7 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+from core.iam.token_hash import hash_token
 from fastapi import FastAPI
 from server.routes import recovery as recovery_routes
 from starlette.testclient import TestClient
@@ -477,7 +478,7 @@ def _build_reissue_app(tmp_path, pepper="test-pepper", session=None):
         members.append(
             SessionModel(
                 user_id=session_user,
-                access_token=f"bearer-{session_user}",
+                token_hash=hash_token(f"bearer-{session_user}"),
                 access_token_jti=f"jti-{session_user}",
                 created_at=datetime.now(UTC),
                 expires_at=datetime.now(UTC) + timedelta(minutes=15),
@@ -838,7 +839,7 @@ def _build_reissue_middleware_app(tmp_path, *, bearer="valid-bearer", session_ex
             RoleMember(user_id="admin-user", role_id=admin_role.id),
             SessionModel(
                 user_id="admin-user",
-                access_token=bearer,
+                token_hash=hash_token(bearer),
                 access_token_jti="jti-r340",
                 created_at=datetime.now(UTC),
                 expires_at=session_expires or datetime.now(UTC) + timedelta(minutes=15),

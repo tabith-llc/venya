@@ -209,6 +209,7 @@ async def auth_refresh(
     """
     from core.iam.models import Session as SessionModel
     from core.iam.session_manager import SessionManager, UserNotActiveError
+    from core.iam.token_hash import hash_token
 
     # Get the bearer token from the request
     auth_header = request.headers.get("authorization", "")
@@ -223,7 +224,8 @@ async def auth_refresh(
     manager = SessionManager(db, session_config)
 
     # Find session by access token
-    session = db.query(SessionModel).filter(SessionModel.access_token == token).first()
+    # Find session by access token (#920 H3: match the hash of the presented bearer).
+    session = db.query(SessionModel).filter(SessionModel.token_hash == hash_token(token)).first()
 
     if session is None:
         metrics.AUTH_REFRESH_TOTAL.labels(result="invalid").inc()

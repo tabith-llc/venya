@@ -30,6 +30,7 @@ from unittest.mock import patch
 from core.iam.models import Base, User
 from core.iam.models import Session as SessionModel
 from core.iam.session_manager import SessionConfig, SessionManager
+from core.iam.token_hash import hash_token
 from fastapi import FastAPI
 from server.middleware.auth import SessionMiddleware
 from sqlalchemy import create_engine, event
@@ -95,7 +96,7 @@ def _issue(db, *, expires_delta, created_delta=None):
         session.created_at = now + created_delta
     db.commit()
     db.expire_all()
-    row = db.query(SessionModel).filter(SessionModel.access_token == token.token).one()
+    row = db.query(SessionModel).filter(SessionModel.token_hash == hash_token(token.token)).one()
     assert row.created_at.tzinfo is None and row.expires_at.tzinfo is None, "expected naive face"
     return token.token
 

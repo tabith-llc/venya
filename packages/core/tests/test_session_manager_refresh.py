@@ -23,6 +23,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from core.iam.session_manager import SessionConfig, SessionManager
+from core.iam.token_hash import hash_token
 
 
 def _row(*, age: timedelta, idle_dead: bool, token: str = "tok-old", user_status: str = "active"):
@@ -34,7 +35,7 @@ def _row(*, age: timedelta, idle_dead: bool, token: str = "tok-old", user_status
         user=SimpleNamespace(user_id="u1", status=user_status),
         created_at=now - age,
         expires_at=now - timedelta(minutes=1) if idle_dead else now + cfg.session_timeout,
-        access_token=token,
+        token_hash=hash_token(token),
         access_token_jti="jti-old",
     )
 
@@ -54,7 +55,7 @@ def test_idle_expired_within_hard_cap_revives():
     new = _mgr([row, row]).refresh_token("tok-old")  # 2nd: extend_session requery
     assert new is not None
     assert new.token != "tok-old"
-    assert row.access_token == new.token
+    assert row.token_hash == hash_token(new.token)
     assert row.expires_at > datetime.now(UTC)  # revived
 
 
@@ -105,7 +106,7 @@ def test_disabled_user_refresh_refused_and_not_extended():
         _mgr([row]).refresh_token("tok-old")
     assert exc.value.status == "disabled"
     assert row.expires_at == before  # not extended
-    assert row.access_token == "tok-old"  # not rotated
+    assert row.token_hash == hash_token("tok-old")  # not rotated
 
 
 @pytest.mark.parametrize("status_value", ["disabled", "pending_enrollment", "suspended"])

@@ -22,6 +22,7 @@ from pathlib import Path
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from core.iam.models import Session
+from core.iam.token_hash import hash_token
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import Session as OrmSession
 
@@ -93,6 +94,12 @@ def test_downgrade_drops_the_column(tmp_path):
 def test_migrated_schema_round_trips_the_new_field_through_the_orm(tmp_path):
     engine = _old_engine(tmp_path)
     _run(engine, lambda mod: mod.upgrade())
+    # The model moved on from 034: 048 (#920 H3) renamed sessions.access_token to
+    # token_hash. The interlock pins the model to the shape the chain produces
+    # TODAY, so this cell mirrors 048's sessions transformation (the same rename;
+    # the agent_credentials half is not part of this schema) before the round trip.
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE sessions RENAME COLUMN access_token TO token_hash")
     now = datetime.now(UTC)
     expiry = datetime(2026, 10, 2, 12, 0, 0, tzinfo=UTC)
     with OrmSession(engine) as s:
@@ -101,11 +108,11 @@ def test_migrated_schema_round_trips_the_new_field_through_the_orm(tmp_path):
                 user_id="u2",
                 created_at=now,
                 expires_at=now,
-                access_token="tok-new",
+                token_hash=hash_token("tok-new"),
                 access_token_jti="jti-new",
                 access_token_expires_at=expiry,
             )
         )
-        s.flush()  # UndefinedColumn class guard: fails if the migration lacks the model column
-        row = s.query(Session).filter(Session.access_token == "tok-new").one()
+        s.flush()  # UndefinedColumn class guard: fails if the migration chain lacks the model column
+        row = s.query(Session).filter(Session.token_hash == hash_token("tok-new")).one()
         assert row.access_token_expires_at is not None
