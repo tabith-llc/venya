@@ -68,6 +68,20 @@ class TestFlagBeforeTheSecret922:
     slot right and the mask landed on the harmless neighbor while the secret went into
     venya.log verbatim. These cells assert on the RENDERED log string — what the tee
     writes — never on an internal, because the log is the artifact that ships.
+
+    Two shapes shift the index, and the masker has to close both. The first is a
+    value-taking option written in full. The second is the same option ABBREVIATED:
+    argparse accepts a unique prefix of an option string (``allow_abbrev`` defaults
+    True and this parser does not disable it), so ``--lab`` names ``--label`` and
+    consumes a value while never appearing in the declared-string set a membership test
+    would read. Resolving the prefix is the work argparse does before it consumes
+    anything, which is what keeps the masker and the parser agreeing about which token
+    is a value.
+
+    Reachability is measured, not assumed: ``test_reachability_is_measured_not_assumed``
+    below runs the real parser over the cells, because an ordering that cannot parse
+    never reaches the tee — ``main()`` parses before it installs the log — and a leak
+    half that cannot be reached is a different finding from one that can.
     """
 
     def _header(self, tmp_path, monkeypatch, argv):
@@ -92,6 +106,10 @@ class TestFlagBeforeTheSecret922:
                 "mykey",
             ),
             (["enroll", "--label", "laptop", "ENROLLTOKEN123"], "ENROLLTOKEN123", "laptop"),
+            # --- the abbreviated shapes: same option, prefix instead of the full string ---
+            (["store", "--roles", "admins", "--key-ver", "v1", "mykey", "SUP3RSECRET"], "SUP3RSECRET", "mykey"),
+            (["enroll", "--lab", "laptop", "ENROLLTOKEN123"], "ENROLLTOKEN123", "laptop"),
+            (["store", "--rol", "admins", "mykey", "SUP3RSECRET"], "SUP3RSECRET", "mykey"),
         ],
     )
     def test_secret_masked_when_a_flag_precedes_it(self, tmp_path, monkeypatch, argv, secret, neighbor):
@@ -111,31 +129,99 @@ class TestFlagBeforeTheSecret922:
         consumes a token, so on the same input the two index lists differ and only the
         trusted one points at the secret.
         """
-        from venya_cli.cli import _positional_indexes, _value_taking_options
+        from venya_cli.cli import _option_index, _positional_indexes
 
         argv = ["store", "--roles", "admins", "mykey", "SUP3RSECRET"]
-        value_options = _value_taking_options()
-        assert value_options is not None, "the parser could not be introspected"
+        option_index = _option_index()
+        assert option_index is not None, "the parser could not be introspected"
         naive = [i for i, tok in enumerate(argv) if not tok.startswith("-")]
-        trusted = _positional_indexes(argv, value_options)
+        trusted = _positional_indexes(argv, option_index)
         assert naive != trusted, "the two readings agree — this control no longer discriminates"
         assert argv[naive[2]] == "mykey"  # naive counts the flag's value, so it lands here
         assert argv[trusted[2]] == "SUP3RSECRET"  # trusted lands on the secret
+
+    def test_an_abbreviation_resolves_to_the_option_it_names(self):
+        """The control for the second shape: a prefix is not a declared string.
+
+        ``--lab`` and ``--key-ver`` are not in the declared set, so a membership test
+        alone reads them as options that consume nothing and their values count as
+        positionals — the shift re-entering through the abbreviation door. Resolved by
+        prefix they name options that DO consume, and the trusted index lands on the
+        secret where the declared-only reading lands on the neighbor.
+        """
+        from venya_cli.cli import _option_index, _positional_indexes, _takes_a_value
+
+        option_index = _option_index()
+        every, values = option_index
+        for abbreviation, full in (("--lab", "--label"), ("--key-ver", "--key-version"), ("--rol", "--roles")):
+            assert abbreviation not in every, f"{abbreviation} is a declared string, so this control is void"
+            assert full in every and full in values
+            assert (
+                _takes_a_value(abbreviation, option_index) is True
+            ), f"{abbreviation} resolved to a non-consuming option"
+
+        argv = ["enroll", "--lab", "laptop", "ENROLLTOKEN123"]
+        declared_only = [i for i, tok in enumerate(argv) if not tok.startswith("-") or tok in values]
+        trusted = _positional_indexes(argv, option_index)
+        assert argv[trusted[-1]] == "ENROLLTOKEN123", "the trusted index does not end on the secret"
+        assert declared_only != trusted, "the declared-only reading agrees — this control is void"
 
     def test_the_predicate_reads_declarations_not_assumptions(self):
         """Paired negative for the predicate itself: a flag that takes NOTHING stays out.
 
         ``--json`` is store_true (nargs=0) and consumes no token. If the predicate
         assumed every option ate a value, ``list --json secrets`` would skip "secrets"
-        and the positional count would shift the same way #922 describes.
+        and the positional count would shift the same way #922 describes. The abbreviated
+        form of a non-consuming flag is held to the same rule: ``--vers`` names
+        ``--version``, consumes nothing, and must not eat its neighbor.
         """
-        from venya_cli.cli import _positional_indexes, _value_taking_options
+        from venya_cli.cli import _option_index, _positional_indexes, _takes_a_value
 
-        value_options = _value_taking_options()
-        assert "--roles" in value_options and "--key-version" in value_options and "--label" in value_options
-        assert "--json" not in value_options and "--verbose" not in value_options
+        every, values = _option_index()
+        assert "--roles" in values and "--key-version" in values and "--label" in values
+        assert "--json" in every and "--json" not in values
+        assert "--verbose" in every and "--verbose" not in values
+        assert _takes_a_value("--json", _option_index()) is False
+        assert _takes_a_value("--vers", _option_index()) is False
         argv = ["list", "--json", "secrets"]
-        assert argv[_positional_indexes(argv, value_options)[1]] == "secrets"
+        assert argv[_positional_indexes(argv, _option_index())[1]] == "secrets"
+
+    @pytest.mark.parametrize(
+        "argv,reaches_the_log",
+        [
+            # reachable: a single-value option before the positionals
+            (["enroll", "--label", "laptop", "ENROLLTOKEN123"], True),
+            # reachable: the abbreviated forms, which are the shapes the first fix missed
+            (["enroll", "--lab", "laptop", "ENROLLTOKEN123"], True),
+            (["store", "--roles", "admins", "--key-ver", "v1", "mykey", "SUP3RSECRET"], True),
+            # NOT reachable: a leading nargs='+' list greedily consumes the positionals,
+            # so argparse refuses for a missing key and main() exits before the tee
+            # exists. The masker still has to handle them — a unit-level assertion above
+            # covers that — but they are not production-reachability evidence, and
+            # counting them as such is what overstated the first report's framing.
+            (["store", "--roles", "admins", "mykey", "SUP3RSECRET"], False),
+            (["store", "--rol", "admins", "mykey", "SUP3RSECRET"], False),
+            # NOT reachable: --roles is required, so this ordering is refused too
+            (["store", "--key-version", "v1", "mykey", "SUP3RSECRET"], False),
+        ],
+    )
+    def test_reachability_is_measured_not_assumed(self, argv, reaches_the_log):
+        """Which of these orderings can actually put a secret in venya.log.
+
+        ``main()`` parses before it installs the tee, so a refused ordering never reaches
+        the argv= header line and its leak half is unreachable in production. This cell
+        asks the parser rather than reading the help text, and it asserts BOTH answers:
+        the reachable orderings parse, and the three refused ones raise SystemExit. A
+        cell that only asserted the True half would pass on a parser that accepted
+        anything, which is the same uninstrumented "clean" the review rules out.
+        """
+        from venya_cli.cli import create_parser
+
+        if reaches_the_log:
+            assert create_parser().parse_args(argv) is not None
+        else:
+            with pytest.raises(SystemExit):
+                create_parser().parse_args(argv)
 
 
 if __name__ == "__main__":
