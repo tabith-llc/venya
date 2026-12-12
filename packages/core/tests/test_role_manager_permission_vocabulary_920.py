@@ -24,15 +24,27 @@ a vocabulary flip cannot pass silently in this file alone.
 """
 
 import pytest
-from core.iam.models import Base, RoleMember
+from core.iam.models import Base, RoleMember, User
 from core.iam.role_manager import RoleManager, RoleManagerError
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 
 @pytest.fixture()
 def db():
     engine = create_engine("sqlite://")
+
+    # The #634 FK-ratchet repair (leg 5210): the guard names this shape — the
+    # connect listener at test_secret_delete_fk.py, NOT an EXEMPT entry (this
+    # file's subject is vocabulary validation, not FK blindness). FK enforcement
+    # is inert for these cells (the fixture creates the role before the
+    # RoleMember row), measured not assumed.
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine)()
     try:
@@ -42,6 +54,11 @@ def db():
 
 
 def _mk_member(db, user_id, permissions="read"):
+    """Role + membership, with the User row the membership FK requires — measured
+    at leg 5210: with the ratchet's PRAGMA listener installed, a RoleMember without
+    its User row is an IntegrityError, not an inert insert (the reviewer's
+    "enforcement should be inert" note was the assumption this cell disproves)."""
+    db.add(User(user_id=user_id))
     rm = RoleManager(db)
     role = rm.create_role(name=f"r-{permissions}-{user_id}", permissions=permissions)
     db.add(RoleMember(user_id=user_id, role_id=role.id))
@@ -108,3 +125,33 @@ class TestKnownStringsUnchanged:
         the False answer, not a raise — the membership check still runs."""
         role = _mk_member(db, "u920k5", "read")
         assert RoleManager(db).has_permission("ghost", role.id, "read") is False
+
+
+class TestOneVocabularyThreeDoors:
+    """The #5202 non-blocking finding's parity cell: the vocabulary is stated
+    once (PERMISSION_VOCABULARY) and every door that answers a tier question
+    reads it — create_role, update_role and has_permission must refuse the
+    SAME unknown string, or a drift between the doors is a silent widening of
+    one of them."""
+
+    @pytest.mark.parametrize("bad", ["read-only", "admin ", "", "superuser"])
+    def test_all_three_doors_refuse_the_same_unknown_string(self, db, bad):
+        rm = RoleManager(db)
+        with pytest.raises(RoleManagerError):
+            rm.create_role(name="r-parity-create", permissions=bad)
+        base_role = rm.create_role(name="r-parity-base", permissions="read")
+        with pytest.raises(RoleManagerError):
+            rm.update_role(base_role.id, permissions=bad)
+        with pytest.raises(RoleManagerError):
+            rm.has_permission("nobody", base_role.id, bad)
+
+    def test_the_three_doors_accept_the_same_known_string(self, db):
+        """The positive parity: a vocabulary member passes all three doors."""
+        rm = RoleManager(db)
+        role = rm.create_role(name="r-parity-ok", permissions="read-write")
+        updated = rm.update_role(role.id, permissions="auditor")
+        assert updated.permissions == "auditor"
+        db.add(User(user_id="u-parity"))
+        db.add(RoleMember(user_id="u-parity", role_id=role.id))
+        db.commit()
+        assert rm.has_permission("u-parity", role.id, "read") is True

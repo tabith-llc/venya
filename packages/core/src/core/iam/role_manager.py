@@ -188,8 +188,8 @@ class RoleManager:
         Raises:
             RoleManagerError: If role name already exists or permissions are invalid.
         """
-        if permissions not in ("read", "read-write", "auditor"):
-            raise RoleManagerError(f"Invalid permissions: {permissions}. Must be 'read', 'read-write', or 'auditor'")
+        if permissions not in self.PERMISSION_VOCABULARY:
+            raise self._invalid_tier_refusal(permissions)
 
         existing = self.db.query(Role).filter(func.lower(Role.name) == name.lower()).first()
         if existing:
@@ -235,10 +235,8 @@ class RoleManager:
                     raise RoleManagerError(f"Role '{name}' already exists")
 
         if permissions is not None:
-            if permissions not in ("read", "read-write", "auditor"):
-                raise RoleManagerError(
-                    f"Invalid permissions: {permissions}. Must be 'read', 'read-write', or 'auditor'"
-                )
+            if permissions not in self.PERMISSION_VOCABULARY:
+                raise self._invalid_tier_refusal(permissions)
             if permissions == role.permissions:
                 permissions = None
 
@@ -652,6 +650,15 @@ class RoleManager:
     #: now refuses the same way, so a wrong tier name is loud at the first call
     #: instead of silent allow forever. The known-tier behavior below is unchanged.
     PERMISSION_VOCABULARY: tuple[str, ...] = ("read", "read-write", "auditor")
+
+    def _invalid_tier_refusal(self, permissions: str) -> RoleManagerError:
+        """The tier-refusal sentence, built from the vocabulary at call time — one
+        place states it, so a vocabulary change moves the sentence with it and the
+        doors cannot drift apart on what they refuse (the parity cell in
+        test_role_manager_permission_vocabulary_920.py pins that)."""
+        vocab = self.PERMISSION_VOCABULARY
+        names = ", ".join(f"'{v}'" for v in vocab[:-1]) + f", or '{vocab[-1]}'"
+        return RoleManagerError(f"Invalid permissions: {permissions}. Must be {names}")
 
     def has_permission(self, user_id: str, role_id: int, required_permission: str) -> bool:
         """Check if a user has a required permission in a role.
