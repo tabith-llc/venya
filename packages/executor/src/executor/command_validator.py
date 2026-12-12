@@ -357,12 +357,25 @@ class CommandValidator:
         return False, ""
 
     def _validate_strict(self, command: str) -> tuple[bool, str]:
-        """Strict mode: only explicitly allowed commands."""
-        cmd_path = self._extract_command_path(command)
+        """Strict mode: only explicitly allowed commands.
+
+        The ruling is made on the same chain walk balanced mode uses
+        (``_extract_judged_path``), with the allowlist as the judge: the
+        innermost command-carrying path is checked, so an allowlisted
+        interpreter cannot carry an unlisted payload past the gate (#919).
+        A command the walk cannot judge — untokenizable, or a chain deeper
+        than ``_MAX_WRAPPER_DEPTH`` — is refused: strict mode admits only
+        what is explicitly allowed, and an unjudgeable command is not.
+        """
+        allowed = self.policy.allowed_commands
+        cmd_path, wrapped = self._extract_judged_path(command, allowed.__contains__)
         if not cmd_path:
-            return False, "Cannot extract command path"
-        if cmd_path not in self.policy.allowed_commands:
-            return False, f"Command not in allowlist: {cmd_path!r}"
+            return False, "Cannot judge command: untokenizable or chain deeper than the wrapper bound"
+        if cmd_path not in allowed:
+            # The refusal names where the judged path came from, so an operator
+            # can tell a wrapped payload from a bare unlisted command (#919).
+            channel = " (behind a wrapper)" if wrapped else ""
+            return False, f"Command not in allowlist{channel}: {cmd_path!r}"
         return True, ""
 
     def _validate_balanced(self, command: str) -> tuple[bool, str]:
@@ -387,13 +400,20 @@ class CommandValidator:
         return False
 
     def _extract_balanced_path(self, command: str) -> tuple[str, bool]:
-        """The path the trusted-paths gate must judge, plus whether it was wrapped.
+        """The path the trusted-paths gate must judge, plus whether it was wrapped."""
+        return self._extract_judged_path(command, self._in_trusted_paths)
+
+    def _extract_judged_path(self, command: str, judge) -> tuple[str, bool]:
+        """The path the gate must judge, plus whether it was wrapped.
 
         Walks past the wrappers that take a command in a later token (sudo/su,
         env, nohup, nice, timeout, xargs, and ``sh -c`` forms) so one trusted
         interpreter token cannot carry an untrusted payload past the gate (#919).
         A wrapper's own path is judged as it is passed, so an untrusted wrapper
-        is still refused where it stands. An empty path — an untokenizable
+        is still refused where it stands. ``judge`` is the preset's admission
+        predicate (trusted paths in balanced mode, the allowlist in strict
+        mode) — one walk, one set of wrapper semantics, so the presets cannot
+        drift about what a chain means. An empty path — an untokenizable
         command or a chain deeper than ``_MAX_WRAPPER_DEPTH`` — is a refusal.
         """
         try:
@@ -438,11 +458,11 @@ class CommandValidator:
                     if inner_tokens is None:
                         return "", True
                     judged = self._resolve_path(inner_tokens[0])
-                    if not self._in_trusted_paths(judged):
+                    if not judge(judged):
                         return judged, True
             else:
                 wrapper_path = self._resolve_path(tokens[0])
-                if not self._in_trusted_paths(wrapper_path):
+                if not judge(wrapper_path):
                     return wrapper_path, True
             # A sudo/su payload is one command string, so it is tokenized
             # again; every other wrapper carries the command as the tokens
