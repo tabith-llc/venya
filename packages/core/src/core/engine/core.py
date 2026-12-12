@@ -656,6 +656,10 @@ class Core:
         except UnicodeDecodeError as e:
             # A decryptable envelope whose plaintext is not valid UTF-8 text is a
             # decryption failure like any other: the callers' counted-failure arm
-            # sees it and the counter and audit record hear about it, instead of
-            # an unclassed escape past (CoreAccessError, DecryptionError) (#920 H4).
+            # sees it and the counter counts it, instead of an unclassed escape
+            # past (CoreAccessError, DecryptionError) (#920 H4). The counter is
+            # the whole of what hears here, exactly as in the fold above:
+            # FailureRecord carries no message, cause or class, no audit row is
+            # written on this path, and the failure is legible in the log through
+            # the cause chain this raise keeps and nowhere else.
             raise DecryptionError("Decryption failed: decrypted value is not valid UTF-8 (corrupted data)") from e
