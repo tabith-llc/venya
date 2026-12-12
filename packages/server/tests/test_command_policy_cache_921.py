@@ -66,13 +66,48 @@ def test_cache_expires_after_the_ttl():
     assert second == first
 
 
-def test_admin_write_invalidates_the_cache():
-    """The propagation mechanism, not the TTL: an invalidation forces a re-query."""
+def test_admin_write_invalidates_the_cache(monkeypatch):
+    """The propagation mechanism, not the TTL: an admin write must CALL the
+    invalidator, and the call must drop the cached payload.
+
+    Forward fix (leg 5327, #921 F-3): the pre-fix form asserted only the
+    query count, which reads 2 on a face with NO cache whether or not the
+    invalidator does anything — the positive half of the pair could not fail
+    there. This form spies the invalidator through the real admin write path,
+    so the cell is RED when the invalidator is ABSENT (the write path never
+    calls it) or INERT (the call lands but the payload survives).
+    """
+    import asyncio
+
+    from server.routes.admin import AdminSetCommandPolicyRequest, admin_set_command_policy
+
+    calls = []
+    real = executors_routes.invalidate_default_command_policy_cache
+
+    def spy():
+        calls.append(True)
+        real()
+
+    # admin.py resolves the invalidator from the executors module at call
+    # time, so patching the module attribute is what the write path sees.
+    monkeypatch.setattr(executors_routes, "invalidate_default_command_policy_cache", spy)
+
     db = _db_with_row(_Row())
-    _default_command_policy_payload(db)
-    invalidate_default_command_policy_cache()
-    _default_command_policy_payload(db)
-    assert db.query.call_count == 2
+    _default_command_policy_payload(db)  # warm the cache when one exists
+
+    resp = asyncio.run(
+        admin_set_command_policy(
+            AdminSetCommandPolicyRequest(preset="strict"),
+            admin={"user_id": "u1", "session_id": None},
+            db=db,
+        )
+    )
+    assert resp.updated is True
+    # The spy, not a query count: RED at the base face (the write path has no
+    # invalidation hook, so nothing is recorded) and RED with an inert
+    # invalidator (the call lands but the payload survives — second assert).
+    assert calls, "the admin write path must call the invalidator"
+    assert executors_routes._policy_cache is None, "the invalidation must drop the cached payload"
 
 
 def test_corrupt_row_cached_as_none_and_never_poisons():

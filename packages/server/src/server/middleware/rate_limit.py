@@ -47,6 +47,20 @@ _BREAK_GLASS_WINDOW = timedelta(hours=1)
 # credential at all. Classified explicitly below for that reason.
 _ISSUANCE_WINDOW = timedelta(hours=1)
 
+#: #921 forward fix (leg 5327): the PUBLIC_PATHS members that are NOT the
+#: probe/static/public-page surface — they change state or mint a credential,
+#: so they keep the generic tier's per-IP cap. The exemption predicate
+#: excludes exactly these; every other PUBLIC_PATHS member stays exempt.
+_COUNTED_PUBLIC_PATHS = frozenset(
+    {
+        "/api/v1/agents/redeem",  # mints a credential from the enrollment token
+        "/api/v1/enroll/browser/start",
+        "/api/v1/enroll/browser/complete",
+        "/api/v1/init",
+        "/api/v1/init/complete",
+    }
+)
+
 # Bucket shape per window: (date_trunc unit, window length in seconds). Every
 # window this middleware uses is a whole minute or a whole hour, which is what
 # makes the key expressible as a database-side truncation (#460). The fallback
@@ -489,6 +503,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         proportional to total traffic, and it put the limiter's availability in
         front of every endpoint's (a DB stall 503'd health probes too).
 
+        The set is narrowed by leg 5327 (#921 forward fix): the PUBLIC_PATHS
+        members in ``_COUNTED_PUBLIC_PATHS`` change state or mint a credential,
+        so they are NOT exempt and keep the generic per-IP cap. The exemption
+        is the probe/static/public-page surface, as the docstring above
+        always described it.
+
         Only the GENERIC branch consults this — break-glass, cert-issuance and
         auth classify first and keep their caps untouched. The public register
         path keeps its dedicated shared-counter limiter
@@ -499,7 +519,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return True
         from .auth import SessionMiddleware
 
-        return path in SessionMiddleware.PUBLIC_PATHS
+        return path in SessionMiddleware.PUBLIC_PATHS and path not in _COUNTED_PUBLIC_PATHS
 
     def _is_auth_endpoint(self, path: str) -> bool:
         """Check if path is an auth-related endpoint."""

@@ -319,6 +319,36 @@ class TestRateLimitMiddleware:
         assert app.state.rate_limit_rows != [], "the generic probe DID count"
         assert all(r.endpoint_type == "generic" for r in app.state.rate_limit_rows)
 
+    def test_state_changing_public_paths_are_counted(self):
+        """#921 forward fix (leg 5327) paired negative. RED at the pre-fix tip:
+        the exemption took ALL of PUBLIC_PATHS, which swept in the four
+        state-changing, unauthenticated route groups — the credential mint,
+        the browser-enrollment pair and the bootstrap pair — and removed their
+        only per-IP volume cap. GREEN here: each of those five paths is COUNTED
+        by the generic tier (counter rows written, 429 past the cap). The
+        probe/static/public-page surface stays exempt — pinned by
+        test_public_probe_surfaces_skip_the_db_round_trip above."""
+
+        def ok():
+            return {"ok": True}
+
+        for path in (
+            "/api/v1/agents/redeem",
+            "/api/v1/enroll/browser/start",
+            "/api/v1/enroll/browser/complete",
+            "/api/v1/init",
+            "/api/v1/init/complete",
+        ):
+            # A fresh app per path: the mock counter is keyed per IP+tier,
+            # not per path, so one app would let the paths share a bucket.
+            app = _create_test_app(requests_per_minute=5, auth_requests_per_minute=20)
+            app.add_api_route(path, ok, methods=["POST"])
+            client = TestClient(app)
+            statuses = [client.post(path).status_code for _ in range(7)]
+            assert app.state.rate_limit_rows, f"{path} must be counted, not exempt"
+            assert all(r.endpoint_type == "generic" for r in app.state.rate_limit_rows)
+            assert 429 in statuses, f"{path} must hit the generic cap"
+
     def test_auth_endpoint_under_auth_limit(self):
         """Auth endpoints use the stricter auth rate limit."""
         app = _create_test_app(requests_per_minute=100, auth_requests_per_minute=3)
