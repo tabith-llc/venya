@@ -853,6 +853,15 @@ class TestCommandPolicyPropagation:
     when set, null when unset, and a corrupt row must NEVER poison the beat
     (fail-soft: logged, not propagated, still 200)."""
 
+    @pytest.fixture(autouse=True)
+    def _clear_policy_cache(self):
+        """#921 E2: the payload is process-cached; these cells set the row
+        directly in the mock DB (no admin write path), so each cell starts from
+        an empty cache. Production writes invalidate for themselves."""
+        executors_routes.invalidate_default_command_policy_cache()
+        yield
+        executors_routes.invalidate_default_command_policy_cache()
+
     def _create_app(self, ca_manager, db, auth_executor_id=None):
         app = FastAPI()
         app.state.backend = MagicMock()

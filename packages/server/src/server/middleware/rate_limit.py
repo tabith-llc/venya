@@ -47,6 +47,20 @@ _BREAK_GLASS_WINDOW = timedelta(hours=1)
 # credential at all. Classified explicitly below for that reason.
 _ISSUANCE_WINDOW = timedelta(hours=1)
 
+#: #921 forward fix (leg 5327): the PUBLIC_PATHS members that are NOT the
+#: probe/static/public-page surface — they change state or mint a credential,
+#: so they keep the generic tier's per-IP cap. The exemption predicate
+#: excludes exactly these; every other PUBLIC_PATHS member stays exempt.
+_COUNTED_PUBLIC_PATHS = frozenset(
+    {
+        "/api/v1/agents/redeem",  # mints a credential from the enrollment token
+        "/api/v1/enroll/browser/start",
+        "/api/v1/enroll/browser/complete",
+        "/api/v1/init",
+        "/api/v1/init/complete",
+    }
+)
+
 # Bucket shape per window: (date_trunc unit, window length in seconds). Every
 # window this middleware uses is a whole minute or a whole hour, which is what
 # makes the key expressible as a database-side truncation (#460). The fallback
@@ -305,6 +319,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             limit = self.auth_requests_per_minute
             window = _AUTH_WINDOW
         else:
+            # #921 E1: the unauthenticated probe/static/public-page surface does
+            # not pay this tier's DB round-trip — see _is_generic_tier_exempt.
+            if self._is_generic_tier_exempt(request.url.path):
+                return await call_next(request)
             endpoint_type = "generic"
             limit = self.requests_per_minute
             window = _GENERIC_WINDOW
@@ -473,6 +491,35 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def _get_client_ip(self, request: Request) -> str:
         """The shared ``client_ip`` rule — kept as a method for its call sites, not a second rule."""
         return client_ip(request)
+
+    @staticmethod
+    def _is_generic_tier_exempt(path: str) -> bool:
+        """#921 E1: paths the generic tier serves WITHOUT a DB round-trip.
+
+        The shared-counter UPSERT exists to keep a replica-agreed cap on
+        authenticated abuse surface (#460). Health probes, the ready check,
+        static assets, and the auth middleware's PUBLIC_PATHS carry no auth
+        value: paying an UPSERT+commit per request was write amplification
+        proportional to total traffic, and it put the limiter's availability in
+        front of every endpoint's (a DB stall 503'd health probes too).
+
+        The set is narrowed by leg 5327 (#921 forward fix): the PUBLIC_PATHS
+        members in ``_COUNTED_PUBLIC_PATHS`` change state or mint a credential,
+        so they are NOT exempt and keep the generic per-IP cap. The exemption
+        is the probe/static/public-page surface, as the docstring above
+        always described it.
+
+        Only the GENERIC branch consults this — break-glass, cert-issuance and
+        auth classify first and keep their caps untouched. The public register
+        path keeps its dedicated shared-counter limiter
+        (``rate_limit_registration``), which is strictly stronger than the
+        generic tier it leaves.
+        """
+        if path.startswith("/static/"):
+            return True
+        from .auth import SessionMiddleware
+
+        return path in SessionMiddleware.PUBLIC_PATHS and path not in _COUNTED_PUBLIC_PATHS
 
     def _is_auth_endpoint(self, path: str) -> bool:
         """Check if path is an auth-related endpoint."""
