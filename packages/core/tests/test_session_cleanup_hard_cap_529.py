@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from core.iam.models import Base, Session
 from core.iam.session_manager import SessionConfig, SessionManager
+from core.iam.token_hash import hash_token
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -45,7 +46,7 @@ def _mk(db, token, created_delta, expires_delta):
         user_id="u1",
         created_at=now + timedelta(seconds=created_delta),
         expires_at=now + timedelta(seconds=expires_delta),
-        access_token=token,
+        token_hash=hash_token(token),
     )
     db.add(row)
     db.commit()
@@ -54,7 +55,7 @@ def _mk(db, token, created_delta, expires_delta):
 
 def _tokens(db):
     db.expire_all()
-    return {r.access_token for r in db.query(Session).all()}
+    return {r.token_hash for r in db.query(Session).all()}
 
 
 def test_past_cap_extended_row_deleted(db):
@@ -75,7 +76,7 @@ def test_idle_expired_in_cap_survives(db):
     n = SessionManager(db, SessionConfig()).cleanup_expired()
     db.commit()
     assert n == 0
-    assert _tokens(db) == {"recoverable"}
+    assert _tokens(db) == {hash_token("recoverable")}
 
 
 def test_live_in_cap_row_survives(db):
@@ -83,7 +84,7 @@ def test_live_in_cap_row_survives(db):
     n = SessionManager(db, SessionConfig()).cleanup_expired()
     db.commit()
     assert n == 0
-    assert _tokens(db) == {"live"}
+    assert _tokens(db) == {hash_token("live")}
 
 
 def test_long_dead_row_deleted_by_idle_leg(db):
@@ -104,4 +105,4 @@ def test_cap_boundary_tolerant_side_kept(db):
     n = SessionManager(db, SessionConfig()).cleanup_expired()
     db.commit()
     assert n == 0
-    assert _tokens(db) == {"at-cap"}
+    assert _tokens(db) == {hash_token("at-cap")}

@@ -19,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from core.iam.models import Base, ElevationToken, Session, User
 from core.iam.session_manager import SessionConfig, SessionManager
+from core.iam.token_hash import hash_token
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -37,8 +38,12 @@ def db():
 def _mk(db, user_id="u1", status="active"):
     db.add(User(user_id=user_id, status=status))
     now = datetime.now(UTC)
-    s1 = Session(user_id=user_id, created_at=now, expires_at=now + timedelta(minutes=15), access_token="tok-1")
-    s2 = Session(user_id=user_id, created_at=now, expires_at=now + timedelta(minutes=15), access_token="tok-2")
+    s1 = Session(
+        user_id=user_id, created_at=now, expires_at=now + timedelta(minutes=15), token_hash=hash_token("tok-1")
+    )
+    s2 = Session(
+        user_id=user_id, created_at=now, expires_at=now + timedelta(minutes=15), token_hash=hash_token("tok-2")
+    )
     db.add_all([s1, s2])
     db.commit()
     return s1, s2

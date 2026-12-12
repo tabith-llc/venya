@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from core.iam.token_hash import hash_token
 from server.maintenance import (
     ENROLLMENT_ORIGIN_COLUMNS,
     ENROLLMENT_ORIGIN_RETENTION_DAYS,
@@ -78,7 +79,7 @@ def _mk(session, created_delta, expires_delta, token):
         user_id="u-" + token,
         created_at=datetime.now(UTC) + timedelta(seconds=created_delta),
         expires_at=datetime.now(UTC) + timedelta(seconds=expires_delta),
-        access_token=token,
+        token_hash=hash_token(token),
     )
     session.add(row)
     session.commit()
@@ -86,7 +87,7 @@ def _mk(session, created_delta, expires_delta, token):
 
 def _surviving(session):
     session.expire_all()
-    return {r.access_token for r in session.query(session._model).all()}
+    return {r.token_hash for r in session.query(session._model).all()}
 
 
 class TestHardCapSweep529:
@@ -102,7 +103,7 @@ class TestHardCapSweep529:
         """Positive retained: a live, in-cap session is never touched."""
         _mk(session_db, created_delta=-3 * 3600, expires_delta=+600, token="live")
         assert cleanup_expired_sessions(session_db) == 0
-        assert _surviving(session_db) == {"live"}
+        assert _surviving(session_db) == {hash_token("live")}
 
     def test_idle_dead_beyond_cap_still_swept(self, session_db):
         """Original idle leg behavior preserved (this row matched the old
@@ -118,7 +119,7 @@ class TestHardCapSweep529:
         reached."""
         _mk(session_db, created_delta=-2 * 3600, expires_delta=-3600, token="recoverable")
         assert cleanup_expired_sessions(session_db) == 0
-        assert _surviving(session_db) == {"recoverable"}
+        assert _surviving(session_db) == {hash_token("recoverable")}
 
     def test_cap_boundary_keeps_live_side(self, session_db):
         """Tolerance side pin: created exactly at the cap is still
@@ -126,7 +127,7 @@ class TestHardCapSweep529:
         sweep keeps it — fail toward keeping live sessions."""
         _mk(session_db, created_delta=-14400, expires_delta=+600, token="at-cap")
         assert cleanup_expired_sessions(session_db) == 0
-        assert _surviving(session_db) == {"at-cap"}
+        assert _surviving(session_db) == {hash_token("at-cap")}
 
     def test_sweep_bounded_by_limit(self, session_db):
         """M-27 cap holds on the widened predicate: at most 1000 rows per
@@ -168,7 +169,7 @@ class TestObservedResidueShape910:
         """
         _mk(session_db, created_delta=-5 * 60, expires_delta=-15 * 60, token="residue-observed")
         assert cleanup_expired_sessions(session_db) == 0
-        assert _surviving(session_db) == {"residue-observed"}
+        assert _surviving(session_db) == {hash_token("residue-observed")}
 
     def test_the_same_row_is_reclaimed_once_the_cap_is_blown(self, session_db):
         """Direction 2 — the paired negative: the SAME idle expiry with a created_at
@@ -360,7 +361,7 @@ def test_run_maintenance_revocation_purge_retention_from_config():
                 user_id="u-swept",
                 created_at=datetime.now(UTC) - timedelta(seconds=999999),
                 expires_at=datetime.now(UTC) - timedelta(seconds=999999),
-                access_token="swept-token",
+                token_hash=hash_token("swept-token"),
             )
         )
         db.commit()
@@ -392,7 +393,7 @@ def test_run_maintenance_revocation_purge_retention_from_config():
         ), "an exempt, past-window row disappeared — #685's exemption is not shipped"
         assert db.query(ExecutorCertRevocation).count() == 1
         assert db.query(ExecutorCertRevocation).first().serial_number == "000000000000beef"
-        assert db.query(SessionModel).filter(SessionModel.access_token == "swept-token").count() == 0, (
+        assert db.query(SessionModel).filter(SessionModel.token_hash == hash_token("swept-token")).count() == 0, (
             "the session sweep did not run — the survival above proves nothing about a cycle " "that never executed"
         )
         assert db.query(Executor).count() == 0  # nothing else was minted by this fixture

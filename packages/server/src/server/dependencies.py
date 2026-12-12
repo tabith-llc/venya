@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 from core.engine.backend import Backend, BackendConfig
 from core.iam.models import Session as SessionModel
 from core.iam.role_manager import RoleManager
+from core.iam.token_hash import hash_token
 
 from .ca import PLANE_HUMAN
 from .utils.time import is_expired
@@ -124,7 +125,8 @@ def get_current_session(
     if not token:
         return None
 
-    session = db.query(SessionModel).filter(SessionModel.access_token == token).first()
+    # #920 H3: match the hash of the presented bearer.
+    session = db.query(SessionModel).filter(SessionModel.token_hash == hash_token(token)).first()
     if session is None:
         return None
 

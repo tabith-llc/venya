@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from core.iam.token_hash import hash_token
 from fastapi import FastAPI
 from server.middleware.auth import SessionMiddleware
 from starlette.testclient import TestClient
@@ -774,7 +775,7 @@ class TestSessionExtension:
             user_id=user_id,
             expires_at=expires_at,
             user=user_mock,
-            access_token=access_token,
+            token_hash=hash_token(access_token),
             # #342: fresh bearer-tier expiry by default so these session-tier
             # cells exercise what they always did; NULL/aged pinned in
             # tests/test_access_token_expiry_gate.py.

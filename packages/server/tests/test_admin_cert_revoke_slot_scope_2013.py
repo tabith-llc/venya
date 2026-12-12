@@ -53,6 +53,7 @@ from pathlib import Path
 import pytest
 from core.iam.models import AdminCertRevocation, AuditEvent, Base, ElevationToken, Role, RoleMember, User
 from core.iam.models import Session as SessionModel
+from core.iam.token_hash import hash_token
 from core.utils.cert_serial import canonical_serial, serial_match_clause
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -143,7 +144,7 @@ def store(tmp_path):
             user_id=HUMAN,
             created_at=now - timedelta(minutes=1),
             expires_at=now + timedelta(minutes=10),
-            access_token="bearer-2013",
+            token_hash=hash_token("bearer-2013"),
             access_token_jti="jti-2013",
             access_token_expires_at=now + timedelta(minutes=5),
         )

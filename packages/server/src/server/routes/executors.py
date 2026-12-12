@@ -40,6 +40,7 @@ from core.iam.models import (
 from core.iam.models import (
     Session as IamSession,
 )
+from core.iam.token_hash import hash_token
 from core.utils.algorithm_policy import family_refusal_sentence, is_accepted_key_family
 from core.utils.cert_serial import canonical_serial, serial_match_clause, serial_match_key, serials_equal
 from core.utils.entropy import get_secure_token
@@ -3024,9 +3025,12 @@ async def renew_agent(
             detail="The credential's registry row is gone — run the re-grant ceremony",
         )
 
+    # #920 H3: the plaintext exists only here and in the response below — the
+    # stored column is its hash, so a database read yields nothing admissible.
+    renewed_plain = get_secure_token(32)
     renewed = AgentCredential(
         agent_pk=agent.id,
-        token=get_secure_token(32),
+        token_hash=hash_token(renewed_plain),
         issued_at=now,
         # The OWN clock: set at this renewal, independent of any session's state.
         expires_at=now + _AGENT_CREDENTIAL_LIFETIME,
@@ -3060,7 +3064,7 @@ async def renew_agent(
         "agent_name": agent.agent_name,
         "grantor_user_id": agent.grantor_user_id,
         "credential": {
-            "token": renewed.token,
+            "token": renewed_plain,
             "issued_at": renewed.issued_at.isoformat(),
             "expires_at": renewed.expires_at.isoformat(),
             "superseded_credential_id": cred.id,
@@ -3136,9 +3140,12 @@ async def redeem_agent(
     agent.attested_at = now
     agent.enrollment_used_at = now
 
+    # #920 H3: the plaintext exists only here and in the response below — the
+    # stored column is its hash, so a database read yields nothing admissible.
+    credential_plain = get_secure_token(32)
     credential = AgentCredential(
         agent_pk=agent.id,
-        token=get_secure_token(32),
+        token_hash=hash_token(credential_plain),
         issued_at=now,
         # PB-367 agent-renew: the credential's OWN clock — set at issuance, re-set at every
         # renewal. The anchor session's expiry no longer derives it; the anchor stays as the
@@ -3185,7 +3192,7 @@ async def redeem_agent(
             "anchor_token_jti": agent.anchor_token_jti,
         },
         "credential": {
-            "token": credential.token,
+            "token": credential_plain,
             "issued_at": credential.issued_at.isoformat(),
             "expires_at": credential.expires_at.isoformat(),
             "owning_session_id": credential.owning_session_id,

@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from core.iam.token_hash import hash_token
 from fastapi import FastAPI
 from server.middleware.auth import SessionMiddleware
 from server.routes import auth_browser
@@ -153,7 +154,7 @@ def _idle_expired_row():
         user=SimpleNamespace(user_id="u1", status="active"),
         created_at=now - timedelta(hours=1),
         expires_at=now - timedelta(minutes=10),
-        access_token="tok-idle",
+        token_hash=hash_token("tok-idle"),
         access_token_jti="jti-idle",
         access_token_expires_at=now - timedelta(minutes=10),
     )
@@ -188,8 +189,10 @@ def test_idle_expired_cookie_refresh_revives_same_row():
     assert resp.status_code == 200, resp.text
     set_cookie = resp.headers.get("set-cookie", "")
     assert auth_browser.COOKIE_NAME in set_cookie
-    assert row.access_token != "tok-idle"  # rotated
-    assert auth_browser.COOKIE_NAME + "=" + row.access_token in set_cookie  # cookie rides the NEW token
+    assert row.token_hash != hash_token("tok-idle")  # rotated
+    # #920 H3: the cookie rides the NEW plaintext; the row carries its hash.
+    new_cookie = set_cookie.split("venya_access_token=", 1)[1].split(";")[0]
+    assert row.token_hash == hash_token(new_cookie)
     assert row.expires_at > datetime.now(UTC)  # slid forward
     assert row.id == 21  # same row
     # No new session minted: db.add is never handed a fresh Session row.
@@ -213,7 +216,7 @@ def test_past_hard_cap_cookie_refresh_401_uniform():
     assert resp.status_code == 401
     assert resp.json()["detail"] == "Invalid or expired session"
     assert "set-cookie" not in resp.headers
-    assert row.access_token == "tok-idle"  # not rotated
+    assert row.token_hash == hash_token("tok-idle")  # not rotated
     db.commit.assert_not_called()
 
 
@@ -274,7 +277,7 @@ def _expired_row():
         user_id="u1",
         created_at=now - timedelta(hours=1),
         expires_at=now - timedelta(minutes=10),
-        access_token="tok-idle",
+        token_hash=hash_token("tok-idle"),
         access_token_jti="jti-idle",
         user=SimpleNamespace(user_id="u1", status="active"),
     )

@@ -39,6 +39,7 @@ from pathlib import Path
 
 import pytest
 from core.iam.models import Base, ElevationToken, Role, RoleMember, User
+from core.iam.token_hash import hash_token
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -340,7 +341,7 @@ class TestFirstHumanReachability:
             user_id=identity,
             created_at=now,
             expires_at=now + timedelta(minutes=15),
-            access_token=token,
+            token_hash=hash_token(token),
             access_token_jti="jti-" + token,
             access_token_expires_at=now + timedelta(minutes=15),
         )
