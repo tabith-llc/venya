@@ -7,8 +7,6 @@
 """Tests for the sliding window rate limiter utility."""
 
 import asyncio
-from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -215,126 +213,114 @@ class TestSlidingWindowRateLimiterIntegration:
 
 
 class TestRateLimitRegistrationDep:
-    """M-61 regression: the registration dependency must enforce the per-executor
-    limit on ITS OWN limiter, not the per-IP limiter's cap.
+    """M-61 regression, now read off the shared counter.
 
-    Before the fix both the reg_ip: and reg_exec: keys were checked against the
-    IP limiter, so an executor rotating IPs was never throttled per-executor
-    (the registration_attempts_per_minute cap only fed the response headers).
+    Before the fix both the ``reg_ip:`` and ``reg_exec:`` keys were checked
+    against the IP limiter, so an executor rotating addresses was never
+    throttled per-executor (the registration_attempts_per_minute cap only fed
+    the response headers). Since #921 the counts live in ``rate_limit_failures``
+    and each tier has its own name there, so these cells read the table instead
+    of the limiter cache: the per-executor cap binds on its OWN tier, and a
+    generous per-IP cap proves it is not the IP cap doing the work.
     """
 
     @pytest.fixture()
-    def fresh_limiters(self):
-        from server import rate_limit as _rl
+    def store(self):
+        from tests.rate_limit_db import counter_store
 
-        saved = dict(_rl._LIMITERS)
-        _rl._LIMITERS.clear()
-        yield
-        _rl._LIMITERS.clear()
-        _rl._LIMITERS.update(saved)
+        return counter_store()
 
     @staticmethod
-    def _config(**overrides) -> SimpleNamespace:
+    def _cfg(**overrides):
+        from tests.rate_limit_db import config
+
         base = {
-            "enabled": True,
+            "registration_global_per_minute": 100,  # generous: the backstop must not bind
             "registration_ip_per_minute": 1000,  # generous: per-IP must not bind
             "registration_attempts_per_minute": 2,  # tight: per-executor must bind
-            "token_generation_per_minute": 10,
-            "registration_global_per_minute": 100,  # generous: global backstop must not bind
-            "registration_first_attempt_per_minute": 3,  # default; these cells run is_first=False (see _request)
+            "registration_first_attempt_per_minute": 3,
         }
         base.update(overrides)
-        return SimpleNamespace(executor_enrollment=SimpleNamespace(**base))
+        return config(**base)
 
-    @staticmethod
-    def _request(executor_id, config, host="203.0.113.1", first=False):
-        """Build a registration request whose first-attempt probe is ANSWERED.
+    async def test_per_executor_cap_is_enforced(self, store):
+        from tests.rate_limit_db import add_cert, registration_request, tiers_holding
 
-        `first=True` → the lookup finds NO cert (a genuine first attempt);
-        `first=False` → the lookup FINDS a cert (a genuine returning executor).
-
-        #442 site 2 note: the old `first=False` arm passed backend=None so the
-        probe RAISED and the blanket swallow left is_first False — it reached the
-        returning-executor reading through the fail-open this ticket removes.
-        After the fix a fault selects the STRICTER side, so that arm would silently
-        convert every cell below into a first-attempt cell. The readings are now
-        earned from the probe, not from its absence. The fault case has its own
-        cells in test_fail_open_reg_firstprobe_442.py.
-        """
-        req = SimpleNamespace()
-        backend = MagicMock()
-        probe = backend.get_session.return_value.query.return_value.filter.return_value.first
-        probe.return_value = None if first else MagicMock()
-        req.app = SimpleNamespace(state=SimpleNamespace(config=config, backend=backend))
-        req.client = SimpleNamespace(host=host)
-        req.state = SimpleNamespace()
-
-        async def _json():
-            return {"executor_id": executor_id} if executor_id is not None else {}
-
-        req.json = _json
-        return req
-
-    async def test_per_executor_cap_is_enforced(self, fresh_limiters):
-        cfg = self._config()
+        engine, factory = store
+        cfg = self._cfg()
+        add_cert(factory, "execA")  # a returning executor: the per-IP reading, not the first-attempt one
         # Two registrations (== the exec cap) pass; the third trips it -> 429.
-        await rate_limit_registration(self._request("execA", cfg))
-        await rate_limit_registration(self._request("execA", cfg))
+        await rate_limit_registration(registration_request(cfg, factory))
+        await rate_limit_registration(registration_request(cfg, factory))
         with pytest.raises(HTTPException) as exc:
-            await rate_limit_registration(self._request("execA", cfg))
+            await rate_limit_registration(registration_request(cfg, factory))
         assert exc.value.status_code == 429
+        # The denied request still holds the slot it consumed, as before.
+        assert tiers_holding(engine, "reg_exec") == {"execA": 3}
 
-    async def test_per_executor_is_scoped_not_per_ip(self, fresh_limiters):
-        cfg = self._config()
-        await rate_limit_registration(self._request("execA", cfg))
-        await rate_limit_registration(self._request("execA", cfg))
+    async def test_per_executor_is_scoped_not_per_ip(self, store):
+        from tests.rate_limit_db import add_cert, registration_request
+
+        _engine, factory = store
+        cfg = self._cfg()
+        for name in ("execA", "execB"):
+            add_cert(factory, name)
+        await rate_limit_registration(registration_request(cfg, factory, executor_id="execA"))
+        await rate_limit_registration(registration_request(cfg, factory, executor_id="execA"))
         with pytest.raises(HTTPException):
-            await rate_limit_registration(self._request("execA", cfg))
+            await rate_limit_registration(registration_request(cfg, factory, executor_id="execA"))
         # Same IP, fresh executor_id: NOT blocked by execA's exhausted cap.
         # (If the throttle were per-IP, this would also 429.)
-        await rate_limit_registration(self._request("execB", cfg))
+        await rate_limit_registration(registration_request(cfg, factory, executor_id="execB"))
 
-    async def test_global_backstop_is_enforced(self, fresh_limiters):
-        """M-62 regression: the global backstop must be a persistent limiter.
+    async def test_global_backstop_is_enforced(self, store):
+        """M-62 regression: the global backstop must accumulate.
 
         Before the fix the global limiter was instantiated fresh per request, so
-        its counter never accumulated and the 429 branch was unreachable. With a
-        persistent limiter (hoisted to the _LIMITERS cache) the backstop binds:
-        2 requests (== cap) pass, the 3rd from the same IP trips it -> 429.
+        its counter never accumulated and the 429 branch was unreachable. On the
+        shared counter the count is a row: 2 requests (== cap) pass, the 3rd from
+        the same IP trips it -> 429, and the row names the backstop tier.
         Per-IP and per-exec caps are left generous so only the global binds.
         """
-        cfg = self._config(
-            registration_global_per_minute=2,  # tight: global backstop must bind
-            registration_ip_per_minute=1000,  # generous: per-IP must not bind
-            registration_attempts_per_minute=1000,  # generous: per-exec must not bind
+        from tests.rate_limit_db import add_cert, registration_request, tiers_holding
+
+        engine, factory = store
+        cfg = self._cfg(
+            registration_global_per_minute=2,  # tight: the backstop must bind
+            registration_ip_per_minute=1000,
+            registration_attempts_per_minute=1000,
         )
-        await rate_limit_registration(self._request("execA", cfg))
-        await rate_limit_registration(self._request("execA", cfg))
+        add_cert(factory, "execA")
+        await rate_limit_registration(registration_request(cfg, factory))
+        await rate_limit_registration(registration_request(cfg, factory))
         with pytest.raises(HTTPException) as exc:
-            await rate_limit_registration(self._request("execA", cfg))
+            await rate_limit_registration(registration_request(cfg, factory))
         assert exc.value.status_code == 429
+        assert exc.value.detail == "Server rate limit exceeded"
+        assert tiers_holding(engine, "reg_global") == {"203.0.113.1": 3}
 
-    async def test_first_attempt_per_ip_is_enforced(self, fresh_limiters):
-        """M-63 regression: the first-attempt 3/min per-IP limit must be a
-        persistent limiter. Before the fix it was instantiated fresh per request,
-        so first registrations were never actually capped at 3/min.
+    async def test_first_attempt_per_ip_is_enforced(self, store):
+        """M-63 regression: the first-attempt 3/min per-IP limit must accumulate.
 
-        Per-IP and per-exec caps are left generous so ONLY the first-attempt
-        limiter binds: 3 first registrations from the same IP pass, the 4th trips
-        it -> 429. Negative control: a DIFFERENT IP is NOT blocked by the first
-        IP's exhausted counter (proves the key is reg_ip:{client_ip}, not one
-        shared counter).
+        Per-IP and per-exec caps are left generous so ONLY the first-attempt tier
+        binds: 3 first registrations from the same IP pass, the 4th trips it ->
+        429. Negative control: a DIFFERENT IP is not blocked by the first IP's
+        exhausted counter, which proves the identifier is the source address.
         """
-        cfg = self._config(
+        from tests.rate_limit_db import registration_request, tiers_holding
+
+        engine, factory = store
+        cfg = self._cfg(
             registration_first_attempt_per_minute=3,  # tight: first-attempt must bind
-            registration_ip_per_minute=1000,  # generous
-            registration_attempts_per_minute=1000,  # generous
+            registration_ip_per_minute=1000,
+            registration_attempts_per_minute=1000,
         )
+        # No cert rows: every probe reads as a genuine first attempt.
         for _ in range(3):
-            await rate_limit_registration(self._request("execA", cfg, first=True))
+            await rate_limit_registration(registration_request(cfg, factory))
         with pytest.raises(HTTPException) as exc:
-            await rate_limit_registration(self._request("execA", cfg, first=True))
+            await rate_limit_registration(registration_request(cfg, factory))
         assert exc.value.status_code == 429
-        # Negative control: a fresh IP must NOT be blocked by 203.0.113.1's exhausted
-        # first-attempt counter (if the limiter were one shared counter, this 429s).
-        await rate_limit_registration(self._request("execB", cfg, host="203.0.113.2", first=True))
+        assert tiers_holding(engine, "reg_first") == {"203.0.113.1": 4}
+        # Negative control: a fresh IP is NOT blocked by 203.0.113.1's counter.
+        await rate_limit_registration(registration_request(cfg, factory, host="203.0.113.2"))

@@ -19,6 +19,7 @@ import os
 import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import httpx2
@@ -167,6 +168,11 @@ def _make_mock_db(executor_certs=None, revocations=None, enrollment_executor_id:
     db.query.side_effect = mock_query
     # The token consumption is an atomic UPDATE; the route requires rowcount == 1.
     db.execute.return_value = MagicMock(rowcount=1)
+    # The registration tier counts on the SHARED counter since #921 H4, and this
+    # session is a mock: give it the one shape the counter UPSERT returns, so the
+    # route's gate stays what these cells test. The real counter is exercised over
+    # a real store in packages/server/tests/test_registration_shared_counter_921.py.
+    db.execute.return_value.one.return_value = SimpleNamespace(count=1, window_start=None, retry_seconds=60)
     return db
 
 
