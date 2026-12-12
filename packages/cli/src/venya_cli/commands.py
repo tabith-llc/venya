@@ -1858,6 +1858,45 @@ def _resolve_run_executor_id(args: Any) -> str | None:
     return None
 
 
+def _run_exit_code(exec_result: Any) -> int | str:
+    """The exit code ``venya run`` may return, or the sentence naming why it may not.
+
+    ``.get("exit_code", 0)`` read three different replies as one success: a reply with
+    no ``exit_code`` field, a reply whose ``exit_code`` is null, and a reply whose code
+    is real. The first two are "the executor reported nothing" — the run's outcome is
+    unknown, and an unknown outcome must not become ``$?`` 0, because the caller's next
+    action is decided by that value (#922 finding 13). A code outside 0..255 cannot
+    reach ``sys.exit`` intact either: Python masks it modulo 256 (or raises), so 256
+    would read as success. The gate therefore requires an ``int`` in 0..255 — ``bool``
+    excluded, since JSON ``true`` is not an exit code — and returns the refusal sentence
+    for everything else, naming the field and the value's class. A valid code passes
+    through untouched: the CLI never second-guesses the code the executor reported.
+    """
+    if not isinstance(exec_result, dict) or "exit_code" not in exec_result:
+        return (
+            "Error: the executor's reply carried no exit_code field; venya run will not "
+            "report an unreported code as a success — the run's outcome is unknown."
+        )
+    raw = exec_result["exit_code"]
+    if raw is None:
+        return (
+            "Error: the executor's reply carried exit_code: null; the executor reported no "
+            "code, which is not the same as reporting success — the run's outcome is unknown."
+        )
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return (
+            f"Error: exit_code in the executor's reply is {type(raw).__name__} "
+            f"({repr(raw)[:120]}), not an int in 0..255; venya run will not guess what a "
+            "non-code value meant."
+        )
+    if not 0 <= raw <= 255:
+        return (
+            f"Error: exit_code in the executor's reply is {raw}, outside 0..255; the shell "
+            "masks or rejects such a value, so venya run will not return a code it cannot carry."
+        )
+    return raw
+
+
 def cmd_run(client: APIClient, args: Any) -> int:
     """Execute a command via the executor with secret injection and output filtering.
 
@@ -1931,7 +1970,12 @@ def cmd_run(client: APIClient, args: Any) -> int:
             # cli-execution-timeout-cold-start-default.
             timeout=execution_timeout(),
         )
-        exit_code = exec_result.get("exit_code", 0)
+        exit_code = _run_exit_code(exec_result)
+        if isinstance(exit_code, str):
+            # The refusal is a CLI error in its own sentence, on the operator's channel,
+            # and it names the executor the way every failure path here does (#712 AC2).
+            print(f"{exit_code} (executor={executor_id})", file=sys.stderr)
+            return 1
         stdout = exec_result.get("stdout", "")
         stderr = exec_result.get("stderr", "")
 
