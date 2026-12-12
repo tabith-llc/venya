@@ -633,4 +633,11 @@ class Core:
                 secret.nonce,
                 secret.encrypted_value,
             )
-        return plaintext.decode("utf-8")
+        try:
+            return plaintext.decode("utf-8")
+        except UnicodeDecodeError as e:
+            # A decryptable envelope whose plaintext is not valid UTF-8 text is a
+            # decryption failure like any other: the callers' counted-failure arm
+            # sees it and the counter and audit record hear about it, instead of
+            # an unclassed escape past (CoreAccessError, DecryptionError) (#920 H4).
+            raise DecryptionError("Decryption failed: decrypted value is not valid UTF-8 (corrupted data)") from e

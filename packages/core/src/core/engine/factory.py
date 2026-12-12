@@ -113,6 +113,10 @@ class CoreFactory:
             CoreFactoryError: If KEK is not available.
         """
         backend = Backend(self._config)
+        # The configured limiter rides with the backend, so get_core() on this
+        # backend honours the same policy build() does — two paths, one
+        # configuration intake, no second resolution path (#920 H5).
+        backend._rate_limiter = self._rate_limiter
         # Backend() has already moved any raw intake into the cache and cleared
         # the intake slot. Resolve from the passphrase only when the cache is
         # still empty: bootstrap_kek() reads/creates the persisted salt (C-11)
