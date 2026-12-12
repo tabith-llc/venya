@@ -27,8 +27,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from core.iam.models import ExecutorCert, RateLimitFailure
-from sqlalchemy import create_engine, text
+from core.iam.models import ExecutorCert, RateLimitFailure, User
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -45,7 +45,18 @@ def counter_store():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _rec):
+        """#634's shape: this engine ENFORCES its foreign keys, so a cell here
+        cannot pass on a row the production database would refuse. The cert table
+        points at ``users``, which is why that table is created beside it."""
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
     RateLimitFailure.__table__.create(engine)
+    User.__table__.create(engine)
     ExecutorCert.__table__.create(engine)
     return engine, sessionmaker(bind=engine)
 
@@ -76,6 +87,12 @@ def add_cert(factory, executor_id):
     nothing else.
     """
     db = factory()
+    # The cert's foreign key, satisfied: a cert row without its user is a row
+    # production would refuse, and this engine now says so.
+    db.add(User(user_id=executor_id))
+    # Flushed on its own: the engine enforces the foreign key, and the unit of
+    # work must not order the cert ahead of the user it points at.
+    db.flush()
     db.add(
         ExecutorCert(
             executor_id=executor_id,
