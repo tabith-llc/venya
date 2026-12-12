@@ -1589,10 +1589,34 @@ def main() -> int:
 
     log_path = _install_stderr_tee()
 
-    # Import command implementations
-    from .commands import run_command
-
     try:
+        # #922 #9: the two read-local verbs dispatch from HERE, before `commands` is
+        # imported, so they complete with `venya_cli.commands` never loaded — the
+        # crypto stack a network verb is built to avoid must not be paid by a verb
+        # that reads two files on a host that cannot reach the core at all (the
+        # RF-8a / iid 882 premises the commands-side gates carry the same shape of).
+        # The implementations live in leaf modules; `commands` keeps its own
+        # read-local early returns for direct callers, and the single source of each
+        # verb's behavior is the leaf, so the two dispatch paths cannot drift.
+        if (
+            getattr(args, "command", None) == "admin"
+            and getattr(args, "admin_command", None) == "cert"
+            and getattr(args, "admin_cert_command", None) == "status"
+        ):
+            from .admin_cert_status import cmd_admin_cert_status
+
+            return cmd_admin_cert_status(args)
+        if (
+            getattr(args, "command", None) == "siem"
+            and getattr(args, "siem_command", None) == "reconcile"
+        ):
+            from .siem_reconcile import cmd_siem_reconcile
+
+            return cmd_siem_reconcile(args)
+
+        # Import command implementations
+        from .commands import run_command
+
         rc = run_command(args)
     except Exception as e:
         if args.verbose:

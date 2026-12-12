@@ -199,6 +199,7 @@ def read_side(label: str, path: str) -> Side:
     """Read one side. A directory is read as an export pack (every `*.ndjson` in it, manifest checked)."""
     side = Side(label=label, path=path)
     root = Path(path)
+    manifest_texts: dict[str, str | None] = {}
     if root.is_dir():
         try:
             files = sorted(f for f in root.glob(f"*{ROWS_SUFFIX}") if f.is_file())
@@ -209,14 +210,18 @@ def read_side(label: str, path: str) -> Side:
             side.problems.append(f"{path} is a directory with no {ROWS_SUFFIX} rows file in it")
             return side
         side.files = [str(f) for f in files]
-        _check_manifest(side, root)
+        # #922 #11: the manifest check already reads every declared rows file to
+        # count its lines; hand its texts back so the parse loop below reuses the
+        # read instead of doing it a second time.
+        manifest_texts = _check_manifest(side, root)
     elif root.is_file():
         side.files = [path]
     else:
         side.problems.append(f"{path}: no such file or directory")
         return side
     for name in side.files:
-        text = _read_text(Path(name), side)
+        # A file the manifest already read is reused; anything else is read once, here.
+        text = manifest_texts[name] if name in manifest_texts else _read_text(Path(name), side)
         if text is None:
             continue
         for lineno, line in enumerate(text.splitlines(), start=1):
@@ -248,22 +253,32 @@ def read_side(label: str, path: str) -> Side:
     return side
 
 
-def _check_manifest(side: Side, root: Path) -> None:
-    """Where a pack manifest is present, its declared row counts must agree with the bytes on disk."""
+def _check_manifest(side: Side, root: Path) -> dict[str, str | None]:
+    """Where a pack manifest is present, its declared row counts must agree with the bytes on disk.
+
+    Returns the text of every declared file it read, keyed by path (``None`` for a
+    file it could not read), so ``read_side`` reuses the read instead of performing
+    it twice (#922 #11): before, every declared file was read once to count its
+    lines and again to parse them — 2x the I/O and 2x the peak string memory of
+    the whole pack. Early returns answer ``{}``: no manifest, no files list, or an
+    unreadable manifest means nothing was read here, and the parse loop reads
+    everything once.
+    """
     manifest = root / MANIFEST_NAME
     if not manifest.is_file():
         side.notes.append("no manifest.json beside the rows: declared spans are not cross-checked")
-        return
+        return {}
     per_file_rows: dict[str, int] = {}
+    read_texts: dict[str, str | None] = {}
     try:
         doc = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         side.problems.append(f"{manifest}: unreadable manifest ({type(exc).__name__})")
-        return
+        return {}
     classes = doc.get("files") if isinstance(doc, dict) else None
     if not isinstance(classes, list):
         side.notes.append("manifest carries no `files` list: declared row counts are not cross-checked")
-        return
+        return {}
     for entry in classes:
         if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
             continue
@@ -275,6 +290,7 @@ def _check_manifest(side: Side, root: Path) -> None:
         if not isinstance(declared, int):
             continue  # a carried artifact declares no row count and may be binary: nothing to compare
         text = _read_text(located, side)
+        read_texts[str(located)] = text
         if text is None:
             continue
         rows = sum(1 for line in text.splitlines() if line.strip())
@@ -290,6 +306,7 @@ def _check_manifest(side: Side, root: Path) -> None:
                 f"{side.path}: the manifest declares {declared_pack_total} row(s) across the pack, "
                 f"the files hold {seen}"
             )
+    return read_texts
 
 
 def reconcile(claim: Side, census: Side) -> dict[str, Any]:
@@ -318,7 +335,17 @@ def reconcile(claim: Side, census: Side) -> dict[str, Any]:
     return {"state": MISMATCH, "reasons": [], "absent": absent, "id_elsewhere": id_elsewhere}
 
 
-def render(claim: Side, census: Side, verdict: dict[str, Any]) -> list[str]:
+#: The bound on the absent-pair list (#922 #12): a pack-scale mismatch — the wrong
+#: store or time window — is 10^5-10^6 pairs, and printing every one fills the
+#: terminal and `venya.log` through the tee. The first N print, then the true
+#: total, then a pointer that is REAL under the ruling pins: the iid 882 cells
+#: pin the parser surface (two inputs) and bar any setting key in this module, so
+#: the pointer names the inputs and the rule — the full list is the claim's
+#: pairs minus the census's, stable across reruns of the same inputs.
+ABSENT_LIST_BOUND = 20
+
+
+def render(claim: Side, census: Side, verdict: dict[str, Any], all_absent: bool = False) -> list[str]:
     """The report: counts, the pair list, the state word, and the sentence naming the ceiling."""
     out = ["SIEM delivery reconciliation — paired on (id, timestamp), schema §4"]
     for side in (claim, census):
@@ -341,9 +368,17 @@ def render(claim: Side, census: Side, verdict: dict[str, Any]) -> list[str]:
                 "above is inconclusive and not mismatch"
             )
     if verdict["absent"]:
-        out.append(f"  absent  {len(verdict['absent'])} pair(s) the claim carries and the census does not:")
-        for event_id, stamp in verdict["absent"]:
+        total = len(verdict["absent"])
+        out.append(f"  absent  {total} pair(s) the claim carries and the census does not:")
+        shown = verdict["absent"] if all_absent else verdict["absent"][:ABSENT_LIST_BOUND]
+        for event_id, stamp in shown:
             out.append(f"          id {event_id} at {stamp}")
+        if not all_absent and total > ABSENT_LIST_BOUND:
+            out.append(
+                f"          bound   showing the first {ABSENT_LIST_BOUND} of {total} pair(s) — "
+                "display-only: the full absent list is the claim's pairs minus the census's "
+                "(both inputs above); a rerun of the same inputs gives the same list"
+            )
     if verdict["id_elsewhere"]:
         listed = ", ".join(str(i) for i in verdict["id_elsewhere"])
         out.append(
