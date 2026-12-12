@@ -1073,3 +1073,112 @@ class TestTrustedPathPrefixBoundary:
         v = CommandValidator(policy=policy)
         valid, _reason = v.validate("/usr/bin/id --help")
         assert valid is True
+
+
+# ---------------------------------------------------------------------------
+# Strict mode rules on the wrapper chain (#919, leg 5244)
+# ---------------------------------------------------------------------------
+
+
+class TestStrictWrapperChain:
+    """Strict mode judges the chain the balanced walk resolves, not the first
+    token: an allowlisted interpreter must not carry an unlisted payload.
+    Every refusal cell here reddens when `_validate_strict` reverts to its
+    first-token shape, and the admission cells keep a strict mode that
+    refuses everything from passing."""
+
+    def test_env_allowlist_does_not_carry_a_payload(self):
+        policy = make_strict_policy(allowed_commands=["/usr/bin/env"])
+        v = CommandValidator(policy=policy)
+
+        valid, reason = v.validate("env sh -c '/opt/evil/x'")
+        assert valid is False
+        # the reason names the judged payload, not the wrapper
+        assert "/opt/evil/x" in reason
+
+    def test_shell_allowlist_does_not_carry_a_payload(self):
+        policy = make_strict_policy(allowed_commands=["/usr/bin/sh"])
+        v = CommandValidator(policy=policy)
+
+        valid, reason = v.validate("sh -c '/opt/evil/x'")
+        assert valid is False
+        assert "/opt/evil/x" in reason
+
+    def test_shell_payload_caught_by_dangerous_patterns_too(self):
+        # layering cell: this one is refused upstream by the pattern gate in
+        # both old and new shapes; the walk-level refusal is the cell above.
+        policy = make_strict_policy(allowed_commands=["/usr/bin/sh"])
+        v = CommandValidator(policy=policy)
+
+        valid, reason = v.validate("sh -c 'rm -rf /'")
+        assert valid is False
+        assert "Dangerous pattern" in reason
+
+    def test_allowlisted_binary_still_admitted(self):
+        # the admission pair: a strict mode that refuses everything fails the
+        # three cells above and is a different defect.
+        policy = make_strict_policy(allowed_commands=["/usr/bin/ls"])
+        v = CommandValidator(policy=policy)
+
+        valid, _reason = v.validate("ls -la /tmp")
+        assert valid is True
+
+    def test_sudo_with_allowlisted_payload_admitted(self):
+        policy = make_strict_policy(allowed_commands=["/usr/bin/sudo", "/usr/bin/ls"])
+        v = CommandValidator(policy=policy)
+
+        valid, _reason = v.validate("sudo /usr/bin/ls")
+        assert valid is True
+
+    def test_sudo_is_the_privilege_boundary_not_path_judged(self):
+        # decision 2, pinned: sudo/su keep their balanced-mode shape — the
+        # wrapper itself is the operator's privilege boundary and is not
+        # path-checked; the payload behind it is judged against the allowlist.
+        policy = make_strict_policy(allowed_commands=["/usr/bin/ls"])
+        v = CommandValidator(policy=policy)
+
+        valid, _reason = v.validate("sudo /usr/bin/ls")
+        assert valid is True
+        valid, reason = v.validate("sudo /opt/evil/x")
+        assert valid is False
+        assert "/opt/evil/x" in reason
+
+    def test_non_sudo_wrapper_must_be_allowlisted_as_it_is_passed(self):
+        # decision 2, pinned: env and the other walked wrappers are judged
+        # where they stand, so an allowlisted payload does not smuggle a
+        # wrapper the operator never listed.
+        policy = make_strict_policy(allowed_commands=["/usr/bin/ls"])
+        v = CommandValidator(policy=policy)
+
+        valid, reason = v.validate("env /usr/bin/ls")
+        assert valid is False
+        assert "/usr/bin/env" in reason
+
+    def test_allowlisted_wrapper_admits_only_with_allowlisted_payload(self):
+        allowed = make_strict_policy(allowed_commands=["/usr/bin/env", "/usr/bin/ls"])
+        v = CommandValidator(policy=allowed)
+        valid, _reason = v.validate("env /usr/bin/ls")
+        assert valid is True
+
+        wrapper_only = make_strict_policy(allowed_commands=["/usr/bin/env"])
+        v2 = CommandValidator(policy=wrapper_only)
+        valid, reason = v2.validate("env /usr/bin/ls")
+        assert valid is False
+        assert "/usr/bin/ls" in reason
+
+    def test_chain_deeper_than_the_bound_is_refused(self):
+        # decision 1: unjudgeable is not explicitly allowed.
+        policy = make_strict_policy(allowed_commands=["/usr/bin/env", "/usr/bin/ls"])
+        v = CommandValidator(policy=policy)
+
+        valid, reason = v.validate("env " * 12 + "/usr/bin/ls")
+        assert valid is False
+        assert "Cannot judge" in reason
+
+    def test_untokenizable_command_is_refused(self):
+        policy = make_strict_policy(allowed_commands=["/usr/bin/env"])
+        v = CommandValidator(policy=policy)
+
+        valid, reason = v.validate("env 'unbalanced")
+        assert valid is False
+        assert "Cannot judge" in reason
