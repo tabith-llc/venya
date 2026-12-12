@@ -150,3 +150,90 @@ class TestCachingChangedNoAnswer:
         assert token_binding.verify_binding_hash("executor-9", "token-value", PEPPER, None) is False
         assert token_binding.verify_binding_hash("executor-9", "token-value", PEPPER, "") is False
         assert token_binding.verify_binding_hash("executor-10", "token-value", PEPPER, bound) is False
+
+
+def _derive_independently(secret: str) -> bytes:
+    """The key HKDF produces for a secret, parameters restated here rather than
+    imported — so the replacement key a probe installs is not itself cache-produced."""
+    kdf = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=b"venya-enrollment-token-binding-v1",
+    )
+    return kdf.derive(secret.encode())
+
+
+class _TornReadProbe:
+    """Stands in for the cached tuple, and replaces the module global mid-read.
+
+    It exists to open the window the review named. In a shipped process there is one
+    secret, so a second tuple is never written and no thread can straddle the check
+    and the return; this cell therefore proves the property the cure establishes — a
+    read observes ONE tuple whole — and does not claim the shipped call graph can
+    produce the interleaving. The substitution stands in for a concurrent writer.
+    """
+
+    def __init__(self, fingerprint, key, replacement):
+        self._fingerprint = fingerprint
+        self._key = key
+        self._replacement = replacement
+        self.swapped = False
+
+    def __getitem__(self, index):
+        if index == 0:
+            value = self._fingerprint
+        elif index == 1:
+            value = self._key
+        else:
+            raise IndexError(index)
+        if index == 0 and not self.swapped:
+            # The replacement lands here: after the fingerprint check has read this
+            # tuple, before the key return loads the global again.
+            self.swapped = True
+            token_binding._BINDING_KEY = self._replacement
+        return value
+
+
+class TestTheReadObservesOneTuple:
+    """#921 leg 5313 — the read side of the cache bound to a local before the check.
+
+    RED without the binding: the fingerprint check passes against one tuple and the
+    key return loads the global again, so the caller is handed another secret's key.
+    GREEN with it: the local holds one tuple whole, old or new.
+    """
+
+    def test_a_replacement_between_the_check_and_the_return_cannot_tear_the_read(self):
+        wanted = token_binding.derive_binding_key(PEPPER)  # primes the cache
+        entry = token_binding._BINDING_KEY
+        other_key = _derive_independently(OTHER_PEPPER)  # what a concurrent caller stores
+        token_binding._BINDING_KEY = _TornReadProbe(
+            entry[0],
+            entry[1],
+            (hashlib.sha256(OTHER_PEPPER.encode()).digest(), other_key),
+        )
+
+        got = token_binding.derive_binding_key(PEPPER)
+
+        assert got == wanted, (
+            "the read tore: the check passed against one tuple and the key came from "
+            f"another (got {got.hex()[:12]}, wanted {wanted.hex()[:12]})"
+        )
+        assert got != other_key
+
+    def test_the_probe_actually_swapped_so_the_cell_is_not_vacuous(self):
+        """The control that keeps the cell above honest: if the probe never fired, a
+        green read would prove nothing. A cell that cannot fail is not a negative."""
+        wanted = token_binding.derive_binding_key(PEPPER)
+        entry = token_binding._BINDING_KEY
+        probe = _TornReadProbe(
+            entry[0],
+            entry[1],
+            (hashlib.sha256(OTHER_PEPPER.encode()).digest(), _derive_independently(OTHER_PEPPER)),
+        )
+        token_binding._BINDING_KEY = probe
+
+        token_binding.derive_binding_key(PEPPER)
+
+        assert probe.swapped is True, "the probe never fired — the cell above proved nothing"
+        assert wanted == token_binding.derive_binding_key(PEPPER)

@@ -48,8 +48,13 @@ def derive_binding_key(server_secret: str) -> bytes:
     """
     global _BINDING_KEY
     fingerprint = hashlib.sha256(server_secret.encode()).digest()
-    if _BINDING_KEY is not None and _BINDING_KEY[0] == fingerprint:
-        return _BINDING_KEY[1]
+    # Bound to a local BEFORE the check, so one read observes ONE tuple whole. Three
+    # separate global loads let a concurrent replacement land between the fingerprint
+    # check and the key return, and this caller would be handed another secret's key —
+    # the one thing the note above says never happens (#921, leg 5313).
+    entry = _BINDING_KEY
+    if entry is not None and entry[0] == fingerprint:
+        return entry[1]
     hkdf = HKDF(
         algorithm=hashes.SHA256(),
         length=32,
