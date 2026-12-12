@@ -188,8 +188,10 @@ def atomic_write_key(key_path: Path, data: bytes | memoryview) -> None:
     """Atomic at-rest key write: temp file in the same dir, fsync, 0600,
     ownership per installer precedent (inherit the current file's, else the
     directory's — the CA dirs are owned by the ``venya`` service account),
-    then os.replace. On any failure the temp file is removed and the original
-    is untouched (the byte-identity property that saved drill R6-b).
+    then os.replace and a directory fsync, so the rename itself is durable too
+    (#922 #14 — the house shape Config.save landed this cycle). On any failure
+    the temp file is removed and the original is untouched (the byte-identity
+    property that saved drill R6-b).
     """
     key_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     ensure_secret_dir(key_path.parent)
@@ -207,6 +209,13 @@ def atomic_write_key(key_path: Path, data: bytes | memoryview) -> None:
         except (PermissionError, OSError):
             pass  # best-effort: non-root cannot chown; mode+atomicity still hold
         os.replace(tmp_name, str(key_path))
+        # The rename itself is durable only once the directory's own record is
+        # fsynced (#922 #14). Same shape as Config.save in api_client.py.
+        dir_fd = os.open(key_path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
     except BaseException:
         try:
             os.unlink(tmp_name)
