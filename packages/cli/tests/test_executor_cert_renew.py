@@ -19,6 +19,7 @@ Tests cover:
 
 import json
 import os
+import ssl
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -439,9 +440,13 @@ class TestRenewHttpsRequired:
         assert result == 0
         assert mock_client.post.call_args[0][0] == "https://venya-core/api/v1/executors/register"
 
-    def test_tls_verify_false_still_allows_https(self, tmp_path, capsys):
-        """Paired control for AC3: the sanctioned knob keeps its ruled meaning on
-        the https path (unverified TLS over https), untouched by this guard."""
+    def test_tls_verify_false_is_ignored_and_the_renewal_stays_anchored(self, tmp_path, capsys):
+        """The knob's teeth, planted (refs leg 5197, ruled TLS knob (A)).
+
+        The knob no longer reaches the transport: the renewal goes out ANCHORED,
+        the refusal names the ignored value on stderr, and the old honor outcome
+        (``verify is False``) cannot occur.
+        """
         _cert_path, args = self._args(tmp_path, "https://venya-core")
 
         mock_client = _make_mock_httpx_client()
@@ -454,8 +459,12 @@ class TestRenewHttpsRequired:
             result = executor_cert_renew(args)
 
         assert result == 0
-        assert mock_ctor.call_args.kwargs["verify"] is False
-        assert "TLS verification disabled" in capsys.readouterr().err
+        verify_arg = mock_ctor.call_args.kwargs["verify"]
+        assert verify_arg is not False, "the knob was honored — verification went off"
+        assert isinstance(verify_arg, ssl.SSLContext), "the renewal did not build the anchor context"
+        err = capsys.readouterr().err
+        assert "is ignored at the executor certificate renewal" in err
+        assert "TLS verification disabled" not in err
 
 
 # ---------------------------------------------------------------------------

@@ -371,6 +371,28 @@ def _register_retry_delay(exc: httpx2.HTTPStatusError, attempt: int) -> float:
     return min(_REGISTER_RETRY_BASE_SECONDS * (2**attempt), _REGISTER_RETRY_CAP_SECONDS)
 
 
+def _refuse_tls_verify_knob(site: str) -> None:
+    """The TLS off-switch is gone from the product path (ruled, TLS knob (A)).
+
+    ``VENYA_TLS_VERIFY`` is hard-ignored with a logged refusal: verification stays
+    ON at this dial whatever the environment says — a silently disabled check is
+    never the answer, a refusal is. A dev fleet reaches its core with a real CA the
+    operator generates, named by the configured CA path (the installer copies it on
+    an installed host); there is no environment shape in which verification turns
+    off on a trust-establishment dial.
+    """
+    value = os.environ.get("VENYA_TLS_VERIFY", "").strip().lower()
+    if value and value != "true":
+        logger.warning(
+            "VENYA_TLS_VERIFY=%r is ignored at %s: TLS verification cannot be disabled "
+            "in Venya product builds — verification stays on. A dev fleet reaches its "
+            "core with a real CA the operator generates, named by the configured CA "
+            "path.",
+            value,
+            site,
+        )
+
+
 def _permanent_rejection_error(exc: httpx2.HTTPStatusError) -> RuntimeError:
     """#24: a permanent register rejection retried at systemd's 100 ms default
     burns the register rate limiter within seconds and the resulting 429 masks
@@ -597,8 +619,10 @@ class CertificateManager:
     def register(self, executor_id: str, enrollment_token: str | None = None) -> None:
         """Register executor with server, obtain signed certificate.
 
-        Always uses full TLS verification. To disable verification in
-        development, set VENYA_TLS_VERIFY=false before running.
+        Always uses full TLS verification — the verification knob is gone from the
+        product path (ruled, TLS knob (A)): ``VENYA_TLS_VERIFY`` is ignored
+        with a logged refusal, and a dev fleet reaches its core with a real CA the
+        operator generates, named by the configured CA path.
 
         Args:
             executor_id: Unique executor identifier.
@@ -690,17 +714,13 @@ class CertificateManager:
 
         url = f"{self.config.server_url}/api/v1/executors/register"
 
-        tls_verify_env = os.environ.get("VENYA_TLS_VERIFY", "")
-        if tls_verify_env == "" or tls_verify_env.lower() == "true":
-            tls_verify = True
-        elif tls_verify_env.lower() == "false":
-            tls_verify = False
-            logger.warning("VENYA_TLS_VERIFY=false — TLS verification disabled (dev only)")
-        else:
-            raise RuntimeError(f"Invalid VENYA_TLS_VERIFY value: '{tls_verify_env}'. " "Must be 'true' or 'false'.")
+        # TLS verification is not configurable (ruled, TLS knob (A)): the
+        # knob is hard-ignored with a logged refusal, and this dial always builds
+        # the anchor-pinned context shared with the identity probe.
+        _refuse_tls_verify_knob("the registration dial")
 
         # Build SSL context for TLS verification (shared with the identity probe)
-        verify_param: object = self._server_ssl_context() if tls_verify else False
+        verify_param: object = self._server_ssl_context()
 
         response: httpx2.Response | None = None
         for attempt in range(_REGISTER_RETRY_ATTEMPTS):
@@ -829,23 +849,21 @@ class CertificateManager:
         not strand a legitimately enrolled executor). Other status classes
         propagate loud via raise_for_status. Full TLS verification per house
         policy against the configured Venya anchors, same context register()
-        builds (#502); the dev-fleet ``VENYA_TLS_VERIFY=false`` knob still turns
-        it off at this site.
+        builds (#502); the ``VENYA_TLS_VERIFY`` knob is gone from the product path
+        (ruled, TLS knob (A)) — it is hard-ignored with a logged refusal at
+        this site too.
         """
         url = f"{self.config.server_url}/api/v1/heartbeat"
-        tls_verify_env = os.environ.get("VENYA_TLS_VERIFY", "")
-        verify: bool = tls_verify_env.lower() != "false"
-        if not verify:
-            logger.warning("VENYA_TLS_VERIFY=false — identity probe skips TLS verification (dev only)")
+        _refuse_tls_verify_knob("the boot identity probe")
         # Same anchor-pinned context register() uses; `verify=True` here would mean
         # "host trust store only" and ignore the Venya CA (#502).
-        probe_verify: object = self._server_ssl_context() if verify else False
+        probe_verify: object = self._server_ssl_context()
         # #565: this dial presents the executor's own client certificate and the key
         # behind it may now be an encrypted envelope. httpx's `cert=` accepts the
         # 3-tuple (cert, key, password) and hands it to load_cert_chain positionally,
         # so the passphrase rides the SAME tuple this site already used — `verify`
-        # keeps its ruled shape on both branches (an anchor context when verifying,
-        # the literal False under VENYA_TLS_VERIFY=false), and nothing is downgraded
+        # keeps its ruled shape (the anchor context; the knob is gone from the
+        # product path, ruled TLS knob (A)), and nothing is downgraded
         # to make a cell pass. When the key needs no password the 2-tuple is passed
         # UNCHANGED, so a legacy plaintext host is byte-identical to today (the
         # #502 pin on this site's cert tuple keeps holding without edits). The

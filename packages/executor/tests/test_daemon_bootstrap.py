@@ -289,8 +289,16 @@ class TestDaemonRegistrationTLSVerification:
             verify_arg = MockClient.call_args[1]["verify"]
             assert verify_arg is True or isinstance(verify_arg, ssl.SSLContext)
 
-    def test_false_disables_verification_with_warning(self, monkeypatch, caplog):
-        """VENYA_TLS_VERIFY=false disables verification and logs a warning."""
+    def test_false_knob_is_ignored_with_logged_refusal(self, monkeypatch, caplog):
+        """The knob's teeth, planted (refs leg 5197, ruled TLS knob (A)).
+
+        A production-shaped install with ``VENYA_TLS_VERIFY=false`` set must NOT
+        honor it — not warn-and-honor either. The cell pins all three halves of
+        the claim the way the leg-2422 renewal guard pins its own: the transport
+        carries the anchor context (the old honor outcome, ``verify is False``,
+        cannot occur), the refusal sentence IS logged, and the planted
+        environment value took effect on nothing.
+        """
         monkeypatch.setenv("VENYA_TLS_VERIFY", "false")
 
         success_response = MagicMock()
@@ -328,25 +336,59 @@ class TestDaemonRegistrationTLSVerification:
             cm = CertificateManager(config)
             cm.register("test-1")
 
-            assert MockClient.call_args[1]["verify"] is False
-            assert "TLS verification disabled" in caplog.text
+            verify_arg = MockClient.call_args[1]["verify"]
+            assert verify_arg is not False, "the knob was honored — verification went off"
+            assert isinstance(verify_arg, ssl.SSLContext), "the dial did not build the anchor context"
+            assert "is ignored at the registration dial" in caplog.text
+            assert "TLS verification disabled" not in caplog.text
 
-    def test_invalid_value_raises_error(self, monkeypatch):
-        """VENYA_TLS_VERIFY with invalid value raises RuntimeError."""
+    def test_invalid_value_is_ignored_too(self, monkeypatch, caplog):
+        """A disabling-or-nonsense value is hard-ignored with the refusal, never raised.
+
+        The knob means nothing now, so an invalid value cannot take the daemon
+        down and cannot disable anything: the dial proceeds on the anchor context
+        and the refusal names the value it saw.
+        """
         monkeypatch.setenv("VENYA_TLS_VERIFY", "maybe")
+
+        success_response = MagicMock()
+        success_response.json.return_value = {
+            "cert_pem": "CERT",
+            "ca_cert_pem": "CA",
+            "serial_number": "01",
+            "not_after": "2026-09-01T00:00:00+00:00",
+        }
+        success_response.raise_for_status.return_value = None
 
         with patch("executor.daemon.httpx2.Client") as MockClient, patch(
             "executor.daemon._generate_ecdsa_p256_keypair"
-        ), patch("executor.daemon._create_csr", return_value=b"CSR"):
+        ), patch("executor.daemon._create_csr", return_value=b"CSR"), patch(
+            "executor.daemon.validate_executor_certificate"
+        ), patch(
+            "executor.daemon.Path"
+        ) as MockPath, patch(
+            "executor.daemon._atomic_write"
+        ), caplog.at_level(
+            "WARNING"
+        ):
+            MockPath.return_value.write_bytes = MagicMock()
+            MockPath.return_value.exists.return_value = False
+            MockPath.return_value.chmod = MagicMock()
+            MockPath.return_value.parent = MagicMock()
+            MockPath.return_value.mkdir = MagicMock()
+
+            MockClient.return_value.__enter__.return_value = MockClient.return_value
+            MockClient.return_value.post.return_value = success_response
+
             from executor.daemon import CertificateManager
 
             config = ExecutorConfig.model_validate({"server_url": "https://core", "executor_id": "test-1"})
             cm = CertificateManager(config)
+            cm.register("test-1")
 
-            with pytest.raises(RuntimeError, match="Invalid VENYA_TLS_VERIFY"):
-                cm.register("test-1")
-
-            MockClient.assert_not_called()
+            MockClient.assert_called_once()
+            assert MockClient.call_args[1]["verify"] is not False
+            assert "is ignored at the registration dial" in caplog.text
 
     def test_no_fallback_on_tls_error_with_verification(self, monkeypatch):
         """Daemon fails securely on TLS error when VENYA_TLS_VERIFY=true."""
@@ -385,8 +427,10 @@ class TestDaemonRegistrationTLSVerification:
             assert verify_arg is True or isinstance(verify_arg, ssl.SSLContext)
             assert MockClient.call_args[1]["timeout"] == 30.0
 
-    def test_network_error_re_raises_when_verification_disabled(self, monkeypatch):
-        """Daemon re-raises ConnectError when VENYA_TLS_VERIFY=false and connection fails."""
+    def test_network_error_re_raises_with_verification_on_regardless_of_knob(self, monkeypatch):
+        """Daemon re-raises ConnectError when the connection fails — and the knob
+        being set to false changes nothing about it (refs leg 5197, ruled TLS knob
+        (A)): the transport still carries the anchor context."""
         monkeypatch.setenv("VENYA_TLS_VERIFY", "false")
 
         network_error = httpx2.ConnectError("Connection refused")
@@ -412,7 +456,8 @@ class TestDaemonRegistrationTLSVerification:
                 cm.register("test-1")
 
             verify_arg = MockClient.call_args[1]["verify"]
-            assert verify_arg is False
+            assert verify_arg is not False, "the knob was honored — verification went off"
+            assert isinstance(verify_arg, ssl.SSLContext), "the dial did not build the anchor context"
             assert MockClient.call_args[1]["timeout"] == 30.0
 
     def test_uses_throwaway_not_self_client(self):

@@ -29,9 +29,10 @@ constructor seam, the same close #530/#533/#536 landed on the CLI bearer dial an
 ceremony dial: no trust default, and a refusal that names ``VENYA_CA_CERT`` before any transport
 exists.
 
-#540's ruled alpha debug escape (``VENYA_TLS_VERIFY=false`` → ``False``, with its warning) is a
-DIFFERENT posture and stays exactly as it ships: this file asserts that ``False`` still passes
-through unchanged, it does not touch the escape.
+#540's ruled alpha debug escape is GONE from the product path (ruled, TLS knob (A), leg 5197):
+``VENYA_TLS_VERIFY=false`` no longer reaches ``False``, and the constructor refuses ``False`` like
+any other unanchored value. This file now asserts that close — the escape's teeth are planted as
+a paired negative, not preserved as a posture.
 
 R9 RE-PASS (decisions.md 135337e): the mechanism quoted above is
 DEVELOPER evidence, not operator wording. The refusal sentence itself now names no mechanism —
@@ -48,7 +49,6 @@ import inspect
 import json
 import os
 import ssl
-import warnings
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -100,30 +100,34 @@ def test_ca_path_reaches_the_transport(tmp_path: Path) -> None:
     )
 
 
-def test_alpha_debug_escape_still_passes_through_false(tmp_path: Path) -> None:
-    """#540's posture is UNCHANGED: exactly ``False`` still reaches the transport.
+def test_false_escape_is_refused_and_no_transport_exists(tmp_path: Path) -> None:
+    """The knob's teeth, planted (refs leg 5197, ruled TLS knob (A)).
 
-    The ruled alpha debug escape is a caller naming the escape, not a silent default — so this
-    cell asserts the close left it alone (no refusal, no rewrite), and that the startup resolver
-    still returns ``False`` with its warning.
+    The escape is gone from the product path: ``False`` is refused before any transport
+    exists like any other unanchored value, and the startup resolver with
+    ``VENYA_TLS_VERIFY=false`` set and no CA names the ignored knob and REFUSES — it no
+    longer returns ``False`` with a warning. A production-shaped install with the knob
+    set must not honor it, and must not warn-and-honor either.
     """
     spy = _spy_transport()
     with patch("venya_mcp.client.httpx2.AsyncClient", spy):
-        VenyaClient(_config(tmp_path), verify=False)
+        with pytest.raises(RuntimeError) as excinfo:
+            VenyaClient(_config(tmp_path), verify=False)
 
-    assert spy.call_count == 1, "verify=False stopped constructing the transport — #540 moved"
-    assert (
-        spy.call_args.kwargs["verify"] is False
-    ), f"the escape now reaches the transport as {spy.call_args.kwargs['verify']!r}, not False"
+    assert spy.call_count == 0, (
+        f"verify=False still constructs a transport ({spy.call_count} call(s)) — the escape "
+        "is gone from the product path (ruled, TLS knob (A))"
+    )
+    message = str(excinfo.value)
+    assert "VENYA_CA_CERT" in message, f"the refusal must name the CA env var, got: {message}"
+    assert ANCHORED_ONLY_REFUSAL in message, f"the refusal drifted from the shipped wording: {message}"
 
     with patch.dict(os.environ, {"VENYA_TLS_VERIFY": "false"}, clear=True):
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            resolved = _bootstrap_tls_verify()
-    assert resolved is False, f"the startup escape returned {resolved!r}, not False"
-    assert any(
-        "TLS verification is disabled" in str(w.message) for w in caught
-    ), "the escape's warning path changed — #540's posture is hands-off and must still warn"
+        with pytest.raises(RuntimeError) as resolver_error:
+            _bootstrap_tls_verify()
+    assert "VENYA_TLS_VERIFY is ignored" in str(
+        resolver_error.value
+    ), f"the resolver no longer names the ignored knob: {resolver_error.value}"
 
 
 # --- negative halves: a host-store-shaped value is refused, and nothing dials ---
@@ -192,7 +196,8 @@ def test_constructor_carries_no_trust_default() -> None:
 def test_a_hand_built_ssl_context_is_refused_too(tmp_path: Path) -> None:
     """Third negative shape: an ``ssl.SSLContext`` is not the seam's contract.
 
-    The narrow surface this leg ships is "name the Venya CA bundle, or the ruled ``False``". A
+    The narrow surface this leg ships is "name the Venya CA bundle" — the ``False`` escape is
+    gone (ruled, TLS knob (A)). A
     context object would be anchored only if its caller loaded the right CA, and nothing at this
     seam can see that — so it is refused rather than trusted by shape. No shipped site passes one
     (``build_client`` passes the ``bool | str`` from ``_bootstrap_tls_verify``), so this is a wall,

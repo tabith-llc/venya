@@ -34,6 +34,7 @@ from .api_client import (
     cli_version,
     default_config_file,
     execution_timeout,
+    tls_verify_knob_refusal,
     version_tuple,
 )
 from .at_rest_key import (
@@ -4255,32 +4256,27 @@ def executor_cert_renew(args: Any) -> int:
 
     # #507: the trust anchor for both calls below is RESOLVED, never guessed from
     # the leaf's directory, and it is resolved BEFORE any transport object exists.
-    # The knob keeps its ruled meaning (distrust this certificate over https), so
-    # the anchor is only needed on the verifying branch — the knob is not a way
-    # back into plaintext (#506) and not a way back into an unanchored context.
-    tls_verify_env = os.environ.get("VENYA_TLS_VERIFY", "")
-    tls_verify = tls_verify_env.lower() != "false"
+    # The TLS knob is gone from the product path (ruled, TLS knob (A)): it
+    # is hard-ignored with a refusal sentence on stderr, and the anchor is always
+    # resolved — the knob is not a way back into plaintext (#506) and not a way
+    # back into an unanchored context.
+    knob_refusal = tls_verify_knob_refusal("the executor certificate renewal")
+    if knob_refusal:
+        print(knob_refusal, file=sys.stderr)
     verify_cafile = ""
-    if not tls_verify:
-        print("WARNING: VENYA_TLS_VERIFY=false — TLS verification disabled (dev only)", file=sys.stderr)
-    else:
-        try:
-            verify_cafile = _executor_verify_cafile(args, cert_path, purpose="the executor certificate renewal")
-        except APIClientError as e:
-            print(f"Error: {e}", file=sys.stderr)
-            return 1
+    try:
+        verify_cafile = _executor_verify_cafile(args, cert_path, purpose="the executor certificate renewal")
+    except APIClientError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
 
     try:
         print("Submitting renewal request via mTLS...")
-        ssl_ctx = (
-            _build_ssl_context(
-                cafile=verify_cafile,
-                certfile=cert_path,
-                keyfile=key_path,
-                key_password=ssl_password_callback(),
-            )
-            if tls_verify
-            else False
+        ssl_ctx = _build_ssl_context(
+            cafile=verify_cafile,
+            certfile=cert_path,
+            keyfile=key_path,
+            key_password=ssl_password_callback(),
         )
         with httpx2.Client(
             verify=ssl_ctx,
@@ -4418,15 +4414,13 @@ def executor_cert_renew(args: Any) -> int:
     # Verify auth with revocation list
     try:
         print("Verifying authentication...")
-        ssl_ctx = (
-            _build_ssl_context(
-                cafile=verify_cafile,
-                certfile=cert_path,
-                keyfile=key_path,
-                key_password=ssl_password_callback(),
-            )
-            if tls_verify
-            else False
+        # Same anchor as the renewal POST above — the knob is gone from the product
+        # path (ruled, TLS knob (A)), so this build is unconditional too.
+        ssl_ctx = _build_ssl_context(
+            cafile=verify_cafile,
+            certfile=cert_path,
+            keyfile=key_path,
+            key_password=ssl_password_callback(),
         )
         with httpx2.Client(
             verify=ssl_ctx,

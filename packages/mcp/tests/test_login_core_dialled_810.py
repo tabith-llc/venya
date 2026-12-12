@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import certifi
 from venya_mcp.client import VenyaClient
 from venya_mcp.config import MCPConfig
 
@@ -47,7 +48,7 @@ class TestFreshStartDialsPersistedCore:
         cfg = MCPConfig(_config_file(tmp_path, LOGIN_WRITES))
         assert cfg.server_url == CORE
         assert cfg.disk_server_url == CORE
-        client = VenyaClient(cfg, verify=False)
+        client = VenyaClient(cfg, verify=certifi.where())
         assert client._access_token == TOKEN  # the construction read holds the login's bearer
         assert client.config.server_url == CORE  # and it rides to the named core, not the default
 
