@@ -16,7 +16,7 @@ from sqlalchemy import or_, text
 
 from ..iam.models import Role, Secret, SecretRole, SessionSecret
 from .backend import Backend, ensure_kek_sentinel
-from .encryption import DecryptionError
+from .encryption import DecryptionError, KeyDerivationError
 from .encryption import decrypt_secret as _decrypt_secret_impl
 from .rate_limiter import RateLimiter
 
@@ -627,12 +627,26 @@ class Core:
         kek_cache = self._require_kek()
 
         with kek_cache.view() as kek:
-            plaintext = _decrypt_secret_impl(
-                kek,
-                secret.wrapped_dek,
-                secret.nonce,
-                secret.encrypted_value,
-            )
+            try:
+                plaintext = _decrypt_secret_impl(
+                    kek,
+                    secret.wrapped_dek,
+                    secret.nonce,
+                    secret.encrypted_value,
+                )
+            except KeyDerivationError as e:
+                # The same fold as the decode below, one call deeper. The unwrap
+                # path refuses a key envelope of the wrong length with a
+                # KeyDerivationError, which is an EncryptionError and so neither
+                # member of the callers' (CoreAccessError, DecryptionError) arm:
+                # it escaped past the counter and the audit record uncounted. A
+                # stored envelope of the wrong size is corrupt data like any other
+                # decrypt failure, so the callers' arm sees it and the counter and
+                # audit record hear about it (#920 F1). The refusal is the house
+                # class and the original rides along as the cause.
+                raise DecryptionError(
+                    "Decryption failed: the stored key envelope is not usable (corrupted data)"
+                ) from e
         try:
             return plaintext.decode("utf-8")
         except UnicodeDecodeError as e:
