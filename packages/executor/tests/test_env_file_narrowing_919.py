@@ -20,7 +20,10 @@ read exactly as before).
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -28,6 +31,11 @@ import pytest
 from executor.config import ExecutorConfig, _executor_env_file_path
 
 _SENTINEL_CORE = "https://planted-core.invalid"
+
+#: The environment the module under test was imported under. ``env_file`` is resolved
+#: when the class is built, so the tie cell has to compare against THAT environment,
+#: not the one this suite happens to run in.
+_IMPORT_TIME_ENV_DIR = os.environ.get("VENYA_ENV_DIR")
 
 
 def _plant_env_file(directory: Path) -> Path:
@@ -78,6 +86,62 @@ def test_the_default_directory_is_the_installer_config_home() -> None:
 def test_the_declared_directory_override_moves_the_door(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("VENYA_ENV_DIR", str(tmp_path))
     assert _executor_env_file_path() == str(tmp_path / ".env")
+
+
+def test_the_class_door_is_the_resolver_and_not_a_copy_of_it(monkeypatch) -> None:
+    """The tie: the class-level ``env_file`` IS ``_executor_env_file_path()``, measured
+    under the environment the class was imported in.
+
+    What this catches: a door that stops being the resolver's answer — a literal, a
+    different default, a second spelling of the same idea. What it does NOT catch on its
+    own is a literal equal to the default value, which is why the set-shaped cell below
+    carries the load; the two together are the pair.
+    """
+    if _IMPORT_TIME_ENV_DIR is None:
+        monkeypatch.delenv("VENYA_ENV_DIR", raising=False)
+    else:
+        monkeypatch.setenv("VENYA_ENV_DIR", _IMPORT_TIME_ENV_DIR)
+
+    assert ExecutorConfig.model_config["env_file"] == _executor_env_file_path(), (
+        "the class door has come untethered from the resolver: door is "
+        f"{ExecutorConfig.model_config['env_file']!r}, the resolver answers "
+        f"{_executor_env_file_path()!r} for the same environment"
+    )
+
+
+def test_the_declared_directory_redirects_the_class_door_end_to_end(tmp_path: Path) -> None:
+    """The override is alive at the CLASS door, not only in the helper.
+
+    A fresh interpreter — the only place a class-level ``env_file`` can be re-resolved —
+    starts with ``VENYA_ENV_DIR`` pointing at a temp directory holding the planted file.
+    Both readings come from that interpreter: the door it built, and the config the door
+    fed. A literal ``env_file`` fails both: the door stays at ``/etc/venya/.env`` and the
+    planted file is never read, so ``server_url`` keeps its field default.
+    """
+    _plant_env_file(tmp_path)
+
+    env = {name: value for name, value in os.environ.items() if not name.startswith("VENYA_")}
+    env["VENYA_ENV_DIR"] = str(tmp_path)
+    probe = (
+        "import json;"
+        "from executor.config import ExecutorConfig;"
+        "print(json.dumps([ExecutorConfig.model_config['env_file'],"
+        " ExecutorConfig().server_url]))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 0, f"the probe interpreter failed: {result.stderr[-400:]}"
+    door, server_url = json.loads(result.stdout)
+
+    assert door == str(tmp_path / ".env"), f"VENYA_ENV_DIR did not move the class door: the door is {door!r}"
+    assert server_url == _SENTINEL_CORE, f"the class door did not feed the planted file: server_url is {server_url!r}"
 
 
 def test_an_env_file_in_the_declared_directory_is_read(tmp_path: Path) -> None:
