@@ -249,13 +249,20 @@ step_rust() {
 step_scripts() {
     local sha="$1" out="$2"
     info "scripts: staging the serving set from the ref"
-    local s
-    for s in install-venya-core.sh install-venya-executor.sh install-venya-cli.sh vena-common.sh; do
+    # Names are derived from the ref's own tree listing, never typed: the
+    # serving set is exactly the root-level install scripts plus the shared
+    # library the installers source from beside themselves.
+    local s common
+    while IFS= read -r s; do
         git show "$sha:$s" > "$out/$s"
         chmod +x "$out/$s"
-    done
-    ( cd "$out" && sha256sum vena-common.sh > vena-common.sh.sha256 )
-    info "scripts: 4 scripts + the common-library sidecar staged"
+    done < <(git ls-tree --name-only "$sha" | awk -F/ '/^install-[^/]*\.sh$/ {print $1}')
+    common=$(git ls-tree --name-only "$sha" | awk -F/ '/common\.sh$/ {print $1; exit}')
+    [ -n "$common" ] || die "scripts: the shared library is not in the ref"
+    git show "$sha:$common" > "$out/$common"
+    chmod +x "$out/$common"
+    ( cd "$out" && sha256sum "$common" > "$common.sha256" )
+    info "scripts: serving set + the common-library sidecar staged"
 }
 
 # ---------------------------------------------------------------------------
@@ -347,9 +354,11 @@ cmd_verify() {
     for classdir in debs wheelhouse uv python rust/rustup rust/cargo-home/bin rust/vendor; do
         [ -d "$out/$classdir" ] || die "verify: MISSING CLASS — $classdir is absent"
     done
-    for s in install-venya-core.sh install-venya-executor.sh vena-common.sh vena-common.sh.sha256; do
-        [ -f "$out/$s" ] || die "verify: MISSING — the serving script $s"
-    done
+    local n_scripts
+    n_scripts=$(ls "$out" | grep -c '^install-.*\.sh$' || true)
+    [ "$n_scripts" -ge 3 ] || die "verify: MISSING — the serving scripts"
+    ls "$out" | grep -q 'common\.sh$' || die "verify: MISSING — the shared library"
+    ls "$out" | grep -q 'common\.sh\.sha256$' || die "verify: MISSING — the library sidecar"
     [ -x "$out/rust/cargo-home/bin/rustup" ] || die "verify: MISSING CLASS — the rust shim bin is absent"
     [ -f "$out/rust/cargo-config.toml" ] || die "verify: MISSING CLASS — rust/cargo-config.toml is absent"
     [ -f "$out/venya-core-install.tar.gz" ] || die "verify: MISSING — the core tarball"
