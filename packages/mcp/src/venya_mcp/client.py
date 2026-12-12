@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import shlex
 import warnings
 from pathlib import Path
@@ -60,6 +61,47 @@ class ExecutionAbandonedError(Exception):
             f"session id is {session_id} — ask get_session_status with it before "
             "rerunning anything, and never rerun a write on an unknown outcome."
         )
+
+
+#: The product's own grammar for the two ids that ride a URL path (#923, finding M-2).
+#: The executor id carries the SAME shape the CLI's ``validate_executor_id`` and the
+#: executor config's own validation enforce (``packages/cli/src/venya_cli/executor_id.py``;
+#: ``packages/executor/src/executor/config.py``) — deliberately copied, because this
+#: package declares no dependency on venya-cli (the same arrangement ``config.py``'s
+#: ``_https_refusal`` copy makes). The session id is the uuid4 the server issues
+#: (``packages/server/src/server/routes/executors.py``: "Session ids are uuid4").
+#: REFUSAL is the chosen shape, not percent-encoding: encoding would let a traversal
+#: ride as literal segments and would still leave the dialed endpoint diverging from
+#: the tool name the model invoked, so the tool surface refuses an id that cannot be
+#: a product id — on the same ValueError channel the argv split already uses.
+_EXECUTOR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$")
+_SESSION_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _require_path_id(value: object, *, kind: str) -> str:
+    """Refuse an id that cannot be a product id BEFORE it enters a URL path.
+
+    Both URL-path sites in this module carry a model-supplied id (``run_command``'
+    ``executor_id``, ``get_session_status``'``session_id``); an id carrying a path
+    separator, a dot run or an encoding escape would otherwise ride into the request
+    path raw and re-aim the dial at an endpoint the tool name does not name (the
+    pre-fix control for that is the leg-5206 report's record). The refusal names the
+    kind and the grammar; the value is echoed back to the caller that supplied it —
+    the same channel the shlex refusal uses, which carries the caller's own command
+    text. A well-formed id is returned unchanged and the call proceeds exactly as
+    before.
+    """
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{kind} must be a non-empty string")
+    pattern = _EXECUTOR_ID_RE if kind == "executor_id" else _SESSION_ID_RE
+    if not pattern.match(value):
+        raise ValueError(
+            f"{kind} {value!r} is not a valid {kind} — it must match {pattern.pattern}. "
+            "The id is interpolated into the request path, so only the product's own "
+            "grammar is accepted: a path separator, a dot, or an encoding escape is "
+            "refused here, before any request leaves this process."
+        )
+    return value
 
 
 class SessionExpiredError(Exception):
@@ -576,6 +618,12 @@ class VenyaClient:
 
         If secret_keys is empty, step 1 creates a session with no secrets.
         """
+        # #923 (finding M-2): the executor id rides into the execute URL's path —
+        # validated BEFORE the session POST, the same discipline #415 gave the argv
+        # split: a command that cannot even name its target must not churn a session
+        # row that then waits on TTL reap.
+        _require_path_id(executor_id, kind="executor_id")
+
         # Parse argv BEFORE the session POST (ticket mcp-session-created-before-
         # argv-parse #415): an unparseable command must not churn a secret-bound
         # session row that then waits on TTL reap. The shlex split needs no
@@ -660,4 +708,8 @@ class VenyaClient:
         first). Stage and liveness only: the answer never carries command text
         or output. Unknown and not-yours ids answer 404.
         """
+        # #923 (finding M-2): the id rides into the URL path — refused here, before
+        # any request leaves this process, on the same grammar every other site of
+        # this module's id input uses.
+        _require_path_id(session_id, kind="session_id")
         return await self._request("GET", f"/api/v1/executors/sessions/{session_id}/status")

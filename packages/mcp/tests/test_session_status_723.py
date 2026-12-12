@@ -29,7 +29,7 @@ import pytest
 from venya_mcp import server as server_mod
 from venya_mcp.client import ExecutionAbandonedError, VenyaAPIError, VenyaClient
 
-SID = "s-723-test"
+SID = "0f9c2a1e-7b4d-4c8a-9e2f-1a2b3c4d5e6f"  # the product grammar: the server issues uuid4 session ids
 
 
 def _client_with_script(*steps):
