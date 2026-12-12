@@ -55,9 +55,37 @@ ASKPASS_HELPER_PATH = "/usr/local/bin/venya-askpass"
 
 #: Where an injected secret appears INSIDE the sandbox. The last component is the
 #: secret's DECIMAL database primary key, never its key name — the accept set below
-#: is built from `str()` of an Integer PK, so a name-shaped target can never validate
-#: (ticket redirect-target-refusal-names-index-and-bound #732).
+#: is built from ids the boundary itself validates (decimal Integer PK or an
+#: ASCII-digit string), so a name-shaped target can never validate and never reach
+#: the renderer (ticket redirect-target-refusal-names-index-and-bound #732;
+#: boundary enforcement added by #924 C1 — the safety premise used to be a CALLER
+#: guarantee the signature did not enforce).
 CONTAINER_SECRET_DIR = "/run/secrets/venya"  # nosec
+
+
+def _canonical_secret_id(secret_id: str | int) -> str:
+    """One id, one safe shape: the decimal PK as its canonical string.
+
+    The boundary, not the caller: a bool (renders "True" — a name, not a PK) or any
+    non-str/int id raises `TypeError`; a negative int or a string that is not ASCII
+    digits raises `ValueError`. Either way the id never reaches `render_command`, so
+    it can never be emitted RAW into the ``sh -c`` payload. A digit STRING is admitted
+    because shipped callers and cells pass one (executor pipeline test `{"1"}`); it
+    renders identically to the int, so the accept set is unchanged.
+    """
+    if isinstance(secret_id, bool):
+        raise TypeError(f"secret id must be a decimal PK, not a bool: {secret_id!r}")
+    if isinstance(secret_id, int):
+        if secret_id < 0:
+            raise ValueError(f"secret id must be a non-negative decimal PK: {secret_id!r}")
+        return str(secret_id)
+    if isinstance(secret_id, str):
+        # isascii() first: the Arabic-Indic digit form passes .isdigit() and would
+        # render non-PK bytes.
+        if secret_id.isascii() and secret_id.isdigit():
+            return secret_id
+        raise ValueError(f"secret id must be a decimal PK, never a name or shell text: {secret_id!r}")
+    raise TypeError(f"secret id must be a decimal PK, not a {type(secret_id).__name__}: {secret_id!r}")
 
 
 def bound_secret_paths(secret_ids: Iterable[str | int]) -> frozenset[str]:
@@ -67,8 +95,14 @@ def bound_secret_paths(secret_ids: Iterable[str | int]) -> frozenset[str]:
     derive their allowed set HERE, so the gate's acceptance decision and every stored
     rendering of the same run compute no result but the identical ruled one (#374
     ALIGN, #733).
+
+    Every id passes `_canonical_secret_id` FIRST (#924 C1): a non-decimal id raises
+    and is never rendered — the safe shape is the only shape the contract admits,
+    which is the contract package's whole job. A type change inside the frozen
+    models' HELPER surface, not a wire-field change: the models on the wire are
+    untouched and both ends still parse the same payload.
     """
-    return frozenset(f"{CONTAINER_SECRET_DIR}/{secret_id}" for secret_id in secret_ids)
+    return frozenset(f"{CONTAINER_SECRET_DIR}/{_canonical_secret_id(secret_id)}" for secret_id in secret_ids)
 
 
 def redirect_pair(command: list[str], i: int, allowed_redirect_paths: frozenset[str]) -> bool:

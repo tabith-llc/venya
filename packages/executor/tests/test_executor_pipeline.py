@@ -57,7 +57,13 @@ def mock_http_client() -> httpx2.Client:
 
 
 def _make_secret(secret_id: str, value: bytes, wrapped: bool = True) -> dict:
-    """Create a secret dict for testing."""
+    """Create a secret dict for testing.
+
+    `secret_id` is a DECIMAL string: the shape the wire model enforces
+    (RelaySecret.secret_id is an Integer PK) and the only shape the #924 C1
+    boundary in bound_secret_paths admits — name-shaped ids never reach a
+    production execute().
+    """
     from executor.injector import wrap_with_sentinel
 
     secret = {"secret_id": secret_id, "value": value}
@@ -131,7 +137,7 @@ class TestExecute:
 
     def test_execute_valid_command_succeeds(self, executor: Executor):
         """Valid command executes and returns result."""
-        result = executor.execute(["/usr/bin/echo", "hello"], [_make_secret("s1", b"secret-value")])
+        result = executor.execute(["/usr/bin/echo", "hello"], [_make_secret("1", b"secret-value")])
 
         assert isinstance(result, CommandResult)
         assert result.exit_code == 0
@@ -140,7 +146,7 @@ class TestExecute:
     def test_execute_rejects_invalid_command(self, executor: Executor):
         """Invalid command raises ValueError."""
         with pytest.raises(ValueError, match="Command rejected"):
-            executor.execute(["rm", "-rf", "/"], [_make_secret("s1", b"secret")])
+            executor.execute(["rm", "-rf", "/"], [_make_secret("1", b"secret")])
 
     def test_execute_validates_command_first(self, executor: Executor):
         """Validation happens before injection preparation."""
@@ -148,11 +154,11 @@ class TestExecute:
         # to a pattern the default set still carries; the cell's point — the
         # policy gate runs before injection preparation — is unchanged.
         with pytest.raises(ValueError, match="Command rejected"):
-            executor.execute(["dd", "if=/dev/zero", "of=/dev/sda"], [_make_secret("s1", b"secret")])
+            executor.execute(["dd", "if=/dev/zero", "of=/dev/sda"], [_make_secret("1", b"secret")])
 
     def test_execute_cleanup_runs_even_on_error(self, executor: Executor):
         """Cleanup runs even if command fails."""
-        secrets = [_make_secret("s1", b"secret")]
+        secrets = [_make_secret("1", b"secret")]
 
         # This will fail validation, but cleanup should still be attempted
         with pytest.raises(ValueError):
@@ -162,7 +168,7 @@ class TestExecute:
         """revoke_tokens is called after execution."""
         executor.http_client = mock_http_client
 
-        secrets = [_make_secret("db-pass", b"password123")]
+        secrets = [_make_secret("7", b"password123")]
 
         executor.execute(["/usr/bin/echo", "test"], secrets)
 
@@ -170,14 +176,14 @@ class TestExecute:
         assert mock_http_client.post.call_count == 1
         revoke_call = mock_http_client.post.call_args_list[0]
         assert "/api/v1/sessions/test-session-123/secrets/revoke" in revoke_call[0][0]
-        assert "db-pass" in revoke_call[1]["json"]["secret_ids"]
+        assert "7" in revoke_call[1]["json"]["secret_ids"]
 
     def test_execute_multiple_secrets(self, executor: Executor):
         """Multiple secrets are all injected and cleaned up."""
         secrets = [
-            _make_secret("s1", b"one"),
-            _make_secret("s2", b"two"),
-            _make_secret("s3", b"three"),
+            _make_secret("1", b"one"),
+            _make_secret("2", b"two"),
+            _make_secret("3", b"three"),
         ]
 
         result = executor.execute(["/usr/bin/echo", "done"], secrets)
@@ -1123,7 +1129,7 @@ class TestStructuralGate:
         audit = MagicMock()
         ex, strategy = self._executor(audit=audit)
         with pytest.raises(ValueError, match=r"Command rejected: Argument \d+ .*metacharacter"):
-            ex.execute(["/usr/bin/echo", elem], [{"secret_id": "00000000-0000-0000-0000-000000000001"}])
+            ex.execute(["/usr/bin/echo", elem], [{"secret_id": "1"}])
         strategy.create_sandbox.assert_not_called()
         strategy.execute_command.assert_not_called()
         audit.emit.assert_called_once()
