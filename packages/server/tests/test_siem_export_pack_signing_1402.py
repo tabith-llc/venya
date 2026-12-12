@@ -116,6 +116,13 @@ class _FakeSession:
         self.commits = 0
         self.commit_snapshots: list[int] = []
 
+    def get_bind(self):
+        # #921 H3: bounded_read refuses a bind that cannot answer its dialect — the stub
+        # answers the way a real unit-suite session answers: SQLite, the inert clean
+        # negative, which changes nothing these cells assert (a fixture session cannot
+        # hold a lock; the lock claims in this file are source-level proof, :389).
+        return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
+
     def query(self, _model):
         self.statements += 1
         return self
