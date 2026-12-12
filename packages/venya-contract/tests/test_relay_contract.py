@@ -25,7 +25,14 @@ import json
 
 import pytest
 from pydantic import ValidationError
-from venya_contract import ASKPASS_HELPER_PATH, RelayEnvVar, RelayRequest, RelayResponse, RelaySecret
+from venya_contract import (
+    ASKPASS_HELPER_PATH,
+    RelayEnvVar,
+    RelayRequest,
+    RelayResponse,
+    RelaySecret,
+    redirect_pair,
+)
 
 
 def test_identity_server_and_executor_share_the_same_model_objects():
@@ -154,6 +161,33 @@ def test_env_var_name_pattern_pinned():
 def test_env_var_forbids_extra_field():
     with pytest.raises(ValidationError):
         RelayEnvVar(var_name="A", literal_value="x", surprise=1)
+
+
+@pytest.mark.parametrize("bad", ["a\nb", "a\rb", "a\0b", "\n", "\r", "\0"],
+                         ids=["lf-in-value", "cr-in-value", "nul-in-value", "lf-only", "cr-only", "nul-only"])
+def test_env_var_literal_value_rejects_line_breakers(bad):
+    """#924 C2: the env-file format is line-based, so CR/LF/NUL in the wire-side
+    literal value would forge extra env-file lines. The contract refuses them;
+    the executor's downstream check stays as defense in depth."""
+    with pytest.raises(ValidationError):
+        RelayEnvVar(var_name="A", literal_value=bad)
+
+
+def test_env_var_literal_value_accepts_plain():
+    """Positive half of #924 C2: a normal value still parses."""
+    RelayEnvVar(var_name="A", literal_value="plain value")
+
+
+def test_redirect_pair_out_of_range_returns_false():
+    """#924 C5: the public helper is total — an index outside the list refuses
+    with False, never IndexError. The in-range pair still rules the same."""
+    allowed = frozenset({"/run/secrets/venya/7"})
+    assert redirect_pair(["echo", "hi"], 5, allowed) is False
+    assert redirect_pair(["echo", "hi"], -1, allowed) is False
+    assert redirect_pair([], 0, allowed) is False
+    # Positive half: an in-range pair still works, unchanged.
+    assert redirect_pair(["sh", "<", "/run/secrets/venya/7"], 1, allowed) is True
+    assert redirect_pair(["sh", "<", "/unbound/path"], 1, allowed) is False
 
 
 def test_request_round_trip_with_env():
