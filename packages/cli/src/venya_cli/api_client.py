@@ -193,9 +193,13 @@ def config_source_problem(config_file: Path) -> str | None:
         cause = "is not a regular file"
     else:
         try:
-            json.loads(config_file.read_text())
+            json.loads(config_file.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             cause = "is not valid JSON"
+        except UnicodeDecodeError:
+            # `UnicodeDecodeError` is a `ValueError`, so it is in neither member of the pair below;
+            # one invalid byte in an otherwise valid config lands here and says so.
+            cause = "is not valid UTF-8 text"
         except OSError as e:
             cause = f"could not be read ({e.strerror or type(e).__name__})"
         else:
@@ -697,8 +701,11 @@ class Config:
         """Load config from disk, and record why it yielded nothing."""
         if self.config_file.exists():
             try:
-                loaded = json.loads(self.config_file.read_text())
-            except (json.JSONDecodeError, OSError):
+                loaded = json.loads(self.config_file.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+                # The third member is the one that matters most: `UnicodeDecodeError` is a
+                # `ValueError`, so a single invalid byte used to escape this guard and take the
+                # whole #810 preservation path down with it (#922).
                 self._data = {}
                 self.damaged_bytes = True
             else:
