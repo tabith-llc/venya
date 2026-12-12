@@ -25,10 +25,10 @@ from pathlib import Path
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from core.iam.models import AgentCredential, Base, Session, User
+from core.iam.models import Agent, AgentCredential, Base, Session, User
 from core.iam.session_manager import SessionConfig, SessionManager
 from core.iam.token_hash import hash_token
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.orm import sessionmaker
 
 _MIGRATION_PATH = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "048_bearer_token_hashing_920.py"
@@ -40,6 +40,15 @@ OTHER_BEARER = "another-plain-bearer-abc"
 @pytest.fixture()
 def db():
     engine = create_engine("sqlite://")
+
+    # #634: sqlite enforces FKs only when the connection asks; install the named
+    # enforcement listener (shape: test_secret_delete_fk.py) so this engine is not blind.
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine)()
     try:
@@ -72,6 +81,25 @@ class TestTheStoredColumnIsNotTheBearer:
                 assert access_token.token not in value
 
     def test_issued_agent_credential_column_holds_the_hash(self, db):
+        # #634: the db fixture enforces FKs, so plant the two prerequisites this
+        # cell's own rows reference — a User for Session.user_id and an Agent for
+        # AgentCredential.agent_pk. The agent FK targets users.user_id, a unique
+        # non-primary-key column the unit of work cannot order by PK dependency,
+        # so the grantor is flushed in its own pass first (shape: the 045 registry
+        # fixture's _seed_grantor). The prerequisites add no AgentCredential row,
+        # so the cell's own query and assertions below are unchanged.
+        db.add(User(user_id="u1", status="active"))
+        db.flush()
+        db.add(
+            Agent(
+                agent_id="agent-prereq-920",
+                agent_name="prerequisite-agent",
+                grantor_user_id="u1",
+                keypair_fingerprint="0" * 64,
+                posture_class="plain-disk",
+            )
+        )
+        db.flush()
         now = datetime.now(UTC)
         # owning_session_id is NOT NULL — the C-1 admission reads the row; the
         # 743 door tests plant a real session the same way.
@@ -149,6 +177,25 @@ class TestAuthenticationRunsOnTheHashLookup:
         """PAIRED NEGATIVE, agent plane: the door query is by hash — the
         plaintext presented at the door is hashed before the match, and a
         plaintext equality query against the stored column matches nothing."""
+        # #634: the db fixture enforces FKs, so plant the two prerequisites this
+        # cell's own rows reference — a User for Session.user_id and an Agent for
+        # AgentCredential.agent_pk. The agent FK targets users.user_id, a unique
+        # non-primary-key column the unit of work cannot order by PK dependency,
+        # so the grantor is flushed in its own pass first (shape: the 045 registry
+        # fixture's _seed_grantor). The prerequisites add no AgentCredential row,
+        # so the lookups below still see exactly this cell's one credential.
+        db.add(User(user_id="u1", status="active"))
+        db.flush()
+        db.add(
+            Agent(
+                agent_id="agent-prereq-920",
+                agent_name="prerequisite-agent",
+                grantor_user_id="u1",
+                keypair_fingerprint="0" * 64,
+                posture_class="plain-disk",
+            )
+        )
+        db.flush()
         now = datetime.now(UTC)
         anchor = Session(
             user_id="u1", created_at=now, expires_at=now + timedelta(minutes=15), token_hash=hash_token(OTHER_BEARER)
@@ -237,6 +284,15 @@ def _load_048():
 
 def _seeded_engine(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'mig048.db'}")
+
+    # #634: the same named enforcement listener as the db fixture, so the migration
+    # engine is not blind either (the pre-048 schema carries no FK to enforce against).
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
     with engine.begin() as conn:
         for statement in _PRE_048_SCHEMA.split(";"):
             if statement.strip():
