@@ -96,7 +96,7 @@ step_wheelhouse() {
     : > "$work/buildreqs.txt"
     for pyproj in "$src"/pyproject.toml "$src"/packages/*/pyproject.toml; do
         [ -f "$pyproj" ] || continue
-        reqs=$(awk '/^\[build-system\]/{f=1;next} /^\[/{f=0} f' "$pyproj" | grep '^requires' | grep -oE '"[^"]+"' | tr -d '"')
+        reqs=$(awk '/^\[build-system\]/{f=1;next} /^\[/{f=0} f' "$pyproj" | grep '^requires' | grep -oE '"[^"]+"' | tr -d '"' || true)
         [ -n "$reqs" ] && printf '%s\n' "$reqs" >> "$work/buildreqs.txt"
     done
     sort -u "$work/buildreqs.txt" -o "$work/buildreqs.txt"
