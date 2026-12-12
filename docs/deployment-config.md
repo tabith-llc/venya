@@ -99,8 +99,11 @@ Sources, in precedence order, for the executor daemon:
    for a field inside a table. One exception is pinned: the concurrency group is reached as
    `VENYA_EXECUTOR__MAX_CONCURRENT_COMMANDS`, because that section's field carries an alias pair; the
    `VENYA_EXECUTOR_EXECUTOR__…` and `VENYA_EXECUTOR_MAX_CONCURRENT_COMMANDS` shapes are **not** read.
-3. **A `.env` in the daemon's working directory** — read below the process environment (a relative `env_file`, so it
-   is not `/etc/venya/venya-executor.env`, which is a systemd `EnvironmentFile` and therefore arrives as source 2).
+3. **The env file `$VENYA_ENV_DIR/.env`** (default `/etc/venya/.env`, where the installer's root-owned config lives)
+   — read below the process environment (an absolute `env_file`, so it is not
+   `/etc/venya/venya-executor.env`, which is a systemd `EnvironmentFile` and therefore arrives as source 2).
+   The door is absolute and operator-named (ticket 919): a `.env` planted in the daemon's working directory is NOT read —
+   the identity-minting daemon takes no config source from a directory any process that can write it can reach.
 4. **Field defaults**, where one is defined.
 
 **A key carried by both the file and the environment is announced at every start.** One WARNING line per key, naming the
