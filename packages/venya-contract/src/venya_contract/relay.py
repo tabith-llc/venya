@@ -115,7 +115,14 @@ def redirect_pair(command: list[str], i: int, allowed_redirect_paths: frozenset[
     ``render_command`` calls it to re-emit accepted pairs raw — two copies
     of this condition drifting is the second-order bug class, so there is
     exactly one.
+
+    TOTAL over the public surface (#924 C5): an index outside the list —
+    negative or past the end — returns False, never IndexError. ``render_command``
+    only ever calls it in range; this is the direct-call shape, and the module's
+    ruling culture is the total one.
     """
+    if not (0 <= i < len(command)):
+        return False
     if command[i] != "<":
         return False
     nxt = command[i + 1] if i + 1 < len(command) else None
@@ -186,6 +193,19 @@ class RelayEnvVar(BaseModel):
     def _exactly_one_source(self) -> RelayEnvVar:
         if (self.secret_id is None) == (self.literal_value is None):
             raise ValueError("set exactly one of secret_id or literal_value")
+        return self
+
+    @model_validator(mode="after")
+    def _value_shape(self) -> RelayEnvVar:
+        # The env-file format is line-based, so a CR/LF/NUL inside literal_value
+        # forges extra env-file lines. The executor's `_resolve_env_vars` rejects
+        # them downstream and STAYS — defense in depth — but the contract is the
+        # shape layer every consumer serializes through, so a forged-line defense
+        # that lives in ONE consumer must not have to be rebuilt by the next
+        # (#924 C2). Secret values are unwrapped post-wire, so the wire-side value
+        # is the literal one: the literal is the only side the shape can judge.
+        if self.literal_value is not None and any(c in self.literal_value for c in ("\r", "\n", "\0")):
+            raise ValueError("literal_value must not contain CR, LF, or NUL")
         return self
 
 
