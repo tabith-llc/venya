@@ -6,7 +6,7 @@
 ed0fd1c901966e5866c79d96f425c5bb13a1ef80c79b6f4398997af6d41889bd  install-venya-cli.ps1  served Windows installer, conditional by ref
 7369864c61a39e8913a78df1ee6906f7c1062539308248dd491b4dcb5c4a23ff  install-venya-cli.sh  served installer, workstation
 40c52e5bce6286f9cfac1c826198332156f07b0afc763878378414c47e459bd3  install-venya-core.sh  served installer, root-run
-3e2ce807c8c13a7b23fd39a1470166b006bdc73d5c96a860dd47a2428093290f  install-venya-executor.sh  served installer, root-run
+506700a3fe8ed87f70efd751e490d0dba3d9efaa0ba1915285c7f6c64a684bca  install-venya-executor.sh  served installer, root-run
 bc661b4e5711e0f48052bc952ea43001e558c1091051b55646a53487c33ff9f1  scripts/build-airgap-bundle.sh  tracked script, unclassified
 2ad8c5372e31202ffbdd4d86f14e705979fa142a99617c06546fc2cee14c8dd6  scripts/deploy-record.sh  repo build helper, not served
 6af34d944411831186653b56058f10e36bf09befa04ff3f82ada6cb38d08263f  scripts/pin-requirements.sh  repo build helper, not served
@@ -14,4 +14,4 @@ bc661b4e5711e0f48052bc952ea43001e558c1091051b55646a53487c33ff9f1  scripts/build-
 7f9285620c14ae931ee3631c6a8b8162a42b21a949119d9fdd75a808a0e86165  uninstall-venya-cli.sh  served uninstaller, workstation
 b7c897ab8f197b083b6623e526cad6b6361de4a2ad3e4287291f450616a52e42  uninstall-venya-core.sh  served uninstaller, root-run
 ccc5f0e92a88c163f4a6148a4a9e05c78a7d69bb567074250906eba4b6b01efd  uninstall-venya-executor.sh  served uninstaller, root-run
-69a729a7baf482b6734001956ff7b174938cadcc9ac2900e2d313407f66407fb  venya-common.sh  shared library, fetched by installers
+9e89f18735248361c4b5aec0d13bee026c142c1ad92a2c472ec46f7d827917f1  venya-common.sh  shared library, fetched by installers

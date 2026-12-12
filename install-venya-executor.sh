@@ -324,31 +324,36 @@ if [ -n "${VENYA_RUST_HOME_DIR:-}" ] || [ -n "${VENYA_CARGO_VENDOR_DIR:-}" ]; th
         error "VENYA_CARGO_VENDOR_DIR is set to '$VENYA_CARGO_VENDOR_DIR' but it is not a directory (class: Rust vendor tree, #5)."
         exit 1
     fi
+    # The install dir must exist before any landing: the rust block runs BEFORE
+    # the tarball extract creates it (measured: cp into a missing /opt/venya).
+    install -d -m 0755 "$INSTALL_DIR"
+    # The toolchain pair is staged once, under the shipped idempotency guard.
     if [ ! -f "$SU_CARGO" ]; then
         info "Offline mode: staging the Rust toolchain from $VENYA_RUST_HOME_DIR (class: Rust toolchain)."
-        # The rust block runs BEFORE the tarball extract creates the install dir,
-        # so the vendor/config landings need it first (measured: cp into a
-        # missing /opt/venya — os error 2). The installer's own dir steps are
-        # idempotent over this.
-        install -d -m 0755 "$INSTALL_DIR"
         cp -aT "$VENYA_RUST_HOME_DIR/rustup" /home/venya/.rustup
         mkdir -p /home/venya/.cargo
         cp -a "$VENYA_RUST_HOME_DIR/cargo-home/." /home/venya/.cargo/
-        cp -a "$VENYA_CARGO_VENDOR_DIR" "$INSTALL_DIR/.cargo-vendor"
-        mkdir -p "$INSTALL_DIR/.cargo"
-        # The source-replacement directory is rewritten absolute: cargo resolves a
-        # relative `directory` against the config file's own location, and the vendor
-        # tree sits beside .cargo/ here, not inside it. A snippet without the line is
-        # a refusal, never an online build.
-        sed "s|directory = \"vendor\"|directory = \"$INSTALL_DIR/.cargo-vendor\"|" \
-            "$VENYA_RUST_HOME_DIR/cargo-config.toml" > "$INSTALL_DIR/.cargo/config.toml"
-        if ! grep -q "directory = \"$INSTALL_DIR/.cargo-vendor\"" "$INSTALL_DIR/.cargo/config.toml"; then
-            error "cargo-config.toml carries no 'directory = \"vendor\"' line to rewrite — refusing a build that would go online (class: Rust vendor config, #5)."
-            exit 1
-        fi
-        chown -R venya:venya /home/venya/.rustup /home/venya/.cargo "$INSTALL_DIR/.cargo-vendor" "$INSTALL_DIR/.cargo"
-        RUST_BUILD_FLAGS="--frozen"
+        chown -R venya:venya /home/venya/.rustup /home/venya/.cargo
     fi
+    # The vendor tree and the source-replacement config are staged on EVERY run
+    # with the doors set: a first run that died after the toolchain copy left
+    # cargo on PATH WITHOUT them, and the guard shape above would then skip the
+    # build's whole offline wiring (the partial state measured at the gate).
+    # cp -aT merges over an existing target instead of nesting inside it.
+    cp -aT "$VENYA_CARGO_VENDOR_DIR" "$INSTALL_DIR/.cargo-vendor"
+    mkdir -p "$INSTALL_DIR/.cargo"
+    # The source-replacement directory is rewritten absolute: cargo resolves a
+    # relative `directory` against the config file's own location, and the vendor
+    # tree sits beside .cargo/ here, not inside it. A snippet without the line is
+    # a refusal, never an online build.
+    sed "s|directory = \"vendor\"|directory = \"$INSTALL_DIR/.cargo-vendor\"|" \
+        "$VENYA_RUST_HOME_DIR/cargo-config.toml" > "$INSTALL_DIR/.cargo/config.toml"
+    if ! grep -q "directory = \"$INSTALL_DIR/.cargo-vendor\"" "$INSTALL_DIR/.cargo/config.toml"; then
+        error "cargo-config.toml carries no 'directory = \"vendor\"' line to rewrite — refusing a build that would go online (class: Rust vendor config, #5)."
+        exit 1
+    fi
+    chown -R venya:venya "$INSTALL_DIR/.cargo-vendor" "$INSTALL_DIR/.cargo"
+    RUST_BUILD_FLAGS="--frozen"
 else
     if [ ! -f "$SU_CARGO" ]; then
         info "Installing Rust for venya user..."

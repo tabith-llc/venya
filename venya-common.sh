@@ -417,7 +417,13 @@ venya_install_uv_user() {
                 exit 1
             fi
             info "Offline mode: staging the uv binary for venya from $VENYA_UV_LOCAL_BIN (class: uv binary)."
-            install -d -o venya -g venya -m 0755 /home/venya/.local/bin
+            # The chain is pinned explicitly, dir by dir: install -d's INTERMEDIATE
+            # dirs do not take -o/-g/-m, and under the entry umask 077 a root
+            # mkdir leaves /home/venya/.local 0700 root:root — the venya user then
+            # cannot traverse to the 0755 binary and the exec dies EACCES (the
+            # #358 shape, measured at the gate: RC=126 on the staged uv).
+            install -d -m 0755 -o venya -g venya /home/venya/.local
+            install -d -m 0755 -o venya -g venya /home/venya/.local/bin
             install -o venya -g venya -m 0755 "$VENYA_UV_LOCAL_BIN" "$SU_UV_BIN"
         else
             info "Installing uv for venya user..."
