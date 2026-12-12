@@ -1,0 +1,156 @@
+"""Phase 2 convergence lock for #53 option 2 — the result-union type is CommandResult.
+
+Design §3.2 / drafter Q3: the result shape converges and is locked with regression
+tests run against the SBX path FIRST; only then does the ABC widen. The type is the
+one the executor already builds for BOTH faces — status (``exit_code``), stdout/stderr
+byte payloads after stage-1 redaction, and the hint fields (masked ids, truncation
+accounting, egress read-back) — and both construction sites (direct path, sandbox
+path) route through ``Executor._filter_and_build_result``.
+
+These cells pin that shape and those semantics against the sandbox path using the
+stand-in-engine pattern the 639 cells established (``MagicMock(spec=SbxStrategy)``
+passes the run-path type guard without a live sbx). A widened seam that changes the
+type the relay consumes turns one of these red. Paired negatives ride every gate
+cell (root §2).
+
+venya_filter must be present for the masking cells to be load-bearing; where the
+extension is absent the masking cell skips by the module's own guard and says so.
+"""
+
+import dataclasses
+import inspect
+import subprocess
+from unittest.mock import MagicMock
+
+from executor.bundles import SecretBundle
+from executor.egress_filter import ProxyEgressDenial
+from executor.executor import (
+    MAX_OUTPUT_BYTES,
+    CommandResult,
+    Executor,
+)
+from executor.strategies.sbx_strategy import SbxStrategy
+
+CANARY = b"b0-53-convergence-canary-VALUE"
+EXPECTED_FIELDS = frozenset(
+    {
+        "command",
+        "exit_code",
+        "stdout",
+        "stderr",
+        "masked_secret_ids",
+        "output_truncated",
+        "original_stdout_size",
+        "original_stderr_size",
+        "egress_denied",
+        "egress_denied_host",
+        "egress_log_unreadable",
+    }
+)
+
+
+def _bundle(secret_id: str, value: bytes) -> SecretBundle:
+    return SecretBundle(secret_id=secret_id, value=value, wrapped_value=value)
+
+
+def _strategy(
+    stdout: bytes = b"",
+    stderr: bytes = b"",
+    returncode: int = 0,
+    denial: object | None = None,
+    unreadable: bool = False,
+) -> MagicMock:
+    """A stand-in SbxStrategy: passes the run-path guard, answers every contract
+    row the path calls, and returns the bytes this cell wants converted."""
+    strategy = MagicMock(spec=SbxStrategy)
+    strategy.execute_command.return_value = subprocess.CompletedProcess(
+        args=[], returncode=returncode, stdout=stdout, stderr=stderr
+    )
+    strategy.remove_sandbox.return_value = 0
+    strategy.egress_denial = denial
+    strategy.egress_log_unreadable = unreadable
+    return strategy
+
+
+def _executor(strategy: MagicMock) -> Executor:
+    ex = Executor(command_validator=MagicMock(), session_id="s-53", injection_strategy=strategy)
+    ex.http_client = None  # stage 2 out of scope here; stage 1 is the lock's subject
+    ex._injection_result = None
+    return ex
+
+
+def _run_sandbox_path(strategy: MagicMock, injections: list) -> CommandResult:
+    return _executor(strategy)._run_command_sbx("echo probe", injections, None, None)
+
+
+class TestTheUnionTypeIsLocked:
+    def test_the_field_set_is_the_contract(self):
+        names = frozenset(f.name for f in dataclasses.fields(CommandResult))
+        assert names == EXPECTED_FIELDS
+
+    def test_the_payloads_are_bytes_not_str(self):
+        annotations = {f.name: f.type for f in dataclasses.fields(CommandResult)}
+        assert annotations["stdout"] is bytes
+        assert annotations["stderr"] is bytes
+
+
+class TestTheSandboxFaceConvertsThroughTheSharedPath:
+    def test_a_canary_in_sandbox_output_comes_back_masked(self):
+        payload = b"prefix " + CANARY + b" suffix"
+        result = _run_sandbox_path(_strategy(stdout=payload), [_bundle("s1", CANARY)])
+        assert b"[REDACTED:s1]" in result.stdout
+        assert CANARY not in result.stdout
+        assert result.masked_secret_ids == ["s1"]
+        assert result.exit_code == 0
+
+    def test_the_paired_negative_no_secret_means_no_masking(self):
+        payload = b"prefix " + CANARY + b" suffix"
+        result = _run_sandbox_path(_strategy(stdout=payload), [])
+        assert result.stdout == payload
+        assert result.masked_secret_ids == []
+
+
+class TestTruncationAccounting:
+    def test_over_cap_output_is_capped_with_the_true_sizes(self):
+        payload = b"x" * (MAX_OUTPUT_BYTES + 1000)
+        result = _run_sandbox_path(_strategy(stdout=payload), [])
+        assert result.output_truncated is True
+        assert result.original_stdout_size == MAX_OUTPUT_BYTES + 1000
+        assert len(result.stdout) == MAX_OUTPUT_BYTES
+        assert b"OUTPUT TRUNCATED" in result.stdout
+
+    def test_the_paired_negative_under_cap_is_untouched(self):
+        payload = b"short"
+        result = _run_sandbox_path(_strategy(stdout=payload), [])
+        assert result.output_truncated is False
+        assert result.stdout == payload
+        assert result.original_stdout_size == len(payload)
+
+
+class TestEgressHintsRideTheResult:
+    def test_a_recorded_denial_reaches_the_result(self):
+        denial = ProxyEgressDenial(host="evil.example", reason="policy", hits=1)
+        result = _run_sandbox_path(_strategy(stdout=b"ok", denial=denial), [])
+        assert result.egress_denied is True
+        assert result.egress_denied_host == "evil.example"
+        assert result.egress_log_unreadable is False
+
+    def test_the_paired_negative_unreadable_is_not_a_denial(self):
+        # #805 letter A: a statement about the instrument never feeds the denial pair.
+        result = _run_sandbox_path(_strategy(stdout=b"ok", unreadable=True), [])
+        assert result.egress_log_unreadable is True
+        assert result.egress_denied is False
+        assert result.egress_denied_host == ""
+
+
+class TestBothFacesShareOneConversion:
+    def test_both_construction_sites_route_through_the_shared_method(self):
+        # Structural lock, brittle by design: a second execution face that builds
+        # its result some other way turns this red, which is the point — the
+        # widened seam must not grow a private result shape.
+        source = inspect.getsource(Executor)
+        assert source.count("self._filter_and_build_result(") == 2
+
+    def test_the_shared_method_returns_the_union_type(self):
+        signature = inspect.signature(Executor._filter_and_build_result)
+        assert signature.return_annotation is CommandResult
