@@ -326,6 +326,11 @@ if [ -n "${VENYA_RUST_HOME_DIR:-}" ] || [ -n "${VENYA_CARGO_VENDOR_DIR:-}" ]; th
     fi
     if [ ! -f "$SU_CARGO" ]; then
         info "Offline mode: staging the Rust toolchain from $VENYA_RUST_HOME_DIR (class: Rust toolchain)."
+        # The rust block runs BEFORE the tarball extract creates the install dir,
+        # so the vendor/config landings need it first (measured: cp into a
+        # missing /opt/venya — os error 2). The installer's own dir steps are
+        # idempotent over this.
+        install -d -m 0755 "$INSTALL_DIR"
         cp -aT "$VENYA_RUST_HOME_DIR/rustup" /home/venya/.rustup
         mkdir -p /home/venya/.cargo
         cp -a "$VENYA_RUST_HOME_DIR/cargo-home/." /home/venya/.cargo/
