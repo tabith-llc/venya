@@ -336,9 +336,15 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                 return [TextContent(type="text", text="No secrets found matching the criteria.")]
             lines = ["Available secrets (values not shown):"]
             for s in secrets:
-                meta = s.get("metadata", {})
+                # One bad row costs that row, never the page (the get_audit class): a row
+                # that is not a mapping, or whose metadata is not one, or that lacks `key`
+                # renders N/A here instead of raising through the generic handler, which
+                # would turn the whole listing into "Unexpected error in tool".
+                s = s if isinstance(s, dict) else {}
+                served_meta = s.get("metadata")
+                meta = served_meta if isinstance(served_meta, dict) else {}
                 secret_id = s.get("id")
-                parts = [f"  - key: {s['key']}"]
+                parts = [f"  - key: {s.get('key', 'N/A')}"]
                 if secret_id is not None:
                     parts.append(f"id: {secret_id}")
                 parts.append(f"executor: {meta.get('executor', 'N/A')}")
@@ -375,8 +381,14 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                 return [TextContent(type="text", text="No executors registered.")]
             lines = ["Registered executors:"]
             for e in executors:
-                status = "ONLINE" if e["online"] else "OFFLINE"
-                lines.append(f"  - {e['id']} [{status}] " f"(last heartbeat: {e.get('last_heartbeat', 'never')})")
+                # Same class as the secrets loop above: a row that is not a mapping, or
+                # that lacks `online`/`id`, renders the rest with N/A instead of raising
+                # through the generic handler and taking the whole listing down.
+                e = e if isinstance(e, dict) else {}
+                status = "ONLINE" if e.get("online") else "OFFLINE"
+                lines.append(
+                    f"  - {e.get('id', 'N/A')} [{status}] " f"(last heartbeat: {e.get('last_heartbeat', 'never')})"
+                )
             return [TextContent(type="text", text="\n".join(lines))]
 
         elif name == "run_command":
