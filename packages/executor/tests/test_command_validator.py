@@ -702,10 +702,11 @@ class TestEdgeCases:
         the command inside the wrapper, not from a dangerous pattern.
 
         This cell previously asserted a refusal, and that refusal was not a ruling
-        about su: `_extract_command_path` split the command on whitespace, so the
+        about su: the validator's first shape split the command on whitespace, so the
         token it judged was the quoted string `'/usr/bin/ls'` — quotes included —
-        which is not a path and so is not trusted. The wrapper walk tokenizes with
-        shlex, the quotes come off, and the real path is judged. The sibling cell
+        which is not a path and so is not trusted. The live walk, `_extract_judged_path`,
+        tokenizes with shlex and rules on the real path with its `judge` parameter —
+        the trusted-paths check here — quotes off. The sibling cell
         `test_sudo_allowed_in_balanced_default` already admitted `sudo /usr/bin/ls`
         on exactly that reasoning; the two now agree because both rule on the path,
         instead of disagreeing by a quoting accident. The protection the old
@@ -1182,3 +1183,19 @@ class TestStrictWrapperChain:
         valid, reason = v.validate("env 'unbalanced")
         assert valid is False
         assert "Cannot judge" in reason
+
+    @pytest.mark.parametrize("command", ["sudo", "su", "sudo -S"])
+    def test_bare_wrapper_refusal_names_the_empty_case(self, command):
+        # F1 (#919): a tokenizable, in-depth sudo/su that holds no command is
+        # empty, not unjudgeable — the reason names that case exactly, and the
+        # unjudgeable disjunction is not spent on it. The refusal itself is the
+        # paired negative: a reason rename must never become an admission, so
+        # this cell reddens if the case stops refusing, and the two disjunction
+        # cells above redden if the new message swallows them.
+        policy = make_strict_policy(allowed_commands=["/usr/bin/sudo", "/usr/bin/ls"])
+        v = CommandValidator(policy=policy)
+
+        valid, reason = v.validate(command)
+        assert valid is False
+        assert reason == "Bare sudo/su holds no command to judge"
+        assert "Cannot judge" not in reason
