@@ -217,7 +217,15 @@ class RelaySecret(BaseModel):
     ``Column(Integer)``) — the server relays it as a JSON number, so it is typed
     ``int`` here, not ``str``. ``wrapped_value`` is the sentinel-wrapped string
     ``[VENYA:<hash8>]base64(plaintext)[/VENYA]`` (``SessionSecret.wrapped_value``,
-    ``Column(Text)``). HONESTY NOTE (ticket sec-secret-redaction-log-leaks #10 —
+    ``Column(Text)``). Both fields are gated at the boundary (#924 C3): the id is
+    ``gt=0`` (the ``secrets`` PK is autoincrement and never 0 or negative), and the
+    envelope is pinned to the shape the SHIPPED encoder produces —
+    ``wrap_with_sentinel`` in ``server/routes/secrets.py`` and
+    ``executor/injector.py`` emit ``[VENYA:`` + 8 lowercase hex chars (the sha256
+    prefix) + standard base64 + ``][/VENYA]``, and nothing else. A corrupted or
+    hostile payload is refused HERE, at the boundary every consumer parses through,
+    instead of failing deep in the engine's ``strip_sentinel()``; the executor's
+    sentinel machinery stays as defense in depth. HONESTY NOTE (ticket sec-secret-redaction-log-leaks #10 —
     the former docstring claimed "ciphertext ... never plaintext", which was
     FALSE): base64 is PLAINTEXT-EQUIVALENT, not encryption. Confidentiality at
     rest and on this hop rests on the surrounding controls — the mTLS-only
@@ -230,8 +238,16 @@ class RelaySecret(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    secret_id: int
-    wrapped_value: str
+    # #924 C3: the gate mirrors the encoder exactly — 8 lowercase hex chars are
+    # sha256().hexdigest()[:8], the data arm is base64.b64encode's alphabet with
+    # its 0..2 '=' padding, and the empty-plaintext envelope (empty data arm)
+    # parses. Proven against both shipped encoders over every padding class
+    # before the pattern landed; a pattern stricter than the encoder would be a
+    # break, not a hardening.
+    secret_id: int = Field(gt=0)
+    wrapped_value: str = Field(
+        pattern=r"^\[VENYA:[a-f0-9]{8}\][A-Za-z0-9+/]*={0,2}\[/VENYA\]$"
+    )
 
 
 class RelayRequest(BaseModel):
