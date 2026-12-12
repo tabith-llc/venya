@@ -45,9 +45,12 @@ INVALID_BYTES = {
     "truncated_sequence": b'{"server_url": "https://core.example.test", "n": "\xc3"}',
 }
 
-#: a healthy config whose text leaves ASCII — the shape a narrow or wrong encoding damages
+#: a healthy config whose text leaves ASCII — the shape a narrow or wrong encoding damages.
+#: `ensure_ascii=False` is the whole point: the default escapes `é` to `\u00e9`, which is ASCII
+#: bytes, and a paired negative made of ASCII bytes cannot fail under a narrow encoding.
 HEALTHY_NON_ASCII = json.dumps(
-    {"server_url": CORE_URL, "access_token": "tok-a", "note": "café — operator's own note"}
+    {"server_url": CORE_URL, "access_token": "tok-a", "note": "café — operator's own note"},
+    ensure_ascii=False,
 ).encode()
 
 
