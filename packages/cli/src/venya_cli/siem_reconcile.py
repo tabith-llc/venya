@@ -152,18 +152,28 @@ class Side:
 def _pair(raw: Any, stamp: Any) -> tuple[int, str] | None:
     """The pair as the ledger wrote it, or ``None`` when this line cannot be paired at all.
 
-    The id is the ledger primary key: an integer, and accepted as an all-digit string too, because
-    several collector stacks stringify numbers on export. The instant is compared as the string the
+    The id is the ledger primary key: an integer, and accepted as an all-digit **canonical** string
+    too, because several collector stacks stringify numbers on export. The string is gated on that
+    documented shape before it is coerced — ASCII digits and nothing else, and no leading zero, since
+    `"007"` and `"7"` are the same id printed two ways and a coercion that reads one as a match on the
+    other is the coercion this helper exists to refuse. `str.isdigit()` alone is not the gate: it is
+    True for fullwidth and non-ASCII digits, and `int()` reads `"1_0"`, `" 7 "`, `"+7"`, `"７"` and
+    `"7\n"` as numbers. A shape outside the contract is an unusable line — it names itself and lands on
+    `inconclusive`, never on a manufactured pair. The instant is compared as the string the
     serializer emitted (`utc_iso` is a pure function of the stored value) and is NOT re-parsed — a
     collector that turned it into an epoch or dropped the offset yields an unusable line, which lands
     on `inconclusive` rather than quietly missing a pair.
     """
     if isinstance(raw, bool) or not isinstance(raw, int | str):
         return None
-    try:
+    if isinstance(raw, str):
+        if not (raw.isascii() and raw.isdigit()):
+            return None
         event_id = int(raw)
-    except ValueError:
-        return None
+        if str(event_id) != raw:  # a zero-padded id is not the id it prints as; refuse rather than collide
+            return None
+    else:
+        event_id = raw
     if not isinstance(stamp, str) or not stamp.strip():
         return None
     return event_id, stamp

@@ -357,6 +357,55 @@ def test_an_all_digit_string_id_is_the_same_pair_as_the_number(tmp_path) -> None
     assert reconcile(claim, census)["state"] == RECONCILED
 
 
+def test_the_gate_refuses_the_shapes_int_would_have_read_as_a_number(tmp_path) -> None:
+    """The negative half of the id rule: `int()` is looser than the documented shape, so the shape is gated.
+
+    Each value below is one `int()` reads as a number and the pair contract does not carry: a digit
+    separator, padding, a sign, a trailing newline, and fullwidth digits (`str.isdigit()` is True for
+    those, which is why the gate names `isascii` too). None of them may pair. The last three lines are
+    the same rule's other half — the ids a stringifying collector really does write still pair, and a
+    zero-padded form is refused rather than collapsed onto the id it prints as.
+    """
+    refused = ("1_0", " 7 ", "+7", "\uff11\uff12", "7\n", "007", "0x7", "")
+    census = _raw(
+        tmp_path,
+        "census.ndjson",
+        "".join(f'{{"id": {json.dumps(v)}, "timestamp": "2026-11-15T18:40:00+00:00"}}\n' for v in refused),
+    )
+    side = read_side("census", str(census))
+    assert side.pairs == {}, side.pairs
+    assert len(side.unusable) == len(refused), side.unusable
+    assert "census.ndjson:6" in side.unusable[5], side.unusable  # the padded id names its own line
+
+
+def test_a_coerced_id_does_not_manufacture_a_match_end_to_end(tmp_path) -> None:
+    """The collision the review measured, driven the way an operator drives it: claim `10`, census `"1_0"`.
+
+    A bare `int()` read those two as the same id and the run answered `reconciled` — a coercion
+    manufacturing a match is the one failure this command's ceiling sentence cannot survive. Gated,
+    the census line is unusable and names itself, and the answer is the incomplete-census state rather
+    than a clean one.
+    """
+    claim = _file(tmp_path, "claim.ndjson", [_line(10)])
+    census = _raw(
+        tmp_path,
+        "census.ndjson",
+        '{"id": "1_0", "timestamp": "2026-11-15T18:40:00+00:00"}\n'
+        '{"id": 11, "timestamp": "2026-11-15T18:40:00+00:00"}\n',
+    )
+    claim_side = read_side("claim", str(claim))
+    census_side = read_side("census", str(census))
+    assert set(census_side.pairs) == {(11, "2026-11-15T18:40:00+00:00")}, census_side.pairs
+    verdict = reconcile(claim_side, census_side)
+    assert verdict["state"] == INCONCLUSIVE, verdict
+    assert verdict["absent"] == [], verdict
+    assert any("census.ndjson:1" in r and "1_0" in r for r in verdict["reasons"]), verdict["reasons"]
+    out = _run(claim, census)
+    assert out["rc"] == 2, out["text"]
+    assert f"state   {INCONCLUSIVE}" in out["text"]
+    assert f"state   {RECONCILED}" not in out["text"]
+
+
 # -----------------------------------------------------------------------------------------
 # What the surface promises, and what the path refuses to touch
 # -----------------------------------------------------------------------------------------
