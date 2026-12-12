@@ -382,18 +382,20 @@ main_build() {
     local sha
     sha=$(git rev-parse "${ref}^{commit}")
     mkdir -p "$out"
-    local work
-    work=$(mktemp -d "${TMPDIR:-/tmp}/venya-bundle-XXXXXX")
-    info "work area: $work (removed on exit; re-run to diagnose a refusal)"
-    trap 'rm -rf "$work"' EXIT
+    # WORK is a GLOBAL, not a local: the EXIT trap below outlives main_build, and a
+    # local is out of scope at script exit — the trap would fire unbound and the
+    # cleanup would silently fail (seen as "line 1: work: unbound variable").
+    WORK=$(mktemp -d "${TMPDIR:-/tmp}/venya-bundle-XXXXXX")
+    info "work area: $WORK (removed on exit; re-run to diagnose a refusal)"
+    trap 'rm -rf "$WORK"' EXIT
     # Committed state only: the product tree the build reads is the ref's
     # archive, never this working tree.
-    mkdir -p "$work/src"
-    git archive "$sha" | tar -x -C "$work/src"
-    step_wheelhouse "$work/src" "$out" "$work"
+    mkdir -p "$WORK/src"
+    git archive "$sha" | tar -x -C "$WORK/src"
+    step_wheelhouse "$WORK/src" "$out" "$WORK"
     step_debs "$out"
     step_qemu_slot "$out"
-    step_uv "$out" "$work"
+    step_uv "$out" "$WORK"
     step_python "$out"
     step_rust "$work/src" "$out"
     step_scripts "$sha" "$out"
