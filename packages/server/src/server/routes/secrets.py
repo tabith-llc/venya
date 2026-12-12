@@ -19,7 +19,7 @@ from fastapi import Path as ApiPath
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from server.dependencies import get_db, require_role, require_user_identity
+from server.dependencies import caller_role_names, get_db, require_role, require_user_identity
 from server.rate_limit import lockout_http_exception
 
 from ..audit_lifecycle import (
@@ -357,19 +357,17 @@ async def secrets_create(
         )
 
     try:
-        # Caller's ACTUAL role names, fresh from the DB (NOT user_info["roles"]
-        # — that carries role IDs; same wiring as the injection path in
-        # executors.py). Two jobs: visibility context for the upsert resolve, and
-        # the identity core.put authorizes the REQUESTED scope against — a
-        # read-write holder may not store into a group they do not belong to
+        # Caller's ACTUAL role names (NOT user_info["roles"] — that carries role IDs;
+        # same wiring as the injection path in executors.py), read in one statement
+        # over the caller's own memberships — #921 E3. Two jobs: visibility context for
+        # the upsert resolve, and the identity core.put authorizes the REQUESTED scope
+        # against — a read-write holder may not store into a group they do not belong to
         # (ticket secret-write-namespace-scoping #451). The refusal comes back as
         # CoreAccessError → 400 below, naming the offending role(s); nothing is
         # written and the requested scope is never quietly narrowed here.
         from core.engine.core import CoreAccessError
-        from core.iam.role_manager import RoleManager
 
-        rm = RoleManager(db)
-        caller_roles = [m.role.name for m in rm.get_user_roles(user_info["user_id"])]
+        caller_roles = caller_role_names(user_info, db)
 
         record = core.put(
             key=req.key,
@@ -520,14 +518,11 @@ async def secrets_get(
     # — GET omitted them, so every role-scoped secret 404'd for non-creators
     # while LIST showed it. One request-scoped lookup shared by ALL three
     # core.get sites below (masked + unmask paths), mirroring secrets_list.
-    # NOT user_info["_role_permissions"]: that map is role IDS -> tiers.
+    # NOT user_info["_role_permissions"]: that map is role IDS -> tiers, and answering
+    # names from it would let a carry the gate computed decide this visibility scope.
+    # The names are one statement over the caller's own memberships (#921 E3).
     user_id = user_info.get("user_id")
-    role_names: list[str] | None = None
-    if user_id is not None:
-        from core.iam.role_manager import RoleManager
-
-        rm = RoleManager(db)
-        role_names = [m.role.name for m in rm.get_user_roles(user_id)]
+    role_names = caller_role_names(user_info, db)
 
     # Unmask is ALWAYS elevation-gated (ticket
     # sec-secret-caller-param-plaintext-bypass): tokenless unmask is a loud
@@ -777,12 +772,7 @@ async def secrets_list(
         )
 
     user_id = user_info.get("user_id")
-    role_names: list[str] | None = None
-    if user_id is not None:
-        from core.iam.role_manager import RoleManager
-
-        rm = RoleManager(db)
-        role_names = [m.role.name for m in rm.get_user_roles(user_id)]
+    role_names = caller_role_names(user_info, db)
 
     records = core.list(
         prefix=prefix,
@@ -936,10 +926,8 @@ async def update_secret_metadata(
         # read-write member could rewrite metadata on ANY secret (IDOR).
         from core.engine.core import CoreAccessError
         from core.iam.models import Secret
-        from core.iam.role_manager import RoleManager
 
-        rm = RoleManager(db)
-        caller_roles = [m.role.name for m in rm.get_user_roles(user_info["user_id"])]
+        caller_roles = caller_role_names(user_info, db)
         try:
             core.get(
                 secret_key=key,
