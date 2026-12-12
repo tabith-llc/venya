@@ -292,17 +292,47 @@ class TestUnboundedDialectPostgresql:
             session.close()
 
     def test_a_real_pg_read_installs_both_deadlines_and_counts_nothing(self, caplog):
-        """The read the fault cell contrasts against: bounded, silent, and unchanged by the ruling."""
+        """The read the fault cell contrasts against: bounded, silent, and unchanged by the ruling.
+
+        Pins BOTH deadlines at BOTH ends, which is what the name has always claimed and what leg
+        5222's F1 found unpinned: the lock bound and the scan (``statement_timeout``) bound are each
+        read off the server while the read runs (the INSTALLED value) AND after it (the RESTORED
+        value). The two restores are asymmetric on purpose and this cell keeps them apart: the lock
+        reverts to ``'0'`` (``_CLEAR_DEADLINE``, parity with the shipping face, which sets no session
+        ``lock_timeout``), the scan reverts to the value the session itself carried — captured with
+        ``SHOW`` before the narrowing, never a hard-coded number and never ``'0'``, which here would
+        REMOVE the bound rather than restore it. A future edit that drops either narrowing OR either
+        restoration reddens this cell; that is the whole point of pinning both ends.
+        """
         before = _counter()
         session = self._engine_session()
         try:
+            # The session's own scan bound, read BEFORE the seam narrows it: the scan restore puts
+            # this value back, so it is the reference the after-assertion compares against.
+            scan_before = session.execute(text("SHOW statement_timeout")).scalar()
             with caplog.at_level(logging.WARNING):
                 with bounded_read(session, site=SITE):
                     assert session.execute(text("SELECT 1")).scalar() == 1
-                    inside = session.execute(text("SHOW lock_timeout")).scalar()
+                    inside_lock = session.execute(text("SHOW lock_timeout")).scalar()
+                    inside_scan = session.execute(text("SHOW statement_timeout")).scalar()
+            # INSTALLED while the read runs. The lock bound is the effective lock deadline ...
             assert (
-                inside == f"{revocation_read.current_lock_timeout_ms()}ms"
-            ), "the bound is held while the read runs — that is the behavior the ruling must not disturb"
+                inside_lock == f"{revocation_read.current_lock_timeout_ms()}ms"
+            ), "the lock bound is held while the read runs — that is the behavior the ruling must not disturb"
+            # ... and the scan bound is the effective scan deadline, read off the server and compared
+            # to the narrowed value, not assumed from the lock half (the 5222 F1 gap).
+            assert revocation_read.scan_deadline_ms(inside_scan) == revocation_read.current_scan_timeout_ms(), (
+                f"the scan bound was not narrowed to the effective "
+                f"{revocation_read.current_scan_timeout_ms()} ms while the read ran (server said {inside_scan!r})"
+            )
+            # RESTORED after the read: the lock reverts to '0' and the scan reverts to the session's
+            # own value — the asymmetric pair, each pinned so dropping either restoration reddens.
+            after_lock = session.execute(text("SHOW lock_timeout")).scalar()
+            after_scan = session.execute(text("SHOW statement_timeout")).scalar()
+            assert after_lock == "0", f"the lock deadline leaked past the read at {after_lock!r}; it must revert to '0'"
+            assert (
+                after_scan == scan_before
+            ), f"the scan bound leaked past the read: the session said {scan_before!r}, the read left {after_scan!r}"
             assert _counter() == before, "a bounded PG read is not an unbounded one"
             assert "was REFUSED" not in caplog.text
         finally:
