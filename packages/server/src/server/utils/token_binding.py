@@ -16,6 +16,18 @@ import hmac
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+#: The derived key is a pure function of the server secret, and the secret is fixed for the
+#: process, so the key is derived once and kept (#921 E4: every bind and every verify paid for a
+#: fresh HKDF run).
+#:
+#: ONE entry rather than a map of many. A process has one secret, so the cache cannot grow
+#: without bound however many secrets a test hands it, and a secret that changes mid-process is
+#: a MISS rather than a stale hit. Keyed on a digest of the secret and never on the secret
+#: itself, so this module holds no second copy of the secret to leak through a repr, a dump or
+#: a traceback. HKDF is deterministic, so two callers racing the same miss derive twice and
+#: store the same bytes — which is why no lock is taken here.
+_BINDING_KEY: tuple[bytes, bytes] | None = None
+
 
 def derive_binding_key(server_secret: str) -> bytes:
     """Derive a domain-separated key for enrollment token binding.
@@ -24,19 +36,29 @@ def derive_binding_key(server_secret: str) -> bytes:
     key is cryptographically distinct from any other use of the same
     server_secret (e.g., recovery code peppering).
 
+    The result is a pure function of ``server_secret``, so it is cached for the
+    process (see ``_BINDING_KEY`` above): the same secret always answers the
+    same key, and a different secret never reads the cached one.
+
     Args:
         server_secret: The base server secret (e.g., recovery_code_pepper).
 
     Returns:
         32-byte derived key.
     """
+    global _BINDING_KEY
+    fingerprint = hashlib.sha256(server_secret.encode()).digest()
+    if _BINDING_KEY is not None and _BINDING_KEY[0] == fingerprint:
+        return _BINDING_KEY[1]
     hkdf = HKDF(
         algorithm=hashes.SHA256(),
         length=32,
         salt=None,
         info=b"venya-enrollment-token-binding-v1",
     )
-    return hkdf.derive(server_secret.encode())
+    key = hkdf.derive(server_secret.encode())
+    _BINDING_KEY = (fingerprint, key)
+    return key
 
 
 def compute_binding_hash(
