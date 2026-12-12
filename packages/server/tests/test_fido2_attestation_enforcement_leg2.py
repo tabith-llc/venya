@@ -25,6 +25,10 @@ The pairs, each with the negative that could have failed it (root §2):
   enrolls, which is what tells a correct rejection apart from an accidental one;
 - `fmt="none"` is refused with `fmt_none` under strict, and a stripped client under
   open is untouched;
+- a SELF attestation — a packed statement with no certificate — is refused under
+  strict with `unverifiable`, whether or not its self-reported AAGUID is in the
+  set (an allowlisted claim from that shape is circular, 5207 F1 / leg 5231), and
+  STILL enrolls under open, which reads no shape at all;
 - an empty set refuses everything under strict, loudly, instead of passing silently;
 - `open` reads no trust file at all: a directory of unreadable PEMs cannot break the
   shipped default, while the same directory stops a `strict` boot naming the file.
@@ -56,6 +60,7 @@ from server.fido2.attestation_policy import (
     CHANNEL_INVALID_ATTESTATION,
     CHANNEL_NO_PINNED_ROOTS,
     CHANNEL_UNTRUSTED_ROOT,
+    CHANNEL_UNVERIFIABLE,
     AttestationPolicy,
     AttestationPolicyError,
     canonical_aaguid,
@@ -161,10 +166,13 @@ def _trust_dir(tmp_path, *, aaguids=(), roots=(), name="trust"):
     return str(directory)
 
 
-def _enroll(manager, vendor, *, aaguid=AAGUID_VETTED, fmt="packed", tamper_sig=False):
+def _enroll(manager, vendor, *, aaguid=AAGUID_VETTED, fmt="packed", tamper_sig=False, self_attest=False):
     """A full registration ceremony against a real packed statement from `vendor`.
 
-    Returns the stored credential, or raises `WebAuthnError` the way the routes see it.
+    `self_attest=True` builds the SELF shape instead — no x5c, signed by the
+    credential key itself, what a self-attesting (or counterfeit) authenticator
+    emits (the 5207 F1 repro's shape). Returns the stored credential, or raises
+    `WebAuthnError` the way the routes see it.
     """
     challenge_id, options = manager.start_registration(user_id="u1", username="u1")
     raw = peek_challenge_data(manager.store._sessions, challenge_id)["raw_challenge"]
@@ -179,7 +187,8 @@ def _enroll(manager, vendor, *, aaguid=AAGUID_VETTED, fmt="packed", tamper_sig=F
     ).encode()
     client_data_hash = hashlib.sha256(client_data_json).digest()
 
-    public_key = ec.generate_private_key(ec.SECP256R1()).public_key()
+    credential_key = ec.generate_private_key(ec.SECP256R1())
+    public_key = credential_key.public_key()
     cose_key = dict(ES256.from_cryptography_key(public_key))
     credential_data = aaguid + struct.pack(">H", len(CRED_ID)) + CRED_ID + fido2_cbor.encode(cose_key)
     flags = 0x01 | 0x04 | 0x40  # UP | UV | AT
@@ -187,6 +196,9 @@ def _enroll(manager, vendor, *, aaguid=AAGUID_VETTED, fmt="packed", tamper_sig=F
 
     if fmt == "none":
         att_stmt: dict = {}
+    elif self_attest:
+        # The SELF shape: no x5c, the credential key signing its own statement.
+        att_stmt = {"alg": -7, "sig": credential_key.sign(auth_data + client_data_hash, ec.ECDSA(hashes.SHA256()))}
     else:
         signature = vendor["leaf_key"].sign(auth_data + client_data_hash, ec.ECDSA(hashes.SHA256()))
         att_stmt = {"alg": -7, "x5c": [vendor["leaf_der"]], "sig": signature}
@@ -321,6 +333,44 @@ class TestStrictGovernsByTheList:
         with pytest.raises(WebAuthnError):
             _enroll(manager, vendor_b, aaguid=AAGUID_OTHER)
         assert manager.store.get_user_credentials("u1") == []
+
+
+class TestSelfAttestationIsUnverifiable:
+    """The design's N3 row, shipped (leg 5231, closing 5207's F1).
+
+    A SELF attestation carries no certificate to walk, and its AAGUID is
+    self-reported by the very key it claims to name — so under strict it is
+    refused on its own channel, whatever the list says. The library's one-cert
+    chain check is vacuous on an empty trust path, which is the mechanism the
+    5207 review reproduced; these cells are the suite's half of the close.
+    """
+
+    def test_a_self_attestation_claiming_an_allowlisted_aaguid_is_refused_unverifiable(self, tmp_path, vendor_a):
+        """The 5207 F1 shape end to end: allowlisted AAGUID, pinned root, SELF
+        shape. The membership gate passes and the claim is circular, so the
+        refusal names the missing certificate — and nothing is stored."""
+        trust = _trust_dir(tmp_path, aaguids=[canonical_aaguid(AAGUID_VETTED)], roots=[vendor_a["root_pem"]])
+        manager = _manager(tmp_path / "self", attestation_posture="strict", attestation_trust_dir=trust)
+        with pytest.raises(WebAuthnError) as caught:
+            _enroll(manager, vendor_a, self_attest=True)
+        assert CHANNEL_UNVERIFIABLE in str(caught.value), str(caught.value)
+        assert manager.store.get_user_credentials("u1") == []
+
+    def test_a_self_attestation_outside_the_set_still_names_the_membership_gate(self, tmp_path, vendor_a):
+        """The admission pair: the out-of-set control keeps its own channel —
+        membership fires before the shape's door, as the order prescribes."""
+        trust = _trust_dir(tmp_path, aaguids=[canonical_aaguid(AAGUID_VETTED)], roots=[vendor_a["root_pem"]])
+        manager = _manager(tmp_path / "self-out", attestation_posture="strict", attestation_trust_dir=trust)
+        with pytest.raises(WebAuthnError) as caught:
+            _enroll(manager, vendor_a, aaguid=AAGUID_OTHER, self_attest=True)
+        assert CHANNEL_AAGUID_NOT_ALLOWED in str(caught.value), str(caught.value)
+
+    def test_a_self_attestation_enrolls_under_open_unchanged(self, tmp_path, vendor_a):
+        """The paired positive: open reads no shape and no trust file — the
+        record-and-accept default is untouched by a strict-only refusal."""
+        manager = _manager(tmp_path / "self-open")
+        cred, _options = _enroll(manager, vendor_a, self_attest=True)
+        assert cred.credential_id == CRED_ID
 
 
 class TestTheSetIsReadAndNeverGuessed:

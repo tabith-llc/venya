@@ -201,7 +201,9 @@ roots its certificate chains to. Both halves are data files (`aaguids.txt` and
 `roots/*.pem`), read from the package's own `attestation_roots/` directory and from
 the directory `VENYA_FIDO2__ATTESTATION_TRUST_DIR` names, which ADDS to the bundle
 and never replaces it. A refusal names its channel — `fmt_none`, `fmt_unsupported`,
-`aaguid_not_allowed`, `untrusted_root`, `invalid_attestation` or `no_pinned_roots`
+`aaguid_not_allowed`, `untrusted_root`, `unverifiable` (a SELF attestation: no
+certificate to walk, and its AAGUID is self-reported by the very key it claims to
+name, so the list cannot vouch it), `invalid_attestation` or `no_pinned_roots`
 (the last is the fail-closed loader's own: strict with zero parseable pinned roots
 refuses every enrollment under that name, never a silent open) — and changes nothing
 about a credential that is already enrolled. The bundled set ships empty until a root

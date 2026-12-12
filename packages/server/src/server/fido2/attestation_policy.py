@@ -60,6 +60,11 @@ CHANNEL_FMT_UNSUPPORTED = "fmt_unsupported"
 CHANNEL_AAGUID_NOT_ALLOWED = "aaguid_not_allowed"
 CHANNEL_UNTRUSTED_ROOT = "untrusted_root"
 CHANNEL_INVALID_ATTESTATION = "invalid_attestation"
+#: The SELF shape's own channel (the design's N3 row, leg 5231): a packed statement
+#: with no certificate carries nothing to walk, and its AAGUID is self-reported by
+#: the very key it claims to name — an allowlisted claim from that shape is not a
+#: vetting act. Unverifiable, named as such, never as a root's name.
+CHANNEL_UNVERIFIABLE = "unverifiable"
 #: The loader's own channel (N10, verdict condition on the design): under strict
 #: a trust set with zero parseable pinned roots is a wiring state, not a verdict
 #: about the key — every enrollment is refused under THIS name, so the cell that
@@ -106,10 +111,10 @@ class _PinnedRootVerifier(AttestationVerifier):
     """The library's verifier over OUR roots.
 
     `ca_lookup` answers with the one pinned root that completes the statement's
-    chain, or None — which the library reports as `UntrustedAttestation`. A self
-    attestation carries no certificate at all, so for that shape the allowlisted
-    AAGUID IS the vetting act; that is what the list means, and it is the reason
-    the two halves are checked in this order.
+    chain, or None — which the library reports as `UntrustedAttestation`. A path
+    with no certificate in it is no chain to vouch for at all (the library's
+    one-cert chain check is vacuous on an empty path — see the guard below), and
+    the SELF shape that presents one is refused earlier and by name, in `check()`.
     """
 
     def __init__(self, roots: tuple[bytes, ...]) -> None:
@@ -118,6 +123,14 @@ class _PinnedRootVerifier(AttestationVerifier):
 
     def ca_lookup(self, attestation_result: object, auth_data: AuthenticatorData) -> bytes | None:
         path = list(attestation_result.trust_path)  # type: ignore[attr-defined]
+        if not path:
+            # An empty trust path is no chain: verify_x509_chain([root]) on a
+            # one-cert chain returns clean without walking (base.py's `while
+            # certs:` loop never runs), so matching a root here would vouch any
+            # statement carrying no certificate. Refuse the shape; check() names
+            # it under `unverifiable` before reaching here — this guard is the
+            # invariant under that name.
+            return None
         for root in self._roots:
             try:
                 verify_x509_chain(path + [root])
@@ -232,6 +245,13 @@ class AttestationPolicy:
             return CHANNEL_NO_PINNED_ROOTS
         if canonical_aaguid(aaguid) not in trust.aaguids:
             return CHANNEL_AAGUID_NOT_ALLOWED
+        if attestation.fmt == "packed" and not attestation.att_stmt.get("x5c"):
+            # The SELF shape (design §2/§4 N3, leg 5231): no certificate to walk,
+            # and the AAGUID is self-reported by the very key it claims to name —
+            # an allowlisted claim from this shape is circular, so the membership
+            # gate cannot vouch it. An unverifiable key is not a vendor-proven
+            # key; the refusal names that, not a root's name.
+            return CHANNEL_UNVERIFIABLE
         try:
             _PinnedRootVerifier(trust.roots).verify_attestation(attestation, client_data_hash)
         except UnsupportedType:
