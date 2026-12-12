@@ -22,6 +22,7 @@ unmodified beside these cells.
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
 
 from executor.config import AuditForwarderConfig
 from tests.test_audit import make_cert_pair, read_spool
@@ -115,5 +116,45 @@ class TestForwarderClientReuse:
                 assert len(built) == 2, "the client did not rebuild when its build material changed"
                 assert log._forward_client is built[1]
                 assert sink.hits == 2
+            finally:
+                log.shutdown()
+
+    def test_anchor_rotated_at_the_same_path_is_seen_and_refused(self, tmp_path: Path, pki, monkeypatch):
+        """RED at 242d8d54 — the path-keyed cache kept the removed anchor's
+        trust for the life of the process (5312 D-1): drain 2 ACCEPTED the
+        CA-A-signed leaf after the anchor file had been replaced with a
+        different CA. GREEN here: the in-place rotation changes the key's
+        material, the next drain rebuilds, and the rebuilt client REFUSES the
+        old CA's leaf — the handshake fails and the line stays spooled."""
+        from tests.test_audit_forwarder_trust_anchor_531 import _ca
+
+        built: list = []
+        _counting_patch(monkeypatch, built)
+        cert_pair = make_cert_pair(tmp_path)
+        with _TlsSink(pki.venya_srv, pki.venya_srv_key) as sink:
+            cfg = AuditForwarderConfig(
+                remote_url=sink.url,
+                ca_cert_path=pki.venya_ca,
+                spool_path=str(tmp_path / "spool.jsonl"),
+                max_batch_lines=10,
+            )
+            log = _forwarder(cfg, cert_pair)
+            try:
+                log.emit("credential_injected", strategy="memfd")
+                assert log._forward_once() is True
+                assert len(built) == 1
+                # The operator rotates the anchor set IN PLACE: the same path
+                # now holds a different CA, so the CA that signed the server's
+                # leaf is removed from the trust set — and the server keeps
+                # presenting the leaf it has.
+                _rotated_key, rotated_cert = _ca("Venya Rotated-Out CA 919")
+                Path(pki.venya_ca).write_bytes(rotated_cert.public_bytes(serialization.Encoding.PEM))
+                log.emit("command_executed", strategy="memfd")
+                assert log._forward_once() is False, (
+                    "the rotated anchor's leaf was accepted — the removed CA " "is still honoured (D-1)"
+                )
+                assert len(built) == 2, "the in-place rotation did not force a rebuild"
+                assert sink.hits == 1, "the refused leaf still reached the sink as an accepted POST"
+                assert read_spool(tmp_path), "the refused line left the spool"
             finally:
                 log.shutdown()

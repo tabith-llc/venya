@@ -17,6 +17,7 @@ Serialization failures are written as error-marker lines, never dropped.
 
 # stdlib zstd compression (Python 3.14+, PEP 784)
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -555,21 +556,53 @@ class AuditLogger:
             )
         return ctx
 
+    @staticmethod
+    def _trust_material_identity(path: str) -> str:
+        """Content identity of one trust file — the bytes at the path, not the path.
+
+        The rebuild key used to watch PATHS, so a CA rotation written to the
+        SAME path was invisible for the life of the process and a removed
+        anchor kept being honoured (leg 5312 D-1). A sha256 of the file's
+        bytes cannot be defeated the way a path key is: replacing the file at
+        the same path necessarily changes the digest, and unlike an
+        mtime/size pair the change cannot be hidden by a rotation tool that
+        restores timestamps. Cost per drain with a busy spool: one read plus
+        one hash of the CA, client cert and client key files — negligible
+        beside the TLS handshake the reuse avoids; the leg report carries the
+        measured figure. A missing or unreadable file keys as a named
+        sentinel, so the build's own loud refusal (#531 fail-loud postures)
+        still names the repair instead of raising here.
+        """
+        try:
+            return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        except OSError:
+            return f"unreadable:{path}"
+
     def _get_forward_client(self) -> httpx2.Client:
         """The one client this logger dials with, built once and reused (#919 E-D).
 
         Rebuilt only when the material the client is built from changes: the
-        anchor path, the client cert pair, the request timeout. The trust set
-        is untouched — this is the same ``_build_forward_ssl_context()``
-        (#531, CA-only anchors, mTLS client pair), called once per material
-        instead of once per drain cycle. A build failure (missing anchor,
-        unreadable CA) raises into the per-cycle handler exactly as before —
-        spool lines kept, loud log, no crash loop — and nothing is cached, so
-        the next cycle retries the build.
+        CONTENTS of the anchor and of the client cert/key pair (keyed by
+        sha256, so an in-place rotation is seen) and the request timeout. The
+        trust set is untouched — this is the same
+        ``_build_forward_ssl_context()`` (#531, CA-only anchors, mTLS client
+        pair), called once per material instead of once per drain cycle. A
+        build failure (missing anchor, unreadable CA) raises into the
+        per-cycle handler exactly as before — spool lines kept, loud log, no
+        crash loop — and nothing is cached, so the next cycle retries the
+        build.
         """
+        if self._client_cert is None:
+            cert_identity: tuple | None = None
+        else:
+            cert_identity = (
+                self._trust_material_identity(self._client_cert[0]),
+                self._trust_material_identity(self._client_cert[1]),
+            )
+        ca_path = self._config.ca_cert_path
         key = (
-            self._config.ca_cert_path,
-            self._client_cert,
+            self._trust_material_identity(ca_path) if ca_path else "absent",
+            cert_identity,
             self._config.request_timeout_seconds,
         )
         with self._lock:
