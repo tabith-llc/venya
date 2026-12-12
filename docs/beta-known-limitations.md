@@ -1192,6 +1192,28 @@ Status: known limitation in beta — the key class's own shape, not a defect in 
 
 ---
 
+## Audit stream and SIEM forwarding
+
+### The stream reaches only a collector you configure, at-least-once — never exactly-once — and it alerts nothing
+
+Status: known limitation in beta · Target: no date set · Tracked as: no separate row — the delivery semantics are ruled and written out in full in [siem-audit-stream-schema.md](siem-audit-stream-schema.md) §7; the entry exists because "what does not work yet" is read before "what is interesting", and because these limits are design limits, not defects awaiting a fix.
+
+**What the limit is.** Three things, all ruled design rather than defects.
+
+**Forwarding is opt-in.** The stream leaves the building only for a deployment that configures a collector — the `VENYA_SIEM__COLLECTOR_HOST` family and the TLS-material keys the installation doc's SIEM section names. No collector configured, no bytes leave: the ledger stays in the database, behind its append-only door.
+
+**Delivery is at-least-once, id-keyed, duplicates documented, gaps named** — the schema doc §7 states that is the only permitted claim, and an end-to-end *exactly-once* sentence is refused. Duplicates are expected: a sender killed right after TCP accept, a reconnect after a lapse, a bounded buffer that dropped its oldest lines — each leaves a trace a receiver can key on, and a drop surfaces as an `audit_gap` event naming the hole's extent, never as silence.
+
+**The stream carries copies, not proofs, and ships no alerting.** No notifier, no webhook, no paging: correlation and response are the SIEM's job, and these are Venya's own signals, not an independent monitoring service. Three delivery event classes — `audit_delivery_handshake_failure`, `audit_delivery_connection_failure`, `audit_delivery_gave_up` — announce what happened when the stream could not reach its collector, and `venya siem reconcile` compares the core ledger's claim against a collector's own report and answers `reconciled`, `mismatch` with the disagreeing pairs named, or `inconclusive`.
+
+**What still holds.** The transport is TLS on port 6514 only, mutual-authenticated with mandatory CA verification, and there is no plaintext path — the emitter face that introduced it is `73659ec9` (one envelope, one class control), with the boot-path wiring at `fb8ae1da`. The ledger behind the stream is the same database-enforced append-only audit log the rest of the product writes to; the stream is a copy of it, never a substitute. A receiver that must not miss an event relies on the ledger and its retry, exactly as the schema doc says.
+
+**What you see.** A collector that lost events shows duplicates and named gaps, never a silent empty stretch — a gap with no `audit_gap` event beside it is a bug, and it should be filed as one. A stream that was never configured shows nothing at all, and that is the configuration, not the product.
+
+**What has to change for this entry to leave.** Nothing is pending: the limits above are the shipped, ruled shape. Per the maintenance rule at the foot of this page, the entry is removed only when the product stops being true — and a limitation that stays true after a fix is a different limitation, which gets its own entry.
+
+---
+
 ## How to read an entry, and how this list is maintained
 
 Each entry gives: what you will hit, whether it is fixed-targeted or open, the issue that
