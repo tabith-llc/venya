@@ -87,6 +87,24 @@ step_wheelhouse() {
         fi
     done < "$work/pins.txt"
     [ "$missing" -eq 0 ] || die "class 4: wheelhouse is incomplete — pins above have no artifact"
+    # Build backends: the requirements files carry the workspace's own projects as
+    # path entries, and uv builds each from source under --no-index — the build
+    # environment resolves through the SAME find-links, so every [build-system]
+    # requires across the workspace must be in the wheelhouse too (measured at
+    # the gate: "hatchling was not found in the provided package locations").
+    local pyproj reqs
+    : > "$work/buildreqs.txt"
+    for pyproj in "$src"/pyproject.toml "$src"/packages/*/pyproject.toml; do
+        [ -f "$pyproj" ] || continue
+        reqs=$(awk '/^\[build-system\]/{f=1;next} /^\[/{f=0} f' "$pyproj" | grep '^requires' | grep -oE '"[^"]+"' | tr -d '"')
+        [ -n "$reqs" ] && printf '%s\n' "$reqs" >> "$work/buildreqs.txt"
+    done
+    sort -u "$work/buildreqs.txt" -o "$work/buildreqs.txt"
+    if [ -s "$work/buildreqs.txt" ]; then
+        info "class 4: staging the workspace build backends: $(tr '\n' ' ' < "$work/buildreqs.txt")"
+        # shellcheck disable=SC2086
+        "$work/whvenv/bin/pip" download -r "$work/buildreqs.txt" -d "$out/wheelhouse"
+    fi
     info "class 4: $(ls "$out/wheelhouse" | wc -l) artifacts staged"
 }
 
