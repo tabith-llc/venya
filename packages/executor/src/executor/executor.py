@@ -876,16 +876,30 @@ class Executor:
                 if fd_num not in allowed:
                     _mark_cloexec_or_skip_vanished(fd_num)
 
-        # Verify FD whitelist
+        # FD observation, not a gate. The child is already spawned above, and
+        # ``subprocess.Popen`` defaults to ``close_fds=True`` — which this spawn
+        # does not override — so the child's descriptor table is fixed at
+        # ``{0, 1, 2} | pass_fds`` before this block runs: a descriptor the
+        # parent holds outside that set cannot reach it. The spawn is the
+        # control, and the cloexec sweep above is the control for descriptors
+        # the parent opens later. This block only reports what the parent's own
+        # table looks like against ``self.allowed_fds``, and the WARNING stays —
+        # that line is the only thing this block does, and without it the
+        # observation would be one nobody can see. Measured, with the paired
+        # control that proves the instrument is not blind, in
+        # test_fd_whitelist_posture_919.py.
         open_fds = scan_open_fds()
         if open_fds is None:
             logger.warning(
-                "FD whitelist verification SKIPPED (indeterminate: unreadable /proc); " "cannot confirm clean",
+                "FD observation SKIPPED (indeterminate: unreadable /proc); " "cannot confirm clean",
             )
         else:
             unexpected = verify_fd_whitelist(open_fds, self.allowed_fds)
             if unexpected:
-                logger.warning("Unexpected open FDs before exec: %s", unexpected)
+                logger.warning(
+                    "FD observation after spawn (not a refusal): parent descriptors outside the allow-set: %s",
+                    unexpected,
+                )
 
         # stdin is dropped HERE — after the FD bookkeeping above (its number is
         # in the allow-set while it is still ours) and before anything waits on

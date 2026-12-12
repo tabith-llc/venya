@@ -155,10 +155,16 @@ def strip_sentinel(wrapped: bytes) -> bytes:
 
 
 def verify_fd_whitelist(open_fds: set[int], allowed_fds: set[int] | None = None) -> list[int]:
-    """Verify that only allowed FDs are open.
+    """Report the open FDs that are outside the allowed set.
 
     Default-deny model: only FDs 0, 1, 2 are allowed unless
     explicitly annotated.
+
+    This function observes; it does not refuse. It returns the unexpected set
+    and nothing acts on it here — the caller decides, and the direct path's
+    caller logs and proceeds, because the child's descriptor table is already
+    fixed by the spawn that precedes it (``subprocess.Popen`` defaults
+    ``close_fds`` to True, so the child holds ``{0, 1, 2} | pass_fds``).
 
     Args:
         open_fds: Set of currently open FD numbers.
