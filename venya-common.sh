@@ -472,6 +472,13 @@ venya_install_python314() {
         fi
         info "Offline mode: copying the pre-staged interpreter $(basename "$staged_python") into UV_PYTHON_INSTALL_DIR (class: CPython)."
         cp -a "$staged_python" "$INSTALL_DIR/.local/share/uv/python/"
+        # Ownership BEFORE the `uv python install` below runs as venya: cp -a carries
+        # the bundle's uid, and the managed-python mark (EXTERNALLY-MANAGED) must be
+        # writable by venya when uv finds the pre-staged tree and re-marks it. The
+        # function's trailing chown -R covers the same path, but it runs AFTER the uv
+        # call — the write that failed (measured: os error 13 on EXTERNALLY-MANAGED)
+        # happens inside it, so the chown cannot wait for it.
+        chown -R venya:venya "$INSTALL_DIR/.local/share/uv/python"
     fi
 
     # CRITICAL: Must run as venya (sudo -H -u venya) so uv resolves its config
