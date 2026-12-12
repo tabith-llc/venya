@@ -86,6 +86,7 @@ from core.engine.encryption import KEK_SIZE
 from core.iam.models import Base, Role, RoleMember, User
 from core.iam.models import Session as SessionModel
 from core.iam.role_manager import RoleManager
+from core.iam.token_hash import hash_token
 from fastapi import Depends, FastAPI
 from server import dependencies as server_deps
 from server.config import ServerConfig
@@ -150,7 +151,7 @@ def _add_user_and_session(s, user_id: str) -> None:
             user_id=user_id,
             created_at=now - timedelta(minutes=1),
             expires_at=now + timedelta(minutes=10),
-            access_token=BEARERS[user_id],
+            token_hash=hash_token(BEARERS[user_id]),
             access_token_jti=f"jti-730-{user_id}",
             access_token_expires_at=now + timedelta(seconds=300),
         )

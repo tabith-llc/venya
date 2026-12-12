@@ -657,6 +657,12 @@ def _no_rows():
 class _NoRevocationSession:
     """A session that answers the CRL mint's one fetch with an empty population."""
 
+    def get_bind(self):
+        # #921 H3: bounded_read refuses a bind that cannot answer its dialect — the stub
+        # answers the way a real unit-suite session answers: SQLite, the inert clean
+        # negative, which changes nothing this cell asserts.
+        return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
+
     def query(self, _model):
         return self
 

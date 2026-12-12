@@ -367,6 +367,23 @@ class BootstrapConfig(BaseModel):
     tls_verify: bool = True
 
 
+#: The env-file door, absolute and operator-named — no CWD reachability (#919).
+#: The daemon that MINTS IDENTITY reads its env-file from a declared directory, never
+#: from its working directory: a ``.env`` planted in the CWD could set any
+#: ``VENYA_EXECUTOR_*`` key — ``server_url`` among them, the value that decides which
+#: core the daemon dials — from a directory any process that can write it can reach.
+#: The shape is the server's (``packages/server/src/server/config.py`` carries the same
+#: ``VENYA_ENV_DIR`` door); the executor's default is ``/etc/venya``, where the
+#: installer's root-owned config already lives (``executor.toml``, the mTLS material,
+#: ``venya-executor.env``). Resolved when the class is built, exactly as the server's
+#: is — an operator names the directory in the service environment before the daemon
+#: starts. A named function rather than the server's inline expression so the door's
+#: resolution is testable against the override without import-time environment tricks.
+def _executor_env_file_path() -> str:
+    """The absolute env-file path this config reads: ``$VENYA_ENV_DIR/.env``, default ``/etc/venya/.env``."""
+    return os.path.join(os.environ.get("VENYA_ENV_DIR", "/etc/venya"), ".env")
+
+
 class ExecutorConfig(BaseSettings):
     """Executor configuration.
 
@@ -377,7 +394,7 @@ class ExecutorConfig(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="VENYA_EXECUTOR_",
         env_nested_delimiter="__",
-        env_file=".env",
+        env_file=_executor_env_file_path(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -658,7 +675,9 @@ class ExecutorConfig(BaseSettings):
         pattern = r"^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$"
         if len(self.executor_id) < 2 or len(self.executor_id) > 64:
             raise ValueError(f"executor_id must be 2-64 characters, got {len(self.executor_id)}")
-        if not re.match(pattern, self.executor_id):
+        # fullmatch, not match: CPython's re gives $ the before-trailing-newline
+        # meaning, so re.match admitted 'ab\n' (refs #922).
+        if not re.fullmatch(pattern, self.executor_id):
             raise ValueError(
                 "executor_id must be lowercase alphanumeric with "
                 "optional hyphens, starting and ending with alphanumeric"

@@ -81,6 +81,7 @@ from pathlib import Path
 import pytest
 from core.iam.models import AuditEvent, Base, ElevationToken, Role, RoleMember, User
 from core.iam.models import Session as SessionModel
+from core.iam.token_hash import hash_token
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -166,7 +167,7 @@ def session(tmp_path):
             user_id=_HUMAN_ID,
             created_at=now - timedelta(minutes=1),
             expires_at=now + timedelta(minutes=10),
-            access_token="bearer-838",
+            token_hash=hash_token("bearer-838"),
             access_token_jti="jti-838",
             access_token_expires_at=now + timedelta(minutes=5),
         )

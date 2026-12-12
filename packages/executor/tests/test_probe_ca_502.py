@@ -18,8 +18,8 @@ Cells here:
           anchor configured -> still the ruled ghost abort, not a downgrade.
   3. AC1b the same anchor taken from ``mtls.ca_cert`` (the file registration and
           rotation write), ``ca_bundle`` unset -> probe succeeds.
-  4. AC4  sanctioned ``VENYA_TLS_VERIFY=false`` knob still turns verification off
-          at this site, byte-identically.
+  4. AC4  the ``VENYA_TLS_VERIFY=false`` knob is hard-ignored at this site with a
+          logged refusal (ruled, TLS knob (A)) — verification stays on.
   5. AC3  register() and the probe share one context construction (drift pin).
 """
 
@@ -314,13 +314,17 @@ class TestProbeRejectsUntrustedCa:
             assert _is_tls_handshake_failure(ei.value) is True
 
 
-# --- 3. AC4: the sanctioned dev knob still turns verification off at this site ---
+# --- 4. AC4: the knob is gone — hard-ignored with a logged refusal at this site ---
 
 
-class TestProbeKnobStaysByteIdentical:
-    def test_false_knob_passes_verify_false(self, tmp_path, pki, monkeypatch, caplog):
-        """``VENYA_TLS_VERIFY=false`` -> verify=False, no anchor context built, same
-        warning line. Ruled-by-design dev behaviour (sec-sweep-low-informational)."""
+class TestProbeKnobIsIgnored:
+    def test_false_knob_is_ignored_and_the_anchor_context_stands(self, tmp_path, pki, monkeypatch, caplog):
+        """The knob's teeth, planted (refs leg 5197, ruled TLS knob (A)).
+
+        ``VENYA_TLS_VERIFY=false`` no longer reaches the transport: the probe builds
+        the anchor context whatever the environment says, the refusal names the
+        ignored value, and the old honor outcome (``verify is False``) cannot occur.
+        """
         monkeypatch.setenv("VENYA_TLS_VERIFY", "false")
         ok = MagicMock(spec=httpx2.Response)
         ok.status_code = 200
@@ -330,9 +334,11 @@ class TestProbeKnobStaysByteIdentical:
                 MockClient.return_value.__enter__.return_value = MockClient.return_value
                 MockClient.return_value.post.return_value = ok
                 cm._verify_cert_recognized("test-executor")
-        assert MockClient.call_args[1]["verify"] is False
+        verify_arg = MockClient.call_args[1]["verify"]
+        assert verify_arg is not False, "the knob was honored — verification went off"
+        assert isinstance(verify_arg, ssl.SSLContext), "the probe did not build the anchor context"
         assert MockClient.call_args[1]["cert"] == (str(pki.client), str(pki.client_key))
-        assert "identity probe skips TLS verification" in caplog.text
+        assert "is ignored at the boot identity probe" in caplog.text
 
     def test_unset_knob_passes_an_ssl_context_not_true(self, tmp_path, pki, monkeypatch):
         """The defect's shape: bare ``verify=True`` means the system store. With the

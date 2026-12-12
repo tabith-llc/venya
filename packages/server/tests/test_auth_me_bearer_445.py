@@ -29,6 +29,7 @@ from unittest.mock import MagicMock, patch
 
 from core.iam.models import Session as SessionModel
 from core.iam.models import User
+from core.iam.token_hash import hash_token
 from fastapi import FastAPI
 from server.middleware.auth import SessionMiddleware
 from server.routes import auth_browser
@@ -42,14 +43,16 @@ USERS = {
     "user2": SimpleNamespace(user_id="user2", status="active", display_name="Ben Two"),
 }
 SESSIONS = {
-    "tok-1": SimpleNamespace(
+    # #920 H3: the door matches the HASH of the presented bearer — the fixture
+    # table is keyed by it (the presented plaintext is hashed by the middleware).
+    hash_token("tok-1"): SimpleNamespace(
         id=1,
         user_id="user1",
         expires_at=NOW + timedelta(minutes=10),
         access_token_expires_at=NOW + timedelta(minutes=5),  # #342 gate: fresh
         user=USERS["user1"],
     ),
-    "tok-2": SimpleNamespace(
+    hash_token("tok-2"): SimpleNamespace(
         id=2,
         user_id="user2",
         expires_at=NOW + timedelta(minutes=10),

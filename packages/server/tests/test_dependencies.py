@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from core.iam.token_hash import hash_token
 from fastapi import Depends, FastAPI
 from server.dependencies import get_current_user, require_admin, require_role
 from starlette.testclient import TestClient
@@ -448,7 +449,7 @@ class TestGetCurrentSessionOperatorMaxCap:
             id="s1",
             created_at=now - timedelta(seconds=created_age_seconds),
             expires_at=now + timedelta(seconds=expires_in_seconds),
-            access_token="tok",
+            token_hash=hash_token("tok"),
         )
         db = MagicMock()
         db.query.return_value.filter.return_value.first.return_value = session

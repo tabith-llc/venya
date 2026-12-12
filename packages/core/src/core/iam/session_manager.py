@@ -22,6 +22,7 @@ from core.utils.entropy import get_secure_token
 
 from .models import Session as SessionModel
 from .models import User
+from .token_hash import hash_token
 
 
 class SessionError(Exception):
@@ -178,8 +179,11 @@ class SessionManager:
         session = SessionModel(
             user_id=user_id,
             expires_at=expires_at,
-            access_token=access_token.token,
             access_token_jti=access_token.jti,
+            # #920 H3: store the HASH, never the bearer. The plaintext lives only
+            # in the returned AccessToken and crosses the wire once; the DB row
+            # carries sha256 so a database read yields nothing admissible.
+            token_hash=hash_token(access_token.token),
             # #342: persist the advertised bearer life so validation can
             # enforce it (the dataclass alone was invisible to the middleware).
             access_token_expires_at=access_token.expires_at,
@@ -284,8 +288,9 @@ class SessionManager:
             UserNotActiveError: If the session's user is missing or its
                 status is not active (the refresh status gate).
         """
-        # Find session by access token
-        session = self.db.query(SessionModel).filter(SessionModel.access_token == access_token).first()
+        # Find session by access token (#920 H3: match the hash of the presented
+        # bearer; the stored column is sha256, never the token itself).
+        session = self.db.query(SessionModel).filter(SessionModel.token_hash == hash_token(access_token)).first()
         if session is None:
             return None
 
@@ -311,7 +316,7 @@ class SessionManager:
             expires_at=datetime.now(UTC) + self.config.access_token_ttl,
         )
 
-        session.access_token = new_token.token
+        session.token_hash = hash_token(new_token.token)
         session.access_token_jti = new_token.jti
         # #342: refresh rotates the persisted bearer expiry with the token.
         session.access_token_expires_at = new_token.expires_at

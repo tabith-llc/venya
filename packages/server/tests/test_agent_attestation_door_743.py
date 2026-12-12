@@ -59,6 +59,7 @@ from core.iam.models import (
     User,
     VenyaConfig,
 )
+from core.iam.token_hash import hash_token
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import Depends, FastAPI, Request
@@ -172,7 +173,7 @@ def _plant(
     db.flush()
     cred = AgentCredential(
         agent_pk=agent.id,
-        token=cred_token,
+        token_hash=hash_token(cred_token),
         issued_at=cred_issued_at if cred_issued_at is not None else now - timedelta(minutes=10),
         expires_at=cred_expires_at if cred_expires_at is not None else now + timedelta(hours=2),
         owning_session_id=session.id if owning_session_id == "SET" else owning_session_id,
@@ -788,7 +789,7 @@ def test_renew_before_expiry_succeeds_and_supersedes():
         body = resp.json()
         new = body["credential"]
         assert body["agent_id"] == agent.agent_id
-        assert new["token"] != cred.token
+        assert hash_token(new["token"]) != cred.token_hash  # rotated: the new hash differs from the superseded row's
         # A fresh OWN clock: ~15 minutes from issuance.
         issued = datetime.fromisoformat(new["issued_at"])
         expires = datetime.fromisoformat(new["expires_at"])
@@ -892,7 +893,7 @@ def test_renewal_touches_only_its_own_agent():
         db.flush()
         cred_b = AgentCredential(
             agent_pk=agent_b.id,
-            token="token-b",
+            token_hash=hash_token("token-b"),
             issued_at=datetime.now(UTC) - timedelta(minutes=1),
             expires_at=datetime.now(UTC) + timedelta(hours=1),
             owning_session_id=session.id,
@@ -903,7 +904,7 @@ def test_renewal_touches_only_its_own_agent():
         resp = _ceremony_app(db, _agent_identity(agent_a, cred_a)).post("/api/v1/agents/renew")
         assert resp.status_code == 200, (resp.status_code, resp.text)
         assert resp.json()["agent_id"] == agent_a.agent_id
-        fresh_b = db.query(AgentCredential).filter(AgentCredential.token == "token-b").one()
+        fresh_b = db.query(AgentCredential).filter(AgentCredential.token_hash == hash_token("token-b")).one()
         assert fresh_b.superseded_at is None
         fresh_a = db.query(AgentCredential).filter(AgentCredential.id == cred_a.id).one()
         assert fresh_a.superseded_at is not None

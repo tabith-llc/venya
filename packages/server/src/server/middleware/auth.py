@@ -1233,14 +1233,16 @@ class SessionMiddleware(BaseHTTPMiddleware):
         try:
             from core.iam.models import Session as SessionModel
             from core.iam.session_manager import SessionManager, is_user_active
+            from core.iam.token_hash import hash_token
 
             from ..session_gate_config import build_core_session_config
 
             config = build_core_session_config(request.app.state.config)
             manager = SessionManager(db, config)
 
-            # Find session by access token
-            session = db.query(SessionModel).filter(SessionModel.access_token == token).first()
+            # Find session by access token (#920 H3: match the hash of the
+            # presented bearer — the stored column is sha256, never the token).
+            session = db.query(SessionModel).filter(SessionModel.token_hash == hash_token(token)).first()
 
             if session is None:
                 return None
@@ -1340,8 +1342,10 @@ class SessionMiddleware(BaseHTTPMiddleware):
             from core.iam.models import Agent, AgentCredential
             from core.iam.models import User as UserModel
             from core.iam.role_manager import RoleManager
+            from core.iam.token_hash import hash_token
 
-            cred = db.query(AgentCredential).filter(AgentCredential.token == token).first()
+            # #920 H3: the door matches the hash of the presented bearer.
+            cred = db.query(AgentCredential).filter(AgentCredential.token_hash == hash_token(token)).first()
             if cred is None:
                 return None
             agent = db.query(Agent).filter(Agent.id == cred.agent_pk).first()

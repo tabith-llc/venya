@@ -300,31 +300,44 @@ class TestAnchoredRegister:
 
 
 class TestOperatorKnobsUnchanged:
-    def test_tls_verify_false_still_honored_and_still_warned(
+    def test_tls_verify_false_is_ignored_and_the_anchor_rule_still_binds(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
     ):
-        """The explicit insecure choice is not an anchor override and was not made
-        stricter here: ``verify=False`` reaches the transport and the warning logs."""
+        """The knob's teeth, planted (refs leg 5197, ruled TLS knob (A)).
+
+        ``verify=False`` no longer reaches the transport: the knob is hard-ignored
+        with a logged refusal, and the #536 anchor-or-refuse rule binds exactly as
+        before — with no anchor on disk the dial REFUSES. The old honor outcome
+        (an unanchored ``False`` dial that goes through) cannot occur.
+        """
         _no_host_store(monkeypatch)
         monkeypatch.delenv("SSL_CERT_FILE", raising=False)
         monkeypatch.setenv("VENYA_TLS_VERIFY", "false")
-        client = _client(tmp_path)  # no anchor on disk — the choice is honored anyway
-        cls, built, posted = _mock_client_cls()
+        client = _client(tmp_path)  # no anchor on disk
+        cls, built, _posted = _mock_client_cls()
         with caplog.at_level(logging.WARNING, logger="venya_cli.api_client"):
             with patch("venya_cli.api_client.httpx2.Client", cls):
-                client.register_executor("test-1", "CSR_PEM")
-        assert built[0]["verify"] is False
-        assert posted  # the dial went through
-        assert any("VENYA_TLS_VERIFY=false" in rec.getMessage() for rec in caplog.records)
+                with pytest.raises(APIClientError, match="no Venya TLS trust anchor"):
+                    client.register_executor("test-1", "CSR_PEM")
+        assert built == [], "the knob resurrected an unanchored dial — it was honored"
+        assert any(
+            "is ignored at the executor registration POST" in rec.getMessage() for rec in caplog.records
+        ), "the refusal sentence did not log"
 
-    def test_invalid_env_value_still_raises_the_named_error(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-        """A typo in the knob is a loud failure, unchanged by this ticket."""
+    def test_invalid_env_value_is_ignored_too(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        """A nonsense knob value is hard-ignored, never raised (refs leg 5197).
+
+        The knob means nothing now: an invalid value cannot take the call down with
+        a knob error and cannot disable anything — the #536 anchor rule is the only
+        rule left, so with no anchor on disk the call still refuses on the anchor.
+        """
+        _no_host_store(monkeypatch)
         monkeypatch.delenv("SSL_CERT_FILE", raising=False)
         monkeypatch.setenv("VENYA_TLS_VERIFY", "maybe")
         client = _client(tmp_path)
         cls, built, _posted = _mock_client_cls()
         with patch("venya_cli.api_client.httpx2.Client", cls):
-            with pytest.raises(APIClientError, match="Invalid VENYA_TLS_VERIFY value"):
+            with pytest.raises(APIClientError, match="no Venya TLS trust anchor"):
                 client.register_executor("test-1", "CSR_PEM")
         assert built == []
 

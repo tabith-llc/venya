@@ -14,8 +14,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import shlex
-import warnings
 from pathlib import Path
 
 import httpx2
@@ -62,6 +62,49 @@ class ExecutionAbandonedError(Exception):
         )
 
 
+#: The product's own grammar for the two ids that ride a URL path (#923, finding M-2).
+#: The executor id carries the SAME shape the CLI's ``validate_executor_id`` and the
+#: executor config's own validation enforce (``packages/cli/src/venya_cli/executor_id.py``;
+#: ``packages/executor/src/executor/config.py``) — deliberately copied, because this
+#: package declares no dependency on venya-cli (the same arrangement ``config.py``'s
+#: ``_https_refusal`` copy makes). The session id is the uuid4 the server issues
+#: (``packages/server/src/server/routes/executors.py``: "Session ids are uuid4").
+#: REFUSAL is the chosen shape, not percent-encoding: encoding would let a traversal
+#: ride as literal segments and would still leave the dialed endpoint diverging from
+#: the tool name the model invoked, so the tool surface refuses an id that cannot be
+#: a product id — on the same ValueError channel the argv split already uses.
+_EXECUTOR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$")
+_SESSION_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _require_path_id(value: object, *, kind: str) -> str:
+    """Refuse an id that cannot be a product id BEFORE it enters a URL path.
+
+    Both URL-path sites in this module carry a model-supplied id (``run_command``'
+    ``executor_id``, ``get_session_status``'``session_id``); an id carrying a path
+    separator, a dot run or an encoding escape would otherwise ride into the request
+    path raw and re-aim the dial at an endpoint the tool name does not name (the
+    pre-fix control for that is the leg-5206 report's record). The refusal names the
+    kind and the grammar; the value is echoed back to the caller that supplied it —
+    the same channel the shlex refusal uses, which carries the caller's own command
+    text. A well-formed id is returned unchanged and the call proceeds exactly as
+    before.
+    """
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{kind} must be a non-empty string")
+    pattern = _EXECUTOR_ID_RE if kind == "executor_id" else _SESSION_ID_RE
+    # fullmatch, not match: CPython's re gives $ the before-trailing-newline meaning,
+    # so match admitted 'ab\n' (refs #922).
+    if not pattern.fullmatch(value):
+        raise ValueError(
+            f"{kind} {value!r} is not a valid {kind} — it must match {pattern.pattern}. "
+            "The id is interpolated into the request path, so only the product's own "
+            "grammar is accepted: a path separator, a dot, or an encoding escape is "
+            "refused here, before any request leaves this process."
+        )
+    return value
+
+
 class SessionExpiredError(Exception):
     """Raised when no usable session could be presented — the human must re-authenticate.
 
@@ -72,32 +115,28 @@ class SessionExpiredError(Exception):
     """
 
 
-def _bootstrap_tls_verify() -> bool | str:
-    """Determine TLS verify setting at startup.
+def _bootstrap_tls_verify() -> str:
+    """Determine the TLS verify setting at startup.
 
     Returns:
-        True if VENYA_CA_CERT is set (use that path),
-        False if VENYA_TLS_VERIFY=false (with warning),
-        raises if CA cert is required but missing.
+        The VENYA_CA_CERT path — the only accepted answer. Verification is not
+        configurable (ruled, TLS knob (A)): a disabled check is never the
+        answer, a refusal is. A dev fleet reaches its core with a real CA the
+        operator generates, named by VENYA_CA_CERT.
     """
     ca_cert = _resolve_ca_cert()
-    tls_verify = os.environ.get("VENYA_TLS_VERIFY", "").lower()
-
     if ca_cert is not None:
         return ca_cert
 
-    if tls_verify == "false":
-        msg = (
-            "TLS verification is disabled (VENYA_TLS_VERIFY=false). "
-            "This is an alpha debug mode — never use in production. "
-            "Set VENYA_CA_CERT to the Venya CA bundle path instead."
+    tls_verify = os.environ.get("VENYA_TLS_VERIFY", "").strip().lower()
+    knob = ""
+    if tls_verify and tls_verify != "true":
+        knob = (
+            "VENYA_TLS_VERIFY is ignored: TLS verification cannot be disabled in "
+            "Venya product builds (ruled, TLS knob (A)). "
         )
-        warnings.warn(msg, stacklevel=2)
-        logger.warning(msg)
-        return False
-
     msg = (
-        "Venya CA certificate not found. "
+        knob + "Venya CA certificate not found. "
         "Set the VENYA_CA_CERT environment variable to the path of the "
         "Venya CA bundle (e.g. /etc/venya/ca/ca-bundle.crt). "
         "TLS verification cannot be silently disabled."
@@ -116,11 +155,11 @@ def _resolve_ca_cert() -> str | None:
     return None
 
 
-#: The anchored-only posture in the shipped words of ``_bootstrap_tls_verify`` below (#571). The
+#: The anchored-only posture in the shipped words of ``_bootstrap_tls_verify`` above (#571). The
 #: repair sentence and the posture sentence are quoted VERBATIM from that function so the
-#: constructor seam and the startup resolver read the same; ``_bootstrap_tls_verify`` itself is
-#: left exactly as it ships (#540's ruled False-escape path is hands-off), which is why this is a
-#: quoted constant rather than a shared helper.
+#: constructor seam and the startup resolver read the same; the ``VENYA_TLS_VERIFY`` escape is
+#: gone from the product path (ruled, TLS knob (A)), which is why this is a quoted
+#: constant rather than a shared helper.
 ANCHORED_ONLY_REFUSAL = (
     "Set the VENYA_CA_CERT environment variable to the path of the "
     "Venya CA bundle (e.g. /etc/venya/ca/ca-bundle.crt). "
@@ -142,9 +181,10 @@ def _require_anchored_verify(verify: object) -> str | bool:
     """The constructor seam's anchored-or-refuse check (#571), BEFORE any transport exists.
 
     Same posture the CLI bearer dial and the FIDO2 ceremony dial landed in #530/#533/#536: a
-    value that is not the Venya CA bundle — or the ruled alpha debug escape, exactly ``False`` —
-    is refused, never defaulted. What the refusal no longer says is *which* store a bad value
-    lands on: per R9 the operator-facing sentence names no mechanism (see
+    value that is not the Venya CA bundle is refused, never defaulted. The former ``False``
+    alpha-debug escape is gone from the product path (ruled, TLS knob (A)): a disabled
+    check is never the answer, a refusal is. What the refusal no longer says is *which* store
+    a bad value lands on: per R9 the operator-facing sentence names no mechanism (see
     ``UNANCHORED_REFUSAL``); the mechanism detail stays here, in developer prose — ``True``
     reaches httpx2's ``truststore.SSLContext`` (``_config.py`` ``create_ssl_context``, measured
     at this venue on httpx2 2.12.0) and an omitted value reaches its built-in default bundle.
@@ -153,16 +193,14 @@ def _require_anchored_verify(verify: object) -> str | bool:
     """
     if verify is True or verify is None:
         raise RuntimeError(
-            f"VenyaClient was built with verify={verify!r}, which {UNANCHORED_REFUSAL}. "
-            f"{ANCHORED_ONLY_REFUSAL} Pass False only for the ruled alpha debug escape."
+            f"VenyaClient was built with verify={verify!r}, which {UNANCHORED_REFUSAL}. " f"{ANCHORED_ONLY_REFUSAL}"
         )
     if isinstance(verify, str) and verify:
         return verify
-    if verify is False:
-        return False
     raise RuntimeError(
-        f"VenyaClient was built with verify={verify!r}, which is neither the Venya CA bundle path "
-        f"nor the alpha debug escape (False). {ANCHORED_ONLY_REFUSAL}"
+        f"VenyaClient was built with verify={verify!r}, which names no trust anchor — neither "
+        f"the Venya CA bundle path nor any other escape exists (ruled, TLS knob (A)). "
+        f"{ANCHORED_ONLY_REFUSAL}"
     )
 
 
@@ -280,10 +318,10 @@ class VenyaClient:
        declined to adopt is named as declined (#705)
 
     TLS: verified against VENYA_CA_CERT at startup. No silent downgrade. The constructor takes no
-    trust default (#571): ``verify`` must name the Venya CA bundle, or be exactly ``False`` for
-    the ruled alpha debug escape. ``True`` — or nothing at all — is refused before a transport
-    exists, in words that name no mechanism (R9): either shape ends up trusting something that is
-    not the Venya CA.
+    trust default (#571): ``verify`` must name the Venya CA bundle — no escape exists (owner
+    ruling, TLS knob (A)). ``True`` — or nothing at all — is refused before a transport exists,
+    in words that name no mechanism (R9): either shape ends up trusting something that is not
+    the Venya CA.
     """
 
     #: The one refresh this client exposes to concurrent callers (#707). Declared on the class as
@@ -576,6 +614,12 @@ class VenyaClient:
 
         If secret_keys is empty, step 1 creates a session with no secrets.
         """
+        # #923 (finding M-2): the executor id rides into the execute URL's path —
+        # validated BEFORE the session POST, the same discipline #415 gave the argv
+        # split: a command that cannot even name its target must not churn a session
+        # row that then waits on TTL reap.
+        _require_path_id(executor_id, kind="executor_id")
+
         # Parse argv BEFORE the session POST (ticket mcp-session-created-before-
         # argv-parse #415): an unparseable command must not churn a secret-bound
         # session row that then waits on TTL reap. The shlex split needs no
@@ -660,4 +704,8 @@ class VenyaClient:
         first). Stage and liveness only: the answer never carries command text
         or output. Unknown and not-yours ids answer 404.
         """
+        # #923 (finding M-2): the id rides into the URL path — refused here, before
+        # any request leaves this process, on the same grammar every other site of
+        # this module's id input uses.
+        _require_path_id(session_id, kind="session_id")
         return await self._request("GET", f"/api/v1/executors/sessions/{session_id}/status")

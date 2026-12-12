@@ -22,6 +22,7 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+import certifi
 import pytest
 from venya_mcp.client import SessionExpiredError, VenyaClient
 from venya_mcp.config import RENEW_CLAUSE, MCPConfig
@@ -51,7 +52,7 @@ def _response(status_code: int, body: dict | None = None) -> MagicMock:
 
 
 def _client(config: MCPConfig) -> VenyaClient:
-    return VenyaClient(config, verify=False)
+    return VenyaClient(config, verify=certifi.where())
 
 
 def _assert_remedy(message: str) -> None:

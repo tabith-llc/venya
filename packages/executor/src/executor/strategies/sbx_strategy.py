@@ -146,9 +146,42 @@ def sbx_command_timeout() -> float:
 # core's relay read budget (executors.py `httpx2.AsyncClient(timeout=300)`) so a slow
 # pull times out on the executor with a precise local error before the core's connection
 # timeout fires and leaves a doomed create running orphaned in the executor daemon.
-# Override per-network: `VENYA_SBX_CREATE_TIMEOUT` (seconds). Durable fix (pre-pull the
-# template at enrollment) is tracked in `venya-dev/tickets/sbx-cold-start-prepull.md`.
+# Override per-network: `VENYA_SBX_CREATE_TIMEOUT` (seconds), read AT CALL TIME by
+# `sbx_create_timeout()` below. Durable fix (pre-pull the template at enrollment) is
+# tracked in `venya-dev/tickets/sbx-cold-start-prepull.md`.
 SBX_CREATE_TIMEOUT = 240
+SBX_CREATE_TIMEOUT_ENV = "VENYA_SBX_CREATE_TIMEOUT"
+
+
+def sbx_create_timeout() -> float:
+    """Sandbox-create bound (agent-template pull + microVM create).
+
+    Same env-override idiom as ``VENYA_SBX_TIMEOUT`` (``sbx_command_timeout``),
+    ``VENYA_SBX_POLICY_TIMEOUT`` (``sbx_policy_timeout``) and
+    ``VENYA_DIRECT_PATH_TIMEOUT`` (``_direct_path_timeout`` in executor.py): read
+    at call time so a unit cell can inject a short bound instead of waiting out
+    the default. Empty-or-absent keeps the shipped default; a non-numeric value
+    warns with both the value and the default and falls back; the floor is 0.0.
+    Before this resolver the create site parsed the env with a bare ``int()``,
+    which raised ``ValueError`` INSIDE ``create_sandbox`` after the per-run
+    workspace existed — the run died on an opaque exception and the ``ws_*`` dir
+    reached the boot sweep (#919). The resolver cannot raise after the workspace
+    exists, so the leak is closed by construction.
+    """
+    raw = os.environ.get(SBX_CREATE_TIMEOUT_ENV)
+    if raw is None or raw == "":
+        return float(SBX_CREATE_TIMEOUT)
+    try:
+        return max(float(raw), 0.0)
+    except ValueError:
+        logger.warning(
+            "%s=%r is not a number — using the %d s default for the sbx create path",
+            SBX_CREATE_TIMEOUT_ENV,
+            raw,
+            SBX_CREATE_TIMEOUT,
+        )
+        return float(SBX_CREATE_TIMEOUT)
+
 
 # How long to wait for ONE `sbx policy allow network` child (the egress rule
 # registration in `apply_network_policy`). Until this row that call carried NO
@@ -1336,7 +1369,7 @@ class SbxStrategy(InjectionStrategy):
             "shell",
             workspace,
         ]
-        create_timeout = int(os.environ.get("VENYA_SBX_CREATE_TIMEOUT", SBX_CREATE_TIMEOUT))
+        create_timeout = sbx_create_timeout()
         try:
             result = subprocess.run(  # nosec
                 cmd,
@@ -1349,7 +1382,7 @@ class SbxStrategy(InjectionStrategy):
             # #639 AC2 — the THIRD catch of this exception in this file (the version probe
             # at require_supported_sbx and the reap pass in reap_orphan_sandboxes already
             # caught it; only create did not). Name the create stage and the number that
-            # actually bounded it: VENYA_SBX_CREATE_TIMEOUT, resolved here, defaulting to
+            # actually bounded it: VENYA_SBX_CREATE_TIMEOUT, resolved by sbx_create_timeout(),
             # SBX_CREATE_TIMEOUT — NOT SBX_TIMEOUT, the command budget, which is what the
             # caller's shared TimeoutExpired lane used to print for a hung create.
             if created_workspace:

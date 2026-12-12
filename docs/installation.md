@@ -944,8 +944,10 @@ the MCP server again.` (log in — the file at
 `VENYA_CONFIG`, default `~/.config/venya/config.json`, is missing) or
 `Venya CA certificate not found. Set the VENYA_CA_CERT environment variable …`
 (the CA file `venya setup` installs beside `config.json` is not being passed).
-There is no way to skip either one: `VENYA_TLS_VERIFY=false` is an alpha debug
-mode that warns and its shipped message says "never use in production".
+There is no way to skip either one: `VENYA_TLS_VERIFY` is ignored — TLS verification
+cannot be disabled in Venya product builds (ruled, TLS knob (A)). The CA file
+`venya setup` installs beside `config.json` is the only trust input; a dev fleet
+points `VENYA_CA_CERT` at a real CA the operator generates.
 `venya-mcp` answers `--version` and `--help`, but takes no flag that changes how
 it runs — an unknown one exits 2 before the server starts — so `pi mcp list` and
 `/mcp` are how you read why a server did not come up; `/mcp` shows the full

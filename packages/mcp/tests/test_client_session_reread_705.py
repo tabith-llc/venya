@@ -46,6 +46,7 @@ import os
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+import certifi
 import pytest
 from venya_mcp.client import SessionExpiredError, VenyaClient, session_error_text
 from venya_mcp.config import RENEW_CLAUSE, MCPConfig
@@ -67,7 +68,7 @@ def _write(path: Path, token: str | None, server_url: str = "https://venya-core-
 
 def _client(path: Path, token: str | None = STARTUP_TOKEN) -> VenyaClient:
     _write(path, token)
-    return VenyaClient(MCPConfig(path), verify=False)
+    return VenyaClient(MCPConfig(path), verify=certifi.where())
 
 
 def _response(status_code: int, body: dict | None = None) -> MagicMock:
@@ -167,7 +168,7 @@ async def test_still_mtime_is_caught_by_the_missing_token_door(tmp_path: Path) -
     config = MCPConfig(path)
     _write(path, DISK_TOKEN)  # the login lands...
     os.utime(path, ns=(config._mtime, config._mtime))  # ...and the clock does not move
-    client = VenyaClient(config, verify=False)
+    client = VenyaClient(config, verify=certifi.where())
 
     http = _ok_http()
     client._http = http
@@ -500,7 +501,7 @@ async def test_the_sentence_names_the_state_and_the_resolved_path(
     if shape == "no_file":
         _write(path, DISK_TOKEN)
         config = MCPConfig(path)  # the path was there at startup and is not now
-        client = VenyaClient(config, verify=False)
+        client = VenyaClient(config, verify=certifi.where())
         client._access_token = None
         path.unlink()
         http = _ok_http()

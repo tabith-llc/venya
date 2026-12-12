@@ -113,8 +113,11 @@ def test_chain_is_linear_with_one_head():
     #        refs #916: the landed 044_init_supersede_count_670 holds that slot, bar 3)
     # -> 046 (#743 agent attestation face + credential type — renumbered with the ruling's
     #        option C and rebuilt as the honest extension of 045's table)
-    # -> 047 (PB-367 agent-renew: the superseded rotation column on agent_credentials).
-    assert heads == ["047"], f"expected exactly one head (047), got {heads}"
+    # -> 047 (PB-367 agent-renew: the superseded rotation column on agent_credentials)
+    # -> 048 (#920 H3: the bearer tokens at rest become hashes — sessions.access_token
+    #        and agent_credentials.token renames to token_hash String(64), existing
+    #        rows hashed in place).
+    assert heads == ["048"], f"expected exactly one head (048), got {heads}"
 
     # walk back from the head: everything reachable, no cycle
     seen = set()

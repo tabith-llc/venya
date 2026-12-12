@@ -364,8 +364,8 @@ class TestRunCommandStage2:
                             executor.http_client.post.return_value = mock_response
 
                             injections = [
-                                MagicMock(secret_id="s1", value=b"secret1"),
-                                MagicMock(secret_id="s2", value=b"secret2"),
+                                MagicMock(secret_id="1", value=b"secret1"),
+                                MagicMock(secret_id="2", value=b"secret2"),
                             ]
                             result = executor._run_command_direct(["echo", "test"], injections, None, None)
 
@@ -401,7 +401,7 @@ class TestRunCommandStage2:
                                 "Connection refused", request=MagicMock()
                             )
 
-                            injections = [MagicMock(secret_id="s1", value=b"secret1")]
+                            injections = [MagicMock(secret_id="1", value=b"secret1")]
                             result = executor._run_command_direct(["echo", "test"], injections, None, None)
 
         # Should fall back to Stage 1
@@ -433,7 +433,7 @@ class TestRunCommandStage2:
                         with patch("executor.executor.verify_fd_whitelist", return_value=[]):
                             executor.http_client = None
 
-                            injections = [MagicMock(secret_id="s1", value=b"secret1")]
+                            injections = [MagicMock(secret_id="1", value=b"secret1")]
                             result = executor._run_command_direct(["echo", "test"], injections, None, None)
 
         # Should use Stage 1 results directly

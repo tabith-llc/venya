@@ -1,30 +1,40 @@
 # Copyright (c) 2026 Tabith LLC. All rights reserved.
-"""#704 — an unknown dialect is no longer silent, and a clean non-PG install stays quiet.
+"""#921 H3 (leg 5217) — an unanswerable dialect is now REFUSED; the #704 observability survives as the refusal's carrier.
 
-The shipped dialect test swallowed every fault: ``_is_postgresql`` read a raising ``get_bind()`` as
-the same ``False`` a real SQLite bind answers, so the seam yielded without installing either deadline
-and the revocation read ran UNBOUNDED with no log line, no counter and no shipped cell modelling the
-state (found on leg 465, filed as #704, made observable on leg 478).
+#704 (leg 465/478) made the fault OBSERVABLE: a raising ``get_bind()`` answers ``None`` ("could not
+tell"), distinct from a real SQLite bind's clean ``"sqlite"`` negative — but the behavior was
+deliberately unchanged then: the read still yielded and ran UNBONDED, because refusing was an
+availability decision on a security surface, and that was a ruling to make, not a leg's call.
 
-**The behavior is deliberately unchanged.** The read still yields and still runs unbonded. Refusing
-instead is an availability decision on a security surface — a core whose bind could not answer would
-deny every revocation check it holds — and that is a ruling to make, not this leg's call. What changed is
-that the fault now has its own name, its own counter and its own latched line.
+**The ruling has been made (office ruling carried at leg 5217, ticket #921 finding H3): the #704
+availability decision is SUPERSEDED.** An unanswerable bind now sees a REFUSED read —
+``RevocationReadUnavailable``, the plane's existing refusal lane — where it saw an unbonded read.
+The grounds are the module's own: the whole purpose of this seam is refusing to be a fail-open
+check, every sibling on the plane refuses when it cannot run (lock timeout, scan timeout, missing
+source — the same lane), and the stricter branch already exists one file over at
+``middleware/rate_limit.py``, which resolves the same unknown bind to its PostgreSQL branch on
+purpose. The availability cost, stated plainly: a core whose bind cannot answer now denies
+revocation reads on that core until the bind can answer again — the #603 freeze shape the module
+exists to close, bought at the price of refusals on a bind that was already too broken to bound.
+The counter and the latched line (#704's contribution) carry the decision: the read is counted
+EVERY time and the line fires ONCE, now speaking of a refusal.
 
 The paired negatives are the point of this file, in order:
 
-* POSITIVE — a real PostgreSQL bind installs the bound, answers a dialect NAME, and nothing is
-  counted on the new series. Gated on the door, because the claim is about the shipping engine.
-* CLEAN NEGATIVE — a real SQLite bind is inert AND SILENT. A unit suite or a legacy install must not
-  become an operator alarm; a fix that logs here has turned normal operation into noise, which is the
-  reason every latch in this module exists.
-* THE FAULT — a raising ``get_bind()`` returns the third answer (``None``, "could not tell"), the read
-  still completes, the counter increments EVERY time, and the warning fires ONCE.
-* THE COLLAPSE GUARD — the fault and the clean negative are different values on purpose, so no later
-  edit can fold them back together without reddening a cell here.
+* POSITIVE — a real PostgreSQL bind installs both deadlines, answers a dialect NAME, and nothing
+  is counted. Gated on the door, because the claim is about the shipping engine. The positive path
+  is byte-identical to the pre-fix seam.
+* CLEAN NEGATIVE — a real SQLite bind is inert AND SILENT. A unit suite or a legacy install must
+  not become an operator alarm; a fix that logs here has turned normal operation into noise.
+* THE FAULT — a raising ``get_bind()`` (and a bind with no dialect at all) answers ``None``, the
+  read is REFUSED on the named channel, the counter increments EVERY time, and the warning fires
+  ONCE speaking of the refusal.
+* THE COLLAPSE GUARD — the fault and the clean negative are different values on purpose, so no
+  later edit can fold them back together without reddening a cell here.
 
-Door-OFF runs everything except ``TestPostgresRealEngine``; door-ON runs all of it. The two faces are
-different faces and are reported separately (root ``AGENTS.md`` door-ON gate rule; #614).
+Door-OFF runs everything except ``TestUnboundedDialectPostgresql``; door-ON runs all of it. The
+two faces are different faces and are reported separately (root ``AGENTS.md`` door-ON gate rule;
+#614).
 """
 
 from __future__ import annotations
@@ -36,7 +46,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from server import revocation_read
-from server.revocation_read import bounded_read
+from server.revocation_read import RevocationReadUnavailable, bounded_read
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import sessionmaker
@@ -81,8 +91,9 @@ class _FaultingBind:
     """A session whose bind cannot be had — the #704 state, modelled rather than simulated away.
 
     ``get_bind`` raises the way a disposed engine or a half-torn-down pool raises. Nothing else on
-    this object may be reached: the seam yields before ``flush``/``begin_nested``/``execute``, and
-    ``__getattr__`` turns any reach past the gate into a named failure instead of a mock's silence.
+    this object may be reached: the seam REFUSES at the dialect gate — before ``flush``/
+    ``begin_nested``/``execute`` ever come into it — and ``__getattr__`` turns any reach past the
+    gate into a named failure instead of a mock's silence.
     """
 
     def __init__(self) -> None:
@@ -93,7 +104,25 @@ class _FaultingBind:
         raise RuntimeError("no bind: the driver cannot say what it is talking to")
 
     def __getattr__(self, name: str):
-        raise AssertionError(f"the seam reached past the dialect gate into {name!r} — #704 yields early")
+        raise AssertionError(
+            f"the refused read reached past the dialect gate into {name!r} — #921 H3 refuses at the gate"
+        )
+
+
+class _NoDialectBind:
+    """A bind that CAN be had and CANNOT answer: ``get_bind`` returns an object with no dialect.
+
+    The second unanswerable shape the review named — not a raising bind but a mute one. The seam
+    must resolve it the same way: ``_dialect_name`` answers ``None`` and the read is refused.
+    """
+
+    def get_bind(self):
+        return object()
+
+    def __getattr__(self, name: str):
+        raise AssertionError(
+            f"the refused read reached past the dialect gate into {name!r} — #921 H3 refuses at the gate"
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -113,6 +142,7 @@ class TestCollapseGuard:
         finally:
             sqlite.close()
         assert revocation_read._dialect_name(_FaultingBind()) is None
+        assert revocation_read._dialect_name(_NoDialectBind()) is None
 
     def test_the_fault_is_not_the_negative_under_any_reading(self):
         """Guarded against the exact edit that would re-open the ticket.
@@ -120,7 +150,8 @@ class TestCollapseGuard:
         A future seat "simplifying" the gate back to a bool makes the fault and the clean negative
         one value again, and every assertion below goes red the moment it does — which is the point:
         the shipped bug was one value standing in for two facts, and no caller could tell an ordinary
-        install from a broken one.
+        install from a broken one. Since the leg-5217 ruling the two facts also carry DIFFERENT
+        BEHAVIOUR — the fault is refused, the clean negative proceeds — and the cell pins both halves.
         """
         sqlite = _sqlite_session()
         try:
@@ -134,51 +165,79 @@ class TestCollapseGuard:
             "#704 in one line: two facts, two values. The shipped bug was both facts carrying one "
             "value, which is why no caller could tell an ordinary install from a broken one"
         )
-        assert not fault and negative, (
-            "both readings keep the seam's posture — the gate stays falsy for each, so the read "
-            "goes ahead either way; the distinction is in the value and the count, not in behaviour"
-        )
+        with pytest.raises(RevocationReadUnavailable):
+            with bounded_read(_FaultingBind(), site=SITE):
+                pytest.fail("the fault was not refused")
+        before = _counter()
+        session = _sqlite_session()
+        try:
+            with bounded_read(session, site=SITE):
+                assert session.execute(text("SELECT 1")).scalar() == 1
+        finally:
+            session.close()
+        assert _counter() == before, "the clean negative is not counted and not refused"
 
 
-class TestTheFaultIsObservable:
-    def test_the_fault_counts_and_the_read_still_completes(self):
-        """Nothing is refused and nothing is abstained: the enclosed read runs, the state is counted."""
+class TestTheFaultIsRefusedAndCounted:
+    def test_the_fault_is_refused_on_the_named_channel_and_counted(self):
+        """The ruling, planted: the read is REFUSED, the state is counted, the body never runs.
+
+        The pre-fix control for this cell is the leg-5217 report's record: at the base face the
+        same unanswerable bind YIELDED and the enclosed read ran unbonded (the cell that proved it,
+        ``test_the_fault_counts_and_the_read_still_completes``, passed at the base — recorded in the
+        report). The refusal channel is the plane's existing one: ``RevocationReadUnavailable``,
+        the class every caller already catches.
+        """
         before = _counter()
         db = _FaultingBind()
-        with bounded_read(db, site=SITE):
-            completed = True
-        assert completed, "bounding must not have become abstaining"
+        completed = False
+        with pytest.raises(RevocationReadUnavailable) as excinfo:
+            with bounded_read(db, site=SITE):
+                completed = True
+        assert not completed, "the refused read must never run its body"
+        assert SITE in str(excinfo.value), "the refusal names the path that was refused"
         assert _counter() == before + 1, "the fault is counted every occurrence, never latched"
         assert db.bind_calls == 1, "the dialect is asked once per read, not once per statement"
+
+    def test_a_mute_bind_is_refused_exactly_like_a_raising_one(self):
+        """The second unanswerable shape: a bind with no dialect answers None the same way."""
+        before = _counter()
+        with pytest.raises(RevocationReadUnavailable):
+            with bounded_read(_NoDialectBind(), site=SITE):
+                pytest.fail("the mute bind was not refused")
+        assert _counter() == before + 1
 
     def test_the_warning_names_the_site_the_series_and_its_own_limit(self, caplog):
         """A line ops cannot act on is not observability."""
         with caplog.at_level(logging.WARNING):
-            with bounded_read(_FaultingBind(), site=SITE):
-                pass
-        assert SITE in caplog.text, f"the line must say WHICH path ran unbonded: {caplog.text!r}"
-        assert "installed NO deadline" in caplog.text
+            with pytest.raises(RevocationReadUnavailable):
+                with bounded_read(_FaultingBind(), site=SITE):
+                    pass
+        assert SITE in caplog.text, f"the line must say WHICH path was refused: {caplog.text!r}"
+        assert "was REFUSED" in caplog.text
         assert "venya_revocation_read_unbounded_total" in caplog.text, "the line points at the counter"
         assert "ONCE per process" in caplog.text, "the latch is documented behavior, not an accident"
         assert (
-            "NOT refused" in caplog.text
+            "NOT a revocation verdict" in caplog.text
         ), "#603's vocabulary law: an ops line must never imply a verdict that did not happen"
 
     def test_the_line_fires_once_and_the_counter_keeps_counting(self, caplog):
-        """#651's pairing, applied to the new state: one human trace, a cumulative number behind it."""
+        """#651's pairing, applied to the refused state: one human trace, a cumulative number behind it."""
         before = _counter()
         with caplog.at_level(logging.WARNING):
             for _ in range(3):
-                with bounded_read(_FaultingBind(), site=SITE):
-                    pass
+                with pytest.raises(RevocationReadUnavailable):
+                    with bounded_read(_FaultingBind(), site=SITE):
+                        pass
         assert _counter() == before + 3
-        assert caplog.text.count("installed NO deadline") == 1, "un-latched alarms get ignored"
+        assert caplog.text.count("was REFUSED") == 1, "un-latched alarms get ignored"
         assert revocation_read.is_unbounded_dialect_warned() is True
 
     def test_the_reset_clears_the_new_latch_with_the_others(self):
         """A latch nobody resets is a latch that stops reporting after the first test session."""
-        with bounded_read(_FaultingBind(), site=SITE):
-            pass
+        with pytest.raises(RevocationReadUnavailable):
+            with bounded_read(_FaultingBind(), site=SITE):
+                pass
         assert revocation_read.is_unbounded_dialect_warned() is True
         revocation_read.reset_read_deadline_state()
         assert revocation_read.is_unbounded_dialect_warned() is False
@@ -187,9 +246,10 @@ class TestTheFaultIsObservable:
         """The unit-suite shape, named rather than assumed.
 
         ``MagicMock`` answers ANY attribute, so its ``get_bind()`` returns a mock whose dialect name
-        is a mock — that is not ``POSTGRESQL_DIALECT``, so the seam treats it as a clean negative and
-        stays silent. This cell pins which double shapes count and which do not, because the difference
-        is exactly where a future "just log on False" would drown the unit suites in warnings.
+        is a mock — that is not ``None`` and not ``POSTGRESQL_DIALECT``, so the seam treats it as a
+        clean negative and stays silent. This cell pins which double shapes count and which do not,
+        because the difference is exactly where a future "just log on False" would drown the unit
+        suites in warnings.
         """
         before = _counter()
         with bounded_read(MagicMock(name="bare-session-double"), site=SITE):
@@ -200,11 +260,12 @@ class TestTheFaultIsObservable:
         """The unlabelled read keeps the plane default; only a named site moves a named label."""
         default_before = _counter(site="revocation-plane")
         with caplog.at_level(logging.WARNING):
-            with bounded_read(_FaultingBind()):
-                pass
+            with pytest.raises(RevocationReadUnavailable):
+                with bounded_read(_FaultingBind()):
+                    pass
         assert _counter(site="revocation-plane") == default_before + 1, (
             "an unlabelled read lands on the plane default exactly as a refusal does — the site "
-            "mechanism is reused, not re-invented, so the 7 shipped call sites were not touched"
+            "mechanism is reused, not re-invented, so the shipped call sites were not touched"
         )
 
 
@@ -231,19 +292,49 @@ class TestUnboundedDialectPostgresql:
             session.close()
 
     def test_a_real_pg_read_installs_both_deadlines_and_counts_nothing(self, caplog):
-        """The read the fault cell contrasts against: bounded, silent, and unchanged by this leg."""
+        """The read the fault cell contrasts against: bounded, silent, and unchanged by the ruling.
+
+        Pins BOTH deadlines at BOTH ends, which is what the name has always claimed and what leg
+        5222's F1 found unpinned: the lock bound and the scan (``statement_timeout``) bound are each
+        read off the server while the read runs (the INSTALLED value) AND after it (the RESTORED
+        value). The two restores are asymmetric on purpose and this cell keeps them apart: the lock
+        reverts to ``'0'`` (``_CLEAR_DEADLINE``, parity with the shipping face, which sets no session
+        ``lock_timeout``), the scan reverts to the value the session itself carried — captured with
+        ``SHOW`` before the narrowing, never a hard-coded number and never ``'0'``, which here would
+        REMOVE the bound rather than restore it. A future edit that drops either narrowing OR either
+        restoration reddens this cell; that is the whole point of pinning both ends.
+        """
         before = _counter()
         session = self._engine_session()
         try:
+            # The session's own scan bound, read BEFORE the seam narrows it: the scan restore puts
+            # this value back, so it is the reference the after-assertion compares against.
+            scan_before = session.execute(text("SHOW statement_timeout")).scalar()
             with caplog.at_level(logging.WARNING):
                 with bounded_read(session, site=SITE):
                     assert session.execute(text("SELECT 1")).scalar() == 1
-                    inside = session.execute(text("SHOW lock_timeout")).scalar()
+                    inside_lock = session.execute(text("SHOW lock_timeout")).scalar()
+                    inside_scan = session.execute(text("SHOW statement_timeout")).scalar()
+            # INSTALLED while the read runs. The lock bound is the effective lock deadline ...
             assert (
-                inside == f"{revocation_read.current_lock_timeout_ms()}ms"
-            ), "the bound is held while the read runs — that is the behavior #704 must not disturb"
+                inside_lock == f"{revocation_read.current_lock_timeout_ms()}ms"
+            ), "the lock bound is held while the read runs — that is the behavior the ruling must not disturb"
+            # ... and the scan bound is the effective scan deadline, read off the server and compared
+            # to the narrowed value, not assumed from the lock half (the 5222 F1 gap).
+            assert revocation_read.scan_deadline_ms(inside_scan) == revocation_read.current_scan_timeout_ms(), (
+                f"the scan bound was not narrowed to the effective "
+                f"{revocation_read.current_scan_timeout_ms()} ms while the read ran (server said {inside_scan!r})"
+            )
+            # RESTORED after the read: the lock reverts to '0' and the scan reverts to the session's
+            # own value — the asymmetric pair, each pinned so dropping either restoration reddens.
+            after_lock = session.execute(text("SHOW lock_timeout")).scalar()
+            after_scan = session.execute(text("SHOW statement_timeout")).scalar()
+            assert after_lock == "0", f"the lock deadline leaked past the read at {after_lock!r}; it must revert to '0'"
+            assert (
+                after_scan == scan_before
+            ), f"the scan bound leaked past the read: the session said {scan_before!r}, the read left {after_scan!r}"
             assert _counter() == before, "a bounded PG read is not an unbounded one"
-            assert "installed NO deadline" not in caplog.text
+            assert "was REFUSED" not in caplog.text
         finally:
             session.close()
 
@@ -260,7 +351,7 @@ class TestSqliteRealEngineStaysQuiet:
                     assert session.execute(text("SELECT 1")).scalar() == 1
         finally:
             session.close()
-        assert "installed NO deadline" not in caplog.text, f"a clean non-PG install must not alarm ops: {caplog.text!r}"
+        assert "was REFUSED" not in caplog.text, f"a clean non-PG install must not alarm ops: {caplog.text!r}"
         assert _counter() == before, "the clean negative is NOT counted — that is the whole point"
         assert revocation_read.is_unbounded_dialect_warned() is False
 
@@ -275,15 +366,15 @@ class TestSqliteRealEngineStaysQuiet:
 
 
 class TestSeamContractSurvives:
-    """Neighbour guards: this leg added a branch OUTSIDE the bounded scope, not inside it."""
+    """Neighbour guards: the ruling added a branch OUTSIDE the bounded scope, not inside it."""
 
     def test_the_dialect_gate_still_precedes_every_seam_statement(self):
-        """The gate is still the first thing the seam does — #704 added a branch, not an I/O act."""
+        """The gate is still the first thing the seam does — the refusal happens before any I/O."""
         src = inspect.getsource(bounded_read)
         assert "dialect = _dialect_name(db)" in src
         assert src.index("dialect = _dialect_name(db)") < src.index(
             "db.flush()"
-        ), "the dialect question must precede flush/savepoint, or the fault path starts writing"
+        ), "the dialect question must precede flush/savepoint, or the refusal path starts writing"
 
     def test_the_pg_dialect_name_is_declared_once(self):
         """The constant exists so the two callers of the question cannot drift to two literals."""

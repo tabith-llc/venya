@@ -394,24 +394,18 @@ def _dialect_name(db: Any) -> str | None:
     """The bind's dialect name, or None when the session could not say what it is.
 
     Three answers, not two: a name (``"sqlite"``, ``"postgresql"``, …) is a FACT the seam can act
-    on, and ``None`` is the ABSENCE of one. The seam's own posture is unchanged by this leg — on
-    ``None`` it still yields and lets the read run unbonded, and :func:`note_unbounded_dialect`
-    counts and journals that. Refusing instead is an availability decision not yet made.
+    on, and ``None`` is the ABSENCE of one. The seam's posture on ``None`` CHANGED at leg 5217
+    (office ruling, ticket #921 finding H3): the read is now REFUSED fail-closed
+    (``RevocationReadUnavailable``), carried by :func:`note_unbounded_dialect`'s counter and
+    latched line. The #704 availability decision is superseded by that ruling.
 
-    NOT the same shape as ``middleware/rate_limit.py:326-327``, whatever an older docstring here
-    claimed. That gate asks the same question and resolves the unknown the OTHER way: it guards
-    with ``hasattr`` so a bind that cannot be had becomes ``bind is None``, and its test is
-    ``if bind is None or bind.dialect.name == "postgresql"`` — an unresolvable bind takes the
-    STRICTER (PostgreSQL) branch, and its own docstring says that is deliberate ("a session that
-    cannot report its dialect is treated as PostgreSQL so the production contract stays pinned").
-    This module treats the same input as non-PG, i.e. the LOOSER branch, and a raising
-    ``get_bind`` there is not an error at all, just a silence. Measured both ways at
-    ``0783169e`` on the identical input — an object with no ``get_bind``: rate_limit takes its PG
-    branch, this seam takes its unbonded branch.
-
-    The divergence is recorded, not repaired: aligning them would move an unknown bind from
-    unbonded to bounded-and-potentially-refusing on the revocation path, which is the availability
-    call above, and #704's row carries it onward rather than answering it here."""
+    The divergence with ``middleware/rate_limit.py:326-327`` — which asks the same question and
+    resolves the unknown bind to its STRICTER (PostgreSQL) branch, guarding with ``hasattr`` so a
+    bind that cannot be had becomes ``bind is None`` and its test ``if bind is None or
+    bind.dialect.name == "postgresql"`` — is now REPAIRED, not recorded: both seams resolve an
+    unanswerable bind to their stricter posture. Measured both ways at ``0783169e`` on the
+    identical input — an object with no ``get_bind``: rate_limit takes its PG branch, and this
+    seam now refuses where it once yielded unbonded."""
     try:
         bind = db.get_bind()
     except Exception:
@@ -577,29 +571,33 @@ def note_source_missing(site: str, exc: BaseException) -> None:
 
 
 def note_unbounded_dialect(site: str, dialect: str | None) -> None:
-    """Journal the state in which a revocation read ran with NO deadline because the dialect was
-    unknown. Counted EVERY time, warned ONCE.
+    """Count and journal the refused read whose dialect the session could not answer.
 
-    The behavior is deliberately UNCHANGED — the read still runs, unbonded, exactly as it did
-    before this function existed. Refusing instead is an availability decision on a security
-    surface (a bind that cannot answer would then deny every revocation check on that core), and
-    it is not a lane's or the lead's to make, so this leg makes the fault VISIBLE and leaves the
-    policy where it was. See the leg-478 report §1.
+    The behavior CHANGED at leg 5217 (office ruling, ticket #921 finding H3): the read this
+    function used to let run unbonded is now REFUSED — ``bounded_read`` raises
+    ``RevocationReadUnavailable`` right after this call, so the counter and the latched line
+    carry a refusal, not a silent pass. The #704 availability decision (yield unbonded on an
+    unanswerable dialect) is SUPERSEDED by that ruling; the availability cost it bought is
+    stated plainly in the ruling's record: a bind that cannot answer now denies revocation
+    reads on that core until it can answer again — the #603 shape the module exists to close,
+    at the price of refusals on a bind that was already too broken to bound.
 
-    The clean non-PG case is NOT counted here: ``sqlite`` answers the question, and a shipped
-    test path must not become an operator alarm. Only ``None`` — "I could not tell" — increments,
-    which is the whole distinction this function exists to draw.
+    Counted EVERY time, warned ONCE. The clean non-PG case is NOT counted here: ``sqlite``
+    answers the question, and a shipped test path must not become an operator alarm. Only
+    ``None`` — "I could not tell" — increments, which is the whole distinction this function
+    exists to draw.
     """
     metrics.REVOCATION_READ_UNBOUNDED_TOTAL.labels(site=site).inc()
     global _unbounded_dialect_warned
     if not _unbounded_dialect_warned:
         _unbounded_dialect_warned = True
         logger.warning(
-            "Revocation read at '%s' installed NO deadline: the session could not report its "
-            "dialect (bind answered %r, not a dialect name), so this read ran UNBOUNDED and a held "
-            "lock on the revocation tables would park the core loop here — the #603 AC1 shape. "
-            "The read was NOT refused and this is NOT a revocation verdict. This line fires ONCE "
-            "per process by design; the alerting surface is the cumulative counter "
+            "Revocation read at '%s' was REFUSED: the session could not report its dialect "
+            "(bind answered %r, not a dialect name), so the read carried neither a lock deadline "
+            "nor a scan deadline and was refused instead of run unbonded — the #603 AC1 shape "
+            "the module exists to close, refused fail-closed (leg 5217 ruling, superseding "
+            "#704). This is NOT a revocation verdict. This line fires ONCE per process by "
+            "design; the alerting surface is the cumulative counter "
             "venya_revocation_read_unbounded_total{site=} (found leg 478, s266).",
             site,
             dialect,
@@ -683,16 +681,27 @@ def bounded_read(db: Any, *, site: str | None = None) -> Iterator[None]:
     """
     label = site or current_site()
     dialect = _dialect_name(db)
+    if dialect is None:
+        # An UNANSWERABLE bind is REFUSED, not yielded (office ruling carried at leg 5217,
+        # ticket #921 finding H3 — SUPERSEDING the #704 availability decision, whose row
+        # carried the unbonded yield onward). The module's whole purpose is refusing to be a
+        # fail-open check, and every sibling on the plane refuses when it cannot run (lock
+        # timeout, scan timeout, missing source all take the same RevocationReadUnavailable
+        # lane); the stricter branch already exists one file over, at middleware/rate_limit.py,
+        # which resolves the same unknown bind to its PostgreSQL branch on purpose. The counter
+        # and the latched line carry the decision: an unanswerable bind now sees refusals where
+        # it saw unbonded reads, which is the stated availability cost of the ruling.
+        note_unbounded_dialect(label, dialect)
+        raise RevocationReadUnavailable(
+            f"revocation read at '{label}' was REFUSED: the session could not report its "
+            "dialect, so the read could carry neither its lock deadline nor its scan deadline "
+            "— an unanswerable bind is not a read this seam will run unbonded (#921 H3, "
+            "superseding #704)"
+        )
     if dialect != POSTGRESQL_DIALECT:
-        # The two non-PG answers are NOT the same fact, and only one of them is normal. A real
-        # dialect name (``sqlite``) is a clean negative: the seam is inert and says nothing, so a
-        # unit suite or a legacy install does not become an alarm. ``None`` means the bind could
-        # not say — the read is about to run with NO bound at all, which is #603's freeze shape at
-        # a door nobody was watching, so it gets counted and journalled. The decision to yield is
-        # UNCHANGED either way: making that a refusal is an availability call on a security
-        # surface, and it is not this changeset's to make.
-        if dialect is None:
-            note_unbounded_dialect(label, dialect)
+        # A real dialect name (``sqlite``) is a clean negative: the seam is inert and says
+        # nothing, so a unit suite or a legacy install does not become an alarm. The
+        # unanswerable case no longer reaches here — it was refused above.
         yield
         return
 

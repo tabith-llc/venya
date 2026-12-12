@@ -216,6 +216,116 @@ class TestSudoFlagTokenSkip:
         assert reason == ""
 
 
+class TestWrapperChain:
+    """#919: in balanced mode the trusted-paths gate is not bypassable by one
+    wrapper token. The walk judges the inner command of every wrapper that
+    takes a command in a later token (sudo/su, env, nohup, nice, timeout,
+    xargs, and the ``sh -c`` forms), and judges each wrapper's own path as it
+    passes it, so the chain closes the bypass instead of moving it."""
+
+    @pytest.fixture
+    def v(self):
+        return CommandValidator(policy=make_balanced_policy())
+
+    @pytest.mark.parametrize(
+        "command, inner",
+        [
+            # the review's bypass shape, with an untrusted payload
+            ("/usr/bin/env sh -c '/opt/evil/payload'", "'/opt/evil/payload'"),
+            ("env sh -c '/opt/evil/payload'", "'/opt/evil/payload'"),
+            ("/usr/bin/nohup /opt/evil/tool", "'/opt/evil/tool'"),
+            ("timeout 30 /opt/evil/tool", "'/opt/evil/tool'"),
+            ("nice -n 5 /opt/evil/tool", "'/opt/evil/tool'"),
+            ("xargs -0 /opt/evil/tool", "'/opt/evil/tool'"),
+            ("sudo /usr/bin/env sh -c '/opt/evil/payload'", "'/opt/evil/payload'"),
+            # a chain of trusted wrappers keeps the innermost ruling
+            (
+                "/usr/bin/env /usr/bin/nohup timeout 30 /opt/evil/tool",
+                "'/opt/evil/tool'",
+            ),
+            # an untrusted wrapper is refused where it stands, not walked past
+            ("/opt/evil/env /usr/bin/ls", "'/opt/evil/env'"),
+        ],
+    )
+    def test_untrusted_payload_refused(self, v, command, inner):
+        """Paired negative: the payload's path is what the gate rules on."""
+        valid, reason = v.validate(command)
+        assert valid is False
+        assert "not in trusted paths" in reason
+        assert inner in reason
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            # admission pairs — legitimate operator commands stay green
+            ("/usr/bin/env sh -c '/usr/bin/cat /etc/passwd'"),
+            ("env sh -c 'ls -la /tmp'"),
+            ("sudo -S /usr/bin/ls"),
+            ("su -S /usr/bin/ls"),
+            ("sudo /usr/bin/systemctl restart nginx"),
+            ("nohup /usr/bin/ls"),
+            ("timeout 30 /usr/bin/ls"),
+            ("nice -n 5 /usr/bin/top"),
+            ("env FOO=1 /usr/bin/printenv"),
+            ("xargs -0 /usr/bin/cat"),
+            ("/usr/bin/ls -la"),
+        ],
+    )
+    def test_trusted_chain_admitted(self, v, command):
+        valid, reason = v.validate(command)
+        assert valid is True, reason
+        assert reason == ""
+
+    @pytest.mark.parametrize(
+        "command, inner",
+        [
+            # a wrapper inside a wrapper: the innermost payload is what is ruled on
+            ("su -c \"sh -c '/opt/evil/x'\"", "'/opt/evil/x'"),
+            ("sudo su -c '/opt/evil/x'", "'/opt/evil/x'"),
+            ("nohup su -c '/opt/evil/x'", "'/opt/evil/x'"),
+            ("sudo -u root env sh -c '/opt/evil/x'", "'/opt/evil/x'"),
+            # argument smuggling: sudo/su parse options with getopt, which
+            # permutes, so a second command flag later in the token list can
+            # override the first. Every payload is judged, not just the first.
+            ("su -c '/usr/bin/ls' -c '/opt/evil/x'", "'/opt/evil/x'"),
+            ("su -c '/opt/evil/x' -c '/usr/bin/ls'", "'/opt/evil/x'"),
+        ],
+    )
+    def test_nested_and_smuggled_shapes_refused(self, v, command, inner):
+        """Paired negatives for the shapes a single-payload walk would miss."""
+        valid, reason = v.validate(command)
+        assert valid is False
+        assert "not in trusted paths" in reason
+        assert inner in reason
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "su -c '/usr/bin/ls' -c '/usr/bin/cat'",  # every payload trusted
+            "su -c \"sh -c '/usr/bin/cat /etc/hosts'\"",
+        ],
+    )
+    def test_nested_all_trusted_admitted(self, v, command):
+        valid, reason = v.validate(command)
+        assert valid is True, reason
+        assert reason == ""
+
+    def test_wrapper_depth_is_bounded(self, v):
+        """Paired negative: a chain past the bound is a refusal, never an
+        assumption of trust — the bound exists so the walk cannot spin."""
+        command = "env " * 12 + "/usr/bin/ls"
+        valid, reason = v.validate(command)
+        assert valid is False
+        assert "Cannot extract command path" in reason
+
+    def test_shell_without_c_keeps_its_first_token_ruling(self, v):
+        """``sh script.sh`` carries no command string to walk: the script body
+        is not in the command line, so the first-token ruling is unchanged."""
+        valid, reason = v.validate("/usr/bin/sh /opt/custom/script.sh")
+        assert valid is True
+        assert reason == ""
+
+
 class TestEmptyCommands:
     """Tests for empty and whitespace-only commands."""
 
@@ -588,15 +698,34 @@ class TestEdgeCases:
         assert reason == ""
 
     def test_su_in_balanced_falls_to_trusted_path_not_pattern(self):
-        """#917: the su dangerous-pattern is gone; "su -c '/usr/bin/ls'" still fails the
-        balanced trusted-path check — with the #596 flag skip in place the extracted token
-        is the quoted string `'/usr/bin/ls'`, which is not a trusted path — but not via a
-        dangerous pattern."""
+        """#919: the ruling on "su -c '<cmd>'" comes from the trusted-path check on
+        the command inside the wrapper, not from a dangerous pattern.
+
+        This cell previously asserted a refusal, and that refusal was not a ruling
+        about su: `_extract_command_path` split the command on whitespace, so the
+        token it judged was the quoted string `'/usr/bin/ls'` — quotes included —
+        which is not a path and so is not trusted. The wrapper walk tokenizes with
+        shlex, the quotes come off, and the real path is judged. The sibling cell
+        `test_sudo_allowed_in_balanced_default` already admitted `sudo /usr/bin/ls`
+        on exactly that reasoning; the two now agree because both rule on the path,
+        instead of disagreeing by a quoting accident. The protection the old
+        assertion carried is held by the paired negative below: an untrusted
+        payload behind su is still refused, and the reason names its path."""
         v = CommandValidator()
         valid, reason = v.validate("su -c '/usr/bin/ls'")
-        assert valid is False
+        assert valid is True
+        assert reason == ""
         assert "Dangerous pattern" not in reason
+
+    def test_su_dash_c_untrusted_payload_refused(self):
+        """Paired negative for the cell above (#919): what the old quoting artifact
+        happened to block is now blocked on its merits — the payload's own path is
+        what the trusted-path check rules on, and the reason names it."""
+        v = CommandValidator()
+        valid, reason = v.validate("su -c '/opt/evil/tool'")
+        assert valid is False
         assert "not in trusted paths" in reason
+        assert "'/opt/evil/tool'" in reason
 
     def test_path_with_spaces(self):
         v = CommandValidator()
@@ -944,3 +1073,112 @@ class TestTrustedPathPrefixBoundary:
         v = CommandValidator(policy=policy)
         valid, _reason = v.validate("/usr/bin/id --help")
         assert valid is True
+
+
+# ---------------------------------------------------------------------------
+# Strict mode rules on the wrapper chain (#919, leg 5244)
+# ---------------------------------------------------------------------------
+
+
+class TestStrictWrapperChain:
+    """Strict mode judges the chain the balanced walk resolves, not the first
+    token: an allowlisted interpreter must not carry an unlisted payload.
+    Every refusal cell here reddens when `_validate_strict` reverts to its
+    first-token shape, and the admission cells keep a strict mode that
+    refuses everything from passing."""
+
+    def test_env_allowlist_does_not_carry_a_payload(self):
+        policy = make_strict_policy(allowed_commands=["/usr/bin/env"])
+        v = CommandValidator(policy=policy)
+
+        valid, reason = v.validate("env sh -c '/opt/evil/x'")
+        assert valid is False
+        # the reason names the judged payload, not the wrapper
+        assert "/opt/evil/x" in reason
+
+    def test_shell_allowlist_does_not_carry_a_payload(self):
+        policy = make_strict_policy(allowed_commands=["/usr/bin/sh"])
+        v = CommandValidator(policy=policy)
+
+        valid, reason = v.validate("sh -c '/opt/evil/x'")
+        assert valid is False
+        assert "/opt/evil/x" in reason
+
+    def test_shell_payload_caught_by_dangerous_patterns_too(self):
+        # layering cell: this one is refused upstream by the pattern gate in
+        # both old and new shapes; the walk-level refusal is the cell above.
+        policy = make_strict_policy(allowed_commands=["/usr/bin/sh"])
+        v = CommandValidator(policy=policy)
+
+        valid, reason = v.validate("sh -c 'rm -rf /'")
+        assert valid is False
+        assert "Dangerous pattern" in reason
+
+    def test_allowlisted_binary_still_admitted(self):
+        # the admission pair: a strict mode that refuses everything fails the
+        # three cells above and is a different defect.
+        policy = make_strict_policy(allowed_commands=["/usr/bin/ls"])
+        v = CommandValidator(policy=policy)
+
+        valid, _reason = v.validate("ls -la /tmp")
+        assert valid is True
+
+    def test_sudo_with_allowlisted_payload_admitted(self):
+        policy = make_strict_policy(allowed_commands=["/usr/bin/sudo", "/usr/bin/ls"])
+        v = CommandValidator(policy=policy)
+
+        valid, _reason = v.validate("sudo /usr/bin/ls")
+        assert valid is True
+
+    def test_sudo_is_the_privilege_boundary_not_path_judged(self):
+        # decision 2, pinned: sudo/su keep their balanced-mode shape — the
+        # wrapper itself is the operator's privilege boundary and is not
+        # path-checked; the payload behind it is judged against the allowlist.
+        policy = make_strict_policy(allowed_commands=["/usr/bin/ls"])
+        v = CommandValidator(policy=policy)
+
+        valid, _reason = v.validate("sudo /usr/bin/ls")
+        assert valid is True
+        valid, reason = v.validate("sudo /opt/evil/x")
+        assert valid is False
+        assert "/opt/evil/x" in reason
+
+    def test_non_sudo_wrapper_must_be_allowlisted_as_it_is_passed(self):
+        # decision 2, pinned: env and the other walked wrappers are judged
+        # where they stand, so an allowlisted payload does not smuggle a
+        # wrapper the operator never listed.
+        policy = make_strict_policy(allowed_commands=["/usr/bin/ls"])
+        v = CommandValidator(policy=policy)
+
+        valid, reason = v.validate("env /usr/bin/ls")
+        assert valid is False
+        assert "/usr/bin/env" in reason
+
+    def test_allowlisted_wrapper_admits_only_with_allowlisted_payload(self):
+        allowed = make_strict_policy(allowed_commands=["/usr/bin/env", "/usr/bin/ls"])
+        v = CommandValidator(policy=allowed)
+        valid, _reason = v.validate("env /usr/bin/ls")
+        assert valid is True
+
+        wrapper_only = make_strict_policy(allowed_commands=["/usr/bin/env"])
+        v2 = CommandValidator(policy=wrapper_only)
+        valid, reason = v2.validate("env /usr/bin/ls")
+        assert valid is False
+        assert "/usr/bin/ls" in reason
+
+    def test_chain_deeper_than_the_bound_is_refused(self):
+        # decision 1: unjudgeable is not explicitly allowed.
+        policy = make_strict_policy(allowed_commands=["/usr/bin/env", "/usr/bin/ls"])
+        v = CommandValidator(policy=policy)
+
+        valid, reason = v.validate("env " * 12 + "/usr/bin/ls")
+        assert valid is False
+        assert "Cannot judge" in reason
+
+    def test_untokenizable_command_is_refused(self):
+        policy = make_strict_policy(allowed_commands=["/usr/bin/env"])
+        v = CommandValidator(policy=policy)
+
+        valid, reason = v.validate("env 'unbalanced")
+        assert valid is False
+        assert "Cannot judge" in reason

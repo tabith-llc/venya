@@ -25,6 +25,7 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import certifi
 import pytest
 
 # The forwarded class, imported from the server module rather than re-typed here. This is a TEST
@@ -64,7 +65,7 @@ def _core_response(status: int, detail: str) -> MagicMock:
 
 
 def _client(tmp_path: Path, status: int, detail: str) -> VenyaClient:
-    client = VenyaClient(_config(tmp_path), verify=False)
+    client = VenyaClient(_config(tmp_path), verify=certifi.where())
     http = MagicMock()
     http.request = AsyncMock(return_value=_core_response(status, detail))
     client._http = http

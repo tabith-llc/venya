@@ -15,6 +15,7 @@ Tests cover:
 
 import hashlib
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -24,6 +25,16 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from fastapi import FastAPI
+
+
+def _answering_bind():
+    """#921 H3: bounded_read refuses a bind that cannot answer its dialect. These stub
+    sessions answer the way a real unit-suite session answers — SQLite, the inert clean
+    negative — so each cell keeps testing what it was written to test (registration,
+    enrollment, audit), not the dialect gate."""
+    return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
+
+
 from pydantic import ValidationError
 from server.dependencies import get_current_user, require_admin
 from server.routes import admin as admin_routes
@@ -218,6 +229,9 @@ class TestAdminEnrollExecutor:
         added_objects = []
 
         class TrackAdd:
+            def get_bind(self):
+                return _answering_bind()
+
             def query(self, *args, **kwargs):
                 return _EmptyActiveTokenQuery()
 
@@ -254,6 +268,9 @@ class TestAdminEnrollExecutor:
         added_objects = []
 
         class TrackAdd:
+            def get_bind(self):
+                return _answering_bind()
+
             def query(self, *args, **kwargs):
                 return _EmptyActiveTokenQuery()
 
@@ -297,6 +314,9 @@ class TestAdminEnrollExecutor:
         added_objects = []
 
         class TrackAdd:
+            def get_bind(self):
+                return _answering_bind()
+
             def query(self, *args, **kwargs):
                 return _EmptyActiveTokenQuery()
 
@@ -407,6 +427,9 @@ class TestRegisterEndpointWithToken:
         added_objects = []
 
         class TrackAdd:
+            def get_bind(self):
+                return _answering_bind()
+
             def add(self, obj):
                 added_objects.append(obj)
 
@@ -1166,6 +1189,9 @@ class TestAdminIdentityCapture:
         added_objects = []
 
         class TrackAdd:
+            def get_bind(self):
+                return _answering_bind()
+
             def query(self, *args, **kwargs):
                 return _EmptyActiveTokenQuery()
 
@@ -1213,6 +1239,9 @@ class TestAdminIdentityCapture:
         added_objects = []
 
         class TrackAdd:
+            def get_bind(self):
+                return _answering_bind()
+
             def query(self, *args, **kwargs):
                 return _EmptyActiveTokenQuery()
 
@@ -1274,6 +1303,9 @@ class TestAdminIdentityCapture:
         added_objects = []
 
         class TrackAdd:
+            def get_bind(self):
+                return _answering_bind()
+
             def query(self, *args, **kwargs):
                 return _EmptyActiveTokenQuery()
 

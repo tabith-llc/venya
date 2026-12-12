@@ -100,6 +100,17 @@ class CommandResult:
     # refused" apart from "I could not tell", which is the one question a denied run and a clean
     # run used to answer with the same bytes.
     egress_log_unreadable: bool = False
+    # Stage 2 (the definitive server-side masker) was ATTEMPTED and could not run:
+    # its call raised, and the run below fell back to the Stage-1 masked output
+    # (#919). The fallback is kept on purpose — Stage-1 masking is better than
+    # none — but the result used to carry no statement of it, so a core outage or
+    # a TTL-reaped session silently widened what the output could carry and the
+    # trail could not say which runs were filtered by which instrument. This is
+    # an INTERNAL field: the relay wire shape is frozen (venya_contract's freeze
+    # policy makes even an added field a coordinated two-sided deploy), so the
+    # signal rides the audit event (EVENT_TYPES "stage2_filter_failed"), which the
+    # forwarder spools and the core writes to the trail — NOT the wire body.
+    stage2_filter_failed: bool = False
 
 
 MAX_OUTPUT_BYTES = 262144  # 256 KB per stream
@@ -865,16 +876,31 @@ class Executor:
                 if fd_num not in allowed:
                     _mark_cloexec_or_skip_vanished(fd_num)
 
-        # Verify FD whitelist
+        # FD observation, not a gate. The child is already spawned above, and
+        # ``subprocess.Popen`` defaults to ``close_fds=True`` — which this spawn
+        # does not override — so the child's descriptor table is fixed at
+        # ``{0, 1, 2} | pass_fds`` before this block runs: a descriptor the
+        # parent holds outside that set cannot reach it. The spawn is the
+        # control, and the cloexec sweep above is the control for descriptors
+        # the parent opens later. This block only reports what the parent's own
+        # table looks like against ``allowed`` — the same set the sweep above
+        # uses, because two sets describing one spawn cannot disagree and still
+        # mean anything — and the WARNING stays — that line is the only thing
+        # this block does, and without it the observation would be one nobody
+        # can see. Measured, with the paired control that proves the instrument
+        # is not blind, in test_fd_whitelist_posture_919.py.
         open_fds = scan_open_fds()
         if open_fds is None:
             logger.warning(
-                "FD whitelist verification SKIPPED (indeterminate: unreadable /proc); " "cannot confirm clean",
+                "FD observation SKIPPED (indeterminate: unreadable /proc); " "cannot confirm clean",
             )
         else:
-            unexpected = verify_fd_whitelist(open_fds, self.allowed_fds)
+            unexpected = verify_fd_whitelist(open_fds, allowed)
             if unexpected:
-                logger.warning("Unexpected open FDs before exec: %s", unexpected)
+                logger.warning(
+                    "FD observation after spawn (not a refusal): parent descriptors outside the allow-set: %s",
+                    unexpected,
+                )
 
         # stdin is dropped HERE — after the FD bookkeeping above (its number is
         # in the allow-set while it is still ours) and before anything waits on
@@ -1280,6 +1306,7 @@ class Executor:
         stage2_stdout = masked_stdout
         stage2_stderr = masked_stderr
         stage2_masked_ids = all_masked_ids
+        stage2_filter_failed = False
 
         if self.http_client is not None:
             try:
@@ -1287,8 +1314,18 @@ class Executor:
                     stdout,
                     stderr,
                 )
-            except Exception:
+            except Exception as exc:
+                # #919: the fallback stays, but the degradation now speaks. The event
+                # carries the failure CLASS only — an exception message may echo the
+                # Stage-2 response body, and a bad body is exactly the case that can
+                # contain raw output material.
+                stage2_filter_failed = True
                 logger.exception("Stage 2 filter failed — using Stage 1 results")
+                if self.audit_logger:
+                    self.audit_logger.emit(
+                        "stage2_filter_failed",
+                        error_class=type(exc).__name__,
+                    )
 
         # Truncation metadata derives from the TRUE pre-slice sizes, never
         # from the already-capped payload (which would always compare ≤ cap).
@@ -1317,6 +1354,7 @@ class Executor:
             egress_denied=egress_denial is not None,
             egress_denied_host=str(getattr(egress_denial, "host", "") or ""),
             egress_log_unreadable=egress_log_unreadable,
+            stage2_filter_failed=stage2_filter_failed,
         )
 
     # ================================================================
