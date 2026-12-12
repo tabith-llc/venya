@@ -112,12 +112,15 @@ def _build_auth_data(
     return rp_id_hash + bytes([flags]) + struct.pack(">I", counter)
 
 
-def _build_client_data_json(challenge: bytes, rp_id: str = RP_ID) -> bytes:
-    """Build clientDataJSON bytes for an assertion."""
+def _build_client_data_json(
+    challenge: bytes, rp_id: str = RP_ID, origin: str | None = None, type_: str = "webauthn.get"
+) -> bytes:
+    """Build clientDataJSON bytes for an assertion. `origin`/`type_` override the
+    expected values for the N8/N9 origin cells (leg 5201, design §2.1)."""
     data = {
-        "type": "webauthn.get",
+        "type": type_,
         "challenge": _b64url(challenge),
-        "origin": f"https://{rp_id}",
+        "origin": origin if origin is not None else f"https://{rp_id}",
         "crossOrigin": False,
     }
     return json.dumps(data, separators=(",", ":")).encode()
@@ -342,10 +345,14 @@ def _build_assertion_response(
     rp_id: str = RP_ID,
     uv: bool = True,
     tamper_signature: bool = False,
+    origin: str | None = None,
+    type_: str = "webauthn.get",
 ) -> dict:
-    """Build a complete assertion response dict."""
+    """Build a complete assertion response dict — the CLI transport shape (flat
+    response dict with clientDataJSON), which is what the browser adapter
+    normalizes browser responses into before finish_authentication."""
     auth_data = _build_auth_data(counter, rp_id_hash=hashlib.sha256(rp_id.encode()).digest(), uv=uv)
-    client_data_json = _build_client_data_json(raw_challenge, rp_id)
+    client_data_json = _build_client_data_json(raw_challenge, rp_id, origin=origin, type_=type_)
     signature = _sign(private_key, auth_data, client_data_json)
 
     if tamper_signature:
@@ -453,6 +460,63 @@ class TestFinishAuthentication:
 
         with pytest.raises(ValueError, match="Challenge mismatch"):
             manager.finish_authentication(challenge_id, response)
+
+    def test_n8_foreign_origin_assertion_rejected(self, manager, es256_keypair, cose_key_bytes):
+        """N8 (leg 5201, design §2.1): a valid signature over the issued challenge
+        presented from a FOREIGN origin is refused — the clientData challenge was
+        checked but the presenting origin was not, so an assertion captured from
+        another site rode the challenge binding alone. Channel: 'Origin mismatch',
+        the same message the registration-side pair uses. Fires under BOTH
+        attestation postures — this check reads no posture (the fixture manager is
+        the shipped `open` default; the strict path shares this block verbatim).
+        Transport-explicit: the response is the CLI transport shape (flat dict,
+        CLI-built clientDataJSON); the browser shape normalizes into the same
+        fields upstream, and the CLI's origin contract is pinned by name in
+        packages/cli/tests/test_fido2_client.py::TestClientDataOriginContract."""
+        private_key, _ = es256_keypair
+        cred_id = b"\x42" * 32
+        _store_credential(manager, "u1", cred_id, cose_key_bytes, sign_count=0)
+
+        challenge_id, _ = manager.start_authentication(user_id="u1")
+        raw_challenge = _peek_challenge(manager, challenge_id)["raw_challenge"]
+        response = _build_assertion_response(
+            cred_id, private_key, raw_challenge, counter=1, origin="https://evil.example"
+        )
+
+        with pytest.raises(ValueError, match="Origin mismatch"):
+            manager.finish_authentication(challenge_id, response)
+
+    def test_n8b_wrong_client_data_type_rejected(self, manager, es256_keypair, cose_key_bytes):
+        """N8's sibling: an assertion carrying a registration-type clientData
+        ('webauthn.create') is refused on the type alone — the origin check and
+        the type check are one RP-context pair on both sides of the ceremony."""
+        private_key, _ = es256_keypair
+        cred_id = b"\x43" * 32
+        _store_credential(manager, "u1", cred_id, cose_key_bytes, sign_count=0)
+
+        challenge_id, _ = manager.start_authentication(user_id="u1")
+        raw_challenge = _peek_challenge(manager, challenge_id)["raw_challenge"]
+        response = _build_assertion_response(cred_id, private_key, raw_challenge, counter=1, type_="webauthn.create")
+
+        with pytest.raises(ValueError, match="Wrong clientData type"):
+            manager.finish_authentication(challenge_id, response)
+
+    def test_n9_correct_origin_assertion_accepted(self, manager, es256_keypair, cose_key_bytes):
+        """N9 (the paired positive): the SAME assertion with this RP's origin
+        accepted — the check refuses the foreign origin and nothing else. This is
+        also the CLI transport's empirical contract: CLI logins have worked under
+        the registration-side origin enforcement all along, so the CLI emits this
+        origin; the assertion-side check now holds the same line."""
+        private_key, _ = es256_keypair
+        cred_id = b"\x44" * 32
+        _store_credential(manager, "u1", cred_id, cose_key_bytes, sign_count=0)
+
+        challenge_id, _ = manager.start_authentication(user_id="u1")
+        raw_challenge = _peek_challenge(manager, challenge_id)["raw_challenge"]
+        response = _build_assertion_response(cred_id, private_key, raw_challenge, counter=1, origin=f"https://{RP_ID}")
+
+        result = manager.finish_authentication(challenge_id, response)
+        assert result["user_id"] == "u1"
 
     def test_wrong_credential_id_rejected(self, manager, es256_keypair, cose_key_bytes):
         """Assertion with unregistered credential ID → 'Credential not found'."""

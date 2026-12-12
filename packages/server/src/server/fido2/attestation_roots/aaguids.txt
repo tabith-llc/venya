@@ -1,0 +1,6 @@
+# Allowlisted AAGUIDs for `strict` attestation posture — one per line.
+#
+# Widening this file is a vetting act, not a code change: add the AAGUID a recorded
+# registration earned, with the root that vouches for it in `roots/`. Bare hex,
+# hyphenated, or either case all read as the same entry; `#` starts a comment.
+# The provenance rule and why this file ships empty are in README.md beside it.

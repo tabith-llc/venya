@@ -540,6 +540,8 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         rp_name=config.fido2.rp_name,
         origins=config.fido2.origins,
         user_verification=config.fido2.user_verification,
+        attestation_posture=config.fido2.attestation_posture,
+        attestation_trust_dir=config.fido2.attestation_trust_dir,
         backend=backend,
     )
 

@@ -180,6 +180,8 @@ read as executor settings and are not — mapped below the table.
 | `session.session_timeout` | `VENYA_SESSION__SESSION_TIMEOUT` |
 | `fido2.enrollment_token_ttl` (minutes) | `VENYA_FIDO2__ENROLLMENT_TOKEN_TTL` |
 | `fido2.user_verification` (discouraged\|preferred\|required) | `VENYA_FIDO2__USER_VERIFICATION` |
+| `fido2.attestation_posture` (open\|strict) | `VENYA_FIDO2__ATTESTATION_POSTURE` |
+| `fido2.attestation_trust_dir` (path) | `VENYA_FIDO2__ATTESTATION_TRUST_DIR` |
 | `executor_enrollment.token_ttl_seconds` | `VENYA_EXECUTOR_ENROLLMENT__TOKEN_TTL_SECONDS` |
 | `executor_enrollment.require_token` | `VENYA_EXECUTOR_ENROLLMENT__REQUIRE_TOKEN` |
 
@@ -193,6 +195,32 @@ that choice and is taken on knowingly, in the ruling's words: "a PIN-less
 authenticator, and any passkey, reaches the admin plane on a touch alone --
 the PIN barrier on an admin key is that key's own policy, not venya's, and no
 per-plane (admin-vs-user) distinction exists in code or docs."
+
+`fido2.attestation_posture` defaults to **open** and stays there on this release.
+Open records the attestation and accepts; strict is the enterprise posture and is
+opt-in per deployment. Under strict, enrollment asks the authenticator for a packed
+statement and checks it against a trust set: an allowlisted AAGUID plus the pinned
+roots its certificate chains to. Both halves are data files (`aaguids.txt` and
+`roots/*.pem`), read from the package's own `attestation_roots/` directory and from
+the directory `VENYA_FIDO2__ATTESTATION_TRUST_DIR` names, which ADDS to the bundle
+and never replaces it. A refusal names its channel — `fmt_none`, `fmt_unsupported`,
+`aaguid_not_allowed`, `untrusted_root`, `unverifiable` (a SELF attestation: no
+certificate to walk, and its AAGUID is self-reported by the very key it claims to
+name, so the list cannot vouch it), `invalid_attestation` or `no_pinned_roots`
+(the last is the fail-closed loader's own: strict with zero parseable pinned roots
+refuses every enrollment under that name, never a silent open) — and changes nothing
+about a credential that is already enrolled. The bundled set ships empty until a root
+is intaken by the rule in that directory's README, so a deployment that turns strict
+on without pinning anything refuses every enrollment loudly rather than passing it.
+An unreadable trust file stops startup naming the file. The FIDO metadata service is
+never dialed: roots arrive as files an operator pins.
+
+**Corpus bias, one honest sentence:** under `open` the fleet's measured AAGUID corpus
+(what a `strict` allowlist is grown from) accrues only from **CLI** enrollments — a
+browser strips the attestation per spec, so a browser-heavy fleet's corpus can read a
+Yubico model as absent when it is merely unrecorded. Absence from the corpus is not
+evidence of "not Yubico"; widen the allowlist from a recorded CLI registration or an
+intaken root, never from a model's silence.
 
 `executor_enrollment.require_token` defaults to **true** (landed at `f1a6486`,
 2026-09-20; the pre-GitLab ticket slug was `executor-rotation-require-token-400`,

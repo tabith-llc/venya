@@ -211,6 +211,86 @@ class TestFido2ClientInstantiation:
             pass
 
 
+class TestClientDataOriginContract:
+    """The CLI constructs clientDataJSON itself — the origin string is a contract.
+
+    N8/N9 transport-explicit cells (leg 5201, design §2.1): the server's
+    finish_authentication rejects an assertion whose clientData origin is not
+    this RP, and the CLI is the client that builds that JSON, so the origin the
+    CLI hands DefaultClientDataCollector IS the wire contract. These cells name
+    the string on both ceremony paths: a future client refactor that changes it
+    breaks a test named for it rather than every production login. The browser
+    transport's origin comes from the browser itself and is covered server-side
+    (registration-side enforcement has accepted browser enrollments all along —
+    it would be impossible otherwise).
+    """
+
+    EXPECTED_ORIGIN = "https://venya-core-1"  # f"https://{rp_id}" — the server's own shape
+
+    @patch("venya_cli.fido2_client.httpx2")
+    @patch("venya_cli.fido2_client.list_devices")
+    @patch("venya_cli.fido2_client.Fido2Client")
+    @patch("venya_cli.fido2_client.DefaultClientDataCollector")
+    @patch("venya_cli.fido2_client.Ctap2")
+    def test_registration_collector_receives_the_rp_origin(
+        self, mock_ctap2_cls, mock_collector_cls, mock_fido2_client_cls, mock_list_devices, mock_httpx2
+    ):
+        mock_list_devices.return_value = ["fake_device"]
+        mock_ctap2 = MagicMock()
+        mock_ctap2_cls.return_value = mock_ctap2
+        mock_ctap2.info.options = {"uv": True, "up": True, "rk": True}
+        mock_collector_cls.return_value = MagicMock()
+        mock_fido2_client_cls.return_value = MagicMock()
+
+        auth = Fido2Auth(server_url=self.EXPECTED_ORIGIN)
+        options = auth._build_registration_options(
+            {
+                "challenge": "dGVzdC1jaGFsbGVuZ2U=",
+                "rp": {"name": "Venya"},
+                "user": {"id": "dXNlcjEyMw==", "name": "jsmith", "displayName": "jsmith"},
+                "pubKeyCredParams": [{"type": "public-key", "alg": -7}],
+                "timeout": 60000,
+            }
+        )
+        auth._get_credential(options, timeout=10.0)
+
+        assert mock_collector_cls.call_args[0][0] == self.EXPECTED_ORIGIN, (
+            "the CLI must emit the RP origin in clientDataJSON or the server's "
+            "finish_registration origin check rejects every CLI enrollment"
+        )
+
+    @patch("venya_cli.fido2_client.httpx2")
+    @patch("venya_cli.fido2_client.list_devices")
+    @patch("venya_cli.fido2_client.Fido2Client")
+    @patch("venya_cli.fido2_client.DefaultClientDataCollector")
+    @patch("venya_cli.fido2_client.Ctap2")
+    def test_assertion_collector_receives_the_rp_origin(
+        self, mock_ctap2_cls, mock_collector_cls, mock_fido2_client_cls, mock_list_devices, mock_httpx2
+    ):
+        mock_list_devices.return_value = ["fake_device"]
+        mock_ctap2 = MagicMock()
+        mock_ctap2_cls.return_value = mock_ctap2
+        mock_ctap2.info.options = {"uv": True, "up": True, "rk": True}
+        mock_ctap2.info.pin_uv_protocols = [1]
+        mock_collector_cls.return_value = MagicMock()
+        mock_fido2_client_cls.return_value = MagicMock()
+
+        auth = Fido2Auth(server_url=self.EXPECTED_ORIGIN)
+        options = auth._build_request_options(
+            {
+                "challenge": "dGVzdC1jaGFsbGVuZ2U=",
+                "rp_id": "venya-core-1",
+                "timeout": 60000,
+            }
+        )
+        auth._get_assertion(options, timeout=10.0)
+
+        assert mock_collector_cls.call_args[0][0] == self.EXPECTED_ORIGIN, (
+            "the CLI must emit the RP origin in assertion clientDataJSON or the "
+            "server's finish_authentication origin check rejects every CLI login"
+        )
+
+
 class TestBuildRequestOptions:
     """Test that _build_request_options forces user_verification=REQUIRED."""
 
