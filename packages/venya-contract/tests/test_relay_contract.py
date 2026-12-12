@@ -210,3 +210,65 @@ def test_renamed_egress_field_is_refused_not_dropped():
     silently reading as a clean run — the failure direction this pair must never take."""
     with pytest.raises(ValidationError):
         RelayResponse(exit_code=0, stdout="", stderr="", egress_denied=True, egress_host="example.com:80")
+
+
+# --- bound_secret_paths boundary (#924 C1) ---------------------------------
+# The accept set is built HERE from the id alone, so the boundary — not the caller —
+# decides what is safe to render RAW into the sh -c payload. These cells are the
+# paired negative (a metacharacter id is refused) and the paired positive (the int
+# path is byte-for-byte what it always was).
+
+
+def test_bound_secret_paths_refuses_a_shell_metacharacter_id():
+    """PAIRED NEGATIVE: a str id carrying shell metacharacters is refused at the
+    boundary, never rendered. Pre-fix the signature admitted str and f-string'd it
+    straight into the raw redirect path — the exact injection this narrows."""
+    from venya_contract.relay import bound_secret_paths
+
+    with pytest.raises(ValueError, match="decimal PK"):
+        bound_secret_paths(["a > /tmp/x"])
+
+
+def test_bound_secret_paths_refuses_a_non_ascii_digit_id():
+    """The isdigit() trap, closed: "\u0661\u0662\u0663".isdigit() is True but it is not an
+    ASCII decimal PK and must not render."""
+    from venya_contract.relay import bound_secret_paths
+
+    with pytest.raises(ValueError, match="decimal PK"):
+        bound_secret_paths(["\u0661\u0662\u0663"])
+
+
+def test_bound_secret_paths_refuses_a_bool_id():
+    """bool is an int subclass that stringifies to "True" — a name, not a PK.
+    A type complaint, so the boundary answers TypeError (ruff TRY004)."""
+    from venya_contract.relay import bound_secret_paths
+
+    with pytest.raises(TypeError, match="not a bool"):
+        bound_secret_paths([True])
+
+
+def test_bound_secret_paths_refuses_a_non_str_int_id():
+    """A float id is not the shape at all — TypeError, never a rendered "1.0"."""
+    from venya_contract.relay import bound_secret_paths
+
+    with pytest.raises(TypeError, match="not a float"):
+        bound_secret_paths([1.0])
+
+
+def test_bound_secret_paths_refuses_a_negative_id():
+    from venya_contract.relay import bound_secret_paths
+
+    with pytest.raises(ValueError, match="non-negative"):
+        bound_secret_paths([-1])
+
+
+def test_bound_secret_paths_int_and_digit_string_render_identically():
+    """PAIRED POSITIVE: the int path is unchanged, and a digit STRING renders to the
+    same bound path as its int — shipped callers/cells pass both shapes."""
+    from venya_contract.relay import CONTAINER_SECRET_DIR, bound_secret_paths
+
+    assert bound_secret_paths([12]) == frozenset({f"{CONTAINER_SECRET_DIR}/12"})
+    assert bound_secret_paths(["12"]) == bound_secret_paths([12])
+    assert bound_secret_paths([1, 2, "3"]) == frozenset(
+        {f"{CONTAINER_SECRET_DIR}/1", f"{CONTAINER_SECRET_DIR}/2", f"{CONTAINER_SECRET_DIR}/3"}
+    )
