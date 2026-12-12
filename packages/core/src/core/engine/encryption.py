@@ -108,7 +108,10 @@ def unwrap_key(kek: bytes | memoryview, wrapped_key: bytes) -> bytes:
         32-byte unwrapped Data Encryption Key.
 
     Raises:
-        DecryptionError: If unwrapping fails (wrong key or corrupted data).
+        KeyDerivationError: If the KEK is not 32 bytes or the wrapped key is
+            not 40 bytes.
+        DecryptionError: If the wrapped key fails the RFC 5649 integrity check
+            (wrong key or corrupted data).
     """
     if len(kek) != KEK_SIZE:
         raise KeyDerivationError(f"KEK must be {KEK_SIZE} bytes, got {len(kek)}")
