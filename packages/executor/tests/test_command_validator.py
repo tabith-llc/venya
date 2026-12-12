@@ -276,6 +276,40 @@ class TestWrapperChain:
         assert valid is True, reason
         assert reason == ""
 
+    @pytest.mark.parametrize(
+        "command, inner",
+        [
+            # a wrapper inside a wrapper: the innermost payload is what is ruled on
+            ("su -c \"sh -c '/opt/evil/x'\"", "'/opt/evil/x'"),
+            ("sudo su -c '/opt/evil/x'", "'/opt/evil/x'"),
+            ("nohup su -c '/opt/evil/x'", "'/opt/evil/x'"),
+            ("sudo -u root env sh -c '/opt/evil/x'", "'/opt/evil/x'"),
+            # argument smuggling: sudo/su parse options with getopt, which
+            # permutes, so a second command flag later in the token list can
+            # override the first. Every payload is judged, not just the first.
+            ("su -c '/usr/bin/ls' -c '/opt/evil/x'", "'/opt/evil/x'"),
+            ("su -c '/opt/evil/x' -c '/usr/bin/ls'", "'/opt/evil/x'"),
+        ],
+    )
+    def test_nested_and_smuggled_shapes_refused(self, v, command, inner):
+        """Paired negatives for the shapes a single-payload walk would miss."""
+        valid, reason = v.validate(command)
+        assert valid is False
+        assert "not in trusted paths" in reason
+        assert inner in reason
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "su -c '/usr/bin/ls' -c '/usr/bin/cat'",  # every payload trusted
+            "su -c \"sh -c '/usr/bin/cat /etc/hosts'\"",
+        ],
+    )
+    def test_nested_all_trusted_admitted(self, v, command):
+        valid, reason = v.validate(command)
+        assert valid is True, reason
+        assert reason == ""
+
     def test_wrapper_depth_is_bounded(self, v):
         """Paired negative: a chain past the bound is a refusal, never an
         assumption of trust — the bound exists so the walk cannot spin."""
@@ -664,15 +698,34 @@ class TestEdgeCases:
         assert reason == ""
 
     def test_su_in_balanced_falls_to_trusted_path_not_pattern(self):
-        """#917: the su dangerous-pattern is gone; "su -c '/usr/bin/ls'" still fails the
-        balanced trusted-path check — with the #596 flag skip in place the extracted token
-        is the quoted string `'/usr/bin/ls'`, which is not a trusted path — but not via a
-        dangerous pattern."""
+        """#919: the ruling on "su -c '<cmd>'" comes from the trusted-path check on
+        the command inside the wrapper, not from a dangerous pattern.
+
+        This cell previously asserted a refusal, and that refusal was not a ruling
+        about su: `_extract_command_path` split the command on whitespace, so the
+        token it judged was the quoted string `'/usr/bin/ls'` — quotes included —
+        which is not a path and so is not trusted. The wrapper walk tokenizes with
+        shlex, the quotes come off, and the real path is judged. The sibling cell
+        `test_sudo_allowed_in_balanced_default` already admitted `sudo /usr/bin/ls`
+        on exactly that reasoning; the two now agree because both rule on the path,
+        instead of disagreeing by a quoting accident. The protection the old
+        assertion carried is held by the paired negative below: an untrusted
+        payload behind su is still refused, and the reason names its path."""
         v = CommandValidator()
         valid, reason = v.validate("su -c '/usr/bin/ls'")
-        assert valid is False
+        assert valid is True
+        assert reason == ""
         assert "Dangerous pattern" not in reason
+
+    def test_su_dash_c_untrusted_payload_refused(self):
+        """Paired negative for the cell above (#919): what the old quoting artifact
+        happened to block is now blocked on its merits — the payload's own path is
+        what the trusted-path check rules on, and the reason names it."""
+        v = CommandValidator()
+        valid, reason = v.validate("su -c '/opt/evil/tool'")
+        assert valid is False
         assert "not in trusted paths" in reason
+        assert "'/opt/evil/tool'" in reason
 
     def test_path_with_spaces(self):
         v = CommandValidator()

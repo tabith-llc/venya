@@ -428,13 +428,49 @@ class CommandValidator:
                 if base in SUDO_WRAPPERS:
                     return "", wrapped  # a bare sudo holds no command (refs #596)
                 return self._resolve_path(tokens[0]), wrapped
-            if base not in SUDO_WRAPPERS:
+            if base in SUDO_WRAPPERS:
+                # sudo/su parse options with getopt, which permutes: a second
+                # `-c` anywhere in the token list can override the first, so
+                # every command-carrying payload is judged, not just the one
+                # the walk lands on (#919).
+                for payload in self._sudo_payloads(tokens):
+                    inner_tokens = self._retokenize(payload)
+                    if inner_tokens is None:
+                        return "", True
+                    judged = self._resolve_path(inner_tokens[0])
+                    if not self._in_trusted_paths(judged):
+                        return judged, True
+            else:
                 wrapper_path = self._resolve_path(tokens[0])
                 if not self._in_trusted_paths(wrapper_path):
                     return wrapper_path, True
-            tokens = tokens[inner:]
+            # A sudo/su payload is one command string, so it is tokenized
+            # again; every other wrapper carries the command as the tokens
+            # after its options, which are already tokens.
+            if base in SUDO_WRAPPERS:
+                retokenized = self._retokenize(tokens[inner])
+                if retokenized is None:
+                    return "", True
+                tokens = retokenized
+            else:
+                tokens = tokens[inner:]
             wrapped = True
         return "", wrapped
+
+    def _sudo_payloads(self, tokens: list[str]) -> list[str]:
+        """Every command string a sudo/su command-carrying flag holds."""
+        payloads: list[str] = []
+        for i, token in enumerate(tokens):
+            if _SHELL_C_FLAG.match(token) and i + 1 < len(tokens):
+                payloads.append(tokens[i + 1])
+        return payloads
+
+    def _retokenize(self, text: str) -> list[str] | None:
+        """Tokenize a payload string, or None when it cannot be tokenized."""
+        try:
+            return shlex.split(text)
+        except ValueError:
+            return None
 
     def _shell_c_payload(self, tokens: list[str]) -> str | None:
         """The command string a ``sh -c`` form carries, or None without ``-c``."""
