@@ -167,7 +167,15 @@ def decrypt_secret(kek: bytes | memoryview, wrapped_dek: bytes, nonce: bytes, ci
         Decrypted plaintext secret.
 
     Raises:
-        DecryptionError: If decryption fails.
+        KeyDerivationError: If the KEK is not 32 bytes or the wrapped DEK is
+            not 40 bytes — both guards live in ``unwrap_key``, which this
+            function calls first.
+        DecryptionError: If the wrapped DEK fails the RFC 5649 integrity check
+            (wrong KEK or corrupted wrapped DEK — also raised through
+            ``unwrap_key``), or if the secret payload fails its AEAD tag check.
+        ValueError: If the nonce is not 12 bytes. The AEAD back end rejects a
+            wrong-length nonce itself; the payload path converts only AEAD tag
+            failures, so this one reaches the caller as itself.
     """
     # Unwrap the DEK
     dek = unwrap_key(kek, wrapped_dek)
