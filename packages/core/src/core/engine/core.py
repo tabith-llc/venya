@@ -383,8 +383,14 @@ class Core:
                 existing.key_version_id = key_version_id
                 existing.meta = meta or {}
                 session.query(SecretRole).filter(SecretRole.secret_id == existing.id).delete()
+                # #920 E4: one IN-query for the whole scope instead of one
+                # SELECT per role name — same resolution, same refusal, same
+                # iteration order.
+                roles_by_name = {
+                    role.name: role for role in session.query(Role).filter(Role.name.in_(role_names)).all()
+                }
                 for role_name in role_names:
-                    role = session.query(Role).filter(Role.name == role_name).first()
+                    role = roles_by_name.get(role_name)
                     if role is None:
                         raise CoreAccessError(f"Role not found: {role_name}")
                     session.add(SecretRole(secret_id=existing.id, role_id=role.id))
@@ -417,9 +423,11 @@ class Core:
             session.add(secret)
             session.flush()
 
-            # Link roles
+            # Link roles — #920 E4: one IN-query, same shape as the replace
+            # branch above.
+            roles_by_name = {role.name: role for role in session.query(Role).filter(Role.name.in_(role_names)).all()}
             for role_name in role_names:
-                role = session.query(Role).filter(Role.name == role_name).first()
+                role = roles_by_name.get(role_name)
                 if role is None:
                     raise CoreAccessError(f"Role not found: {role_name}")
                 session.add(SecretRole(secret_id=secret.id, role_id=role.id))

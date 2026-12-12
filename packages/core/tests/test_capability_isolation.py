@@ -562,6 +562,12 @@ class TestSecureMemoryIsolation:
         (
             mock_backend.get_session.return_value.query.return_value.filter.return_value.filter.return_value.order_by.return_value.with_for_update.return_value.first.return_value
         ) = None
+        # #920 E4: put resolves the scope in one batched IN-query — the mocked
+        # session answers the batch with the role the put scopes to.
+        mock_role = MagicMock()
+        mock_role.name = "test_role"
+        mock_role.id = 1
+        mock_backend.get_session.return_value.query.return_value.filter.return_value.all.return_value = [mock_role]
         core.backend = mock_backend
 
         # put() should not use mlock — it uses encryption, not SecureBuffer
