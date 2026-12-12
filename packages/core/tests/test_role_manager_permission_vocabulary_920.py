@@ -37,8 +37,12 @@ def db():
     # The #634 FK-ratchet repair (leg 5210): the guard names this shape — the
     # connect listener at test_secret_delete_fk.py, NOT an EXEMPT entry (this
     # file's subject is vocabulary validation, not FK blindness). FK enforcement
-    # is inert for these cells (the fixture creates the role before the
-    # RoleMember row), measured not assumed.
+    # is ACTIVE for these cells, not inert: the PRAGMA below is applied on every
+    # connection, so a RoleMember without its User row is an IntegrityError, which
+    # is why _mk_member adds the User row. An earlier note here claimed enforcement
+    # was inert for these cells because the fixture creates the role before the
+    # RoleMember row; leg 5210 measured that false and leg 5219's re-review
+    # confirmed the correction on paired engines.
     @event.listens_for(engine, "connect")
     def _fk_on(dbapi_conn, _rec):
         cur = dbapi_conn.cursor()
