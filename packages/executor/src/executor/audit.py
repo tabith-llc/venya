@@ -162,6 +162,15 @@ class _SpoolObservability:
     #: still counts every single drop; only the log line is bounded.
     drop_latched: bool = False
     drops_since_statement: int = 0
+    #: #919 E-B: current spool depth, maintained under the path-keyed lock — an
+    #: emit increments it, ``_rewrite_spool`` sets it to the rewritten line count,
+    #: and a boot re-derives it from the file. It lives on THIS record because it
+    #: has the sharing problem the latch has: the shipped daemon holds two
+    #: AuditLogger instances over one file, and a per-instance depth would halve
+    #: the truth. A writer OUTSIDE this process is not seen until the next boot or
+    #: rewrite — the same trust model the path-keyed lock carries (#468: one
+    #: executor per home).
+    depth: int = 0
 
 
 _SPOOL_OBSERVABILITY: dict[Path, _SpoolObservability] = {}
@@ -300,6 +309,9 @@ class AuditLogger:
         # waiting for an emit to trip an edge nobody can see.
         with self._lock:
             boot_depth = self._count_lines()
+            # #919 E-B: boot is the one place that re-derives depth from the file;
+            # every later move is the counter, so a re-boot also corrects any drift.
+            self._obs.depth = boot_depth
         boot_capacity = self._config.max_buffer_size
         boot_band = boot_capacity * self._config.alert_threshold
         logger.info(
@@ -379,7 +391,12 @@ class AuditLogger:
         with self._lock:
             with self._spool_append_handle() as f:
                 f.write(line + "\n")
-            count = self._count_lines()
+            # #919 E-B: depth is a counter maintained under this lock. The recount
+            # this replaced read the whole spool (up to the shipped 10,000 lines)
+            # on EVERY emit while holding the lock every other logger instance on
+            # this path needs.
+            self._obs.depth += 1
+            count = self._obs.depth
             capacity = self._config.max_buffer_size
             obs = self._obs
             if count >= capacity:
@@ -435,7 +452,11 @@ class AuditLogger:
         )
 
     def _count_lines(self) -> int:
-        """Number of lines in the spool. Caller must hold the lock."""
+        """Number of lines in the spool. Caller must hold the lock.
+
+        Boot-only since #919 E-B: the per-emit call sites moved to the counter on
+        ``_SpoolObservability``. Keep this exact — a boot re-derivation is what
+        corrects any drift a later counter could carry."""
         if not self._spool_path.exists():
             return 0
         with self._spool_path.open("r", encoding="utf-8") as f:
@@ -473,9 +494,11 @@ class AuditLogger:
 
     def spool_depth(self) -> int:
         """Current spool depth in lines, without the operator opening the file
-        (#651 AC3). Takes the same path-keyed lock every other spool read takes."""
+        (#651 AC3). Takes the same path-keyed lock every other spool read takes.
+        Since #919 E-B this reads the maintained counter, not the file: the value
+        is the file's line count as of the last append, rewrite, or boot."""
         with self._lock:
-            return self._count_lines()
+            return self._obs.depth
 
     # -- forward path (background thread + on-demand) -----------------------
 
@@ -696,6 +719,9 @@ class AuditLogger:
             with os.fdopen(fd, "w", encoding="utf-8") as f:  # mkstemp creates 0600
                 f.writelines(lines)
             os.replace(tmp_name, self._spool_path)
+            # #919 E-B: the rewrite is the file's truth; the counter takes it. On the
+            # failure path below the file is unchanged, so the counter stays as it was.
+            self._obs.depth = len(lines)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(tmp_name)
