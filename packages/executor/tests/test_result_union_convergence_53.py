@@ -45,6 +45,9 @@ EXPECTED_FIELDS = frozenset(
         "egress_denied",
         "egress_denied_host",
         "egress_log_unreadable",
+        # #919 (absorbed from the dev-sync at 75b3295a): stage 2 degradation now speaks on
+        # the result. Set inside the shared _filter_and_build_result, so both faces carry it.
+        "stage2_filter_failed",
     }
 )
 
