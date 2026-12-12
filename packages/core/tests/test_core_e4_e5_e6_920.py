@@ -39,6 +39,7 @@ from sqlalchemy.orm import sessionmaker
 from tests.test_siem_sender_identity_842 import (
     _anchor,
     _cert,
+    _DemandingCollector,
     _key,
     _kpem,
     _line,
@@ -67,6 +68,29 @@ def pki():
         "key_pem": _kpem(cli_k),
         "not_after": cli_c.not_valid_after_utc,
     }
+
+
+@pytest.fixture
+def collector(pki):
+    """The #842 file's demanding collector, built here for the same reason `pki` above is:
+    an imported fixture shadowed by a test parameter is what ruff reads as F811, and the
+    hook's own `ruff --fix` reads it as an unused import and deletes the name. So the two
+    fixtures these cells request are local, built from the #842 file's collector class.
+    """
+    peer = _DemandingCollector(pki)
+    yield peer
+    peer.close()
+
+
+@pytest.fixture
+def port(monkeypatch, collector):
+    """Move the constant the sender dials onto the listener above, so the cell runs against
+    it (`R-2941`: the port is a module constant precisely so no operator can move it, so a
+    test moves it and says so)."""
+    import core.siem_stream as module
+
+    monkeypatch.setattr(module, "SIEM_TLS_PORT", collector.port)
+    return collector.port
 
 
 def _sql_counter(bind) -> list[str]:
