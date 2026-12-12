@@ -380,8 +380,23 @@ venya_install_system_pkgs() {
 
 venya_install_uv() {
     if ! command -v uv &>/dev/null; then
-        info "Installing uv..."
-        curl -LsSf https://astral.sh/uv/install.sh | sh > /dev/null 2>&1
+        # Air-gap door (#5 option B): VENYA_UV_LOCAL_BIN names a staged uv binary
+        # (the bundle's uv/uv). When set, the binary is installed from there and the
+        # curl bootstrap does not run. A set path that is not a file is refused
+        # fail-closed naming the class — a missing artifact must never fall through
+        # to a fetch that cannot succeed offline. Unset: the shipped path.
+        if [ -n "${VENYA_UV_LOCAL_BIN:-}" ]; then
+            if [ ! -f "$VENYA_UV_LOCAL_BIN" ]; then
+                error "VENYA_UV_LOCAL_BIN is set to '$VENYA_UV_LOCAL_BIN' but it is not a file (class: the uv binary, #5)."
+                exit 1
+            fi
+            info "Offline mode: installing the uv binary from $VENYA_UV_LOCAL_BIN (class: uv binary)."
+            install -d -m 0755 "$HOME/.local/bin"
+            install -m 0755 "$VENYA_UV_LOCAL_BIN" "$HOME/.local/bin/uv"
+        else
+            info "Installing uv..."
+            curl -LsSf https://astral.sh/uv/install.sh | sh > /dev/null 2>&1
+        fi
     else
         info "uv already installed: $(uv --version)"
     fi
@@ -392,10 +407,24 @@ venya_install_uv() {
 venya_install_uv_user() {
     SU_UV_BIN="/home/venya/.local/bin/uv"
     if [ ! -f "$SU_UV_BIN" ]; then
-        info "Installing uv for venya user..."
-        # sudo -H ensures HOME is set from passwd db (/home/venya), not preserved
-        # from the invoking user (bot). Without -H, sudo may keep HOME=/home/bot.
-        sudo -H -u venya bash -c "curl -LsSf https://astral.sh/uv/install.sh | sh" > /dev/null 2>&1
+        # Air-gap door (#5 option B): VENYA_UV_LOCAL_BIN names a staged uv binary
+        # (the bundle's uv/uv). When set, it is staged venya-owned and the curl
+        # bootstrap does not run; a set path that is not a file is refused
+        # fail-closed naming the class. Unset: the shipped path.
+        if [ -n "${VENYA_UV_LOCAL_BIN:-}" ]; then
+            if [ ! -f "$VENYA_UV_LOCAL_BIN" ]; then
+                error "VENYA_UV_LOCAL_BIN is set to '$VENYA_UV_LOCAL_BIN' but it is not a file (class: the uv binary, #5)."
+                exit 1
+            fi
+            info "Offline mode: staging the uv binary for venya from $VENYA_UV_LOCAL_BIN (class: uv binary)."
+            install -d -o venya -g venya -m 0755 /home/venya/.local/bin
+            install -o venya -g venya -m 0755 "$VENYA_UV_LOCAL_BIN" "$SU_UV_BIN"
+        else
+            info "Installing uv for venya user..."
+            # sudo -H ensures HOME is set from passwd db (/home/venya), not preserved
+            # from the invoking user (bot). Without -H, sudo may keep HOME=/home/bot.
+            sudo -H -u venya bash -c "curl -LsSf https://astral.sh/uv/install.sh | sh" > /dev/null 2>&1
+        fi
     fi
 }
 
@@ -417,6 +446,33 @@ venya_install_python314() {
     # run as venya = group), 0770 venya:venya on the managed-python leaf.
     install -d -m 0750 -g venya "$INSTALL_DIR" "$INSTALL_DIR/.local" "$INSTALL_DIR/.local/share" "$INSTALL_DIR/.local/share/uv"
     install -d -m 0770 -o venya -g venya "$INSTALL_DIR/.local/share/uv/python"
+
+    # Air-gap door (#5 option B): VENYA_PYTHON_STAGED_DIR names a directory holding a
+    # pre-staged uv-managed cpython-3.14 tree (the bundle's python/). It is copied into
+    # UV_PYTHON_INSTALL_DIR here, and the `uv python install 3.14` below then finds the
+    # existing managed install and fetches nothing — the shape option A's commit message
+    # names ("a pre-staged managed 3.14 under UV_PYTHON_INSTALL_DIR needs no variable at
+    # all"), with the staging done by the bundle builder instead of by hand. A set path
+    # that is not a directory, or that holds no cpython-3.14 tree, is refused fail-closed
+    # naming the class — never a silent fall-through to a download that cannot succeed
+    # offline. Unset: the shipped path.
+    if [ -n "${VENYA_PYTHON_STAGED_DIR:-}" ]; then
+        if [ ! -d "$VENYA_PYTHON_STAGED_DIR" ]; then
+            error "VENYA_PYTHON_STAGED_DIR is set to '$VENYA_PYTHON_STAGED_DIR' but it is not a directory (class: CPython interpreter, #5)."
+            exit 1
+        fi
+        local staged_python
+        # -print -quit, not `| head -1`: under set -o pipefail, head exiting early can
+        # SIGPIPE find (141) and kill the script silently at the assignment (the #475
+        # shape this tree already carries twice).
+        staged_python=$(find "$VENYA_PYTHON_STAGED_DIR" -maxdepth 1 -type d -name 'cpython-3.14*' -print -quit)
+        if [ -z "$staged_python" ]; then
+            error "VENYA_PYTHON_STAGED_DIR is set to '$VENYA_PYTHON_STAGED_DIR' but it holds no cpython-3.14 tree (class: CPython interpreter, #5)."
+            exit 1
+        fi
+        info "Offline mode: copying the pre-staged interpreter $(basename "$staged_python") into UV_PYTHON_INSTALL_DIR (class: CPython)."
+        cp -a "$staged_python" "$INSTALL_DIR/.local/share/uv/python/"
+    fi
 
     # CRITICAL: Must run as venya (sudo -H -u venya) so uv resolves its config
     # path from getpwuid(getuid()) → /home/venya, not /home/bot (the SSH login

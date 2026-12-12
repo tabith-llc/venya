@@ -101,14 +101,24 @@ terminal prompt is the recommended shape.
 | `VENYA_WHEELHOUSE_DIR` | (empty) | Air-gapped install (#5): a directory of wheels/sdists staged inside the enclave. When set, the requirements install runs `uv pip install --find-links <dir> --no-index` — no registry request fires. Unset: today's registry install, unchanged |
 | `UV_PYTHON_INSTALL_MIRROR` | (empty) | uv's own variable, forwarded through the installer's sudo boundary (#5). When set, `uv python install 3.14` takes the interpreter from this mirror (`file://` path or enclave URL) instead of the internet. No-download alternative: pre-stage a uv-managed 3.14 under `$INSTALL_DIR/.local/share/uv/python` — the install finds it and fetches nothing |
 | `VENYA_LOCAL_DEB_DIR` | (empty) | Air-gapped install (#5): a directory of `.deb` files staged inside the enclave. When set, `apt-get update` is skipped and the package plan is the staged set, installed once per run with `dpkg -i` (dependency-ordered; every dependency must be in the directory). Unset: today's apt path, unchanged |
+| `VENYA_UV_LOCAL_BIN` | (empty) | Air-gapped install (#5, option B): a staged `uv` binary (the bundle's `uv/uv`). When set, uv is installed from there and the `astral.sh` bootstrap does not run; a set path that is not a file is refused fail-closed naming the class. Unset: today's bootstrap path, unchanged |
+| `VENYA_PYTHON_STAGED_DIR` | (empty) | Air-gapped install (#5, option B): a directory holding a pre-staged uv-managed `cpython-3.14` tree (the bundle's `python/`). When set, the tree is copied into `UV_PYTHON_INSTALL_DIR` and `uv python install 3.14` finds it and fetches nothing; a set path that is not a directory, or holds no 3.14 tree, is refused fail-closed naming the class. Unset: today's path, unchanged |
 
-**Air-gapped installs (#5).** The three variables above are the mechanism doors for an
-enclave-staged install: stage the wheels, the interpreter source and the `.deb` set inside
-the gap, set the three variables, and the venv, Python and system-package steps resolve
-from the staged material with no outbound fetch for those classes. Each door is independent
-and unset-by-default: with all three unset every install path is the one shipped today. The
-`uv` binary bootstrap (`astral.sh`) and the Rust toolchain are not covered by these doors
-and still need their own offline route.
+**Air-gapped installs (#5).** The variables above are the mechanism doors for an
+enclave-staged install: stage the `.deb` set, the wheels, the interpreter and the
+`uv` binary inside the gap, set the variables, and the system-package, venv,
+Python and uv-bootstrap steps resolve from the staged material with no outbound
+fetch for those classes. Each door is independent and unset-by-default: with
+every door unset every install path is the one shipped today. The Rust toolchain
+class is covered on the executor by its own door pair (see its table below), and
+the CLI installer reads `VENYA_UV_LOCAL_BIN` too (the same uv class, per-user).
+The bundle builder `scripts/build-airgap-bundle.sh` stages all of these beside
+the install tarballs from a committed ref — `build <ref> <outdir>` writes the
+wheelhouse, deb set (with a named, leg-5189-owned QEMU slot), cached uv binary,
+pre-staged CPython, Rust toolchain + vendor tree, the tarballs with sha256
+sidecars, and a MANIFEST naming every version resolved; `verify <outdir>`
+re-checks the whole bundle by sha256 and names the class of any hole. Classes
+not covered: the docker-sbx vendor deb (leg 5138) and the sbx runtime (ticket 53).
 
 ### `install-venya-executor.sh`
 
@@ -186,6 +196,10 @@ run it from an interactive session so the key is entered at the hidden prompt
 | `VENYA_WHEELHOUSE_DIR` | (empty) | Air-gapped install (#5): a directory of wheels/sdists staged inside the enclave. When set, the requirements install runs `uv pip install --find-links <dir> --no-index` — no registry request fires. Unset: today's registry install, unchanged |
 | `UV_PYTHON_INSTALL_MIRROR` | (empty) | uv's own variable, forwarded through the installer's sudo boundary (#5). When set, `uv python install 3.14` takes the interpreter from this mirror (`file://` path or enclave URL) instead of the internet. No-download alternative: pre-stage a uv-managed 3.14 under `$INSTALL_DIR/.local/share/uv/python` — the install finds it and fetches nothing |
 | `VENYA_LOCAL_DEB_DIR` | (empty) | Air-gapped install (#5): a directory of `.deb` files staged inside the enclave. When set, `apt-get update` is skipped and the package plan is the staged set, installed once per run with `dpkg -i` (dependency-ordered; every dependency must be in the directory). Unset: today's apt path, unchanged |
+| `VENYA_UV_LOCAL_BIN` | (empty) | Air-gapped install (#5, option B): a staged `uv` binary (the bundle's `uv/uv`). When set, uv is installed from there and the `astral.sh` bootstrap does not run; a set path that is not a file is refused fail-closed naming the class. Unset: today's bootstrap path, unchanged |
+| `VENYA_PYTHON_STAGED_DIR` | (empty) | Air-gapped install (#5, option B): a directory holding a pre-staged uv-managed `cpython-3.14` tree (the bundle's `python/`). When set, the tree is copied into `UV_PYTHON_INSTALL_DIR` and `uv python install 3.14` finds it and fetches nothing; a set path that is not a directory, or holds no 3.14 tree, is refused fail-closed naming the class. Unset: today's path, unchanged |
+| `VENYA_RUST_HOME_DIR` | (empty) | Air-gapped install (#5, option B): the staged Rust toolchain pair — the bundle's `rust/` directory (`rustup/` + `cargo-home/` + `cargo-config.toml`). A door PAIR with `VENYA_CARGO_VENDOR_DIR`: both set stages the toolchain from the bundle (no `rustup.rs` fetch) and builds the filter extension `--frozen` (--locked --offline) against the vendor tree; set apart, or pointing at a missing artifact, refused fail-closed naming the class. Unset: today's rustup path, unchanged |
+| `VENYA_CARGO_VENDOR_DIR` | (empty) | Air-gapped install (#5, option B): the vendored crate tree — the bundle's `rust/vendor`. The PAIR companion of `VENYA_RUST_HOME_DIR` (see its row). Unset: today's path, unchanged |
 
 ### `install-venya-cli.sh`
 

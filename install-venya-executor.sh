@@ -297,9 +297,58 @@ venya_install_system_pkgs curl sudo build-essential sshpass
 
 # --- Install Rust for venya user ---
 SU_CARGO="/home/venya/.cargo/bin/cargo"
-if [ ! -f "$SU_CARGO" ]; then
-    info "Installing Rust for venya user..."
-    sudo -H -u venya bash -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y" > /dev/null 2>&1
+# Air-gap doors (#5 option B): VENYA_RUST_HOME_DIR names the staged toolchain pair
+# (the bundle's rust/rustup + rust/cargo-home + rust/cargo-config.toml) and
+# VENYA_CARGO_VENDOR_DIR names the vendored crate tree (rust/vendor). Set together,
+# the toolchain is staged from the bundle — the rustup fetch does not run — and the
+# filter-extension build below runs --frozen (--locked --offline) against the vendor
+# tree. The pair is all-or-nothing and every set path is validated before anything is
+# copied: a half-wired pair, or one pointing at a missing artifact, is refused
+# fail-closed naming the class — never a silent fall-through to a fetch that cannot
+# succeed offline. Neither set: the shipped rustup path, byte for byte.
+RUST_BUILD_FLAGS=""
+if [ -n "${VENYA_RUST_HOME_DIR:-}" ] || [ -n "${VENYA_CARGO_VENDOR_DIR:-}" ]; then
+    if [ -z "${VENYA_RUST_HOME_DIR:-}" ] || [ -z "${VENYA_CARGO_VENDOR_DIR:-}" ]; then
+        error "The air-gap Rust doors are a pair: VENYA_RUST_HOME_DIR and VENYA_CARGO_VENDOR_DIR must both be set (class: Rust toolchain + vendor tree, #5)."
+        exit 1
+    fi
+    if [ ! -d "$VENYA_RUST_HOME_DIR/rustup" ] || [ ! -d "$VENYA_RUST_HOME_DIR/cargo-home/bin" ]; then
+        error "VENYA_RUST_HOME_DIR is set to '$VENYA_RUST_HOME_DIR' but it holds no rustup/cargo-home pair (class: Rust toolchain, #5)."
+        exit 1
+    fi
+    if [ ! -f "$VENYA_RUST_HOME_DIR/cargo-config.toml" ]; then
+        error "VENYA_RUST_HOME_DIR is set to '$VENYA_RUST_HOME_DIR' but it holds no cargo-config.toml (class: Rust vendor config, #5)."
+        exit 1
+    fi
+    if [ ! -d "$VENYA_CARGO_VENDOR_DIR" ]; then
+        error "VENYA_CARGO_VENDOR_DIR is set to '$VENYA_CARGO_VENDOR_DIR' but it is not a directory (class: Rust vendor tree, #5)."
+        exit 1
+    fi
+    if [ ! -f "$SU_CARGO" ]; then
+        info "Offline mode: staging the Rust toolchain from $VENYA_RUST_HOME_DIR (class: Rust toolchain)."
+        cp -aT "$VENYA_RUST_HOME_DIR/rustup" /home/venya/.rustup
+        mkdir -p /home/venya/.cargo
+        cp -a "$VENYA_RUST_HOME_DIR/cargo-home/." /home/venya/.cargo/
+        cp -a "$VENYA_CARGO_VENDOR_DIR" "$INSTALL_DIR/.cargo-vendor"
+        mkdir -p "$INSTALL_DIR/.cargo"
+        # The source-replacement directory is rewritten absolute: cargo resolves a
+        # relative `directory` against the config file's own location, and the vendor
+        # tree sits beside .cargo/ here, not inside it. A snippet without the line is
+        # a refusal, never an online build.
+        sed "s|directory = \"vendor\"|directory = \"$INSTALL_DIR/.cargo-vendor\"|" \
+            "$VENYA_RUST_HOME_DIR/cargo-config.toml" > "$INSTALL_DIR/.cargo/config.toml"
+        if ! grep -q "directory = \"$INSTALL_DIR/.cargo-vendor\"" "$INSTALL_DIR/.cargo/config.toml"; then
+            error "cargo-config.toml carries no 'directory = \"vendor\"' line to rewrite — refusing a build that would go online (class: Rust vendor config, #5)."
+            exit 1
+        fi
+        chown -R venya:venya /home/venya/.rustup /home/venya/.cargo "$INSTALL_DIR/.cargo-vendor" "$INSTALL_DIR/.cargo"
+        RUST_BUILD_FLAGS="--frozen"
+    fi
+else
+    if [ ! -f "$SU_CARGO" ]; then
+        info "Installing Rust for venya user..."
+        sudo -H -u venya bash -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y" > /dev/null 2>&1
+    fi
 fi
 
 # --- Install uv for venya user ---
@@ -360,8 +409,8 @@ sudo -H -u venya env \
     PYO3_PYTHON="$VENV_PYTHON" \
     RUST_LOG="$RUST_LOG" \
     DEST="$DEST" \
-    bash -c 'cd "$1/packages/executor" && cargo build --release >"$RUST_LOG" 2>&1 && cp target/release/libvenya_filter.so "$DEST"' \
-        _ "$INSTALL_DIR"
+    bash -c 'cd "$1/packages/executor" && cargo build --release $2 >"$RUST_LOG" 2>&1 && cp target/release/libvenya_filter.so "$DEST"' \
+        _ "$INSTALL_DIR" "$RUST_BUILD_FLAGS"
 BUILD_RC=$?
 if [ $BUILD_RC -ne 0 ]; then
     error "Rust build failed. See $RUST_LOG"
