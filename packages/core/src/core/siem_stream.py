@@ -454,6 +454,9 @@ class SiemStreamConfig(BaseModel):
     #: any key an operator writes in that namespace exactly as it refused the pair. See
     #: `attach_sender_identity`.
     _sender_identity: SiemSenderIdentity | None = PrivateAttr(default=None)
+    #: #920 E6: one TLS context per held credential — the cache key IS the
+    #: content the context presents (see `_cached_tls_context`).
+    _tls_ctx_cache: tuple | None = PrivateAttr(default=None)
     #: The webhook destination (`R-3040` Q1=A: one sender, two transports). HTTPS only — a plaintext
     #: endpoint is refused at config load, the same shape as the shipped
     #: ``AuditForwarderConfig::_require_verified_https_remote`` (root §4, `R-3040` Q2: mTLS only, no
@@ -567,6 +570,37 @@ class SiemStreamConfig(BaseModel):
         ctx.verify_mode = ssl.CERT_REQUIRED
         ctx.load_verify_locations(cafile=str(Path(self.ca_cert_path).expanduser()))
         self._require_sender_identity().load_into(ctx)
+        return ctx
+
+    def _cached_tls_context(self) -> ssl.SSLContext:
+        """The client context for one send batch, built once per held credential (#920 E6).
+
+        ``send_lines`` used to rebuild the context every batch — a CA load, a memfd and a
+        ``load_cert_chain`` per cycle — for a context whose bytes change only when the
+        credential or the anchor does. The cache key IS what the context presents: the held
+        credential's two halves and its bound, plus the anchor path. The held credential is
+        read WITHOUT minting (``.credential``, not ``.current()``), so a cache check never
+        triggers a rotation; when the holder re-mints past the margin, the held halves differ
+        from the key and the next batch rebuilds — a rotated credential is never presented
+        stale, because the cache is consulted before every use and keyed on the content it
+        presents. The posture itself is untouched: the builder below still has no parameter
+        that turns anything off, and a failed build leaves the cache alone.
+        """
+        identity = self._require_sender_identity()
+        anchor = str(Path(self.ca_cert_path).expanduser())
+        held = identity.credential
+        if held is not None:
+            key = (held.cert_pem, held.key_pem, held.not_after, anchor)
+            cached = self._tls_ctx_cache
+            if cached is not None and cached[0] == key:
+                return cached[1]
+        ctx = self.build_tls_context()
+        presented = identity.credential
+        if presented is not None:
+            self._tls_ctx_cache = (
+                (presented.cert_pem, presented.key_pem, presented.not_after, anchor),
+                ctx,
+            )
         return ctx
 
     def build_webhook_tls_context(self) -> ssl.SSLContext:
@@ -1276,7 +1310,8 @@ class SiemSender:
     def send_lines(self, lines: list[str]) -> int:
         if not lines:
             return 0
-        ctx = self._config.build_tls_context()
+        # #920 E6: the per-batch rebuild became one build per held credential.
+        ctx = self._config._cached_tls_context()
         payload = b"".join(frame_octet_count(line) for line in lines)
         with socket.create_connection(self.dial_target, timeout=10) as sock:
             # wrap_socket is taken OUT of a `with` on purpose. Its __exit__ calls unwrap(), and on
