@@ -644,17 +644,39 @@ class RoleManager:
         """Get all roles a user belongs to."""
         return self.db.query(RoleMember).filter(RoleMember.user_id == user_id).all()
 
+    #: The permission vocabulary this method answers for. A required_permission
+    #: outside this set is refused, never answered (ticket #920): the final branch
+    #: used to return True for ANY unrecognized string, so a typo or an injected
+    #: value read as "granted" — the fail-open shape. create_role and update_role
+    #: already refuse an invalid tier by raising RoleManagerError; the read side
+    #: now refuses the same way, so a wrong tier name is loud at the first call
+    #: instead of silent allow forever. The known-tier behavior below is unchanged.
+    PERMISSION_VOCABULARY: tuple[str, ...] = ("read", "read-write", "auditor")
+
     def has_permission(self, user_id: str, role_id: int, required_permission: str) -> bool:
         """Check if a user has a required permission in a role.
 
         Args:
             user_id: User ID.
             role_id: Role ID.
-            required_permission: "read", "read-write", or "auditor".
+            required_permission: "read", "read-write", or "auditor" — the
+                vocabulary above. Anything else raises RoleManagerError: the
+                question is validated before the membership lookup, so an
+                unrecognized tier is refused whether or not the caller holds
+                the role, and a default-allow can never answer it.
 
         Returns:
             True if the user's role permission meets or exceeds the required level.
+
+        Raises:
+            RoleManagerError: If ``required_permission`` is not in the vocabulary.
         """
+        if required_permission not in self.PERMISSION_VOCABULARY:
+            raise RoleManagerError(
+                f"Unknown required_permission: {required_permission!r}. "
+                f"The vocabulary is {list(self.PERMISSION_VOCABULARY)} — "
+                "an unrecognized tier is refused, never answered as granted (#920)"
+            )
         membership = (
             self.db.query(RoleMember)
             .filter(
@@ -676,7 +698,7 @@ class RoleManager:
             # (admin roles are seeded permissions="read-write"), so an
             # auditor-only check here would lock admins out of the audit log.
             return role.permissions in ("auditor", "read-write")
-        return True  # "read" is always granted if membership exists
+        return True  # "read": membership is the whole question for the base tier
 
     def get_user_permissions(self, user_id: str) -> dict[int, str]:
         """Get all roles and their permissions for a user.
