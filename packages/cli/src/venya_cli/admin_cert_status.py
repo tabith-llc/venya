@@ -22,7 +22,15 @@ import os
 import sys
 from datetime import UTC
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    # mypy resolves the module-scope annotations below; at runtime this branch
+    # never executes, and the cryptography import stays INSIDE the functions
+    # that need it — the read-local cold path loads no crypto stack, which is
+    # the leaf's stated design (#922 finding 9). A module-scope import would
+    # satisfy the checker and pay the design's whole point at every invocation.
+    from cryptography import x509
 
 
 def _padded_serial_hex(value: int) -> str:
