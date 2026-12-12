@@ -675,7 +675,9 @@ class ExecutorConfig(BaseSettings):
         pattern = r"^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$"
         if len(self.executor_id) < 2 or len(self.executor_id) > 64:
             raise ValueError(f"executor_id must be 2-64 characters, got {len(self.executor_id)}")
-        if not re.match(pattern, self.executor_id):
+        # fullmatch, not match: CPython's re gives $ the before-trailing-newline
+        # meaning, so re.match admitted 'ab\n' (refs #922).
+        if not re.fullmatch(pattern, self.executor_id):
             raise ValueError(
                 "executor_id must be lowercase alphanumeric with "
                 "optional hyphens, starting and ending with alphanumeric"
