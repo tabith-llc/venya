@@ -15,7 +15,6 @@ import asyncio
 import logging
 import os
 import shlex
-import warnings
 from pathlib import Path
 
 import httpx2
@@ -72,32 +71,28 @@ class SessionExpiredError(Exception):
     """
 
 
-def _bootstrap_tls_verify() -> bool | str:
-    """Determine TLS verify setting at startup.
+def _bootstrap_tls_verify() -> str:
+    """Determine the TLS verify setting at startup.
 
     Returns:
-        True if VENYA_CA_CERT is set (use that path),
-        False if VENYA_TLS_VERIFY=false (with warning),
-        raises if CA cert is required but missing.
+        The VENYA_CA_CERT path — the only accepted answer. Verification is not
+        configurable (ruled, TLS knob (A)): a disabled check is never the
+        answer, a refusal is. A dev fleet reaches its core with a real CA the
+        operator generates, named by VENYA_CA_CERT.
     """
     ca_cert = _resolve_ca_cert()
-    tls_verify = os.environ.get("VENYA_TLS_VERIFY", "").lower()
-
     if ca_cert is not None:
         return ca_cert
 
-    if tls_verify == "false":
-        msg = (
-            "TLS verification is disabled (VENYA_TLS_VERIFY=false). "
-            "This is an alpha debug mode — never use in production. "
-            "Set VENYA_CA_CERT to the Venya CA bundle path instead."
+    tls_verify = os.environ.get("VENYA_TLS_VERIFY", "").strip().lower()
+    knob = ""
+    if tls_verify and tls_verify != "true":
+        knob = (
+            "VENYA_TLS_VERIFY is ignored: TLS verification cannot be disabled in "
+            "Venya product builds (ruled, TLS knob (A)). "
         )
-        warnings.warn(msg, stacklevel=2)
-        logger.warning(msg)
-        return False
-
     msg = (
-        "Venya CA certificate not found. "
+        knob + "Venya CA certificate not found. "
         "Set the VENYA_CA_CERT environment variable to the path of the "
         "Venya CA bundle (e.g. /etc/venya/ca/ca-bundle.crt). "
         "TLS verification cannot be silently disabled."
@@ -116,11 +111,11 @@ def _resolve_ca_cert() -> str | None:
     return None
 
 
-#: The anchored-only posture in the shipped words of ``_bootstrap_tls_verify`` below (#571). The
+#: The anchored-only posture in the shipped words of ``_bootstrap_tls_verify`` above (#571). The
 #: repair sentence and the posture sentence are quoted VERBATIM from that function so the
-#: constructor seam and the startup resolver read the same; ``_bootstrap_tls_verify`` itself is
-#: left exactly as it ships (#540's ruled False-escape path is hands-off), which is why this is a
-#: quoted constant rather than a shared helper.
+#: constructor seam and the startup resolver read the same; the ``VENYA_TLS_VERIFY`` escape is
+#: gone from the product path (ruled, TLS knob (A)), which is why this is a quoted
+#: constant rather than a shared helper.
 ANCHORED_ONLY_REFUSAL = (
     "Set the VENYA_CA_CERT environment variable to the path of the "
     "Venya CA bundle (e.g. /etc/venya/ca/ca-bundle.crt). "
@@ -142,9 +137,10 @@ def _require_anchored_verify(verify: object) -> str | bool:
     """The constructor seam's anchored-or-refuse check (#571), BEFORE any transport exists.
 
     Same posture the CLI bearer dial and the FIDO2 ceremony dial landed in #530/#533/#536: a
-    value that is not the Venya CA bundle — or the ruled alpha debug escape, exactly ``False`` —
-    is refused, never defaulted. What the refusal no longer says is *which* store a bad value
-    lands on: per R9 the operator-facing sentence names no mechanism (see
+    value that is not the Venya CA bundle is refused, never defaulted. The former ``False``
+    alpha-debug escape is gone from the product path (ruled, TLS knob (A)): a disabled
+    check is never the answer, a refusal is. What the refusal no longer says is *which* store
+    a bad value lands on: per R9 the operator-facing sentence names no mechanism (see
     ``UNANCHORED_REFUSAL``); the mechanism detail stays here, in developer prose — ``True``
     reaches httpx2's ``truststore.SSLContext`` (``_config.py`` ``create_ssl_context``, measured
     at this venue on httpx2 2.12.0) and an omitted value reaches its built-in default bundle.
@@ -153,16 +149,14 @@ def _require_anchored_verify(verify: object) -> str | bool:
     """
     if verify is True or verify is None:
         raise RuntimeError(
-            f"VenyaClient was built with verify={verify!r}, which {UNANCHORED_REFUSAL}. "
-            f"{ANCHORED_ONLY_REFUSAL} Pass False only for the ruled alpha debug escape."
+            f"VenyaClient was built with verify={verify!r}, which {UNANCHORED_REFUSAL}. " f"{ANCHORED_ONLY_REFUSAL}"
         )
     if isinstance(verify, str) and verify:
         return verify
-    if verify is False:
-        return False
     raise RuntimeError(
-        f"VenyaClient was built with verify={verify!r}, which is neither the Venya CA bundle path "
-        f"nor the alpha debug escape (False). {ANCHORED_ONLY_REFUSAL}"
+        f"VenyaClient was built with verify={verify!r}, which names no trust anchor — neither "
+        f"the Venya CA bundle path nor any other escape exists (ruled, TLS knob (A)). "
+        f"{ANCHORED_ONLY_REFUSAL}"
     )
 
 
@@ -280,10 +274,10 @@ class VenyaClient:
        declined to adopt is named as declined (#705)
 
     TLS: verified against VENYA_CA_CERT at startup. No silent downgrade. The constructor takes no
-    trust default (#571): ``verify`` must name the Venya CA bundle, or be exactly ``False`` for
-    the ruled alpha debug escape. ``True`` — or nothing at all — is refused before a transport
-    exists, in words that name no mechanism (R9): either shape ends up trusting something that is
-    not the Venya CA.
+    trust default (#571): ``verify`` must name the Venya CA bundle — no escape exists (owner
+    ruling, TLS knob (A)). ``True`` — or nothing at all — is refused before a transport exists,
+    in words that name no mechanism (R9): either shape ends up trusting something that is not
+    the Venya CA.
     """
 
     #: The one refresh this client exposes to concurrent callers (#707). Declared on the class as

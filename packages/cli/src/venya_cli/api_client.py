@@ -380,6 +380,29 @@ def _anchor_refusal(searched: str) -> APIClientError:
     return APIClientError(_anchor_refusal_text(searched))
 
 
+def tls_verify_knob_refusal(site: str) -> str | None:
+    """The logged refusal for ``VENYA_TLS_VERIFY`` when it tries to disable TLS.
+
+    The knob is gone from the product path (ruled, TLS knob (A)): a
+    silently disabled check is never the answer, a refusal is. Returns the
+    sentence when the environment carries a disabling value, ``None`` otherwise;
+    each dial emits it on its own channel (journal or stderr) and then verifies
+    anyway. Kept as TEXT so every emitting site reads one wording — the same
+    arrangement ``_anchor_refusal_text`` makes for the anchor refusals. A dev
+    fleet reaches its core with a real CA the operator generates (``venya setup``
+    fetches and fingerprints it), never with verification off.
+    """
+    value = os.environ.get("VENYA_TLS_VERIFY", "").strip().lower()
+    if not value or value == "true":
+        return None
+    return (
+        f"VENYA_TLS_VERIFY={value!r} is ignored at {site}: TLS verification cannot be "
+        "disabled in Venya product builds — verification stays on. A dev fleet reaches "
+        "its core with a real CA the operator generates (venya setup fetches and "
+        "fingerprints it), never with verification off."
+    )
+
+
 def _warn_if_loose_admin_key(path: str) -> None:
     """POSIX-only mode-bit check on the admin mTLS key file: warn, never block.
 
@@ -1478,8 +1501,10 @@ class APIClient:
     ) -> dict[str, Any]:
         """Register an executor with the core server.
 
-        Always uses full TLS verification. To disable verification in
-        development, set VENYA_TLS_VERIFY=false before running.
+        Always uses full TLS verification — the verification knob is gone from the
+        product path (ruled, TLS knob (A)): ``VENYA_TLS_VERIFY`` is ignored
+        with a logged refusal, and a dev fleet reaches its core with a real CA the
+        operator generates.
 
         This method is scoped to registration only. ``_request()`` and
         ``_post_raw()`` never fall back, and since #536 neither does this dial:
@@ -1538,14 +1563,11 @@ class APIClient:
                 )
             )
 
-        tls_verify_env = os.environ.get("VENYA_TLS_VERIFY", "")
-        if tls_verify_env == "" or tls_verify_env.lower() == "true":
-            tls_verify = True
-        elif tls_verify_env.lower() == "false":
-            tls_verify = False
-            logger.warning("VENYA_TLS_VERIFY=false — TLS verification disabled (dev only)")
-        else:
-            raise APIClientError(f"Invalid VENYA_TLS_VERIFY value: '{tls_verify_env}'. " "Must be 'true' or 'false'.")
+        # TLS verification is not configurable (ruled, TLS knob (A)): the
+        # knob is hard-ignored with a logged refusal, and this dial always anchors.
+        knob_refusal = tls_verify_knob_refusal("the executor registration POST")
+        if knob_refusal:
+            logger.warning(knob_refusal)
 
         try:
             # Fixed 30s: registration is one fast CSR POST. The
@@ -1553,10 +1575,10 @@ class APIClient:
             # (execution_timeout()) — it was mis-wired here and did nothing
             # for `venya run` (ticket cli-execution-timeout-cold-start-default).
             timeout = 30
-            if tls_verify and ca_bundle:
+            if ca_bundle:
                 # An explicit bundle is already an anchor — unchanged (#395).
                 verify_param: str | bool | ssl.SSLContext = str(ca_bundle)
-            elif tls_verify:
+            else:
                 # #536: no bundle was handed to this call, so resolve this
                 # workstation's Venya anchor through the SAME resolver the bearer
                 # dial (#530) and the FIDO2 ceremony dial (#533) use, and refuse
@@ -1580,8 +1602,6 @@ class APIClient:
                 # House builder, not a hand-rolled context: CERT_REQUIRED and
                 # check_hostname stay on and the anchor is the ONLY trust file.
                 verify_param = _build_ssl_context(cafile=anchor, certfile=None, keyfile=None)
-            else:
-                verify_param = tls_verify
             with httpx2.Client(verify=verify_param, timeout=timeout) as client:
                 response = client.post(url, json=payload)
             response.raise_for_status()

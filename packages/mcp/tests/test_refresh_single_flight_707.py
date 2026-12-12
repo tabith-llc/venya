@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
+import certifi
 import httpx2
 import pytest
 from venya_mcp.client import SessionExpiredError, VenyaAPIError, VenyaClient
@@ -81,7 +82,7 @@ def _response(status_code: int, body: dict | None = None) -> MagicMock:
 
 
 def _client(config: MCPConfig) -> VenyaClient:
-    return VenyaClient(config, verify=False)
+    return VenyaClient(config, verify=certifi.where())
 
 
 # --- 1. single-flight: one refresh POST per burst --------------------------------------------

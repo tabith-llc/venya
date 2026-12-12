@@ -449,27 +449,32 @@ class TestSiblingStillWorksAndStoreIsOut:
 
 
 class TestTlsVerifyKnobUnchanged:
-    def test_renew_tls_verify_false_still_skips_verification(
+    def test_renew_tls_verify_false_is_ignored_and_the_anchor_gate_still_binds(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ):
-        """VENYA_TLS_VERIFY=false keeps its ruled meaning on renew (distrust the
-        certificate over https): verify=False, warning printed, NO anchor needed —
-        the gate must not turn the knob path into an anchor failure."""
+        """The knob's teeth, planted (refs leg 5197, ruled TLS knob (A)).
+
+        The knob is gone from the product path: with it set to false and NO anchor
+        on disk, renew REFUSES on the anchor — the old honor outcome (verify=False,
+        no anchor needed, rc 0) cannot occur. The refusal sentence names the
+        ignored value on stderr.
+        """
         from venya_cli.commands import executor_cert_renew
 
         cert_path, _key_path = _make_executor_pair(tmp_path)
         _isolate_config(tmp_path, monkeypatch)
         monkeypatch.setenv("VENYA_TLS_VERIFY", "false")
 
-        # no anchor exists on this branch — the knob path needs none (AC4)
         with patch(
             "venya_cli.commands.httpx2.Client", return_value=_mock_httpx_client(_renew_response(cert_path, cert_path))
         ) as ctor:
             result = executor_cert_renew(_renew_args(cert_path))
 
-        assert result == 0, capsys.readouterr().err
-        assert ctor.call_args.kwargs["verify"] is False
-        assert "TLS verification disabled" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "is ignored at the executor certificate renewal" in err
+        assert result == 1, f"the knob path resumed without an anchor: {err}"
+        assert ctor.call_count == 0, "the renewal dialed without an anchor"
+        assert "TLS verification disabled" not in err
 
     def test_knob_does_not_reopen_the_no_anchor_case(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture

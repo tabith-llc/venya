@@ -210,9 +210,15 @@ class TestKnobDoesNotReopenPlaintext:
             assert cls.posted == []
         assert built == []
 
-    def test_tls_verify_false_still_allows_https(self, monkeypatch):
-        """Paired: the knob keeps its ruled meaning on the https branch —
-        verify=False, same fixed 30s, POST goes out."""
+    def test_tls_verify_false_is_ignored_and_the_dial_stays_anchored(self, monkeypatch):
+        """The knob's teeth, planted (refs leg 5197, ruled TLS knob (A)).
+
+        ``verify=False`` no longer reaches the transport: the knob is hard-ignored
+        and the dial goes out ANCHORED — the same fixed 30 s, the same POST, and a
+        context whose trust material is the Venya anchor (the file-wide fixture
+        supplies it). The old honor outcome (``built == [{"verify": False, ...}]``)
+        cannot occur.
+        """
         monkeypatch.setenv("VENYA_TLS_VERIFY", "false")
         client = _client_with_config(None)
         cls, built = _mock_client_cls(PAYLOAD)
@@ -221,7 +227,9 @@ class TestKnobDoesNotReopenPlaintext:
             result = client.register_executor("test-1", "CSR_PEM", server_url="https://core-1")
 
         assert result["cert_pem"].startswith("-----BEGIN CERTIFICATE-----")
-        assert built == [{"verify": False, "timeout": 30}]
+        assert len(built) == 1 and built[0]["timeout"] == 30
+        assert built[0]["verify"] is not False, "the knob was honored — verification went off"
+        assert isinstance(built[0]["verify"], ssl.SSLContext), "the dial did not build the anchor context"
         assert cls.posted == [f"https://core-1{REGISTER_PATH}"]
 
 

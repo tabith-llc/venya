@@ -14,6 +14,7 @@ import stat
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import certifi
 import pytest
 from venya_mcp import config as config_module
 from venya_mcp.client import (
@@ -250,11 +251,19 @@ def test_bootstrap_tls_verify_missing_ca_cert_raises() -> None:
             _bootstrap_tls_verify()
 
 
-def test_bootstrap_tls_verify_explicit_false_warns() -> None:
-    """VENYA_TLS_VERIFY=false → returns False with warning."""
-    with patch.dict(os.environ, {"VENYA_TLS_VERIFY": "false"}):
-        result = _bootstrap_tls_verify()
-        assert result is False
+def test_bootstrap_tls_verify_knob_false_is_ignored_and_refused() -> None:
+    """VENYA_TLS_VERIFY=false → the knob names itself as ignored and the CA refusal stands.
+
+    The escape is gone from the product path (ruled, TLS knob (A), leg 5197): a
+    production-shaped install with the knob set gets a refusal naming the ignored
+    value — never ``False``, never warn-and-honor.
+    """
+    with patch.dict(os.environ, {"VENYA_TLS_VERIFY": "false"}, clear=True):
+        with pytest.raises(RuntimeError) as excinfo:
+            _bootstrap_tls_verify()
+    message = str(excinfo.value)
+    assert "VENYA_TLS_VERIFY is ignored" in message, f"the refusal does not name the ignored knob: {message}"
+    assert "VENYA_CA_CERT" in message, f"the refusal must still name the CA repair: {message}"
 
 
 def test_bootstrap_tls_verify_ca_cert_not_a_file_raises(tmp_path: Path) -> None:
@@ -304,7 +313,7 @@ async def test_refresh_success(mock_config: MCPConfig) -> None:
     mock_http.post = AsyncMock(return_value=refresh_resp)
     mock_http.request = AsyncMock(side_effect=[first_401, retry_resp])
 
-    client = VenyaClient(mock_config, verify=False)
+    client = VenyaClient(mock_config, verify=certifi.where())
     client._http = mock_http
 
     result = await client._request("GET", "/api/v1/test")
@@ -325,7 +334,7 @@ async def test_refresh_failure_raises_session_expired(mock_config: MCPConfig) ->
     mock_http.post = AsyncMock(return_value=refresh_fail)
     mock_http.request = AsyncMock(side_effect=[first_401])
 
-    client = VenyaClient(mock_config, verify=False)
+    client = VenyaClient(mock_config, verify=certifi.where())
     client._http = mock_http
 
     with pytest.raises(SessionExpiredError):
@@ -339,7 +348,7 @@ async def test_request_sends_auth_header(mock_config: MCPConfig) -> None:
     mock_http = MagicMock()
     mock_http.request = AsyncMock(return_value=ok_resp)
 
-    client = VenyaClient(mock_config, verify=False)
+    client = VenyaClient(mock_config, verify=certifi.where())
     client._http = mock_http
 
     await client._request("GET", "/api/v1/test")
@@ -357,7 +366,7 @@ async def test_run_command_execute_leg_gets_long_timeout(mock_config: MCPConfig)
     mock_http = MagicMock()
     mock_http.request = AsyncMock(side_effect=[session_resp, exec_resp])
 
-    client = VenyaClient(mock_config, verify=False)
+    client = VenyaClient(mock_config, verify=certifi.where())
     client._http = mock_http
 
     result = await client.run_command("exec-1", "echo hi", [])
@@ -381,7 +390,7 @@ def _argv_harness(mock_config: MCPConfig) -> tuple[VenyaClient, MagicMock]:
     exec_resp = _make_response(200, {"exit_code": 0, "stdout": "ok", "stderr": "", "masked_count": 0})
     mock_http = MagicMock()
     mock_http.request = AsyncMock(side_effect=[session_resp, exec_resp])
-    client = VenyaClient(mock_config, verify=False)
+    client = VenyaClient(mock_config, verify=certifi.where())
     client._http = mock_http
     return client, mock_http
 
@@ -447,7 +456,7 @@ async def test_request_without_timeout_keeps_client_default(mock_config: MCPConf
     ok_resp = _make_response(200, {"ok": True})
     mock_http = MagicMock()
     mock_http.request = AsyncMock(return_value=ok_resp)
-    client = VenyaClient(mock_config, verify=False)
+    client = VenyaClient(mock_config, verify=certifi.where())
     client._http = mock_http
 
     await client._request("GET", "/api/v1/test")
@@ -461,7 +470,7 @@ async def test_list_secrets_filters(mock_config: MCPConfig) -> None:
     mock_http = MagicMock()
     mock_http.request = AsyncMock(return_value=secrets_resp)
 
-    client = VenyaClient(mock_config, verify=False)
+    client = VenyaClient(mock_config, verify=certifi.where())
     client._http = mock_http
 
     result = await client.list_secrets(executor="web-3", purpose="ssh_login", username="bot")
@@ -489,7 +498,7 @@ async def test_list_secrets_unwraps_envelope(mock_config: MCPConfig) -> None:
     mock_http = MagicMock()
     mock_http.request = AsyncMock(return_value=secrets_resp)
 
-    client = VenyaClient(mock_config, verify=False)
+    client = VenyaClient(mock_config, verify=certifi.where())
     client._http = mock_http
 
     result = await client.list_secrets()
@@ -514,7 +523,7 @@ async def test_run_command_two_steps(mock_config: MCPConfig) -> None:
     mock_http = MagicMock()
     mock_http.request = AsyncMock(side_effect=[session_resp, execute_resp])
 
-    client = VenyaClient(mock_config, verify=False)
+    client = VenyaClient(mock_config, verify=certifi.where())
     client._http = mock_http
 
     result = await client.run_command(
@@ -558,7 +567,7 @@ async def test_run_command_no_secrets(mock_config: MCPConfig) -> None:
     mock_http = MagicMock()
     mock_http.request = AsyncMock(side_effect=[session_resp, execute_resp])
 
-    client = VenyaClient(mock_config, verify=False)
+    client = VenyaClient(mock_config, verify=certifi.where())
     client._http = mock_http
 
     await client.run_command(executor_id="exec-1", command="echo hello", secret_keys=[])
@@ -576,7 +585,7 @@ async def test_get_audit_params(mock_config: MCPConfig) -> None:
     mock_http = MagicMock()
     mock_http.request = AsyncMock(return_value=audit_resp)
 
-    client = VenyaClient(mock_config, verify=False)
+    client = VenyaClient(mock_config, verify=certifi.where())
     client._http = mock_http
 
     await client.get_audit(hours=2, event_type="command_executed", executor_id="exec-1", limit=100)
@@ -607,7 +616,7 @@ async def test_get_audit_unwraps_envelope(mock_config: MCPConfig) -> None:
     mock_http = MagicMock()
     mock_http.request = AsyncMock(return_value=audit_resp)
 
-    client = VenyaClient(mock_config, verify=False)
+    client = VenyaClient(mock_config, verify=certifi.where())
     client._http = mock_http
 
     result = await client.get_audit()
@@ -624,7 +633,7 @@ async def test_api_error(mock_config: MCPConfig) -> None:
     mock_http = MagicMock()
     mock_http.request = AsyncMock(return_value=error_resp)
 
-    client = VenyaClient(mock_config, verify=False)
+    client = VenyaClient(mock_config, verify=certifi.where())
     client._http = mock_http
 
     with pytest.raises(VenyaAPIError) as exc_info:
@@ -684,7 +693,7 @@ async def test_refusal_happens_before_any_connection_attempt(tmp_path: Path) -> 
     tripwire stays uncalled.
     """
     config = _write_url_config(tmp_path, "http://venya-core-1")
-    client = VenyaClient(config, verify=False)
+    client = VenyaClient(config, verify=certifi.where())
     tripwire_post = AsyncMock(side_effect=AssertionError("dial attempted before guard"))
     tripwire_request = AsyncMock(side_effect=AssertionError("dial attempted before guard"))
     client._http = MagicMock(post=tripwire_post, request=tripwire_request)
