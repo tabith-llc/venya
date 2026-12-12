@@ -397,7 +397,7 @@ main_build() {
     step_qemu_slot "$out"
     step_uv "$out" "$WORK"
     step_python "$out"
-    step_rust "$work/src" "$out"
+    step_rust "$WORK/src" "$out"
     step_scripts "$sha" "$out"
     step_tarballs "$sha" "$out"
     write_manifest "$ref" "$sha" "$out"
