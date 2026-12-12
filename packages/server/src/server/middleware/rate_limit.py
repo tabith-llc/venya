@@ -147,6 +147,53 @@ def _clamp_retry_after(retry_seconds: int | None) -> int:
     return max(1, math.ceil(retry_seconds))
 
 
+def increment_shared_clock_counter(db, identifier: str, endpoint_type: str, window: timedelta) -> tuple[int, int]:
+    """Atomically increment the counter for the window the DATABASE opens.
+
+    Returns ``(count, retry_seconds)`` read off one statement: the new count
+    after the increment, and the seconds left in the window that count was
+    taken from. The window key never comes from this process — that is the
+    whole point (ticket #460): N replicas over a shared table must land one
+    client in one bucket, and a replica-clock key splits it into one bucket
+    per replica, which multiplies the limit and makes Retry-After depend on
+    which core answered.
+
+    Dialect guard (#366 shape, see routes/init.py): ``date_trunc``/``now()``
+    are PostgreSQL-side, so the production statement goes out on a
+    PostgreSQL bind (a session that cannot report its dialect is treated as
+    PostgreSQL so the production contract stays pinned) and the SQLite bind
+    gets the ``strftime`` form of the same contract.
+    """
+    from sqlalchemy import text
+
+    unit, window_seconds = _window_bucket_shape(window)
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    if bind is None or bind.dialect.name == "postgresql":
+        sql = _SHARED_CLOCK_UPSERT_POSTGRESQL
+        params = {
+            "identifier": identifier,
+            "endpoint_type": endpoint_type,
+            "unit": unit,
+            "window_seconds": window_seconds,
+        }
+    else:
+        sql = _SHARED_CLOCK_UPSERT_SQLITE
+        params = {
+            "identifier": identifier,
+            "endpoint_type": endpoint_type,
+            "bucket_format": _SQLITE_BUCKET_FORMAT[unit],
+            "window_seconds": window_seconds,
+        }
+
+    row = db.execute(text(sql), params).one()
+    # Same commit contract as _increment_counter below: the dispatch
+    # `finally: db.close()` rolls back anything uncommitted, and an
+    # uncommitted counter never enforces anything (ticket
+    # ratelimit-counter-upsert-never-commits).
+    db.commit()
+    return int(row.count), _clamp_retry_after(row.retry_seconds)
+
+
 def client_ip(request: Request) -> str:
     """Extract the client IP for per-source keying — the ONE rule, shared by every caller.
 
@@ -288,7 +335,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 )
             db = backend.get_session()
 
-            count, retry_seconds = self._increment_shared_clock_counter(db, identifier, endpoint_type, window)
+            count, retry_seconds = increment_shared_clock_counter(db, identifier, endpoint_type, window)
 
             if count > limit:
                 metrics.RATE_LIMIT_HIT_TOTAL.labels(limit_type=endpoint_type).inc()
@@ -335,54 +382,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             self._record_break_glass_failure(ip)
 
         return response
-
-    def _increment_shared_clock_counter(
-        self, db, identifier: str, endpoint_type: str, window: timedelta
-    ) -> tuple[int, int]:
-        """Atomically increment the counter for the window the DATABASE opens.
-
-        Returns ``(count, retry_seconds)`` read off one statement: the new count
-        after the increment, and the seconds left in the window that count was
-        taken from. The window key never comes from this process — that is the
-        whole point (ticket #460): N replicas over a shared table must land one
-        client in one bucket, and a replica-clock key splits it into one bucket
-        per replica, which multiplies the limit and makes Retry-After depend on
-        which core answered.
-
-        Dialect guard (#366 shape, see routes/init.py): ``date_trunc``/``now()``
-        are PostgreSQL-side, so the production statement goes out on a
-        PostgreSQL bind (a session that cannot report its dialect is treated as
-        PostgreSQL so the production contract stays pinned) and the SQLite bind
-        gets the ``strftime`` form of the same contract.
-        """
-        from sqlalchemy import text
-
-        unit, window_seconds = _window_bucket_shape(window)
-        bind = db.get_bind() if hasattr(db, "get_bind") else None
-        if bind is None or bind.dialect.name == "postgresql":
-            sql = _SHARED_CLOCK_UPSERT_POSTGRESQL
-            params = {
-                "identifier": identifier,
-                "endpoint_type": endpoint_type,
-                "unit": unit,
-                "window_seconds": window_seconds,
-            }
-        else:
-            sql = _SHARED_CLOCK_UPSERT_SQLITE
-            params = {
-                "identifier": identifier,
-                "endpoint_type": endpoint_type,
-                "bucket_format": _SQLITE_BUCKET_FORMAT[unit],
-                "window_seconds": window_seconds,
-            }
-
-        row = db.execute(text(sql), params).one()
-        # Same commit contract as _increment_counter below: the dispatch
-        # `finally: db.close()` rolls back anything uncommitted, and an
-        # uncommitted counter never enforces anything (ticket
-        # ratelimit-counter-upsert-never-commits).
-        db.commit()
-        return int(row.count), _clamp_retry_after(row.retry_seconds)
 
     def _increment_counter(self, db, identifier: str, endpoint_type: str, window_start: datetime) -> int:
         """Atomically increment a rate limit counter via UPSERT for an EXACT,

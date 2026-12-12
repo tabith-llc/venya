@@ -55,8 +55,8 @@ DETAIL = "Enrollment token required"
 
 
 @pytest.fixture(autouse=True)
-def _fresh_limiters():
-    """Isolate the process-global limiter cache in server.rate_limit.
+def _fresh_limiters(monkeypatch):
+    """Keep the registration tier's cap out of these cells.
 
     The registration limiter keys are per-IP and the TestClient address is the
     same for every cell in the suite, so without this the cells here inherit
@@ -66,8 +66,18 @@ def _fresh_limiters():
     """
     from server import rate_limit as _rl
 
+    # The admin token tier still counts in process memory, so its cache is
+    # isolated exactly as it always was: without this the shared admin key
+    # accumulates across the file and the mint route dies as a 429.
     saved = dict(_rl._LIMITERS)
     _rl._LIMITERS.clear()
+    # The registration tier counts on the SHARED counter since #921, and the
+    # cells here bind a MagicMock backend that cannot serve a counter row. The
+    # cap is not what these cells test — the route's gate is — so that counter is
+    # permissive for this file. The real one is exercised over a real store in
+    # test_registration_shared_counter_921.py, test_fail_open_reg_firstprobe_442.py
+    # and test_rate_limiter.py.
+    monkeypatch.setattr(_rl, "increment_shared_clock_counter", lambda db, identifier, endpoint_type, window: (1, 60))
     yield
     _rl._LIMITERS.clear()
     _rl._LIMITERS.update(saved)

@@ -20,6 +20,7 @@ from server.middleware.rate_limit import (
     _GENERIC_WINDOW,
     _ISSUANCE_WINDOW,
     RateLimitMiddleware,
+    increment_shared_clock_counter,
 )
 from starlette.responses import JSONResponse
 from starlette.testclient import TestClient
@@ -793,8 +794,7 @@ class TestSharedClockWindowKey:
         db.get_bind.return_value.dialect.name = "postgresql"
         db.execute.return_value.one.return_value = SimpleNamespace(count=7, window_start=None, retry_seconds=13)
 
-        mw = RateLimitMiddleware(app=MagicMock(), config=None)
-        count, retry_after = mw._increment_shared_clock_counter(db, "1.2.3.4", "auth", _AUTH_WINDOW)
+        count, retry_after = increment_shared_clock_counter(db, "1.2.3.4", "auth", _AUTH_WINDOW)
 
         assert (count, retry_after) == (7, 13)
         statement = db.execute.call_args.args[0].text
@@ -813,8 +813,7 @@ class TestSharedClockWindowKey:
         db.get_bind.return_value.dialect.name = "postgresql"
         db.execute.return_value.one.return_value = SimpleNamespace(count=1, window_start=None, retry_seconds=3599)
 
-        mw = RateLimitMiddleware(app=MagicMock(), config=None)
-        count, retry_after = mw._increment_shared_clock_counter(db, "1.2.3.4", "break_glass", _BREAK_GLASS_WINDOW)
+        count, retry_after = increment_shared_clock_counter(db, "1.2.3.4", "break_glass", _BREAK_GLASS_WINDOW)
 
         assert (count, retry_after) == (1, 3599)
         assert db.execute.call_args.args[1]["unit"] == "hour"
@@ -849,14 +848,10 @@ class TestSharedClockWindowKey:
         monkeypatch.setattr(rate_limit, "datetime", _replica_clock(moved))
         try:
             session = factory()
-            first = RateLimitMiddleware(app=MagicMock(), config=None)._increment_shared_clock_counter(
-                session, "1.2.3.4", "break_glass", _BREAK_GLASS_WINDOW
-            )
+            first = increment_shared_clock_counter(session, "1.2.3.4", "break_glass", _BREAK_GLASS_WINDOW)
             session.close()
             session = factory()
-            second = RateLimitMiddleware(app=MagicMock(), config=None)._increment_shared_clock_counter(
-                session, "1.2.3.4", "break_glass", _BREAK_GLASS_WINDOW
-            )
+            second = increment_shared_clock_counter(session, "1.2.3.4", "break_glass", _BREAK_GLASS_WINDOW)
             session.close()
         finally:
             monkeypatch.undo()
@@ -919,8 +914,7 @@ class TestSharedClockWindowKey:
         db.get_bind.return_value.dialect.name = "postgresql"
         db.execute.return_value.one.return_value = SimpleNamespace(count=6, window_start=None, retry_seconds=3570)
 
-        mw = RateLimitMiddleware(app=MagicMock(), config=None)
-        result = mw._increment_shared_clock_counter(db, "admin@core-1", "cert_issuance", _ISSUANCE_WINDOW)
+        result = increment_shared_clock_counter(db, "admin@core-1", "cert_issuance", _ISSUANCE_WINDOW)
 
         assert result == (6, 3570)
         assert db.execute.call_args.args[1] == {
