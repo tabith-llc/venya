@@ -52,6 +52,12 @@ class Secret:
     def __str__(self) -> str:
         return "[REDACTED]"
 
+    def __repr__(self) -> str:
+        # The repr path is a logging path: f-strings, %r, {!r} and dict printing
+        # all render the dataclass repr, which carried .value in plaintext (#920
+        # H2 layer-1 bypass). The masked form is the only form this type emits.
+        return self.__str__()
+
 
 @dataclass(frozen=True)
 class Token:
@@ -66,6 +72,10 @@ class Token:
 
     def __str__(self) -> str:
         return f"[REDACTED:{self.token_type.upper()}]"
+
+    def __repr__(self) -> str:
+        # Masked repr — see Secret.__repr__ (#920 H2).
+        return self.__str__()
 
 
 def secret(value: Any) -> Secret:
@@ -152,33 +162,26 @@ class RedactingFormatter(logging.Formatter):
 
         # Layer 2: regex safety-net on the final message
         if self.use_regex_fallback:
-            # Protect already-redacted markers from regex over-matching
+            # Protect already-redacted markers from regex over-matching by
+            # SPLIT/JOIN, not offset arithmetic (#920 H2): the message splits
+            # into alternating non-marker/marker segments, the regex passes run
+            # on the non-marker segments only, and the pieces rejoin as they
+            # came. Markers rejoin verbatim at the structure's own positions —
+            # no offset is ever computed, so the length changes the regex passes
+            # cause cannot shift a marker. The old shape recorded (start, end)
+            # on the PRE-substitution message and spliced them into the
+            # POST-substitution string, landing every marker after the first
+            # rewrite at the wrong offset. A pattern whose match would span a
+            # marker boundary sees only the non-marker half (e.g. "token="
+            # with nothing after it) and matches nothing there — markers stay
+            # untouched either way.
             import re as _re
 
-            # Collect (start, end, original_text) for each marker
-            markers: list[tuple[int, int, str]] = []
-            for m in _re.finditer(r"\[REDACTED(?::[A-Z_]+)?\]", message):
-                markers.append((m.start(), m.end(), m.group()))
-            # Build cleaned message with markers removed
-            cleaned_parts: list[str] = []
-            prev = 0
-            for start, end, _ in markers:
-                cleaned_parts.append(message[prev:start])
-                prev = end
-            cleaned_parts.append(message[prev:])
-            cleaned = "".join(cleaned_parts)
-            # Apply regex to cleaned message
-            for pattern in self.REGEX_PATTERNS:
-                cleaned = pattern.sub("[REDACTED]", cleaned)
-            # Rebuild message: insert original marker text at each position
-            result_parts: list[str] = []
-            ci = 0
-            for start, end, orig_text in markers:
-                result_parts.append(cleaned[ci:start])
-                result_parts.append(orig_text)  # preserve original marker
-                ci = start
-            result_parts.append(cleaned[ci:])
-            message = "".join(result_parts)
+            parts = _re.split(r"(\[REDACTED(?::[A-Z_]+)?\])", message)
+            for i in range(0, len(parts), 2):
+                for pattern in self.REGEX_PATTERNS:
+                    parts[i] = pattern.sub("[REDACTED]", parts[i])
+            message = "".join(parts)
 
         return message
 
