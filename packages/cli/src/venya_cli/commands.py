@@ -5341,11 +5341,27 @@ def cmd_admin_restore_ca_key(args: Any) -> int:
             shares.append(bytes([share_id]) + data)
 
         if shares and not shares[0][1:].startswith(b"V2"):
+            # R-3359: the legacy pre-V2 branch REFUSES — warn-and-continue is
+            # rejected. Nothing is combined, no secret material is returned or
+            # written, and the one stderr line carries both repair arms: while the
+            # primary works the repair is a re-split (arm 1); with a dead primary
+            # the operator declares a key-custody incident and contacts the key
+            # custodian (arm 2 — the supervised offline process lives in the docs,
+            # not here). The URGENT V2 re-split duty is unconditional. The shape
+            # is R8-ADDENDUM's: our words, no mechanism named, the key path
+            # substituted, a remedy pointer — and per the amended custody ladder
+            # it implies NO backup credential exists, because backup enrollment
+            # is optional.
             print(
-                "warning: pre-V2 share files — threshold and integrity cannot be verified; "
-                "after restore, validate ca.key against ca.crt before trusting it",
+                f"The CA key at {ca_key_path} was not restored — these shares predate "
+                "the V2 format, and a key that cannot be verified is never returned. "
+                "URGENT: re-split a V2-marked set now; while the primary works, the "
+                "repair is a re-split, and the legacy shares are destroyed afterwards. "
+                "If the primary is gone, declare a key-custody incident and contact "
+                "your key custodian (the owner or a named technical contact).",
                 file=sys.stderr,
             )
+            return 1
 
         try:
             reconstructed = combine(shares)
