@@ -443,6 +443,31 @@ def revocation_accept_reason(state: Any) -> str | None:
     return None
 
 
+def _keyed_population(state: Any, population: frozenset, cache_attr: str) -> frozenset:
+    """#919 E-C: the membership set for a published revocation population, keyed once
+    per population OBJECT instead of once per connection.
+
+    The population changes only on an answered revocation poll — the write sites in
+    ``daemon.py`` replace the whole frozenset — while the doors are consulted on every
+    new connection. The cache holds the population object itself beside its keys, so
+    the identity check can never meet a recycled id: a new population object misses
+    and rebuilds, the same object hits. Two readers racing the store may both rebuild;
+    the value is a pure function of the population, so the worst case is the work this
+    helper exists to remove, never a different verdict.
+    """
+    cache = getattr(state, cache_attr, None)
+    if cache is not None and cache[0] is population:
+        return cache[1]
+    from core.utils.cert_serial import serial_match_key
+
+    keyed = frozenset(serial_match_key(s) for s in population)
+    try:
+        setattr(state, cache_attr, (population, keyed))
+    except AttributeError:
+        pass  # a state that cannot carry a cache still gets a correct verdict
+    return keyed
+
+
 def peer_revocation_refusal(state: Any, peer_serial: str | None) -> str | None:
     """#597: refuse a NEW :8443 connection whose PEER credential is revoked; None admits.
 
@@ -455,7 +480,9 @@ def peer_revocation_refusal(state: Any, peer_serial: str | None) -> str | None:
 
     ``peer_serial`` is the presented client certificate's serial in ANY spelling; both
     sides go through ``serial_match_key`` (#481), so a padded row and an unpadded
-    certificate still meet.
+    certificate still meet. The population's keying is memoised per population object
+    (#919 E-C): the same function of the same inputs, computed once per answered poll
+    instead of once per connection.
 
     None state, no population yet, and no peer serial each ADMIT — this function only
     ever removes a connection the registry has named dead. It cannot be the reason a
@@ -469,7 +496,7 @@ def peer_revocation_refusal(state: Any, peer_serial: str | None) -> str | None:
         return None
     from core.utils.cert_serial import serial_match_key
 
-    if serial_match_key(peer_serial) in {serial_match_key(s) for s in revoked}:
+    if serial_match_key(peer_serial) in _keyed_population(state, revoked, "_relay_keyset_cache"):
         return REFUSE_PEER_REVOKED
     return None
 
@@ -494,6 +521,8 @@ def peer_executor_revocation_refusal(state: Any, peer_serial: str | None) -> str
 
     ``peer_serial`` is the presented client certificate's serial in ANY spelling; both sides
     go through ``serial_match_key`` (#481), so a padded row and an unpadded certificate meet.
+    The population's keying is memoised per population object (#919 E-C), exactly as the
+    relay door's is.
 
     None state, no population yet, and no readable peer serial each ADMIT — exactly the
     shipped discipline at #597. This function only ever removes a connection the list has
@@ -507,7 +536,7 @@ def peer_executor_revocation_refusal(state: Any, peer_serial: str | None) -> str
         return None
     from core.utils.cert_serial import serial_match_key
 
-    if serial_match_key(peer_serial) in {serial_match_key(s) for s in revoked}:
+    if serial_match_key(peer_serial) in _keyed_population(state, revoked, "_executor_keyset_cache"):
         return REFUSE_PEER_EXECUTOR_REVOKED
     return None
 
