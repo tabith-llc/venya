@@ -240,6 +240,25 @@ step_rust() {
 }
 
 # ---------------------------------------------------------------------------
+# The serving scripts themselves: the installers and the shared library, from
+# the committed ref, staged flat beside the tarballs — the serving-directory
+# shape. A direct run sources the library from beside the script (no fetch);
+# the sidecar is generated anyway so the piped shape's verification has a
+# local origin to read.
+# ---------------------------------------------------------------------------
+step_scripts() {
+    local sha="$1" out="$2"
+    info "scripts: staging the serving set from the ref"
+    local s
+    for s in install-venya-core.sh install-venya-executor.sh install-venya-cli.sh vena-common.sh; do
+        git show "$sha:$s" > "$out/$s"
+        chmod +x "$out/$s"
+    done
+    ( cd "$out" && sha256sum vena-common.sh > vena-common.sh.sha256 )
+    info "scripts: 4 scripts + the common-library sidecar staged"
+}
+
+# ---------------------------------------------------------------------------
 # The tarballs themselves: git archive at the ref, gzip -n, prefix ./ — the
 # byte-reproducible recipe install-scripts-README.md names. The executor
 # tarball is byte-identical to the core tarball by design (whole-tree
@@ -307,6 +326,7 @@ at build time).
 | `wheelhouse/` | 4 — pinned wheels | `VENYA_WHEELHOUSE_DIR=<bundle>/wheelhouse` |
 | `rust/rustup` + `rust/cargo-home` | 5 — Rust toolchain | `VENYA_RUST_HOME_DIR=<bundle>/rust` |
 | `rust/vendor` + `rust/cargo-config.toml` | 5 — crates, offline build | `VENYA_CARGO_VENDOR_DIR=<bundle>/rust/vendor` |
+| `install-*.sh` + `venya-common.sh` (+ sidecar) | the serving set | run directly from beside the tarballs |
 
 With all doors set and the tarballs local (`VENYA_TARBALL=file://...` +
 `VENYA_TARBALL_SHA256`), the core and executor installers make zero outbound
@@ -326,6 +346,9 @@ cmd_verify() {
     local classdir
     for classdir in debs wheelhouse uv python rust/rustup rust/cargo-home/bin rust/vendor; do
         [ -d "$out/$classdir" ] || die "verify: MISSING CLASS — $classdir is absent"
+    done
+    for s in install-venya-core.sh install-venya-executor.sh vena-common.sh vena-common.sh.sha256; do
+        [ -f "$out/$s" ] || die "verify: MISSING — the serving script $s"
     done
     [ -x "$out/rust/cargo-home/bin/rustup" ] || die "verify: MISSING CLASS — the rust shim bin is absent"
     [ -f "$out/rust/cargo-config.toml" ] || die "verify: MISSING CLASS — rust/cargo-config.toml is absent"
@@ -364,6 +387,7 @@ main_build() {
     step_uv "$out" "$work"
     step_python "$out"
     step_rust "$work/src" "$out"
+    step_scripts "$sha" "$out"
     step_tarballs "$sha" "$out"
     write_manifest "$ref" "$sha" "$out"
     write_readme "$out"
