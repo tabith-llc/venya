@@ -305,6 +305,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             limit = self.auth_requests_per_minute
             window = _AUTH_WINDOW
         else:
+            # #921 E1: the unauthenticated probe/static/public-page surface does
+            # not pay this tier's DB round-trip — see _is_generic_tier_exempt.
+            if self._is_generic_tier_exempt(request.url.path):
+                return await call_next(request)
             endpoint_type = "generic"
             limit = self.requests_per_minute
             window = _GENERIC_WINDOW
@@ -473,6 +477,29 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def _get_client_ip(self, request: Request) -> str:
         """The shared ``client_ip`` rule — kept as a method for its call sites, not a second rule."""
         return client_ip(request)
+
+    @staticmethod
+    def _is_generic_tier_exempt(path: str) -> bool:
+        """#921 E1: paths the generic tier serves WITHOUT a DB round-trip.
+
+        The shared-counter UPSERT exists to keep a replica-agreed cap on
+        authenticated abuse surface (#460). Health probes, the ready check,
+        static assets, and the auth middleware's PUBLIC_PATHS carry no auth
+        value: paying an UPSERT+commit per request was write amplification
+        proportional to total traffic, and it put the limiter's availability in
+        front of every endpoint's (a DB stall 503'd health probes too).
+
+        Only the GENERIC branch consults this — break-glass, cert-issuance and
+        auth classify first and keep their caps untouched. The public register
+        path keeps its dedicated shared-counter limiter
+        (``rate_limit_registration``), which is strictly stronger than the
+        generic tier it leaves.
+        """
+        if path.startswith("/static/"):
+            return True
+        from .auth import SessionMiddleware
+
+        return path in SessionMiddleware.PUBLIC_PATHS
 
     def _is_auth_endpoint(self, path: str) -> bool:
         """Check if path is an auth-related endpoint."""

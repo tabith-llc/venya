@@ -149,7 +149,7 @@ def _create_test_app(
         break_glass_per_hour=break_glass_per_hour,
     )
 
-    @app.get("/api/v1/health")
+    @app.get("/api/v1/generic-probe")
     def health():
         return {"status": "ok"}
 
@@ -230,32 +230,94 @@ def _create_test_app_with_401(requests_per_minute=100, auth_requests_per_minute=
 class TestRateLimitMiddleware:
     """Tests for PostgreSQL-backed rate limit middleware."""
 
-    def test_health_endpoint_under_general_limit(self):
-        """Non-auth endpoints use the general rate limit."""
+    def test_generic_endpoint_under_general_limit(self):
+        """Non-auth, non-exempt endpoints use the general rate limit."""
         app = _create_test_app(requests_per_minute=5, auth_requests_per_minute=20)
         client = TestClient(app)
 
         for _ in range(5):
-            resp = client.get("/api/v1/health")
+            resp = client.get("/api/v1/generic-probe")
             assert resp.status_code == 200
 
-    def test_bare_health_alias_generic_tier_parity(self):
-        """Bare /health classifies into the SAME generic tier as the canonical
-        /api/v1/health (ticket health-probe-401-installer-diagnostics scope a):
-        neither auth-tier nor break-glass, so both share the one per-IP generic
-        bucket and limit — mixed traffic 429s together, no path gets a
-        different (or unlimited) tier."""
+    def test_public_probe_surfaces_skip_the_db_round_trip(self):
+        """#921 E1 paired negative. RED without the fix: every health probe ran
+        the generic tier's DB UPSERT+commit (backend session opened per request).
+        GREEN with it: the unauthenticated probe/static/public-page surface is
+        served with zero backend sessions, and past the old generic cap (5) the
+        probes still never 429 and never touch the counter."""
         app = _create_test_app(requests_per_minute=5, auth_requests_per_minute=20)
+
+        @app.get("/api/v1/health")
+        def canonical_health():
+            return {"status": "ok"}
 
         @app.get("/health")
         def bare_health():
             return {"status": "ok"}
 
         client = TestClient(app)
-        for path in ("/api/v1/health", "/health", "/api/v1/health", "/health", "/api/v1/health"):
-            assert client.get(path).status_code == 200
-        assert client.get("/health").status_code == 429
-        assert client.get("/api/v1/health").status_code == 429
+        for _ in range(7):  # 7 > the old generic cap of 5
+            assert client.get("/api/v1/health").status_code == 200
+            assert client.get("/health").status_code == 200
+        assert app.state.backend.get_session.call_count == 0, "a probe must not open a DB session"
+        assert app.state.rate_limit_rows == [], "a probe must not write a counter row"
+
+    def test_health_stays_up_when_the_backend_is_down(self):
+        """#921 E1: a DB stall no longer 503s the health probes — the probe
+        surface was the one endpoint whose availability the limiter's put in
+        front of every other endpoint's. RED without the fix (503), GREEN with
+        it (200). The 503 shape for NON-exempt paths is pinned by
+        test_backend_unavailable_returns_503 below."""
+        app = FastAPI()
+
+        class MockConfig:
+            enforce = True
+            ip_rate_limit = 100
+            auth_requests_per_minute = 20
+            break_glass_requests_per_hour = 5
+            clock_skew = MagicMock()
+            clock_skew.token_tolerance_seconds = 60
+
+        app.state.config = MockConfig()
+        app.state.backend = None
+        app.add_middleware(RateLimitMiddleware, config=app.state.config)
+
+        @app.get("/api/v1/health")
+        def health():
+            return {"status": "ok"}
+
+        client = TestClient(app)
+        assert client.get("/api/v1/health").status_code == 200
+
+    def test_bare_health_alias_exempt_parity(self):
+        """The bare /health alias and the canonical /api/v1/health share the
+        SAME exemption (ticket health-probe-401-installer-diagnostics scope a's
+        parity rule, kept through the #921 E1 change): both are public probes,
+        neither pays the DB tier, and neither can 429 — while the generic
+        probe on the same app DOES 429 at the cap, so the exemption is the
+        path's shape, not the limiter being off."""
+        app = _create_test_app(requests_per_minute=5, auth_requests_per_minute=20)
+
+        @app.get("/api/v1/health")
+        def canonical_health():
+            return {"status": "ok"}
+
+        @app.get("/health")
+        def bare_health():
+            return {"status": "ok"}
+
+        client = TestClient(app)
+        for path in ("/api/v1/health", "/health"):
+            for _ in range(7):  # past the generic cap of 5
+                assert client.get(path).status_code == 200
+        # The limiter is still on and still enforcing the generic tier:
+        for _ in range(5):  # the generic cap of 5/min
+            assert client.get("/api/v1/generic-probe").status_code == 200
+        assert client.get("/api/v1/generic-probe").status_code == 429
+        # ...and the probes still wrote nothing: every counter row that exists
+        # came from the generic probe, none from a health path.
+        assert app.state.rate_limit_rows != [], "the generic probe DID count"
+        assert all(r.endpoint_type == "generic" for r in app.state.rate_limit_rows)
 
     def test_auth_endpoint_under_auth_limit(self):
         """Auth endpoints use the stricter auth rate limit."""
@@ -359,15 +421,15 @@ class TestRateLimitMultiWorker:
         client = TestClient(app)
 
         # IP 203.0.113.1 uses its limit
-        resp1 = client.get("/api/v1/health", headers={"X-Forwarded-For": "203.0.113.1"})
+        resp1 = client.get("/api/v1/generic-probe", headers={"X-Forwarded-For": "203.0.113.1"})
         assert resp1.status_code == 200
-        resp2 = client.get("/api/v1/health", headers={"X-Forwarded-For": "203.0.113.1"})
+        resp2 = client.get("/api/v1/generic-probe", headers={"X-Forwarded-For": "203.0.113.1"})
         assert resp2.status_code == 200
-        resp3 = client.get("/api/v1/health", headers={"X-Forwarded-For": "203.0.113.1"})
+        resp3 = client.get("/api/v1/generic-probe", headers={"X-Forwarded-For": "203.0.113.1"})
         assert resp3.status_code == 429
 
         # IP 203.0.113.2 should still work (separate counter)
-        resp = client.get("/api/v1/health", headers={"X-Forwarded-For": "203.0.113.2"})
+        resp = client.get("/api/v1/generic-probe", headers={"X-Forwarded-For": "203.0.113.2"})
         assert resp.status_code == 200
 
     def test_xff_rightmost_entry_keys_the_limit(self):
@@ -381,19 +443,21 @@ class TestRateLimitMultiWorker:
         client = TestClient(app)
 
         # Same real IP behind three different spoofs → ONE bucket: 2 pass, 3rd 429
-        r1 = client.get("/api/v1/health", headers={"X-Forwarded-For": "1.1.1.1, 203.0.113.7"})
-        r2 = client.get("/api/v1/health", headers={"X-Forwarded-For": "2.2.2.2, 203.0.113.7"})
+        r1 = client.get("/api/v1/generic-probe", headers={"X-Forwarded-For": "1.1.1.1, 203.0.113.7"})
+        r2 = client.get("/api/v1/generic-probe", headers={"X-Forwarded-For": "2.2.2.2, 203.0.113.7"})
         assert r1.status_code == 200
         assert r2.status_code == 200
-        r3 = client.get("/api/v1/health", headers={"X-Forwarded-For": "3.3.3.3, 203.0.113.7"})
+        r3 = client.get("/api/v1/generic-probe", headers={"X-Forwarded-For": "3.3.3.3, 203.0.113.7"})
         assert r3.status_code == 429  # spoof rotation does NOT reset the bucket
 
         # A different REAL (rightmost) IP still has its own bucket
-        r4 = client.get("/api/v1/health", headers={"X-Forwarded-For": "1.1.1.1, 203.0.113.8"})
+        r4 = client.get("/api/v1/generic-probe", headers={"X-Forwarded-For": "1.1.1.1, 203.0.113.8"})
         assert r4.status_code == 200
 
     def test_backend_unavailable_returns_503(self):
-        """Rate limit check returns 503 if backend is not initialized."""
+        """Rate limit check returns 503 if backend is not initialized — for a
+        NON-exempt path. The exempt probe surface's opposite shape (200 with the
+        backend down) is pinned by test_health_stays_up_when_the_backend_is_down."""
         app = FastAPI()
 
         class MockConfig:
@@ -409,12 +473,12 @@ class TestRateLimitMultiWorker:
 
         app.add_middleware(RateLimitMiddleware, config=app.state.config)
 
-        @app.get("/api/v1/health")
+        @app.get("/api/v1/generic-probe")
         def health():
             return {"status": "ok"}
 
         client = TestClient(app)
-        resp = client.get("/api/v1/health")
+        resp = client.get("/api/v1/generic-probe")
         assert resp.status_code == 503
 
     def test_rate_limit_disabled(self):
@@ -438,14 +502,14 @@ class TestRateLimitMultiWorker:
 
         app.add_middleware(RateLimitMiddleware, config=app.state.config)
 
-        @app.get("/api/v1/health")
+        @app.get("/api/v1/generic-probe")
         def health():
             return {"status": "ok"}
 
         client = TestClient(app)
         # Should pass even though limit is 1
         for _ in range(5):
-            resp = client.get("/api/v1/health")
+            resp = client.get("/api/v1/generic-probe")
             assert resp.status_code == 200
 
 
@@ -495,7 +559,7 @@ def _create_real_db_app(
 
     app.add_middleware(RateLimitMiddleware, config=app.state.config)
 
-    @app.get("/api/v1/health")
+    @app.get("/api/v1/generic-probe")
     def health():
         return {"status": "ok"}
 
@@ -519,7 +583,7 @@ class TestRealSessionCommitLifecycle:
         app, engine = _create_real_db_app()
         client = TestClient(app)
         for _ in range(3):
-            assert client.get("/api/v1/health").status_code == 200
+            assert client.get("/api/v1/generic-probe").status_code == 200
         with engine.connect() as conn:
             rows = conn.execute(text("SELECT endpoint_type, count FROM rate_limit_failures")).fetchall()
         # Pre-fix: zero rows — every UPSERT was rolled back by db.close().
@@ -588,8 +652,8 @@ class TestRetryAfterHeader:
     def test_generic_tier_429_carries_retry_after(self):
         client = TestClient(_create_test_app(requests_per_minute=2))
         for _ in range(2):
-            assert client.get("/api/v1/health").status_code == 200
-        resp = client.get("/api/v1/health")
+            assert client.get("/api/v1/generic-probe").status_code == 200
+        resp = client.get("/api/v1/generic-probe")
         assert resp.status_code == 429
         retry = resp.headers.get("Retry-After")
         assert retry is not None, "generic-tier 429 must carry Retry-After"
@@ -622,7 +686,7 @@ class TestRetryAfterHeader:
     def test_non_429_responses_have_no_retry_after(self):
         client = TestClient(_create_test_app())
         for resp in (
-            client.get("/api/v1/health"),
+            client.get("/api/v1/generic-probe"),
             client.get("/api/v1/auth/login"),
             client.post("/api/v1/recovery"),
         ):
@@ -686,10 +750,10 @@ class TestSharedClockWindowKey:
         ip = "203.0.113.50"
 
         r1 = _serve_from_replica(
-            monkeypatch, datetime(2026, 10, 8, 12, 0, 59, tzinfo=UTC), client, "get", "/api/v1/health", ip
+            monkeypatch, datetime(2026, 10, 8, 12, 0, 59, tzinfo=UTC), client, "get", "/api/v1/generic-probe", ip
         )
         r2 = _serve_from_replica(
-            monkeypatch, datetime(2026, 10, 8, 12, 1, 29, tzinfo=UTC), client, "get", "/api/v1/health", ip
+            monkeypatch, datetime(2026, 10, 8, 12, 1, 29, tzinfo=UTC), client, "get", "/api/v1/generic-probe", ip
         )
 
         assert r1.status_code == 200
@@ -716,10 +780,10 @@ class TestSharedClockWindowKey:
         ip = "203.0.113.51"
 
         _serve_from_replica(
-            monkeypatch, datetime(2026, 10, 8, 12, 0, 59, tzinfo=UTC), client, "get", "/api/v1/health", ip
+            monkeypatch, datetime(2026, 10, 8, 12, 0, 59, tzinfo=UTC), client, "get", "/api/v1/generic-probe", ip
         )
         _serve_from_replica(
-            monkeypatch, datetime(2026, 10, 8, 12, 1, 29, tzinfo=UTC), client, "get", "/api/v1/health", ip
+            monkeypatch, datetime(2026, 10, 8, 12, 1, 29, tzinfo=UTC), client, "get", "/api/v1/generic-probe", ip
         )
 
         rows = app.state.rate_limit_rows
@@ -743,13 +807,13 @@ class TestSharedClockWindowKey:
         ip = "203.0.113.52"
 
         pass1 = _serve_from_replica(
-            monkeypatch, datetime(2026, 10, 8, 12, 0, 59, tzinfo=UTC), client, "get", "/api/v1/health", ip
+            monkeypatch, datetime(2026, 10, 8, 12, 0, 59, tzinfo=UTC), client, "get", "/api/v1/generic-probe", ip
         )
         r_b = _serve_from_replica(
-            monkeypatch, datetime(2026, 10, 8, 12, 1, 29, tzinfo=UTC), client, "get", "/api/v1/health", ip
+            monkeypatch, datetime(2026, 10, 8, 12, 1, 29, tzinfo=UTC), client, "get", "/api/v1/generic-probe", ip
         )
         r_a = _serve_from_replica(
-            monkeypatch, datetime(2026, 10, 8, 12, 1, 59, tzinfo=UTC), client, "get", "/api/v1/health", ip
+            monkeypatch, datetime(2026, 10, 8, 12, 1, 59, tzinfo=UTC), client, "get", "/api/v1/generic-probe", ip
         )
 
         assert pass1.status_code == 200
