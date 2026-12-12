@@ -41,6 +41,13 @@ WHAT EACH CELL PROVES.
   WARNING is emitted and names the descriptor. Detection is the observation's
   whole value; a reader who later makes it silent finds the cell that says so.
 
+The second class, ``TestTheObservationsAllowSetTracksTheSpawn``, pins the
+arithmetic rather than the posture: 5234's second finding measured the
+observation being handed the narrow dataclass field while the cloexec sweep
+twelve lines above it built the wide set, so the executor named its own three
+pipe ends as unexpected on every direct-path command. The cell there asserts on
+the SET the observation computed, not on the log text.
+
 ``scan_open_fds`` is pinned in every cell, as every other unit of this path
 already does (see the NOTE in ``test_direct_path_timeout_470.py``): the
 close-on-exec sweep runs on the numbers the scan reports, and leaving it live
@@ -54,10 +61,12 @@ vacuously where either is absent, and the gate run names that it did not skip.
 
 import fcntl
 import os
+import subprocess
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+import executor.executor as executor_module
 from executor.executor import Executor
 from executor.strategies.base import InjectionResult
 from executor.strategies.sbx_strategy import SbxStrategy
@@ -181,3 +190,71 @@ class TestTheChildsTableIsFixedByTheSpawn:
             assert str(extra) in caplog.text, f"the observation did not name fd {extra}: {caplog.text!r}"
         finally:
             os.close(extra)
+
+
+@requires_real_child
+class TestTheObservationsAllowSetTracksTheSpawn:
+    def test_a_clean_parent_produces_an_empty_unexpected_set(self):
+        """The arithmetic pin: a parent holding nothing extra is reported clean.
+
+        5234 measured the opposite. The cloexec sweep above the observation
+        builds ``allowed = {0, 1, 2} | proc_fds`` — the pipes this very spawn
+        opened — while the observation was handed ``self.allowed_fds``, the
+        dataclass field whose default ``{0, 1, 2}`` no product code widens. The
+        executor's own pipe ends were therefore named as unexpected on EVERY
+        direct-path command, and a WARNING that always fires carries no signal.
+
+        The assertion is on the SET the observation computed, not on the log
+        text, so rewording the message cannot satisfy it. Reverting the one
+        identifier at the call site reddens this cell and lists the pipes in the
+        failure message.
+
+        The parent's table is pinned to ``{0, 1, 2} | proc_fds`` — what a clean
+        parent holds once this spawn is done — with ``proc_fds`` read from the
+        spawn itself instead of assumed, so the cell cannot pass by pinning
+        numbers that were never open.
+        """
+        ex = _executor("s-919-allowset")
+        held: dict[str, int] = {}
+        seen: list[tuple] = []
+        real_verify = executor_module.verify_fd_whitelist
+
+        def _spy(open_fds, allowed=None):
+            out = real_verify(open_fds, allowed)
+            seen.append((sorted(open_fds), sorted(allowed or ()), out))
+            return out
+
+        class _RecordingPopen(subprocess.Popen):
+            """Records the first spawn's pipe ends — the ``proc_fds`` the sweep
+            builds. Recorded once, so a later unrelated spawn cannot rewrite the
+            numbers the pin below is made of."""
+
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                if not held:
+                    held.update({n: getattr(self, n).fileno() for n in ("stdin", "stdout", "stderr")})
+
+        def _clean_parent_table():
+            # A pin that cannot see the spawn would pass vacuously, so the blind
+            # instrument fails here rather than reporting a clean parent.
+            assert held, "the scan ran before the spawn reported its pipe ends — the pin is blind"
+            return {0, 1, 2} | set(held.values())
+
+        with (
+            patch("executor.executor.subprocess.Popen", _RecordingPopen),
+            patch("executor.executor.scan_open_fds", side_effect=_clean_parent_table),
+            patch("executor.executor.verify_fd_whitelist", side_effect=_spy),
+        ):
+            result = ex._run_command_direct([BIN_LS, FD_DIR], [], None, None)
+
+        assert held, "the spawn reported no pipe ends, so nothing was measured"
+        assert len(seen) == 1, f"the observation ran {len(seen)} times, expected 1"
+        open_fds, allow_set, unexpected = seen[0]
+
+        assert (
+            unexpected == []
+        ), f"a clean parent reported unexpected fds: open={open_fds} allow-set={allow_set} unexpected={unexpected}"
+        assert set(held.values()) <= set(
+            allow_set
+        ), f"the allow-set does not track the spawn's pipes: pipes={sorted(held.values())} allow-set={allow_set}"
+        assert result.exit_code == 0, f"the observation changed the outcome: {result.exit_code}"
