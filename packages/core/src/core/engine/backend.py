@@ -8,6 +8,7 @@
 
 import enum
 import os
+import weakref
 from dataclasses import dataclass
 from typing import Any, Final, Self
 
@@ -183,6 +184,20 @@ class SentinelCheck:
     failures: int = 0
 
 
+#: #920 E5: the sentinel is ONE row, get-or-created at the one convergence
+#: point every KEK-wrapped envelope funnels through — so after the first
+#: successful confirm in a process, its existence SELECT repeats on every
+#: encrypt for an answer that cannot change. This memo is the in-process
+#: "confirmed once" the review asked for, keyed on the ENGINE (the database
+#: the rows live in): a second engine in the same process — a second test DB,
+#: a liveness handle — confirms for itself, and a dropped engine drops its
+#: entry. What the memo trades: a sentinel row deleted out from under a live
+#: engine is not re-minted by this process until restart — the boot check
+#: (#304) then degrades to DEK sampling, exactly as it does for a failed
+#: mint, so the trade lands inside the contract this function documents.
+_SENTINEL_CONFIRMED: weakref.WeakKeyDictionary[Any, bool] = weakref.WeakKeyDictionary()
+
+
 def ensure_kek_sentinel(session: Session, kek: bytes | memoryview) -> None:
     """Idempotent get-or-create of the single sentinel row.
 
@@ -192,19 +207,26 @@ def ensure_kek_sentinel(session: Session, kek: bytes | memoryview) -> None:
     resolves the concurrent-mint race exactly like ensure_kek_salt does:
     the loser's IntegrityError means the winner already stored an equivalent
     envelope, so the rollback-and-ignore IS the correct outcome.
+
+    After the first confirm the existence check is memoized per engine
+    (#920 E5); the row's own contract — one row, idempotent create — is
+    unchanged.
     """
     from core.iam.models import KekSentinel
 
     from .encryption import wrap_key
 
-    existing = session.query(KekSentinel).filter(KekSentinel.key == SENTINEL_KEY).first()
-    if existing is not None:
+    bind = session.get_bind()
+    if bind in _SENTINEL_CONFIRMED:
         return
-    session.add(KekSentinel(key=SENTINEL_KEY, wrapped_sentinel=wrap_key(kek, SENTINEL_PLAINTEXT)))
-    try:
-        session.commit()
-    except IntegrityError:
-        session.rollback()
+    existing = session.query(KekSentinel).filter(KekSentinel.key == SENTINEL_KEY).first()
+    if existing is None:
+        session.add(KekSentinel(key=SENTINEL_KEY, wrapped_sentinel=wrap_key(kek, SENTINEL_PLAINTEXT)))
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+    _SENTINEL_CONFIRMED[bind] = True
 
 
 def verify_kek_sentinel(session: Session, kek: bytes | memoryview) -> SentinelCheck:

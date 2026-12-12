@@ -127,9 +127,11 @@ class TestCorePut:
         backend.get_session.return_value = session
         core.backend = backend
 
-        # Patch the Role query to return our mock role
-        with patch("core.engine.core.Role") as MockRole:
-            MockRole.filter.return_value.first.return_value = mock_role
+        # Patch the Role query to return our mock role — #920 E4: the put
+        # resolves the whole scope in one IN-query, so the batched shape is
+        # what the cell mocks.
+        with patch("core.engine.core.Role"):
+            (session.query.return_value.filter.return_value.all.return_value) = [mock_role]
 
             record = core.put("test-key", b"test-value", "user1", ["admin"], "v1")
 

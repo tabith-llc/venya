@@ -48,6 +48,7 @@ documented, gaps named**. No end-to-end exactly-once wording may appear in this 
 from __future__ import annotations
 
 import errno as _errno
+import hashlib
 import json
 import logging
 import os
@@ -240,6 +241,43 @@ def classify_event_type(event_type: str) -> str | None:
 #: failure is never what triggers a mint, and a margin short enough to let a leaf die mid-session would turn
 #: hygiene into the outage it exists to avoid.
 SIEM_SENDER_REMINT_MARGIN_SECONDS = 24 * 60 * 60
+
+
+def _trust_material_identity(path: str) -> str:
+    """Content identity of one trust file — the bytes at the path, not the path.
+
+    Same shape as the executor forwarder's
+    (packages/executor/src/executor/audit.py, leg 5320 / 5312 D-1): a rebuild
+    key that watches PATHS is invisible to an in-place CA rotation for the life
+    of the process; a sha256 of the bytes cannot be defeated that way —
+    replacing the file at the same path necessarily changes the digest, and
+    unlike an mtime/size pair the change cannot be hidden by a rotation tool
+    that restores timestamps. Cost per batch: one read plus one hash of the
+    anchor — negligible beside the TLS handshake the reuse avoids. A missing or
+    unreadable file keys as a named sentinel, so the build's own loud refusal
+    still names the repair instead of raising here.
+    """
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return f"unreadable:{path}"
+
+
+def _held_outside_margin(identity: SiemSenderIdentity, held: SiemSenderCredential) -> bool:
+    """True while the held credential is OUTSIDE the re-mint margin — the same
+    comparison and clock validation ``current()`` makes (leg 5330 D-1).
+
+    Inside the margin the cache must NOT serve: the rebuild calls ``current()``,
+    and the holder's proactive re-mint fires there (R-3171 cl.5). ``current()``
+    is the only re-mint trigger and its only product-road call site is
+    ``load_into`` — a bare cache hit skips both, so a hit that never checks the
+    margin starves the re-mint for the life of the process.
+    """
+    now = identity._clock()
+    if now.tzinfo is None or now.tzinfo.utcoffset(now) is None:
+        raise ValueError("the SIEM sender clock must be offset-aware UTC (root §13)")
+    return now < held.not_after - identity._margin
+
 
 #: What the anonymous in-memory file carrying the presented credential is named, so `readlink` on its
 #: `/proc/self/fd/N` says what it holds. Content-free on purpose: no serial, no host, no path anyone can open.
@@ -454,6 +492,9 @@ class SiemStreamConfig(BaseModel):
     #: any key an operator writes in that namespace exactly as it refused the pair. See
     #: `attach_sender_identity`.
     _sender_identity: SiemSenderIdentity | None = PrivateAttr(default=None)
+    #: #920 E6: one TLS context per held credential — the cache key IS the
+    #: content the context presents (see `_cached_tls_context`).
+    _tls_ctx_cache: tuple | None = PrivateAttr(default=None)
     #: The webhook destination (`R-3040` Q1=A: one sender, two transports). HTTPS only — a plaintext
     #: endpoint is refused at config load, the same shape as the shipped
     #: ``AuditForwarderConfig::_require_verified_https_remote`` (root §4, `R-3040` Q2: mTLS only, no
@@ -567,6 +608,48 @@ class SiemStreamConfig(BaseModel):
         ctx.verify_mode = ssl.CERT_REQUIRED
         ctx.load_verify_locations(cafile=str(Path(self.ca_cert_path).expanduser()))
         self._require_sender_identity().load_into(ctx)
+        return ctx
+
+    def _cached_tls_context(self) -> ssl.SSLContext:
+        """The client context for one send batch, built once per held credential (#920 E6).
+
+        ``send_lines`` used to rebuild the context every batch — a CA load, a memfd and a
+        ``load_cert_chain`` per cycle — for a context whose bytes change only when the
+        credential or the anchor does. The cache key IS what the context presents: the held
+        credential's two halves, its bound, and the CONTENT digest of the anchor file
+        (leg 5330 D-2 — the 5320 shape from the executor forwarder: a path key is defeated
+        by an in-place rotation; a digest of the bytes is not).
+
+        A cache hit must not starve the holder's proactive re-mint (leg 5330 D-1, R-3171
+        cl.5): ``current()`` is the only re-mint trigger and its only product-road call
+        site is ``load_into`` — which a bare hit skips. So a hit serves the cached context
+        only while the held credential is OUTSIDE the re-mint margin (the same comparison
+        and clock validation ``current()`` makes); inside the margin the call falls through
+        to the rebuild, and the rebuild calls ``current()`` — the proactive re-mint fires
+        again, once per margin window, not per batch. Cost: one clock read and one anchor
+        read+hash per batch.
+
+        The held credential is read via ``.credential`` — never ``.current()`` — so the
+        cache check itself cannot trigger a rotation; when the holder re-mints, the content
+        differs and the next batch rebuilds, so a rotated credential is never presented
+        stale. The posture is untouched: the builder below still has no parameter that
+        turns anything off, and a failed build leaves the cache alone.
+        """
+        identity = self._require_sender_identity()
+        anchor = _trust_material_identity(str(Path(self.ca_cert_path).expanduser()))
+        held = identity.credential
+        if held is not None:
+            key = (held.cert_pem, held.key_pem, held.not_after, anchor)
+            cached = self._tls_ctx_cache
+            if cached is not None and cached[0] == key and _held_outside_margin(identity, held):
+                return cached[1]
+        ctx = self.build_tls_context()
+        presented = identity.credential
+        if presented is not None:
+            self._tls_ctx_cache = (
+                (presented.cert_pem, presented.key_pem, presented.not_after, anchor),
+                ctx,
+            )
         return ctx
 
     def build_webhook_tls_context(self) -> ssl.SSLContext:
@@ -1280,7 +1363,8 @@ class SiemSender:
     def send_lines(self, lines: list[str]) -> int:
         if not lines:
             return 0
-        ctx = self._config.build_tls_context()
+        # #920 E6: the per-batch rebuild became one build per held credential.
+        ctx = self._config._cached_tls_context()
         payload = b"".join(frame_octet_count(line) for line in lines)
         with socket.create_connection(self.dial_target, timeout=10) as sock:
             # wrap_socket is taken OUT of a `with` on purpose. Its __exit__ calls unwrap(), and on

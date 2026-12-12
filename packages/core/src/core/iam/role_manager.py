@@ -246,11 +246,25 @@ class RoleManager:
         # this role already carrying the new tier (a role whose members all
         # hold only auditor, or a role with no members, is always allowed).
         if permissions is not None:
-            for member in self.get_role_members(role_id):
-                resulting = {
-                    permissions if m.role_id == role_id else m.role.permissions
-                    for m in self.get_user_roles(member.user_id)
-                }
+            members = self.get_role_members(role_id)
+            # #920 E4: the re-check walked members and called get_user_roles
+            # per member — members × (1 + memberships) queries. One join for
+            # every member's memberships answers the same question: the
+            # resulting tier-set per member, evaluated with this role already
+            # carrying the new tier, exactly as the per-member walk did.
+            memberships: dict[str, set[str]] = {}
+            if members:
+                rows = (
+                    self.db.query(RoleMember, Role)
+                    .join(Role, RoleMember.role_id == Role.id)
+                    .filter(RoleMember.user_id.in_([m.user_id for m in members]))
+                    .all()
+                )
+                for membership, member_role in rows:
+                    tier = permissions if membership.role_id == role_id else member_role.permissions
+                    memberships.setdefault(membership.user_id, set()).add(tier)
+            for member in members:
+                resulting = memberships.get(member.user_id, set())
                 if _mixed_auditor_tiers(resulting):
                     raise SeparationOfDutiesError(
                         f"Separation of duties: setting role {role_id} to '{permissions}' would mix "
@@ -557,11 +571,14 @@ class RoleManager:
         roles = self._admin_role_and_members()
         if roles is None:
             return set()
-        return {
-            member.user_id
-            for member in roles[1]
-            if is_user_active(self.db.query(User).filter(User.user_id == member.user_id).first())
+        # #920 E4: one IN-query for the whole roster instead of one User query
+        # per member; a member with no row still reads as None → not active,
+        # exactly as the per-row .first() did.
+        users = {
+            user.user_id: user
+            for user in self.db.query(User).filter(User.user_id.in_([m.user_id for m in roles[1]])).all()
         }
+        return {member.user_id for member in roles[1] if is_user_active(users.get(member.user_id))}
 
     def assert_status_change_keeps_admin(self, target_user_id: str, new_status: str | None) -> None:
         """Refuse an account-status write that would strand the last usable admin (#486).
