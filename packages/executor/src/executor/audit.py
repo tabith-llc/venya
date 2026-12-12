@@ -271,6 +271,14 @@ class AuditLogger:
         self._session_id = session_id
         self._wakeup = threading.Event()
         self._forwarding = False
+        # #919 E-D: one forward client per AuditLogger. A full TLS handshake
+        # per drain cycle was the cost; the trust posture (#531) is a property
+        # of the MATERIAL the client is built from, not of the cycle, so the
+        # client is rebuilt only when that material changes and closed in
+        # shutdown(). Nothing here changes WHAT is dialed, only how long the
+        # dial survives.
+        self._forward_client: httpx2.Client | None = None
+        self._forward_client_key: tuple | None = None
         self._shutdown = False
         self._spool_path = self._resolve_spool_path(config.spool_path)
         # #468: the lock is keyed by the RESOLVED spool path, not by this
@@ -547,6 +555,41 @@ class AuditLogger:
             )
         return ctx
 
+    def _get_forward_client(self) -> httpx2.Client:
+        """The one client this logger dials with, built once and reused (#919 E-D).
+
+        Rebuilt only when the material the client is built from changes: the
+        anchor path, the client cert pair, the request timeout. The trust set
+        is untouched — this is the same ``_build_forward_ssl_context()``
+        (#531, CA-only anchors, mTLS client pair), called once per material
+        instead of once per drain cycle. A build failure (missing anchor,
+        unreadable CA) raises into the per-cycle handler exactly as before —
+        spool lines kept, loud log, no crash loop — and nothing is cached, so
+        the next cycle retries the build.
+        """
+        key = (
+            self._config.ca_cert_path,
+            self._client_cert,
+            self._config.request_timeout_seconds,
+        )
+        with self._lock:
+            if self._forward_client is not None and self._forward_client_key == key:
+                return self._forward_client
+        client = httpx2.Client(
+            verify=self._build_forward_ssl_context(),
+            timeout=self._config.request_timeout_seconds,
+        )
+        with self._lock:
+            cached, cached_key = self._forward_client, self._forward_client_key
+            if cached is not None and cached_key == key:
+                # A concurrent drain won the race with identical material —
+                # keep the cached client, drop this one.
+                client.close()
+                return cached
+            self._forward_client = client
+            self._forward_client_key = key
+        return client
+
     def _forward_once(self) -> bool:
         """Drain up to min(max_buffer_size, max_batch_lines) spool lines to the remote.
 
@@ -587,41 +630,37 @@ class AuditLogger:
             if not lines:
                 return True
 
-            client = httpx2.Client(
-                verify=self._build_forward_ssl_context(),
-                timeout=self._config.request_timeout_seconds,
-            )
+            client = self._get_forward_client()
             batch = lines
-            with client:
-                while True:
-                    compressed = zstd.compress("".join(batch).encode(), level=3)
-                    response = client.post(
-                        remote_url,
-                        content=compressed,
-                        headers={
-                            "Content-Type": "application/x-ndjson",
-                            "Content-Encoding": "zstd",
-                        },
+            while True:
+                compressed = zstd.compress("".join(batch).encode(), level=3)
+                response = client.post(
+                    remote_url,
+                    content=compressed,
+                    headers={
+                        "Content-Type": "application/x-ndjson",
+                        "Content-Encoding": "zstd",
+                    },
+                )
+                if response.status_code < 400:
+                    break
+                if response.status_code == 413 and len(batch) > 1:
+                    # #310: a sink line cap below our batch must never
+                    # mean silent loss — halve and retry in-cycle.
+                    halved = max(1, len(batch) // 2)
+                    logger.warning(
+                        "Audit sink 413 on %d-line batch — splitting to %d lines and retrying in this drain cycle",
+                        len(batch),
+                        halved,
                     )
-                    if response.status_code < 400:
-                        break
-                    if response.status_code == 413 and len(batch) > 1:
-                        # #310: a sink line cap below our batch must never
-                        # mean silent loss — halve and retry in-cycle.
-                        halved = max(1, len(batch) // 2)
-                        logger.warning(
-                            "Audit sink 413 on %d-line batch — splitting to %d lines and retrying in this drain cycle",
-                            len(batch),
-                            halved,
-                        )
-                        batch = batch[:halved]
-                        continue
-                    logger.error(
-                        "Audit forward failed (HTTP %d): %s",
-                        response.status_code,
-                        response.text[:200],
-                    )
-                    return False
+                    batch = batch[:halved]
+                    continue
+                logger.error(
+                    "Audit forward failed (HTTP %d): %s",
+                    response.status_code,
+                    response.text[:200],
+                )
+                return False
             with self._lock:
                 self._remove_sent_lines(batch)
             logger.debug("Forwarded %d audit events", len(batch))
@@ -709,3 +748,9 @@ class AuditLogger:
             if not self._forward_once():
                 break
         self._forwarder.join(timeout=5.0)
+        # #919 E-D: the reused client outlives the cycles; close it with the
+        # logger. Best-effort — a failed drain above already kept the lines.
+        with contextlib.suppress(Exception):
+            if self._forward_client is not None:
+                self._forward_client.close()
+                self._forward_client = None
