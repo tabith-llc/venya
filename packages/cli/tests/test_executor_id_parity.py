@@ -18,10 +18,59 @@ Ticket: executor-id-dual-copy-drift.
 """
 
 import inspect
+import textwrap
+from types import CodeType
 
 import pytest
 from server.utils import executor_id as server_mod
 from venya_cli import executor_id as cli_mod
+
+# The identity space the two copies share: the instruction stream, the constants
+# it embeds, and the four name spaces it draws from. `co_names` was missing from
+# this set until leg 5245, which left the cell blind to a drift that renames a
+# symbol in one copy only — the rename lands in no instruction and no constant,
+# so `co_code` and `co_consts` stayed byte-identical while the copies stopped
+# referring to the same things.
+#
+# Left out on purpose, each for a reason measured against the live pair rather
+# than assumed: `co_filename` and `co_firstlineno` differ between two files by
+# construction, `co_qualname` may embed a module path, and the position tables
+# (`co_positions`, `co_linetable`, `co_exceptiontable`) track where source sits
+# on the page rather than what it means. Argument shape is already pinned by
+# `test_inspect_signature_matches` below.
+IDENTITY_ATTRS = (
+    "co_code",
+    "co_consts",
+    "co_names",
+    "co_varnames",
+    "co_freevars",
+    "co_cellvars",
+)
+
+
+def _identity_drift(one, other):
+    """The identity attributes on which two code objects disagree."""
+    return [name for name in IDENTITY_ATTRS if getattr(one, name) != getattr(other, name)]
+
+
+def _drifted_server_code(old, new):
+    """Compile the live server copy with one substitution applied.
+
+    A substitution that does not apply is refused rather than quietly compiled:
+    an unapplied drift would hand the negatives an identical pair and they would
+    pass on a source they never changed.
+    """
+    source = textwrap.dedent(inspect.getsource(server_mod))
+    assert source.count(old), f"drift target absent from the server copy: {old!r}"
+    drifted = source.replace(old, new)
+    assert drifted != source, f"drift substitution was a no-op: {old!r} -> {new!r}"
+    module = compile(drifted, "<drifted-server-copy>", "exec")
+    found = [
+        const for const in module.co_consts if isinstance(const, CodeType) and const.co_name == "validate_executor_id"
+    ]
+    assert len(found) == 1, f"expected one function definition in the drifted copy, found {len(found)}"
+    return found[0]
+
 
 # Shared case table: (value, expect_valid)
 CASES = [
@@ -58,11 +107,41 @@ class TestExecutorIdParity:
         assert cli_mod.EXECUTOR_ID_MAX_LENGTH == server_mod.EXECUTOR_ID_MAX_LENGTH
 
     def test_function_bytecode_identical(self):
-        """Compiled code objects must match (docstrings may differ; code may not)."""
-        c_cli = cli_mod.validate_executor_id.__code__
-        c_srv = server_mod.validate_executor_id.__code__
-        assert c_cli.co_code == c_srv.co_code
-        assert c_cli.co_consts == c_srv.co_consts
+        """Every identity attribute must match (docstrings may differ; code may not)."""
+        drift = _identity_drift(cli_mod.validate_executor_id.__code__, server_mod.validate_executor_id.__code__)
+        assert not drift, f"the two copies of validate_executor_id differ in: {drift}"
+
+    @pytest.mark.parametrize(
+        "old,new,expected",
+        [
+            # A changed instruction: an operand swap that compiles to different
+            # bytecode while drawing on the same names and constants.
+            (
+                "    return executor_id",
+                "    executor_id = executor_id\n    return executor_id",
+                ["co_code"],
+            ),
+            # A changed constant: a reworded message, same instruction stream.
+            (
+                '"Invalid executor_id: must be a non-empty string"',
+                '"Invalid executor_id: must be a NON-EMPTY string"',
+                ["co_consts"],
+            ),
+            # A changed name: the dimension this cell could not see before 5245.
+            # Renamed at both sites, as a real one-copy refactor would, so the
+            # drift is the name and nothing else.
+            ("_EXECUTOR_ID_RE", "_EXECUTOR_ID_RE_SRV", ["co_names"]),
+        ],
+    )
+    def test_one_copy_drift_reddens_exactly_one_dimension(self, old, new, expected):
+        """Each dimension of the identity set has a negative that reddens it.
+
+        The expectation is the exact set, not a member of it: a drift that
+        reddened two dimensions at once would not be evidence that the third is
+        watched.
+        """
+        drift = _identity_drift(cli_mod.validate_executor_id.__code__, _drifted_server_code(old, new))
+        assert drift == expected, f"drift {old!r} reddened {drift}, expected {expected}"
 
     @pytest.mark.parametrize("value,valid", CASES)
     def test_shared_case_table(self, value, valid):
