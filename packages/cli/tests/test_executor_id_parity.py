@@ -40,6 +40,13 @@ CASES = [
     ("a_b", False),  # underscore
     ("a.b", False),  # dot
     ("a b", False),  # space
+    # The $-anchor defect's own shapes (leg 5237, review finding 2): re.match + $
+    # matches BEFORE a trailing newline, so the anchor let these through while the
+    # pattern read as whole-string. fullmatch at both copies closes it; the
+    # non-trailing row was always refused and stays pinned against anchor-dropping
+    # "fixes".
+    ("ab\n", False),  # trailing newline — the defect's shape, one character
+    ("ab\nbeta7", False),  # newline not trailing — never the $ semantics
     ("", False),  # empty
 ]
 

@@ -46,7 +46,7 @@ def validate_executor_id(executor_id: str) -> str:
             f"Invalid executor_id: must be {EXECUTOR_ID_MIN_LENGTH}-{EXECUTOR_ID_MAX_LENGTH} characters, "
             f"got {len(executor_id)}"
         )
-    if not _EXECUTOR_ID_RE.match(executor_id):
+    if not _EXECUTOR_ID_RE.fullmatch(executor_id):
         raise ValueError(
             "Invalid executor_id: must be lowercase alphanumeric with "
             "optional hyphens, starting and ending with alphanumeric"
