@@ -1068,6 +1068,12 @@ async def admin_set_command_policy(
             },
         )
         db.commit()
+        # #921 E2: the heartbeat/register payload cache in routes/executors.py
+        # serves this row; a write here invalidates it so the next beat carries
+        # the new policy without waiting for the TTL backstop.
+        from .executors import invalidate_default_command_policy_cache
+
+        invalidate_default_command_policy_cache()
         return AdminSetCommandPolicyResponse(
             policy_name="default",
             preset=req.preset,
