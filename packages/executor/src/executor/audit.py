@@ -52,6 +52,15 @@ EVENT_TYPES = (
     # traffic was refused. Without it the trail carries one sole row, `command_executed`, and that
     # row says nothing about which of the two it was: nothing refused, or nothing knowable.
     "egress_log_unreadable",
+    # #919: Stage 2 (the definitive server-side masker) was attempted and could not
+    # run — server down, non-200, or a body this build could not use. The run kept
+    # the Stage-1 masked output (the fallback is better than none), but the trail must
+    # be able to say WHICH runs were filtered by which instrument: without this row a
+    # core outage or a TTL-reaped session is indistinguishable from a fully filtered
+    # run. Same "silence where the instrument could not run" class #805 closed on the
+    # egress face. The flag also rides the internal CommandResult; it does NOT ride the
+    # frozen relay wire (venya_contract's freeze policy).
+    "stage2_filter_failed",
     "token_revocation_failed",
     # #586: the relay accept gate refused a connection (revoked credential, or no
     # revocation answer this boot). Recorded because a silent refusal is invisible
