@@ -100,6 +100,13 @@ step_wheelhouse() {
         [ -n "$reqs" ] && printf '%s\n' "$reqs" >> "$work/buildreqs.txt"
     done
     sort -u "$work/buildreqs.txt" -o "$work/buildreqs.txt"
+    # uv resolves `editables` ALONGSIDE hatchling when it builds the workspace's
+    # directory entries (measured at the gate: the build-environment resolution
+    # names `hatchling`, `editables~=0.3` together, and editables is not among
+    # hatchling's base dependencies, so the sweep above skips it and uv's build
+    # environment then cannot find it under --no-index).
+    printf '%s\n' 'editables~=0.3' >> "$work/buildreqs.txt"
+    sort -u "$work/buildreqs.txt" -o "$work/buildreqs.txt"
     if [ -s "$work/buildreqs.txt" ]; then
         info "class 4: staging the workspace build backends: $(tr '\n' ' ' < "$work/buildreqs.txt")"
         # shellcheck disable=SC2086
