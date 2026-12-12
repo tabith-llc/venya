@@ -944,13 +944,23 @@ class SiemEmitter:
             # The ledger stores the JSON dict as Text (models.py serialize_fields); on the wire it
             # is an OBJECT again — the doc's field table says object, and json.loads is the inverse.
             wire_fields = json.loads(wire_fields) if wire_fields else None
-        line = serialize_event(
+        # #920 E1: serialize the canonical object ONCE. `serialize_event` is the
+        # SYSLOG FRAMING of `serialize_event_object` and nothing else, so the old
+        # shape ran the same json.dumps twice per row — once inside the framing and
+        # once again for the row's event_object — for bytes identical by construction.
+        # The row now carries the one string both framings share; the framed line is
+        # built from it directly, which is what `serialize_event` does internally.
+        event_object = serialize_event_object(
             event_id=row["id"],
             event_type=row["event_type"],
             user_id=row.get("user_id"),
             fields=wire_fields,
             timestamp=row["timestamp"],
+        )
+        line = frame_syslog_line(
             source_host=self._source_host,
+            timestamp=row["timestamp"],
+            event_object=event_object,
         )
         if len(self._buf) >= self._max:
             dropped = self._buf.popleft()
@@ -961,13 +971,7 @@ class SiemEmitter:
             SiemRow(
                 event_id=row["id"],
                 syslog_line=line,
-                event_object=serialize_event_object(
-                    event_id=row["id"],
-                    event_type=row["event_type"],
-                    user_id=row.get("user_id"),
-                    fields=wire_fields,
-                    timestamp=row["timestamp"],
-                ),
+                event_object=event_object,
             )
         )
         return line
