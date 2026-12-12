@@ -23,6 +23,8 @@ from core.iam.token_hash import hash_token
 def _mgr(rows):
     db = MagicMock()
     db.query.return_value.filter.return_value.first.side_effect = list(rows)
+    # #920 H6: the rotation claim succeeds — single-client scenario, rowcount 1.
+    db.query.return_value.filter.return_value.update.return_value = 1
     return db
 
 
