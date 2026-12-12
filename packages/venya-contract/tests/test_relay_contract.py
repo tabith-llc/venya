@@ -35,6 +35,19 @@ from venya_contract import (
 )
 
 
+def _envelope(secret_id: str, plaintext: bytes) -> str:
+    """The envelope the SHIPPED encoder produces: the same two expressions as
+    ``wrap_with_sentinel`` in ``server/routes/secrets.py`` and
+    ``executor/injector.py`` (proved byte-identical to both, over every padding
+    class, at leg 5279 before the gate landed)."""
+    import base64
+    import hashlib
+
+    hash_prefix = hashlib.sha256(secret_id.encode()).hexdigest()[:8]
+    encoded = base64.b64encode(plaintext).decode("ascii")
+    return f"[VENYA:{hash_prefix}]{encoded}[/VENYA]"
+
+
 def test_identity_server_and_executor_share_the_same_model_objects():
     """Server and executor must import THE SAME objects, not local copies."""
     import executor.relay_listener as rl
@@ -72,14 +85,66 @@ def test_request_forbids_extra_field():
 
 
 def test_secret_forbids_extra_field():
+    # The envelope is well-formed (#924 C3), so the extra field is the ONLY violation.
     with pytest.raises(ValidationError):
-        RelaySecret(secret_id=1, wrapped_value="v", extra="x")
+        RelaySecret(secret_id=1, wrapped_value=_envelope("1", b"v"), extra="x")
 
 
 def test_secret_rejects_non_integer_id():
     """secret_id is the Integer secrets PK — a str id is a wire-type error."""
+    # The envelope is well-formed, so the id type is the ONLY violation.
     with pytest.raises(ValidationError):
-        RelaySecret(secret_id="sec1", wrapped_value="v")  # type: ignore[arg-type]
+        RelaySecret(secret_id="sec1", wrapped_value=_envelope("7", b"x"))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        pytest.param("VENYA:abcdef01]c2VjcmV0[/VENYA]", id="missing-open-sentinel"),
+        pytest.param("[VENYA:abcdef01]c2VjcmV0", id="missing-close-sentinel"),
+        pytest.param("[VENYA:abcdef1]c2VjcmV0[/VENYA]", id="hash-seven-chars"),
+        pytest.param("[VENYA:abcdef012]c2VjcmV0[/VENYA]", id="hash-nine-chars"),
+        pytest.param("[VENYA:ABCDEF01]c2VjcmV0[/VENYA]", id="hash-uppercase"),
+        pytest.param("[VENYA:0000000g]c2VjcmV0[/VENYA]", id="hash-not-hex"),
+        pytest.param("[VENYA:abcdef01]c2Vj c2Vj[/VENYA]", id="junk-space-in-data"),
+        pytest.param("[VENYA:abcdef01]c2Vj#c2Vj[/VENYA]", id="junk-hash-in-data"),
+        pytest.param("[VENYA:abcdef01][VENYA:12345678]x[/VENYA]", id="nested-sentinel-junk"),
+        pytest.param("[VENYA:abcdef01]c2Vj===[/VENYA]", id="padding-three-equals"),
+        pytest.param("", id="empty-string"),
+        pytest.param(_envelope("7", b"x") + "\n", id="trailing-newline"),
+    ],
+)
+def test_secret_refuses_a_malformed_envelope_naming_the_field(bad):
+    """#924 C3 negative: a corrupted or hostile wrapped_value is refused at the
+    boundary — the field every consumer parses through — with the field named,
+    instead of riding the wire to fail deep in the engine's strip_sentinel().
+    Each shape here is one the shipped encoder cannot produce."""
+    with pytest.raises(ValidationError) as ei:
+        RelaySecret(secret_id=7, wrapped_value=bad)
+    assert any("wrapped_value" in err["loc"] for err in ei.value.errors()), ei.value.errors()
+
+
+@pytest.mark.parametrize("bad_id", [0, -1])
+def test_secret_refuses_a_non_positive_id_naming_the_field(bad_id):
+    """#924 C3 negative: the secrets PK is autoincrement and never 0 or negative;
+    a non-positive id is refused at the boundary with the field named."""
+    with pytest.raises(ValidationError) as ei:
+        RelaySecret(secret_id=bad_id, wrapped_value=_envelope("7", b"x"))
+    assert any("secret_id" in err["loc"] for err in ei.value.errors()), ei.value.errors()
+
+
+def test_a_well_formed_envelope_and_valid_id_parse_byte_identically():
+    """#924 C3 positive (the paired negative): the envelope the shipped encoder
+    produces, and a valid id, parse to the same bytes and round-trip — the gate
+    admits every well-formed value, so it cannot pass by refusing everything.
+    The empty-plaintext arm (empty base64 data) is included: the encoder
+    produces it and the boundary must accept it."""
+    for sid, plaintext in (("42", b"a real secret value"), ("7", b"")):
+        envelope = _envelope(sid, plaintext)
+        secret = RelaySecret(secret_id=int(sid), wrapped_value=envelope)
+        assert secret.wrapped_value == envelope
+        assert secret.secret_id == int(sid)
+        assert RelaySecret(**secret.model_dump()) == secret
 
 
 def test_response_round_trip():
@@ -88,14 +153,15 @@ def test_response_round_trip():
 
 
 def test_request_round_trip_with_secrets():
+    env = _envelope("1", b"wrapped")
     req = RelayRequest(
         session_id="s1",
         command=["echo", "hi"],
-        secrets=[RelaySecret(secret_id=1, wrapped_value="wrapped")],
+        secrets=[RelaySecret(secret_id=1, wrapped_value=env)],
     )
     parsed = RelayRequest(**req.model_dump())
     assert parsed == req
-    assert parsed.secrets[0].wrapped_value == "wrapped"
+    assert parsed.secrets[0].wrapped_value == env
 
 
 def test_request_secrets_default_empty():
@@ -194,7 +260,7 @@ def test_request_round_trip_with_env():
     req = RelayRequest(
         session_id="s1",
         command=["printenv", "TOKEN"],
-        secrets=[RelaySecret(secret_id=7, wrapped_value="w")],
+        secrets=[RelaySecret(secret_id=7, wrapped_value=_envelope("7", b"w"))],
         env=[
             RelayEnvVar(var_name="TOKEN", secret_id=7),
             RelayEnvVar(var_name="GIT_ASKPASS", literal_value=ASKPASS_HELPER_PATH),
