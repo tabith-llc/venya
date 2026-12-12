@@ -883,18 +883,19 @@ class Executor:
         # parent holds outside that set cannot reach it. The spawn is the
         # control, and the cloexec sweep above is the control for descriptors
         # the parent opens later. This block only reports what the parent's own
-        # table looks like against ``self.allowed_fds``, and the WARNING stays —
-        # that line is the only thing this block does, and without it the
-        # observation would be one nobody can see. Measured, with the paired
-        # control that proves the instrument is not blind, in
-        # test_fd_whitelist_posture_919.py.
+        # table looks like against ``allowed`` — the same set the sweep above
+        # uses, because two sets describing one spawn cannot disagree and still
+        # mean anything — and the WARNING stays — that line is the only thing
+        # this block does, and without it the observation would be one nobody
+        # can see. Measured, with the paired control that proves the instrument
+        # is not blind, in test_fd_whitelist_posture_919.py.
         open_fds = scan_open_fds()
         if open_fds is None:
             logger.warning(
                 "FD observation SKIPPED (indeterminate: unreadable /proc); " "cannot confirm clean",
             )
         else:
-            unexpected = verify_fd_whitelist(open_fds, self.allowed_fds)
+            unexpected = verify_fd_whitelist(open_fds, allowed)
             if unexpected:
                 logger.warning(
                     "FD observation after spawn (not a refusal): parent descriptors outside the allow-set: %s",
