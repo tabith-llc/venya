@@ -103,6 +103,70 @@ SSH_OPTS_WITH_VALUE: frozenset[str] = frozenset(
 )
 
 
+# Wrappers that carry the real command in a later token (#919). A trusted
+# interpreter is one token away from its payload, so the balanced-mode
+# trusted-paths check walks the chain and judges the INNER command; the
+# wrapper's own path is judged too, so the walk closes the bypass rather than
+# moving it. Maps wrapper name -> the flags that consume the next token.
+WRAPPER_OPTS_WITH_VALUE: dict[str, frozenset[str]] = {
+    "env": frozenset({"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}),
+    "nohup": frozenset(),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "timeout": frozenset({"-k", "--kill-after", "-s", "--signal"}),
+    "xargs": frozenset(
+        {
+            "-I",
+            "--replace",
+            "-n",
+            "--max-args",
+            "-P",
+            "--max-procs",
+            "-s",
+            "--max-chars",
+            "-L",
+            "--max-lines",
+            "-E",
+            "--eof",
+            "-d",
+            "--delimiter",
+        }
+    ),
+}
+
+# Shells whose ``-c`` argument is a command string to walk into.
+SHELL_WRAPPERS: frozenset[str] = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+
+# sudo/su keep their historical shape: the wrapper itself is not path-checked
+# (it is the operator's privilege boundary, not the command), the chain after
+# it is.
+SUDO_WRAPPERS: frozenset[str] = frozenset({"sudo", "su"})
+SUDO_OPTS_WITH_VALUE: frozenset[str] = frozenset(
+    {
+        "-u",
+        "--user",
+        "-g",
+        "--group",
+        "-C",
+        "-D",
+        "--chdir",
+        "-R",
+        "--root",
+        "-h",
+        "--host",
+        "-t",
+        "--type",
+    }
+)
+
+# ``timeout 30 <cmd>`` — the duration is an argument, not a command (#919).
+_TIMEOUT_DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
+_ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_SHELL_C_FLAG = re.compile(r"^-[^-]*c[a-zA-Z]*$")
+# Bounded so a crafted chain cannot spin the walk; past it the command is
+# refused, never assumed trusted.
+_MAX_WRAPPER_DEPTH = 8
+
+
 def _pattern_regex(pattern: str) -> str:
     r"""Build the word-boundary regex for one dangerous/custom pattern.
 
@@ -303,15 +367,104 @@ class CommandValidator:
 
     def _validate_balanced(self, command: str) -> tuple[bool, str]:
         """Balanced mode: trusted paths + dangerous pattern blocking."""
-        cmd_path = self._extract_command_path(command)
+        cmd_path, wrapped = self._extract_balanced_path(command)
         if not cmd_path:
             return False, "Cannot extract command path"
+        if self._in_trusted_paths(cmd_path):
+            return True, ""
+        # The refusal names where the judged path came from, so an operator
+        # can tell a wrapped payload from a bare untrusted command (#919).
+        channel = " (behind a wrapper)" if wrapped else ""
+        return False, f"Command not in trusted paths{channel}: {cmd_path!r}"
+
+    def _in_trusted_paths(self, path: str) -> bool:
+        """True when ``path`` sits under one of the policy's trusted paths."""
         for trusted_path in self.policy.trusted_paths:
             # Component-boundary compare (#318): exact match or a real
             # path-component prefix — "/usr/bin" must not trust "/usr/binfoo".
-            if cmd_path == trusted_path or cmd_path.startswith(trusted_path + os.sep):
-                return True, ""
-        return False, f"Command not in trusted paths: {cmd_path!r}"
+            if path == trusted_path or path.startswith(trusted_path + os.sep):
+                return True
+        return False
+
+    def _extract_balanced_path(self, command: str) -> tuple[str, bool]:
+        """The path the trusted-paths gate must judge, plus whether it was wrapped.
+
+        Walks past the wrappers that take a command in a later token (sudo/su,
+        env, nohup, nice, timeout, xargs, and ``sh -c`` forms) so one trusted
+        interpreter token cannot carry an untrusted payload past the gate (#919).
+        A wrapper's own path is judged as it is passed, so an untrusted wrapper
+        is still refused where it stands. An empty path — an untokenizable
+        command or a chain deeper than ``_MAX_WRAPPER_DEPTH`` — is a refusal.
+        """
+        try:
+            tokens = shlex.split(command)
+        except ValueError:
+            return "", False
+        wrapped = False
+        for _ in range(_MAX_WRAPPER_DEPTH + 1):
+            if not tokens:
+                return "", wrapped
+            base = os.path.basename(tokens[0])
+            if base in SHELL_WRAPPERS:
+                payload = self._shell_c_payload(tokens)
+                if payload is None:
+                    # No ``-c``: the script body is not in the command string,
+                    # so this stays the unchanged first-token ruling.
+                    return self._resolve_path(tokens[0]), wrapped
+                try:
+                    tokens = shlex.split(payload)
+                except ValueError:
+                    return "", wrapped
+                wrapped = True
+                continue
+            if base in SUDO_WRAPPERS:
+                opts = SUDO_OPTS_WITH_VALUE
+            elif base in WRAPPER_OPTS_WITH_VALUE:
+                opts = WRAPPER_OPTS_WITH_VALUE[base]
+            else:
+                return self._resolve_path(tokens[0]), wrapped
+            inner = self._skip_wrapper_options(tokens, base, opts)
+            if inner >= len(tokens):
+                if base in SUDO_WRAPPERS:
+                    return "", wrapped  # a bare sudo holds no command (refs #596)
+                return self._resolve_path(tokens[0]), wrapped
+            if base not in SUDO_WRAPPERS:
+                wrapper_path = self._resolve_path(tokens[0])
+                if not self._in_trusted_paths(wrapper_path):
+                    return wrapper_path, True
+            tokens = tokens[inner:]
+            wrapped = True
+        return "", wrapped
+
+    def _shell_c_payload(self, tokens: list[str]) -> str | None:
+        """The command string a ``sh -c`` form carries, or None without ``-c``."""
+        for i, token in enumerate(tokens[1:], start=1):
+            if _SHELL_C_FLAG.match(token):  # covers -c and the -lc forms
+                return tokens[i + 1] if i + 1 < len(tokens) else None
+        return None
+
+    def _skip_wrapper_options(self, tokens: list[str], base: str, opts: frozenset[str]) -> int:
+        """Index of the token that carries the wrapped command."""
+        i = 1
+        while i < len(tokens):
+            token = tokens[i]
+            if token in opts:
+                i += 2
+            elif token.startswith("-"):
+                i += 1
+            elif base == "timeout" and _TIMEOUT_DURATION.match(token):
+                i += 1  # the duration is an argument, not the command
+            elif base == "env" and _ENV_ASSIGNMENT.match(token):
+                i += 1  # VAR=value sets the environment, it is not a command
+            else:
+                break
+        return i
+
+    def _resolve_path(self, token: str) -> str:
+        """Normalise an absolute token, or resolve a bare name through PATH."""
+        if token.startswith("/"):
+            return os.path.normpath(token)
+        return shutil.which(token) or token
 
     def _extract_command_path(self, command: str) -> str:
         """Extract the base command path from a command string."""

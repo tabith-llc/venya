@@ -216,6 +216,82 @@ class TestSudoFlagTokenSkip:
         assert reason == ""
 
 
+class TestWrapperChain:
+    """#919: in balanced mode the trusted-paths gate is not bypassable by one
+    wrapper token. The walk judges the inner command of every wrapper that
+    takes a command in a later token (sudo/su, env, nohup, nice, timeout,
+    xargs, and the ``sh -c`` forms), and judges each wrapper's own path as it
+    passes it, so the chain closes the bypass instead of moving it."""
+
+    @pytest.fixture
+    def v(self):
+        return CommandValidator(policy=make_balanced_policy())
+
+    @pytest.mark.parametrize(
+        "command, inner",
+        [
+            # the review's bypass shape, with an untrusted payload
+            ("/usr/bin/env sh -c '/opt/evil/payload'", "'/opt/evil/payload'"),
+            ("env sh -c '/opt/evil/payload'", "'/opt/evil/payload'"),
+            ("/usr/bin/nohup /opt/evil/tool", "'/opt/evil/tool'"),
+            ("timeout 30 /opt/evil/tool", "'/opt/evil/tool'"),
+            ("nice -n 5 /opt/evil/tool", "'/opt/evil/tool'"),
+            ("xargs -0 /opt/evil/tool", "'/opt/evil/tool'"),
+            ("sudo /usr/bin/env sh -c '/opt/evil/payload'", "'/opt/evil/payload'"),
+            # a chain of trusted wrappers keeps the innermost ruling
+            (
+                "/usr/bin/env /usr/bin/nohup timeout 30 /opt/evil/tool",
+                "'/opt/evil/tool'",
+            ),
+            # an untrusted wrapper is refused where it stands, not walked past
+            ("/opt/evil/env /usr/bin/ls", "'/opt/evil/env'"),
+        ],
+    )
+    def test_untrusted_payload_refused(self, v, command, inner):
+        """Paired negative: the payload's path is what the gate rules on."""
+        valid, reason = v.validate(command)
+        assert valid is False
+        assert "not in trusted paths" in reason
+        assert inner in reason
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            # admission pairs — legitimate operator commands stay green
+            ("/usr/bin/env sh -c '/usr/bin/cat /etc/passwd'"),
+            ("env sh -c 'ls -la /tmp'"),
+            ("sudo -S /usr/bin/ls"),
+            ("su -S /usr/bin/ls"),
+            ("sudo /usr/bin/systemctl restart nginx"),
+            ("nohup /usr/bin/ls"),
+            ("timeout 30 /usr/bin/ls"),
+            ("nice -n 5 /usr/bin/top"),
+            ("env FOO=1 /usr/bin/printenv"),
+            ("xargs -0 /usr/bin/cat"),
+            ("/usr/bin/ls -la"),
+        ],
+    )
+    def test_trusted_chain_admitted(self, v, command):
+        valid, reason = v.validate(command)
+        assert valid is True, reason
+        assert reason == ""
+
+    def test_wrapper_depth_is_bounded(self, v):
+        """Paired negative: a chain past the bound is a refusal, never an
+        assumption of trust — the bound exists so the walk cannot spin."""
+        command = "env " * 12 + "/usr/bin/ls"
+        valid, reason = v.validate(command)
+        assert valid is False
+        assert "Cannot extract command path" in reason
+
+    def test_shell_without_c_keeps_its_first_token_ruling(self, v):
+        """``sh script.sh`` carries no command string to walk: the script body
+        is not in the command line, so the first-token ruling is unchanged."""
+        valid, reason = v.validate("/usr/bin/sh /opt/custom/script.sh")
+        assert valid is True
+        assert reason == ""
+
+
 class TestEmptyCommands:
     """Tests for empty and whitespace-only commands."""
 
