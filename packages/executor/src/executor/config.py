@@ -473,6 +473,19 @@ class ExecutorConfig(BaseSettings):
         description="Base FD number for injected secrets (unused for sbx)",
     )
 
+    # Execution-strategy selector (#53 option 2). Names the runtime the seam
+    # yields at create_executor. Default `sbx` until the microVM dogfood run
+    # lands; a value outside the supported set refuses at config load, so a
+    # misspelled knob is a named refusal and never a silent fallback.
+    strategy: str = Field(
+        default="sbx",
+        description=(
+            "Execution strategy the seam yields (create_executor). env "
+            "VENYA_EXECUTOR_STRATEGY or the `strategy` toml key. Default `sbx`; "
+            "a value the build does not support refuses at config load."
+        ),
+    )
+
     # Egress allowlist
     egress_allowlist_path: str = Field(
         default="/etc/venya/egress-allowlist.txt",
@@ -573,6 +586,23 @@ class ExecutorConfig(BaseSettings):
                 f"sandbox_memory_mb must be at most {vendor_max_mib} MiB — 75% of this machine's "
                 f"{host_total_mib} MiB (the sbx vendor maximum), got {self.sandbox_memory_mb} MiB"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _strategy_is_supported(self) -> ExecutorConfig:
+        """#53 option 2: the strategy knob names a runtime the build can yield. A value
+        outside the supported set refuses at config load — a misspelled or future knob is a
+        named refusal here, never a silent fallback to sbx at create time. The set is the
+        factory's own, so the config gate and the factory gate can never drift.
+
+        Imported lazily on purpose: config → strategies.factory → sbx_strategy →
+        egress_filter → sandbox_shape → config is a real import cycle, so the top-level
+        form would not load. Do not "simplify" this into a module-level import."""
+        from .strategies.factory import SUPPORTED_STRATEGIES
+
+        if self.strategy not in SUPPORTED_STRATEGIES:
+            supported = ", ".join(SUPPORTED_STRATEGIES)
+            raise ValueError(f"strategy must be one of: {supported}; got {self.strategy!r}")
         return self
 
     @classmethod
