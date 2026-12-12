@@ -485,10 +485,15 @@ class Fido2Manager:
         # never parsed clientDataJSON: ANY parseable attestationObject was
         # accepted for an issued challenge — no challenge match, no origin, no
         # type, no rpIdHash, no user-presence. finish_authentication has
-        # always verified its clientData; this mirrors that structure.
-        # DELIBERATE DIVERGENCE (user-ruled, documented): registration
-        # enforces a STRICTER RP context than authentication — origin is
-        # checked HERE; finish_authentication does not check origin.
+        # verified its clientData challenge since leg 1; this mirrors that
+        # structure.
+        # Origin history (amended, leg 5201): this comment once recorded a
+        # "DELIBERATE DIVERGENCE (user-ruled)" under which registration checked
+        # origin and finish_authentication did not. That divergence is RETIRED:
+        # the attestation design approval (courier-48) rules both sides check
+        # origin, and finish_authentication now does — see the origin block
+        # there. The superseding ruling is named in the leg's commit body per
+        # the design's own drift-prevention rule.
         client_data_json_b64 = None
         if isinstance(resp, dict):
             aar = resp.get("authenticatorAttestationResponse")
@@ -700,6 +705,21 @@ class Fido2Manager:
         stored_challenge = stored.data.get("raw_challenge", b"")
         if challenge_bytes != stored_challenge:
             raise WebAuthnError("Challenge mismatch: assertion does not answer the issued challenge")
+
+        # Origin + type on the assertion side (design §2.1, leg 5191 finding,
+        # leg 5201): the clientData challenge was checked above but the
+        # presenting origin was not, so an assertion captured from a foreign
+        # origin rode the challenge binding alone. Both sides now check the
+        # same RP context — the origin check inside finish_registration is the
+        # stricter sibling this mirrors. Fires under BOTH
+        # attestation postures: this is RP context, not vendor evidence.
+        # (The registration-side origin check in finish_registration is the
+        # sibling this mirrors — same message, same channel.)
+        if client_data.get("type") != "webauthn.get":
+            raise WebAuthnError("Wrong clientData type: expected webauthn.get")
+        expected_origin = f"https://{self.rp_id}"
+        if client_data.get("origin") != expected_origin:
+            raise WebAuthnError("Origin mismatch: clientData origin is not this RP")
 
         # Parse authenticator data
         from fido2.webauthn import AuthenticatorData

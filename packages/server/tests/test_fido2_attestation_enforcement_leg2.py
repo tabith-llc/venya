@@ -54,6 +54,7 @@ from server.fido2.attestation_policy import (
     CHANNEL_AAGUID_NOT_ALLOWED,
     CHANNEL_FMT_NONE,
     CHANNEL_INVALID_ATTESTATION,
+    CHANNEL_NO_PINNED_ROOTS,
     CHANNEL_UNTRUSTED_ROOT,
     AttestationPolicy,
     AttestationPolicyError,
@@ -297,11 +298,22 @@ class TestStrictGovernsByTheList:
         assert CHANNEL_INVALID_ATTESTATION in str(caught.value), str(caught.value)
 
     def test_an_empty_set_refuses_everything_instead_of_passing_silently(self, tmp_path, vendor_a):
-        """The ruled loud refusal: strict with no vetted model refuses, and says so."""
+        """The ruled loud refusal (N10): strict with no pinned roots refuses, and says so
+        under the LOADER's own channel — a wiring state, not a verdict about the key."""
         manager = _manager(tmp_path, attestation_posture="strict")
         with pytest.raises(WebAuthnError) as caught:
             _enroll(manager, vendor_a)
-        assert CHANNEL_AAGUID_NOT_ALLOWED in str(caught.value), str(caught.value)
+        assert CHANNEL_NO_PINNED_ROOTS in str(caught.value), str(caught.value)
+
+    def test_allowlisted_aaguids_without_roots_still_refuse_under_the_loader_channel(self, tmp_path, vendor_a):
+        """N10's discriminating half: a vetted AAGUID does not substitute for a pinned
+        root. The refusal must name the missing trust decision, not the model."""
+        trust = _trust_dir(tmp_path, aaguids=[canonical_aaguid(AAGUID_VETTED)], roots=[])
+        manager = _manager(tmp_path / "noroots", attestation_posture="strict", attestation_trust_dir=trust)
+        with pytest.raises(WebAuthnError) as caught:
+            _enroll(manager, vendor_a)
+        assert CHANNEL_NO_PINNED_ROOTS in str(caught.value), str(caught.value)
+        assert CHANNEL_AAGUID_NOT_ALLOWED not in str(caught.value), str(caught.value)
 
     def test_a_refused_enrollment_leaves_no_credential_behind(self, tmp_path, vendor_b):
         """The refusal sits before the store, so a refused key cannot half-enroll."""

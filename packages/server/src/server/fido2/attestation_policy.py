@@ -60,6 +60,11 @@ CHANNEL_FMT_UNSUPPORTED = "fmt_unsupported"
 CHANNEL_AAGUID_NOT_ALLOWED = "aaguid_not_allowed"
 CHANNEL_UNTRUSTED_ROOT = "untrusted_root"
 CHANNEL_INVALID_ATTESTATION = "invalid_attestation"
+#: The loader's own channel (N10, verdict condition on the design): under strict
+#: a trust set with zero parseable pinned roots is a wiring state, not a verdict
+#: about the key — every enrollment is refused under THIS name, so the cell that
+#: catches a broken roots wiring cannot pass unnoticed wearing a key's name.
+CHANNEL_NO_PINNED_ROOTS = "no_pinned_roots"
 
 AAGUID_FILE = "aaguids.txt"
 ROOTS_SUBDIR = "roots"
@@ -216,6 +221,15 @@ class AttestationPolicy:
             # A stripped or unasked statement carries no vendor evidence to check.
             return CHANNEL_FMT_NONE
         trust = self.trust()
+        if not trust.roots:
+            # N10, fail-closed: zero parseable pinned roots across the bundled and
+            # operator directories is not "no opinion about this key" — it is the
+            # trust decision itself missing. Refuse every enrollment loudly under
+            # its own channel, never a silent open and never a partial verdict.
+            # An unreadable file never reaches here: it stopped the boot in
+            # trust() already. This is the one cell a broken roots wiring would
+            # otherwise pass unnoticed.
+            return CHANNEL_NO_PINNED_ROOTS
         if canonical_aaguid(aaguid) not in trust.aaguids:
             return CHANNEL_AAGUID_NOT_ALLOWED
         try:

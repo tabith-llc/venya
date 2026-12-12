@@ -201,12 +201,21 @@ roots its certificate chains to. Both halves are data files (`aaguids.txt` and
 `roots/*.pem`), read from the package's own `attestation_roots/` directory and from
 the directory `VENYA_FIDO2__ATTESTATION_TRUST_DIR` names, which ADDS to the bundle
 and never replaces it. A refusal names its channel — `fmt_none`, `fmt_unsupported`,
-`aaguid_not_allowed`, `untrusted_root` or `invalid_attestation` — and changes nothing
+`aaguid_not_allowed`, `untrusted_root`, `invalid_attestation` or `no_pinned_roots`
+(the last is the fail-closed loader's own: strict with zero parseable pinned roots
+refuses every enrollment under that name, never a silent open) — and changes nothing
 about a credential that is already enrolled. The bundled set ships empty until a root
 is intaken by the rule in that directory's README, so a deployment that turns strict
 on without pinning anything refuses every enrollment loudly rather than passing it.
 An unreadable trust file stops startup naming the file. The FIDO metadata service is
 never dialed: roots arrive as files an operator pins.
+
+**Corpus bias, one honest sentence:** under `open` the fleet's measured AAGUID corpus
+(what a `strict` allowlist is grown from) accrues only from **CLI** enrollments — a
+browser strips the attestation per spec, so a browser-heavy fleet's corpus can read a
+Yubico model as absent when it is merely unrecorded. Absence from the corpus is not
+evidence of "not Yubico"; widen the allowlist from a recorded CLI registration or an
+intaken root, never from a model's silence.
 
 `executor_enrollment.require_token` defaults to **true** (landed at `f1a6486`,
 2026-09-20; the pre-GitLab ticket slug was `executor-rotation-require-token-400`,
