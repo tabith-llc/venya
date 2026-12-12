@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from .encryption import KEK_SIZE, derive_kek
+from .rate_limiter import RateLimiter
 from .secure_memory import KekCache
 
 
@@ -388,6 +389,12 @@ class Backend:
         # One owner, one buffer. Pinning is attempted here and reported; the
         # outcome never decides whether the core starts.
         self._kek_cache = KekCache(KEK_SIZE)
+        # The configured-lockout slot, the same shape the factory keeps
+        # (CoreFactory._rate_limiter): None means nothing is configured and
+        # get_core() answers the default floor. The factory fills this when it
+        # builds a backend, so every construction path honours one policy
+        # (#920 H5).
+        self._rate_limiter: RateLimiter | None = None
         intake = config.kek
         if intake is not None:
             self._kek_cache.populate(intake)
@@ -586,7 +593,6 @@ class Backend:
             Configured Core instance.
         """
         from .core import Core
-        from .rate_limiter import RateLimiter
 
         if passphrase is not None:
             self.bootstrap_kek(passphrase.encode("utf-8"))
@@ -597,7 +603,9 @@ class Backend:
 
         return Core(
             backend=self,
-            rate_limiter=RateLimiter(),
+            # Configured params win when something is configured; the default
+            # remains ONLY when nothing is — a floor, not an override (#920 H5).
+            rate_limiter=self._rate_limiter or RateLimiter(),
             kek=self._kek_cache,
         )
 
