@@ -337,8 +337,13 @@ at build time).
 
 With all doors set and the tarballs local (`VENYA_TARBALL=file://...` +
 `VENYA_TARBALL_SHA256`), the core and executor installers make zero outbound
-connections. The MANIFEST names every version the build resolved; `verify`
-re-checks the whole bundle by sha256 and names the class of any hole.
+connections. Place the bundle where the `venya` user can TRAVERSE it — a
+directory under a 750 home (the usual `/home/<user>` shape) blocks the venv
+step, which runs uv as venya and reads the wheelhouse path itself (measured:
+os error 13 on `--find-links`). `/tmp` or `/opt` are fine; a home-directory
+bundle needs the home made traversable first. The MANIFEST names every version
+the build resolved; `verify` re-checks the whole bundle by sha256 and names
+the class of any hole.
 EOF
     info "README written"
 }
