@@ -117,7 +117,11 @@ def _version_tuple(reported: str | None) -> tuple | None:
     """
     if not reported:
         return None
-    m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:([a-z]+)(\d+))?$", reported.strip())
+    # #922 #17: fullmatch, not match-with-$ — the $ anchor matches before a trailing
+    # newline; the input is strip()ped above, so the anchor is dead at this face
+    # today, and fullmatch pins the contract structurally so a future caller cannot
+    # hand it a trailing-newline group. The cli copy carries the same pin.
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:([a-z]+)(\d+))?", reported.strip())
     if not m:
         return None
     pre_kind = m.group(4)
