@@ -53,6 +53,8 @@ from core.iam.models import (
     AgentCredential,
     AuditEvent,
     Base,
+    ExecutionSession,
+    Executor,
     Role,
     RoleMember,
     Session,
@@ -908,6 +910,112 @@ def test_renewal_touches_only_its_own_agent():
         assert fresh_b.superseded_at is None
         fresh_a = db.query(AgentCredential).filter(AgentCredential.id == cred_a.id).one()
         assert fresh_a.superseded_at is not None
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_cross_owner_agents_are_refused_in_both_directions():
+    """AC-B (cross-owner): two grantors, two agents — one agent's scope never exceeds its
+    grantor's, and a second owner's agent never reaches the first owner's work. The agent
+    acts as its grantor by construction (the middleware identifies the credential with the
+    GRANTOR's user_id, routes/executors.py's ownership checks then bind every act to that
+    user), so the cross-owner refusal lands at the relay door's ownership check — the ruled
+    sentence pinned in test_pb367_door_side_refusal_367.py — in BOTH directions, while each
+    agent's OWN act is admitted at the same door face (the refusals are not a blanket deny).
+
+    The refusal is the route's scoping refusal, NOT the C-1 admission family: the door
+    composes grant standing and credential usability, and cross-owner reach is cut upstream
+    of it by the derived identity. The closed reason vocabulary is untouched here — this
+    cell adds no reason and no label, and asserts the admission family stays silent.
+    """
+    db, engine = _session()
+    try:
+        # Grantor 1 with its agent and credential (the planted shape), grantor 2 planted
+        # through the parameterised grantor helper, with a second agent and credential
+        # anchored to grantor 2's own session.
+        _, _session_1, _agent_1, _cred_1 = _plant(db)
+        _, session_2 = _plant_grantor(db, user_id="grantor-2")
+        now = datetime.now(UTC)
+        agent_2 = Agent(
+            agent_id="b" * 32,
+            agent_name="second-owner-agent",
+            grantor_user_id="grantor-2",
+            keypair_fingerprint="e" * 64,
+            posture_class="plain-disk",
+            created_at=now - timedelta(hours=2),
+            attestation_challenge="challenge-nonce-743-b",
+            anchor_session_id=session_2.id,
+            anchor_token_jti="jti-grantor-2",
+            anchor_session_expires_at=_as_utc(session_2.expires_at),
+            attestation_verified=True,
+            attested_at=now - timedelta(hours=1),
+        )
+        db.add(agent_2)
+        db.flush()
+        cred_2 = AgentCredential(
+            agent_pk=agent_2.id,
+            token_hash=hash_token("agent-token-743-b"),
+            issued_at=now - timedelta(minutes=10),
+            expires_at=now + timedelta(hours=2),
+            owning_session_id=session_2.id,
+            owning_token_jti="jti-grantor-2",
+        )
+        db.add(cred_2)
+        # The executor the sessions name (the ownership check reads no executor row —
+        # this satisfies the foreign key and nothing more). Its own commit: the
+        # foreign-key parent must stand before the session rows flush.
+        db.add(Executor(id="exec-1", hostname="exec-1.test"))
+        db.commit()
+        # One work-session per grantor — the acts the two agents reach for.
+        db.add(
+            ExecutionSession(
+                id="sess-owner-1",
+                user_id="grantor-1",
+                executor_id="exec-1",
+                command="",
+                created_at=now,
+                expires_at=now + timedelta(minutes=10),
+            )
+        )
+        db.add(
+            ExecutionSession(
+                id="sess-owner-2",
+                user_id="grantor-2",
+                executor_id="exec-1",
+                command="",
+                created_at=now,
+                expires_at=now + timedelta(minutes=10),
+            )
+        )
+        db.commit()
+
+        client = _door_app(db)
+        # The positive controls: each agent's OWN act is admitted at the door.
+        assert _bearer(client, "agent-token-743").post("/api/v1/probe-c1").status_code == 200
+        assert _bearer(client, "agent-token-743-b").post("/api/v1/probe-c1").status_code == 200
+
+        # Direction A: agent-2's credential (grantor-2) reaches for grantor-1's session.
+        resp_a = _bearer(client, "agent-token-743-b").post(
+            "/api/v1/executors/exec-1/execute",
+            json={"session_id": "sess-owner-1", "command": ["echo", "hello"]},
+        )
+        assert resp_a.status_code == 403, (resp_a.status_code, resp_a.text)
+        assert resp_a.json()["detail"] == "Session does not belong to user"
+
+        # Direction B: the mirror — agent-1's credential (grantor-1) reaches for
+        # grantor-2's session.
+        resp_b = _bearer(client, "agent-token-743").post(
+            "/api/v1/executors/exec-1/execute",
+            json={"session_id": "sess-owner-2", "command": ["echo", "hello"]},
+        )
+        assert resp_b.status_code == 403, (resp_b.status_code, resp_b.text)
+        assert resp_b.json()["detail"] == "Session does not belong to user"
+
+        # The door family stayed silent: neither the admitted own-acts nor the refused
+        # cross-owner acts wrote an admission refusal row — the scoping refusal is the
+        # route's, and the closed vocabulary was not widened to make this cell pass.
+        assert _refusal_rows(db) == []
     finally:
         db.close()
         engine.dispose()
