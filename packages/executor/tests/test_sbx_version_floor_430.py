@@ -126,6 +126,7 @@ class TestDaemonStartGuardWiring:
         from executor.config import CertificateRotationConfig, ExecutorConfig, MtlsConfig
 
         return ExecutorConfig(
+            strategy="sbx",  # the boot probes are the SELECTED strategy's (cell B5); these cells are the sbx face
             server_url="https://test-server.local",
             executor_id="test-executor",
             mtls=MtlsConfig(
