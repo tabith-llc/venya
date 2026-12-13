@@ -68,12 +68,12 @@ from .key_passphrase import (
     ssl_password_callback,
 )
 from .relay_listener import REFUSE_NO_ANSWER, RelayListener
+from .strategies.factory import create_strategy
 from .strategies.sbx_strategy import (
     ENV_DIR_PREFIX,
     SECRET_TMPFS_BASE,
     SESSION_DIR_PREFIX,
     SbxRuntimeExposureError,
-    SbxStrategy,
     SbxVersionError,
     reap_orphan_sandboxes,
     require_runtime_isolated_sandbox,
@@ -1954,7 +1954,14 @@ class ExecutorDaemon:
         Returns:
             Configured Executor instance with HTTP client for server API calls.
         """
-        strategy = SbxStrategy(
+        # #53 option 2: the strategy knob is honoured through the factory — the
+        # dormant selector is no longer bypassed at the one live call site. The
+        # config load already refused a knob the build does not support, so this
+        # factory call cannot silently fall back; a concrete class is never
+        # constructed directly here again.
+        strategy = create_strategy(
+            self.config.strategy,
+            secret_base_fd=self.config.secret_base_fd,
             dns_resolver=self.config.dns_resolver,
             egress_allowlist_path=self.config.egress_allowlist_path,
             sandbox_memory_mb=self.config.sandbox_memory_mb,
