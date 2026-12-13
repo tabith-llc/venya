@@ -31,14 +31,34 @@
 # Usage:
 #   scripts/build-airgap-bundle.sh build <ref> <outdir>
 #   scripts/build-airgap-bundle.sh verify <outdir>
+#   scripts/build-airgap-bundle.sh selftest
 #
 # Env knobs (all optional): VENYA_BUNDLE_UV_VERSION (pin the uv fetch),
 # VENYA_BUNDLE_RUST_TOOLCHAIN (default 1.100.0 — the toolchain that builds the
 # filter extension at this face), VENYA_BUNDLE_PYTHON (default 3.14),
 # VENYA_BUNDLE_QEMU_DEB_DIR (a directory of QEMU debs to fold into the named
-# slot — leg 5189's artifact; absent means the slot ships empty).
+# slot — leg 5189's artifact; absent means the slot ships empty),
+# VENYA_BUNDLE_GUEST_KERNEL_URI (the archive URL the distro's own index states
+# for the pinned guest kernel deb — leg 5365's artifact; REQUIRED for the guest
+# bundle class, which refuses by name without it rather than guessing a pool
+# path).
+#
+# The guest bundle class (#53, cell B6) stages the microVM guest as one named
+# class under guest-bundle/: vmlinuz, rootfs.cpio.gz, initramfs.cpio.gz and the
+# two pins records the install side re-verifies against. Its userspace is a
+# BUILD-HOST fetch act, the shape classes 2/3/5 already use: the closure is
+# resolved with apt-get --print-uris against an empty status file, downloaded,
+# and every sha256 compared against the COMMITTED record
+# scripts/guest-rootfs-pins.txt. The debs themselves are never committed; the
+# pins record is text, and a deb whose bytes do not match the record is refused
+# BY NAME — the record is the fetch-time proof carried forward (R1/R2).
 
 set -euo pipefail
+
+# This checkout's own root — where the committed pins records live. The product
+# tree the build reads is still the ref's archive ($src); the records are inputs
+# to the build, not products of it.
+REPO_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 CORE_PKGS=(curl sudo nginx postgresql)
 EXECUTOR_PKGS=(curl sudo build-essential sshpass)
@@ -154,6 +174,129 @@ step_debs() {
 # VENYA_BUNDLE_QEMU_DEB_DIR) lands in debs-qemu/ AND is folded into the flat
 # debs/ set, so the installer's existing dpkg path serves it with no door
 # change; an empty slot ships with its README naming the owner.
+# ---------------------------------------------------------------------------
+# The guest bundle class (#53, cell B6). Three artifacts and the two pin
+# records, staged as one named class. The userspace closure is fetched here —
+# the build host may fetch, the gap binds the install side — and checked
+# against the committed pins record; the kernel arrives through
+# fetch-guest-kernel.sh, which verifies the pin on arrival; the two images are
+# built by the builders that own them. Nothing here invents an input: a deb the
+# archive no longer carries, or one whose bytes disagree with the record, is a
+# named refusal.
+# ---------------------------------------------------------------------------
+GUEST_ROOTFS_PINS="$REPO_ROOT/scripts/guest-rootfs-pins.txt"
+
+# The floor the rootfs builder refuses without. Duplicated here on purpose —
+# that file is not this leg's to edit — and the duplication is guarded, not
+# trusted: build-guest-rootfs.sh runs its own floor check during build, so a
+# list that drifts fails the build by name rather than shipping a thin rootfs.
+GUEST_FLOOR_PKGS="ca-certificates coreutils curl dash git openssh-client"
+
+# The name the bytes arrive under is the URL's last segment, percent-DECODED:
+# the archive serves `libzstd1_1.5.7%2bdfsg-…` while the pins record and the
+# rootfs builder both speak the real name `libzstd1_1.5.7+dfsg-…`. Decoding here
+# is what makes the two faces one face.
+url_tail_decode() {
+    printf '%b' "$(printf '%s' "$1" | sed 's/%\([0-9A-Fa-f]\{2\}\)/\\x\1/g')"
+}
+
+# The closure check, on its own so the selftest can drive it with synthetic debs
+# and no network: every pinned deb present with the recorded bytes, and nothing
+# on disk outside the record. Both directions name the file.
+verify_closure_pins() {
+    local debdir=$1 record=$2 got=0
+    [ -f "$record" ] || die "guest bundle: the pins record does not exist: $record"
+    [ -s "$record" ] || die "guest bundle: the pins record is empty: $record"
+    local pin_file pin_version pin_sha actual missing=0 fn
+    while read -r pin_file pin_version pin_sha; do
+        [ -n "$pin_file" ] || continue
+        if [ ! -f "$debdir/$pin_file" ]; then
+            info "guest bundle: NO ARTIFACT for a pinned deb: $pin_file"
+            missing=1
+            continue
+        fi
+        actual=$(sha256sum "$debdir/$pin_file" | cut -d' ' -f1)
+        if [ "$actual" != "$pin_sha" ]; then
+            die "guest bundle: $pin_file does not match the pins record (recorded $pin_sha, fetched $actual) — the archive has moved or the bytes are not the distro's"
+        fi
+        got=$((got + 1))
+    done < "$record"
+    [ "$missing" -eq 0 ] || die "guest bundle: the closure is incomplete — pinned debs above were not fetched"
+    [ "$got" -gt 0 ] || die "guest bundle: the pins record yielded zero debs"
+    for fn in "$debdir"/*.deb; do
+        [ -e "$fn" ] || continue
+        want=$(basename "$fn")
+        grep -q "^$want " "$record" \
+            || die "guest bundle: $want is on disk but the pins record does not name it — an unrecorded byte would ride the bundle"
+    done
+    info "guest bundle: $got deb(s) verified against $(wc -l < "$record") pins"
+}
+
+step_guest_bundle() {
+    local src="$1" out="$2" work="$3"
+    info "guest bundle: staging the microVM guest (vmlinuz + rootfs + initramfs)"
+
+    [ -f "$GUEST_ROOTFS_PINS" ] || die "guest bundle: the pins record is absent: $GUEST_ROOTFS_PINS"
+    [ -s "$GUEST_ROOTFS_PINS" ] || die "guest bundle: the pins record is empty: $GUEST_ROOTFS_PINS"
+    [ -n "${VENYA_BUNDLE_GUEST_KERNEL_URI:-}" ] \
+        || die "guest bundle: VENYA_BUNDLE_GUEST_KERNEL_URI is not set — the archive URL the distro's index states for the pinned kernel deb; this class refuses rather than guessing a pool path"
+
+    # (1) The userspace closure: resolve, download, and verify every byte
+    # against the committed record. The record's filename is the POOL's
+    # basename — the name the bytes arrive under; apt's own Filename field
+    # carries the epoch ("git_1:2.53…"), which is a relation name, not a file.
+    local debdir="$work/guest-debs"
+    mkdir -p "$debdir"
+    local uris="$work/guest-uris.txt"
+    apt-get install --print-uris --no-install-recommends --yes \
+        -o "Dir::State::status=$work/empty.status" $GUEST_FLOOR_PKGS 2>/dev/null \
+        | grep "^'" > "$uris" || true
+    [ -s "$uris" ] || die "guest bundle: the closure resolved to zero URIs — package lists stale, or the floor names a package this distro does not carry"
+    local url fn got=0
+    local want have
+    while IFS= read -r line; do
+        url=${line#\'}; url=${url%%\'*}
+        fn=$(url_tail_decode "$(basename "${url%%\?*}")")
+        timeout 300 curl -fsS -o "$debdir/$fn" "$url" \
+            || die "guest bundle: the fetch of $fn did not complete"
+    done < "$uris"
+
+    # Every pinned deb must be on disk with the recorded bytes, and nothing on
+    # disk may be outside the record. Both directions name the file.
+    verify_closure_pins "$debdir" "$GUEST_ROOTFS_PINS"
+
+    # (2) The kernel: fetch (verified against its own pin on arrival), then
+    # extract the image the bundle carries.
+    local kerndir="$work/guest-kernel"
+    bash "$src/scripts/fetch-guest-kernel.sh" fetch "$kerndir" "$VENYA_BUNDLE_GUEST_KERNEL_URI" \
+        || die "guest bundle: the pinned kernel deb could not be fetched and verified"
+    mkdir -p "$out/guest-bundle"
+    bash "$src/scripts/fetch-guest-kernel.sh" extract "$kerndir" "$out/guest-bundle/vmlinuz" \
+        || die "guest bundle: the vmlinuz could not be extracted from the verified kernel deb"
+    [ -s "$out/guest-bundle/vmlinuz" ] || die "guest bundle: the extracted vmlinuz is empty"
+
+    # (3) The two images, by the builders that own them. Each refuses its own
+    # holes by name: the rootfs builder for a missing or mismatched package, the
+    # bundle builder for a rootfs with no agent in it.
+    bash "$src/scripts/build-guest-rootfs.sh" build "$work/guest-rootfs" \
+        --packages "$debdir" --pins "$GUEST_ROOTFS_PINS" > /dev/null \
+        || die "guest bundle: the rootfs build was refused — see the refusal above"
+    [ -s "$work/guest-rootfs/rootfs.cpio.gz" ] || die "guest bundle: the rootfs build produced no image"
+    install -m 0644 "$work/guest-rootfs/rootfs.cpio.gz" "$out/guest-bundle/rootfs.cpio.gz"
+
+    bash "$src/scripts/build-microvm-bundle.sh" build "$work/guest-initramfs" > /dev/null \
+        || die "guest bundle: the initramfs build was refused — see the refusal above"
+    [ -s "$work/guest-initramfs/initramfs.cpio.gz" ] || die "guest bundle: the initramfs build produced no image"
+    install -m 0644 "$work/guest-initramfs/initramfs.cpio.gz" "$out/guest-bundle/initramfs.cpio.gz"
+
+    # (4) The pin records ride the bundle: the install side re-verifies what it
+    # was given against the record the build was held to.
+    install -m 0644 "$GUEST_ROOTFS_PINS" "$out/guest-bundle/guest-rootfs-pins.txt"
+    install -m 0644 "$REPO_ROOT/scripts/guest-kernel-pin.txt" "$out/guest-bundle/guest-kernel-pin.txt"
+
+    info "guest bundle: vmlinuz + rootfs.cpio.gz + initramfs.cpio.gz + 2 pin records staged"
+}
+
 step_qemu_slot() {
     local out="$1"
     mkdir -p "$out/debs-qemu"
@@ -329,6 +472,8 @@ write_manifest() {
         printf 'class5_rust_toolchain=%s\n' "$(grep -o 'default_toolchain = "[^"]*"' "$out/rust/rustup/settings.toml" 2>/dev/null | cut -d'"' -f2 || echo "$RUST_TOOLCHAIN_PIN")"
         printf 'class5_vendor_dirs=%s\n' "$(ls "$out/rust/vendor" | wc -l)"
         printf 'qemu_slot_deb_count=%s\n' "$(ls "$out/debs-qemu" 2>/dev/null | grep -c '\.deb$' || true)"
+        printf 'guest_bundle_kernel_pin=%s\n' "$(grep -v '^#' "$out/guest-bundle/guest-kernel-pin.txt" 2>/dev/null | head -1)"
+        printf 'guest_bundle_rootfs_pins=%s\n' "$(wc -l < "$out/guest-bundle/guest-rootfs-pins.txt" 2>/dev/null || echo 0)"
         printf 'tarball_core_sha256=%s\n' "$(sha256sum "$out/venya-core-install.tar.gz" | cut -d' ' -f1)"
         printf 'tarball_executor_sha256=%s\n' "$(sha256sum "$out/venya-executor-install.tar.gz" | cut -d' ' -f1)"
         printf '\n[files]\n'
@@ -358,6 +503,7 @@ at build time).
 | `wheelhouse/` | 4 — pinned wheels | `VENYA_WHEELHOUSE_DIR=<bundle>/wheelhouse` |
 | `rust/rustup` + `rust/cargo-home` | 5 — Rust toolchain | `VENYA_RUST_HOME_DIR=<bundle>/rust` |
 | `rust/vendor` + `rust/cargo-config.toml` | 5 — crates, offline build | `VENYA_CARGO_VENDOR_DIR=<bundle>/rust/vendor` |
+| `guest-bundle/` | the microVM guest (#53, B6): vmlinuz, rootfs, initramfs, pin records | `VENYA_GUEST_BUNDLE_DIR=<bundle>/guest-bundle` |
 | `install-*.sh` + `venya-common.sh` (+ sidecar) | the serving set | run directly from beside the tarballs |
 
 With all doors set and the tarballs local (`VENYA_TARBALL=file://...` +
@@ -377,11 +523,21 @@ EOF
 # verify — the bundle's own paired negative: a missing class, an altered file,
 # or an empty directory is refused, naming the class.
 # ---------------------------------------------------------------------------
+# The bundle's byte check, on its own so the selftest can drive it with a
+# one-file bundle: every file the MANIFEST names is re-hashed, and a member whose
+# bytes moved is refused with the file name sha256sum itself prints.
+verify_manifest_files() {
+    local out=$1
+    [ -f "$out/MANIFEST" ] || die "verify: no MANIFEST in $out — this is not a built bundle"
+    ( cd "$out" && sed -n '/^\[files\]/,$p' MANIFEST | tail -n +2 | sha256sum -c --quiet ) \
+        || die "verify: sha256 mismatch — a file was altered or truncated (see sha256sum -c above)"
+}
+
 cmd_verify() {
     local out="$1"
     [ -f "$out/MANIFEST" ] || die "verify: no MANIFEST in $out — this is not a built bundle"
     local classdir
-    for classdir in debs wheelhouse uv python rust/rustup rust/cargo-home/bin rust/vendor; do
+    for classdir in debs wheelhouse uv python rust/rustup rust/cargo-home/bin rust/vendor guest-bundle; do
         [ -d "$out/$classdir" ] || die "verify: MISSING CLASS — $classdir is absent"
     done
     local n_scripts
@@ -399,9 +555,126 @@ cmd_verify() {
     find "$out/python" -maxdepth 1 -type d -name 'cpython-*' | grep -q . \
         || die "verify: MISSING CLASS — python/ holds no cpython tree"
     ls "$out/rust/vendor" | grep -q . || die "verify: MISSING CLASS — rust/vendor is empty"
-    ( cd "$out" && sed -n '/^\[files\]/,$p' MANIFEST | tail -n +2 | sha256sum -c --quiet ) \
-        || die "verify: sha256 mismatch — a file was altered or truncated (see sha256sum -c above)"
+    # The guest bundle class (#53, B6). Each piece is named on its own line, so
+    # a hole says WHICH artifact went missing rather than only that a class did.
+    local piece
+    for piece in vmlinuz rootfs.cpio.gz initramfs.cpio.gz guest-rootfs-pins.txt guest-kernel-pin.txt; do
+        [ -s "$out/guest-bundle/$piece" ] \
+            || die "verify: MISSING CLASS — guest-bundle/$piece is absent or empty"
+    done
+    verify_manifest_files "$out"
     info "verify: bundle at $out is complete — every class present, every sha256 matches"
+}
+
+# ---------------------------------------------------------------------------
+# selftest — the class's own paired negatives, offline. No network, no guest:
+# synthetic debs stand in for the closure, so every refusal below is a check the
+# suite has actually seen fail. A check nobody has seen fail is a check nobody
+# has measured.
+# ---------------------------------------------------------------------------
+selftest() {
+    local scratch
+    scratch=$(mktemp -d)
+    # shellcheck disable=SC2064  # expand now: the trap must name THIS scratch dir
+    trap "rm -rf '$scratch'" EXIT
+
+    local stage="$scratch/stage/payload"
+    mkdir -p "$stage/DEBIAN"
+    printf 'Package: payload\nVersion: 1-1\nArchitecture: all\nMaintainer: Tabith LLC <info@tabith.com>\nDescription: synthetic closure member for the selftest\n' > "$stage/DEBIAN/control"
+    echo payload > "$stage/payload"
+    mkdir -p "$scratch/debs"
+    dpkg-deb --build --root-owner-group "$stage" "$scratch/debs/payload_1-1_all.deb" > /dev/null
+
+    local record="$scratch/pins.txt"
+    printf 'payload_1-1_all.deb 1-1 %s\n' "$(sha256sum "$scratch/debs/payload_1-1_all.deb" | cut -d' ' -f1)" > "$record"
+
+    # Cell 1: the happy path — the record and the bytes agree.
+    verify_closure_pins "$scratch/debs" "$record"
+
+    # The refusal is asserted BY NAME, not by exit status alone. A cell that only
+    # checks "nonzero" passes for the wrong reason: measured by planting, the
+    # record-existence cell stayed green with the check deleted, because the shell
+    # redirection error downstream also exits nonzero. Naming the reason is what
+    # makes the cell point at the check it claims to guard.
+    refuses() {
+        local want=$1; shift
+        local out rc=0
+        out=$("$@" 2>&1) || rc=$?
+        [ "$rc" -ne 0 ] || return 1
+        printf '%s' "$out" | grep -qF "$want" || return 1
+        return 0
+    }
+
+    # Cell 2 (negative): an absent pins record is refused, by name.
+    refuses "the pins record does not exist" \
+        verify_closure_pins "$scratch/debs" "$scratch/no-such-pins" \
+        || die "selftest: an absent pins record was not refused BY NAME — the record check has no teeth"
+
+    # Cell 3 (negative): an empty pins record is refused, by name.
+    : > "$scratch/empty-pins"
+    refuses "the pins record is empty" \
+        verify_closure_pins "$scratch/debs" "$scratch/empty-pins" \
+        || die "selftest: an empty pins record was not refused BY NAME"
+
+    # Cell 4 (negative): a pinned deb that is not on disk is refused, by name.
+    # The name in the assertion is the DEB's, not the word "incomplete": an
+    # operator has to be told which artifact is missing. The record here carries
+    # TWO pins and only one is on disk, on purpose — with a single missing pin the
+    # zero-debs guard fires first and this check is masked (measured by planting:
+    # deleting the completeness check left the cell green until the record grew a
+    # second, present pin).
+    local stage2="$scratch/stage2/payload2"
+    mkdir -p "$stage2/DEBIAN"
+    printf 'Package: payload2\nVersion: 2-2\nArchitecture: all\nMaintainer: Tabith LLC <info@tabith.com>\nDescription: second synthetic closure member\n' > "$stage2/DEBIAN/control"
+    echo payload2 > "$stage2/payload"
+    dpkg-deb --build --root-owner-group "$stage2" "$scratch/debs/payload2_2-2_all.deb" > /dev/null
+    {
+        printf 'payload_1-1_all.deb 1-1 %s\n' "$(sha256sum "$scratch/debs/payload_1-1_all.deb" | cut -d' ' -f1)"
+        printf 'payload2_2-2_all.deb 2-2 %s\n' "$(sha256sum "$scratch/debs/payload2_2-2_all.deb" | cut -d' ' -f1)"
+    } > "$record"
+    mkdir -p "$scratch/debs-one"
+    cp "$scratch/debs/payload_1-1_all.deb" "$scratch/debs-one/"
+    refuses "NO ARTIFACT for a pinned deb: payload2_2-2_all.deb" \
+        verify_closure_pins "$scratch/debs-one" "$record" \
+        || die "selftest: a closure missing a pinned deb was not refused BY NAME — the completeness check has no teeth"
+
+    # Cell 5 (negative): bytes that disagree with the record are refused, and the
+    # refusal carries BOTH hashes — a mismatch that only says "mismatch" sends an
+    # operator looking at the wrong artifact. Derived from the COMPLETE set, so
+    # the completeness check cannot fire first and mask this one.
+    mkdir -p "$scratch/complete"
+    cp "$scratch/debs/payload_1-1_all.deb" "$scratch/debs/payload2_2-2_all.deb" "$scratch/complete/"
+    mkdir -p "$scratch/tampered-debs"
+    cp "$scratch/complete"/*.deb "$scratch/tampered-debs/"
+    printf 'x' >> "$scratch/tampered-debs/payload_1-1_all.deb"
+    refuses "does not match the pins record" \
+        verify_closure_pins "$scratch/tampered-debs" "$record" \
+        || die "selftest: a deb whose bytes disagree with the record was not refused BY NAME — the pin check has no teeth"
+
+    # Cell 6 (negative): a deb on disk that the record does not name is refused.
+    # Without this the class could carry an unrecorded byte and still pass.
+    mkdir -p "$scratch/extra"
+    cp "$scratch/complete"/*.deb "$scratch/extra/"
+    cp "$scratch/complete/payload_1-1_all.deb" "$scratch/extra/unrecorded_9-9_all.deb"
+    refuses "the pins record does not name it" \
+        verify_closure_pins "$scratch/extra" "$record" \
+        || die "selftest: an unrecorded deb was not refused BY NAME — the record is not the whole story"
+
+    # Cell 7 (negative): the bundle's own byte check reddens on one altered
+    # member, and names it. This is the MANIFEST's paired negative.
+    mkdir -p "$scratch/bundle"
+    echo original > "$scratch/bundle/member.txt"
+    {
+        printf 'git_ref=selftest\n'
+        printf '\n[files]\n'
+        ( cd "$scratch/bundle" && sha256sum member.txt )
+    } > "$scratch/bundle/MANIFEST"
+    verify_manifest_files "$scratch/bundle"
+    echo altered > "$scratch/bundle/member.txt"
+    refuses "sha256 mismatch" verify_manifest_files "$scratch/bundle" \
+        || die "selftest: an altered bundle member was not refused BY NAME — the MANIFEST check has no teeth"
+
+    printf 'selftest: PASS\n'
 }
 
 # ---------------------------------------------------------------------------
@@ -425,6 +698,7 @@ main_build() {
     step_wheelhouse "$WORK/src" "$out" "$WORK"
     step_debs "$out"
     step_qemu_slot "$out"
+    step_guest_bundle "$WORK/src" "$out" "$WORK"
     step_uv "$out" "$WORK"
     step_python "$out"
     step_rust "$WORK/src" "$out"
@@ -445,6 +719,9 @@ main() {
         verify)
             [ $# -eq 2 ] || usage
             cmd_verify "$2"
+            ;;
+        selftest)
+            selftest
             ;;
         *) usage ;;
     esac

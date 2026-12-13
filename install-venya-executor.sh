@@ -87,6 +87,14 @@ umask 077
 #                            the executor unit does not boot until Docker auth
 #                            exists — complete `sudo -H -u venya sbx login`
 #                            BEFORE the first boot
+#   VENYA_GUEST_BUNDLE_DIR - the air-gap roll-up's `guest-bundle/` directory
+#                            (#53, cell B6). When set, vmlinuz / rootfs.cpio.gz /
+#                            initramfs.cpio.gz are installed under
+#                            /var/lib/venya/microvm and the runtime's two config
+#                            keys are written into /etc/venya/venya-executor.env.
+#                            A bundle missing any piece REFUSES the install by
+#                            name rather than completing on a host whose guest
+#                            cannot boot.
 ###############################################################################
 
 # --- Defaults ---
@@ -884,6 +892,48 @@ info "Executor config written to /etc/venya/executor.toml"
 # file is captured before the delete and re-appended after the write — the
 # install-venya-core.sh .env idiom, verbatim in shape.
 MANAGED_ENV_KEYS="VENYA_EXECUTOR_KEY_PASSPHRASE"
+
+# --- Offline microVM guest bundle (#53, cell B6) -----------------------------
+# The air-gap roll-up stages the guest as one class under guest-bundle/ (see
+# scripts/build-airgap-bundle.sh). Point VENYA_GUEST_BUNDLE_DIR at it and the
+# three pieces land at product paths the microVM runtime can read, and the two
+# config keys the runtime's validate() checks are written into the env file
+# below. The QEMU debs need no door of their own here: the roll-up folds them
+# into the flat deb set, which VENYA_LOCAL_DEB_DIR already serves.
+#
+# Fail-closed, and the reason it is not optional: the runtime's own refusal
+# (microvm_strategy.py validate()) fires on a missing piece at boot, hours after
+# this installer said "done". A bundle that is missing a piece is refused HERE,
+# by name, so the install cannot complete on a host that cannot boot a guest.
+GUEST_BUNDLE_DIR="${VENYA_GUEST_BUNDLE_DIR:-}"
+GUEST_BUNDLE_PRODUCT_DIR=/var/lib/venya/microvm
+GUEST_KERNEL_PATH=""
+GUEST_INITRAMFS_PATH=""
+GUEST_ROOTFS_PATH=""
+if [ -n "$GUEST_BUNDLE_DIR" ]; then
+    [ -d "$GUEST_BUNDLE_DIR" ] || { error "VENYA_GUEST_BUNDLE_DIR is set to '$GUEST_BUNDLE_DIR' but it is not a directory."; exit 1; }
+    for piece in vmlinuz rootfs.cpio.gz initramfs.cpio.gz; do
+        [ -s "$GUEST_BUNDLE_DIR/$piece" ] || {
+            error "VENYA_GUEST_BUNDLE_DIR ($GUEST_BUNDLE_DIR) is missing $piece — refusing to complete an install whose guest cannot boot."
+            exit 1
+        }
+    done
+    install -d -m 0755 -o root -g venya "$GUEST_BUNDLE_PRODUCT_DIR"
+    for piece in vmlinuz rootfs.cpio.gz initramfs.cpio.gz; do
+        install -m 0640 -o root -g venya "$GUEST_BUNDLE_DIR/$piece" "$GUEST_BUNDLE_PRODUCT_DIR/$piece"
+    done
+    GUEST_KERNEL_PATH="$GUEST_BUNDLE_PRODUCT_DIR/vmlinuz"
+    GUEST_INITRAMFS_PATH="$GUEST_BUNDLE_PRODUCT_DIR/initramfs.cpio.gz"
+    GUEST_ROOTFS_PATH="$GUEST_BUNDLE_PRODUCT_DIR/rootfs.cpio.gz"
+    # The pin records ride alongside, so a host can re-verify what it was given.
+    for record in guest-kernel-pin.txt guest-rootfs-pins.txt; do
+        [ -s "$GUEST_BUNDLE_DIR/$record" ] && install -m 0640 -o root -g venya "$GUEST_BUNDLE_DIR/$record" "$GUEST_BUNDLE_PRODUCT_DIR/$record"
+    done
+    info "microVM guest bundle staged at $GUEST_BUNDLE_PRODUCT_DIR (kernel + initramfs + rootfs)."
+    info "The runtime consumes the kernel and the initramfs; the rootfs image is staged for the guest's own use and has no config key yet."
+    MANAGED_ENV_KEYS="$MANAGED_ENV_KEYS VENYA_EXECUTOR_KERNEL_PATH VENYA_EXECUTOR_INITRAMFS_PATH"
+fi
+
 PRESERVED_ENV_LINES=""
 if [ -f /etc/venya/venya-executor.env ]; then
     PRESERVED_ENV_LINES=$(awk -F= -v managed="$MANAGED_ENV_KEYS" '
@@ -893,6 +943,13 @@ if [ -f /etc/venya/venya-executor.env ]; then
 fi
 rm -f /etc/venya/venya-executor.env
 printf 'VENYA_EXECUTOR_KEY_PASSPHRASE=%s\n' "$EXECUTOR_KEY_PASSPHRASE" > /etc/venya/venya-executor.env
+# The microVM runtime's bundle paths (#53, B6). Written only when a bundle was
+# staged, so a host that never sets the knob gets the byte-identical file it got
+# before this block existed.
+if [ -n "$GUEST_KERNEL_PATH" ]; then
+    printf 'VENYA_EXECUTOR_KERNEL_PATH=%s\n' "$GUEST_KERNEL_PATH" >> /etc/venya/venya-executor.env
+    printf 'VENYA_EXECUTOR_INITRAMFS_PATH=%s\n' "$GUEST_INITRAMFS_PATH" >> /etc/venya/venya-executor.env
+fi
 if [ -n "$PRESERVED_ENV_LINES" ]; then
     {
         echo "# --- operator-added keys preserved across re-run (installer, #738) ---"
