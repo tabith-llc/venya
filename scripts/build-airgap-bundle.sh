@@ -232,6 +232,22 @@ verify_closure_pins() {
     info "guest bundle: $got deb(s) verified against $(wc -l < "$record") pins"
 }
 
+# The class's own MANIFEST, in the SAME shape the bundle's carries — a `[files]`
+# section of `sha256sum` lines, written from inside the directory. The bundle-level
+# MANIFEST records every file too, but it sits one level up and the install-side
+# knob points AT guest-bundle/, so the recorded shas of the pieces the installer
+# verifies have to ride with them. Same format, same reader (`sha256sum -c`); no
+# second record format exists. A function rather than a line, so the selftest can
+# drive the real writer instead of a hand-built copy of its output.
+write_guest_manifest() {
+    local dir=$1
+    {
+        printf '# air-gap bundle manifest — the microVM guest class (#53, B6)\n'
+        printf '\n[files]\n'
+        ( cd "$dir" && find . -type f ! -name MANIFEST -print0 | sort -z | xargs -0 sha256sum )
+    } > "$dir/MANIFEST"
+}
+
 step_guest_bundle() {
     local src="$1" out="$2" work="$3"
     info "guest bundle: staging the microVM guest (vmlinuz + rootfs + initramfs)"
@@ -293,6 +309,9 @@ step_guest_bundle() {
     # was given against the record the build was held to.
     install -m 0644 "$GUEST_ROOTFS_PINS" "$out/guest-bundle/guest-rootfs-pins.txt"
     install -m 0644 "$REPO_ROOT/scripts/guest-kernel-pin.txt" "$out/guest-bundle/guest-kernel-pin.txt"
+
+    # (5) The recorded shas ride with the pieces (see write_guest_manifest above).
+    write_guest_manifest "$out/guest-bundle"
 
     info "guest bundle: vmlinuz + rootfs.cpio.gz + initramfs.cpio.gz + 2 pin records staged"
 }
@@ -558,7 +577,7 @@ cmd_verify() {
     # The guest bundle class (#53, B6). Each piece is named on its own line, so
     # a hole says WHICH artifact went missing rather than only that a class did.
     local piece
-    for piece in vmlinuz rootfs.cpio.gz initramfs.cpio.gz guest-rootfs-pins.txt guest-kernel-pin.txt; do
+    for piece in vmlinuz rootfs.cpio.gz initramfs.cpio.gz guest-rootfs-pins.txt guest-kernel-pin.txt MANIFEST; do
         [ -s "$out/guest-bundle/$piece" ] \
             || die "verify: MISSING CLASS — guest-bundle/$piece is absent or empty"
     done
@@ -673,6 +692,45 @@ selftest() {
     echo altered > "$scratch/bundle/member.txt"
     refuses "sha256 mismatch" verify_manifest_files "$scratch/bundle" \
         || die "selftest: an altered bundle member was not refused BY NAME — the MANIFEST check has no teeth"
+
+    # Cell 8 (negative): the recorded sha the class writes actually catches an
+    # altered guest member, read back the way the install side reads it. The
+    # installer verifies the pieces against the MANIFEST that rides inside
+    # guest-bundle/; this cell proves that record is readable and that it bites —
+    # a MANIFEST whose bytes do not match the files is worse than none, because it
+    # looks like a check. The extraction is the installer's own awk form, so a
+    # change to the record's shape reddens here too.
+    #
+    # The split, named: this cell guards the RECORD the class writes. The install
+    # side's refusal is proved separately, by driving that block in isolation with
+    # a mismatched member — the two scripts never source each other, so one
+    # implementation cannot be shared, and each end is proved at its own end.
+    mkdir -p "$scratch/gb"
+    printf 'kernel-bytes\n' > "$scratch/gb/vmlinuz"
+    printf 'rootfs-bytes\n' > "$scratch/gb/rootfs.cpio.gz"
+    printf 'initramfs-bytes\n' > "$scratch/gb/initramfs.cpio.gz"
+    write_guest_manifest "$scratch/gb"
+
+    guest_recorded() { awk -v f="./$1" '$2 == f { print $1 }' "$scratch/gb/MANIFEST" | head -n1; }
+    local piece rec act
+    for piece in vmlinuz rootfs.cpio.gz initramfs.cpio.gz; do
+        rec=$(guest_recorded "$piece")
+        [ -n "$rec" ] || die "selftest: the class's MANIFEST carries no recorded sha for $piece"
+        act=$(sha256sum "$scratch/gb/$piece" | cut -d' ' -f1)
+        [ "$act" = "$rec" ] || die "selftest: $piece does not match the recorded sha the class wrote"
+    done
+
+    printf 'tampered\n' >> "$scratch/gb/vmlinuz"
+    rec=$(guest_recorded vmlinuz)
+    act=$(sha256sum "$scratch/gb/vmlinuz" | cut -d' ' -f1)
+    [ "$act" != "$rec" ] \
+        || die "selftest: an altered guest member still matched its recorded sha — the record has no teeth"
+
+    # And a piece the record does not name is detected as unrecorded, which is the
+    # installer's other refusal.
+    printf 'surprise\n' > "$scratch/gb/unrecorded.bin"
+    [ -z "$(guest_recorded unrecorded.bin)" ] \
+        || die "selftest: an unrecorded member read back a sha — the record is not the whole story"
 
     printf 'selftest: PASS\n'
 }

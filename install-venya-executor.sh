@@ -918,6 +918,31 @@ if [ -n "$GUEST_BUNDLE_DIR" ]; then
             exit 1
         }
     done
+    # The bytes are verified against the recorded sha BEFORE anything is staged or
+    # written. The bundle's own MANIFEST — the same `[files]` + sha256sum shape the
+    # roll-up writes and `verify` reads — rides inside guest-bundle/, so the record
+    # this checks against travelled with the artifact rather than being asserted
+    # here. A piece with no recorded sha is as much a refusal as a mismatch: an
+    # unrecorded byte is a byte nobody checked.
+    recorded=""
+    actual=""
+    for piece in vmlinuz rootfs.cpio.gz initramfs.cpio.gz; do
+        [ -s "$GUEST_BUNDLE_DIR/MANIFEST" ] || {
+            error "VENYA_GUEST_BUNDLE_DIR ($GUEST_BUNDLE_DIR) carries no MANIFEST — the guest pieces have no recorded sha256 to verify against; refusing."
+            exit 1
+        }
+        recorded=$(awk -v f="./$piece" '$2 == f { print $1 }' "$GUEST_BUNDLE_DIR/MANIFEST" | head -n1)
+        [ -n "$recorded" ] || {
+            error "VENYA_GUEST_BUNDLE_DIR ($GUEST_BUNDLE_DIR): $piece has no recorded sha256 in its MANIFEST — refusing to stage an unverified guest piece."
+            exit 1
+        }
+        actual=$(sha256sum "$GUEST_BUNDLE_DIR/$piece" | cut -d' ' -f1)
+        [ "$actual" = "$recorded" ] || {
+            error "VENYA_GUEST_BUNDLE_DIR ($GUEST_BUNDLE_DIR): $piece does not match its recorded sha256 (recorded $recorded, found $actual) — refusing to stage an unverified guest piece."
+            exit 1
+        }
+    done
+    info "microVM guest bundle verified against its recorded sha256 (vmlinuz, rootfs.cpio.gz, initramfs.cpio.gz)."
     install -d -m 0755 -o root -g venya "$GUEST_BUNDLE_PRODUCT_DIR"
     for piece in vmlinuz rootfs.cpio.gz initramfs.cpio.gz; do
         install -m 0640 -o root -g venya "$GUEST_BUNDLE_DIR/$piece" "$GUEST_BUNDLE_PRODUCT_DIR/$piece"
