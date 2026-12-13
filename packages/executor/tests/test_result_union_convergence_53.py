@@ -19,8 +19,12 @@ extension is absent the masking cell skips by the module's own guard and says so
 
 import dataclasses
 import inspect
+import logging
+import secrets
 import subprocess
 from unittest.mock import MagicMock
+
+import pytest
 
 from executor.bundles import SecretBundle
 from executor.egress_filter import ProxyEgressDenial
@@ -157,3 +161,54 @@ class TestBothFacesShareOneConversion:
     def test_the_shared_method_returns_the_union_type(self):
         signature = inspect.signature(Executor._filter_and_build_result)
         assert signature.return_annotation is CommandResult
+
+
+@pytest.fixture
+def per_run_canary() -> bytes:
+    """Amendment 7's carrier channel, resolved: the canary material is a
+    synthetic value GENERATED PER RUN, and the fixture owns the raw value —
+    no real secret is ever the canary, and a reader of a published record
+    cannot mistake the material for recorded production data."""
+    return b"b7-canary-" + secrets.token_hex(8).encode()
+
+
+class TestTheMaskingPairCarriesTheStderrFaceAndTheJournal:
+    """The design §6 masking pair, completed: the stdout face is locked above;
+    these cells carry the faces the tree did not — the canary through STDERR,
+    the raw value absent from every journal line, and the per-run synthetic
+    canary amendment 7 names."""
+
+    def test_a_per_run_canary_in_stdout_and_stderr_comes_back_masked_on_both_faces(self, per_run_canary):
+        payload = b"prefix " + per_run_canary + b" suffix"
+        result = _run_sandbox_path(_strategy(stdout=payload, stderr=payload), [_bundle("s1", per_run_canary)])
+        assert b"[REDACTED:s1]" in result.stdout
+        assert b"[REDACTED:s1]" in result.stderr
+        assert per_run_canary not in result.stdout
+        assert per_run_canary not in result.stderr
+        assert result.masked_secret_ids == ["s1"]
+
+    def test_the_paired_negative_no_bundle_means_the_per_run_canary_passes_through_both_faces(self, per_run_canary):
+        # The instrument can return the opposite answer: with no bundle the
+        # same per-run canary rides through BOTH streams unmasked, so the cell
+        # above cannot pass by the masker quietly doing nothing.
+        payload = b"prefix " + per_run_canary + b" suffix"
+        result = _run_sandbox_path(_strategy(stdout=payload, stderr=payload), [])
+        assert result.stdout == payload
+        assert result.stderr == payload
+        assert result.masked_secret_ids == []
+
+    def test_the_raw_canary_reaches_no_journal_line_while_the_id_is_named(self, per_run_canary, caplog):
+        payload = b"prefix " + per_run_canary + b" suffix"
+        with caplog.at_level(logging.DEBUG):
+            # The control first: a token with a different name IS captured on
+            # this channel, so the absence assertion below cannot pass by the
+            # capture being dead. An instrument that could return the opposite
+            # answer before recording the empty result.
+            logging.getLogger("venya.executor").debug("b7-journal-control-channel")
+            result = _run_sandbox_path(_strategy(stdout=payload, stderr=payload), [_bundle("s1", per_run_canary)])
+        assert b"[REDACTED:s1]" in result.stdout
+        logged = b" ".join(record.getMessage().encode("utf-8", "replace") for record in caplog.records)
+        assert (
+            b"b7-journal-control-channel" in logged
+        ), "caplog is not carrying this logger — the absence face would be vacuous"
+        assert per_run_canary not in logged, "a journal line carries the raw canary — names and counts only"

@@ -321,6 +321,23 @@ def test_the_sequence_gate_refuses_anything_at_or_below_the_high_water(seq):
     assert excinfo.value.reason == b"replay"
 
 
+def test_two_exec_starts_in_flight_decode_and_a_repeated_start_is_a_replay():
+    # §6.1 mixed orders: EXEC_START carries no exec of its own in this build —
+    # the posture arrives as EXEC_ARGV — so two in flight are two no-op admits
+    # and the grammar carries no once-rule for them. The paired negative is the
+    # same shape with a repeated sequence number: the gate refuses the second
+    # as a replay, so the admits above cannot pass by the gate being disarmed.
+    wire = encode_frame(Op.EXEC_START, 1) + encode_frame(Op.EXEC_START, 2)
+    frames = FrameDecoder().feed(wire)
+    assert [frame.op for frame in frames] == [Op.EXEC_START, Op.EXEC_START]
+    gate = SequenceGate()
+    gate.check(1)
+    gate.check(2)
+    with pytest.raises(RefusedByPeer) as excinfo:
+        gate.check(2)
+    assert excinfo.value.reason == b"replay"
+
+
 def test_the_direction_rule_refuses_an_agent_opcode_from_the_host():
     gate = SequenceGate()
     with pytest.raises(RefusedByPeer) as excinfo:
@@ -1031,5 +1048,54 @@ def test_an_argv_payload_that_is_only_a_terminator_is_refused_not_run(tmp_path):
         os.write(session.master, encode_frame(Op.EXEC_ARGV, 1, b"\x00"))
         refusals = session.refusals()
         assert refusals and refusals[0].payload == b"empty-argv"
+    finally:
+        _close_session(session.process, session.master)
+
+
+@GCC_OR_SHELL
+def test_two_exec_starts_in_flight_neither_spawn_nor_desync_and_a_repeated_start_is_refused(tmp_path):
+    # §6.1 mixed orders, behavioural half: EXEC_START is the documented no-op
+    # accept (microvm_agent.c: "keeps the grammar whole without inventing a
+    # second exec path"), so two in flight answer with NOTHING, spawn nothing,
+    # and leave the channel in sync — the PING that follows still answers.
+    # The one real exec after them runs exactly once: a bounded trailing read
+    # finds no second EXIT. The paired negative is in the same session: a START
+    # at or below the high-water mark is refused "replay", so the gate is still
+    # armed after the two admits. A regression that turned EXEC_START into a
+    # spawn trigger fails this cell with a refusal, a refusal-free desync, or a
+    # second stream set.
+    binary = _build_agent(tmp_path)
+    session = _agent_session(binary, tmp_path)
+    try:
+        session.frame(want=Op.HELLO)
+        host = _Host(session)
+        host.send(Op.EXEC_START)
+        host.send(Op.EXEC_START)
+        host.send(Op.PING)
+        # Collect everything until the PONG arrives: between the two STARTs and
+        # the PING the agent must answer with nothing but the PONG.
+        frames: list = []
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            chunk = session.read(timeout=max(0.1, deadline - time.monotonic()))
+            frames.extend(session.decoder.feed(chunk))
+            if any(frame.op is Op.PONG for frame in frames):
+                break
+        ops = [frame.op for frame in frames]
+        assert Op.PONG in ops, "the channel desynced: the PING never answered"
+        assert Op.REFUSE not in ops, f"EXEC_START in flight was refused: {ops}"
+        assert not ({Op.STDOUT_CHUNK, Op.STDERR_CHUNK, Op.EXIT} & set(ops)), f"EXEC_START spawned something: {ops}"
+        # The one real exec runs exactly once after the two no-ops.
+        stdout, _stderr, status = host.run(["/bin/echo", "once"])
+        assert stdout == b"once\n"
+        assert status == 0
+        trailing = session.read(timeout=3)
+        late = session.decoder.feed(trailing) if trailing else []
+        assert not any(frame.op is Op.EXIT for frame in late), "a second EXIT followed the exec"
+        # Paired negative: a START at or below the high-water mark is a replay.
+        os.write(session.master, encode_frame(Op.EXEC_START, 2))
+        refusals = session.refusals()
+        assert refusals, "a repeated START must be refused, not dropped"
+        assert refusals[0].payload == b"replay"
     finally:
         _close_session(session.process, session.master)

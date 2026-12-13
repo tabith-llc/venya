@@ -342,6 +342,9 @@ def fake_agent(tmp_path):
                         if stderr[start : start + 65536]:
                             send(conn, counter, Op.STDERR_CHUNK, stderr[start : start + 65536])
                     send(conn, counter, Op.EXIT, exit_status_payload(config.get("status", 0)))
+                    if config.get("exit_twice"):
+                        # §6.1 mixed orders: a peer that reports the exit twice.
+                        send(conn, counter, Op.EXIT, exit_status_payload(config.get("second_status", 9)))
 
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
@@ -1191,3 +1194,21 @@ def test_the_factory_yields_the_microvm_strategy_carrying_the_knobs():
 def test_an_unknown_strategy_is_refused_naming_the_widened_set():
     with pytest.raises(ValueError, match="sbx, microvm"):
         create_strategy("qemu")
+
+
+def test_an_exit_reported_twice_yields_the_first_status_and_does_not_hang(strategy_env, tmp_path, fake_agent):
+    # §6.1 mixed orders, behavioural half: the peer reports EXIT twice for one
+    # exec. The consumer's rule is first-wins — the loop that wants the EXIT
+    # leaves on the first one — so the second frame is never read and can never
+    # overwrite the status, and the cell completes instead of hanging. The
+    # paired negative is the plant itself: a consumer that kept reading would
+    # report 9, and the existing single-EXIT cell (test_exit_status_carries_
+    # through) is the same status riding exactly once.
+    stand_in = _stand_in(tmp_path)
+    fake_agent.config.update({"status": 0, "exit_twice": True, "second_status": 9})
+    strategy = _make_strategy(tmp_path, stand_in=stand_in, console_opener=_agent_opener(fake_agent.sockpath))
+    sandbox = "venya-exit2-0001"
+    strategy.create_sandbox(sandbox, session_id="s")
+    result = strategy.execute_command("true")
+    assert result.returncode == 0, "the second EXIT overwrote the first: first-wins is the contract"
+    strategy.remove_sandbox()
