@@ -31,7 +31,7 @@ def b64_decode_id(data: str) -> bytes:
     # Try standard base64 first (WebAuthn wire fields: challenge, cred ids)
     try:
         return base64.b64decode(data, validate=True)
-    except Exception:  # nosec B110  # noqa: S110
+    except ValueError:  # nosec B110
         pass
 
     # Fall back to base64url (venya response credential_id + browser WebAuthn)
@@ -40,5 +40,11 @@ def b64_decode_id(data: str) -> bytes:
         if padding != 4:
             data += "=" * padding
         return base64.urlsafe_b64decode(data)
-    except Exception as e:
-        raise ValueError(f"Invalid base64 credential ID: {data!r}") from e
+    except ValueError as e:
+        # #15: the catch narrows to the decode failures it means to handle, and the
+        # error names the field's class and the expected shape — the raw field is
+        # attacker-shaped input and is never echoed into the error text.
+        raise ValueError(
+            "Invalid base64 WebAuthn field (the credential-ID/challenge class): "
+            "expected standard base64 or base64url; the raw value is not echoed here"
+        ) from e

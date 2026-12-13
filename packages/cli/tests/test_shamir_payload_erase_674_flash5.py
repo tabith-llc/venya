@@ -121,7 +121,13 @@ class TestSplitErasesItsOwnCopy:
         assert combine(shares[:2]) == b""
 
     def test_mid_loop_exception_still_erases(self, eraser, monkeypatch) -> None:
-        """The `finally` half: a failure between the copy and the return does not leak it."""
+        """The `finally` half: a failure between the copy and the return does not leak it.
+
+        #922 #10 batched the entropy into ONE draw per split, so the failure window
+        this cell probes — between the payload copy and the return — is the draw
+        itself; the boundary moves from "after 3 calls" to "the first call" and the
+        property it probes (an entropy failure still erases) is unchanged.
+        """
         calls = {"n": 0}
         real_urandom = shamir.os.urandom
 
@@ -131,7 +137,7 @@ class TestSplitErasesItsOwnCopy:
             @staticmethod
             def urandom(n: int) -> bytes:
                 calls["n"] += 1
-                if calls["n"] > 3:
+                if calls["n"] > 0:
                     raise OSError("simulated entropy failure mid-split")
                 return real_urandom(n)
 

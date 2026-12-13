@@ -238,7 +238,7 @@ class TestStage2HappyPathUnchanged:
     def test_wellformed_with_matching_secret_masks_as_before_and_logs_no_warning(self, caplog):
         """Paired negative 1: well-formed body with a matching secret -> the
         same 200 shape (masked content, masked_count=1) and a CLEAN caplog —
-        zero venva.server warnings on the happy path."""
+        zero venya.server warnings on the happy path."""
         caplog.set_level(logging.WARNING, logger="venya.server")
         backend = MagicMock()
         backend.get_session.return_value = _binding_db()
@@ -262,7 +262,7 @@ class TestStage2HappyPathUnchanged:
         assert "[REDACTED:" in decoded
         assert data["masked_count"] == 1
         assert data["stderr"] == stderr
-        # caplog clean: no venva.server warning on the happy path.
+        # caplog clean: no venya.server warning on the happy path.
         warnings = [r for r in caplog.records if r.name == "venya.server" and r.levelno >= logging.WARNING]
         assert warnings == []
 

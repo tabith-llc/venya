@@ -47,6 +47,20 @@ _BREAK_GLASS_WINDOW = timedelta(hours=1)
 # credential at all. Classified explicitly below for that reason.
 _ISSUANCE_WINDOW = timedelta(hours=1)
 
+#: #921 forward fix (leg 5327): the PUBLIC_PATHS members that are NOT the
+#: probe/static/public-page surface — they change state or mint a credential,
+#: so they keep the generic tier's per-IP cap. The exemption predicate
+#: excludes exactly these; every other PUBLIC_PATHS member stays exempt.
+_COUNTED_PUBLIC_PATHS = frozenset(
+    {
+        "/api/v1/agents/redeem",  # mints a credential from the enrollment token
+        "/api/v1/enroll/browser/start",
+        "/api/v1/enroll/browser/complete",
+        "/api/v1/init",
+        "/api/v1/init/complete",
+    }
+)
+
 # Bucket shape per window: (date_trunc unit, window length in seconds). Every
 # window this middleware uses is a whole minute or a whole hour, which is what
 # makes the key expressible as a database-side truncation (#460). The fallback
@@ -145,6 +159,53 @@ def _clamp_retry_after(retry_seconds: int | None) -> int:
     if retry_seconds is None:
         return 1
     return max(1, math.ceil(retry_seconds))
+
+
+def increment_shared_clock_counter(db, identifier: str, endpoint_type: str, window: timedelta) -> tuple[int, int]:
+    """Atomically increment the counter for the window the DATABASE opens.
+
+    Returns ``(count, retry_seconds)`` read off one statement: the new count
+    after the increment, and the seconds left in the window that count was
+    taken from. The window key never comes from this process — that is the
+    whole point (ticket #460): N replicas over a shared table must land one
+    client in one bucket, and a replica-clock key splits it into one bucket
+    per replica, which multiplies the limit and makes Retry-After depend on
+    which core answered.
+
+    Dialect guard (#366 shape, see routes/init.py): ``date_trunc``/``now()``
+    are PostgreSQL-side, so the production statement goes out on a
+    PostgreSQL bind (a session that cannot report its dialect is treated as
+    PostgreSQL so the production contract stays pinned) and the SQLite bind
+    gets the ``strftime`` form of the same contract.
+    """
+    from sqlalchemy import text
+
+    unit, window_seconds = _window_bucket_shape(window)
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    if bind is None or bind.dialect.name == "postgresql":
+        sql = _SHARED_CLOCK_UPSERT_POSTGRESQL
+        params = {
+            "identifier": identifier,
+            "endpoint_type": endpoint_type,
+            "unit": unit,
+            "window_seconds": window_seconds,
+        }
+    else:
+        sql = _SHARED_CLOCK_UPSERT_SQLITE
+        params = {
+            "identifier": identifier,
+            "endpoint_type": endpoint_type,
+            "bucket_format": _SQLITE_BUCKET_FORMAT[unit],
+            "window_seconds": window_seconds,
+        }
+
+    row = db.execute(text(sql), params).one()
+    # Same commit contract as _increment_counter below: the dispatch
+    # `finally: db.close()` rolls back anything uncommitted, and an
+    # uncommitted counter never enforces anything (ticket
+    # ratelimit-counter-upsert-never-commits).
+    db.commit()
+    return int(row.count), _clamp_retry_after(row.retry_seconds)
 
 
 def client_ip(request: Request) -> str:
@@ -258,6 +319,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             limit = self.auth_requests_per_minute
             window = _AUTH_WINDOW
         else:
+            # #921 E1: the unauthenticated probe/static/public-page surface does
+            # not pay this tier's DB round-trip — see _is_generic_tier_exempt.
+            if self._is_generic_tier_exempt(request.url.path):
+                return await call_next(request)
             endpoint_type = "generic"
             limit = self.requests_per_minute
             window = _GENERIC_WINDOW
@@ -288,7 +353,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 )
             db = backend.get_session()
 
-            count, retry_seconds = self._increment_shared_clock_counter(db, identifier, endpoint_type, window)
+            count, retry_seconds = increment_shared_clock_counter(db, identifier, endpoint_type, window)
 
             if count > limit:
                 metrics.RATE_LIMIT_HIT_TOTAL.labels(limit_type=endpoint_type).inc()
@@ -335,54 +400,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             self._record_break_glass_failure(ip)
 
         return response
-
-    def _increment_shared_clock_counter(
-        self, db, identifier: str, endpoint_type: str, window: timedelta
-    ) -> tuple[int, int]:
-        """Atomically increment the counter for the window the DATABASE opens.
-
-        Returns ``(count, retry_seconds)`` read off one statement: the new count
-        after the increment, and the seconds left in the window that count was
-        taken from. The window key never comes from this process — that is the
-        whole point (ticket #460): N replicas over a shared table must land one
-        client in one bucket, and a replica-clock key splits it into one bucket
-        per replica, which multiplies the limit and makes Retry-After depend on
-        which core answered.
-
-        Dialect guard (#366 shape, see routes/init.py): ``date_trunc``/``now()``
-        are PostgreSQL-side, so the production statement goes out on a
-        PostgreSQL bind (a session that cannot report its dialect is treated as
-        PostgreSQL so the production contract stays pinned) and the SQLite bind
-        gets the ``strftime`` form of the same contract.
-        """
-        from sqlalchemy import text
-
-        unit, window_seconds = _window_bucket_shape(window)
-        bind = db.get_bind() if hasattr(db, "get_bind") else None
-        if bind is None or bind.dialect.name == "postgresql":
-            sql = _SHARED_CLOCK_UPSERT_POSTGRESQL
-            params = {
-                "identifier": identifier,
-                "endpoint_type": endpoint_type,
-                "unit": unit,
-                "window_seconds": window_seconds,
-            }
-        else:
-            sql = _SHARED_CLOCK_UPSERT_SQLITE
-            params = {
-                "identifier": identifier,
-                "endpoint_type": endpoint_type,
-                "bucket_format": _SQLITE_BUCKET_FORMAT[unit],
-                "window_seconds": window_seconds,
-            }
-
-        row = db.execute(text(sql), params).one()
-        # Same commit contract as _increment_counter below: the dispatch
-        # `finally: db.close()` rolls back anything uncommitted, and an
-        # uncommitted counter never enforces anything (ticket
-        # ratelimit-counter-upsert-never-commits).
-        db.commit()
-        return int(row.count), _clamp_retry_after(row.retry_seconds)
 
     def _increment_counter(self, db, identifier: str, endpoint_type: str, window_start: datetime) -> int:
         """Atomically increment a rate limit counter via UPSERT for an EXACT,
@@ -474,6 +491,35 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def _get_client_ip(self, request: Request) -> str:
         """The shared ``client_ip`` rule — kept as a method for its call sites, not a second rule."""
         return client_ip(request)
+
+    @staticmethod
+    def _is_generic_tier_exempt(path: str) -> bool:
+        """#921 E1: paths the generic tier serves WITHOUT a DB round-trip.
+
+        The shared-counter UPSERT exists to keep a replica-agreed cap on
+        authenticated abuse surface (#460). Health probes, the ready check,
+        static assets, and the auth middleware's PUBLIC_PATHS carry no auth
+        value: paying an UPSERT+commit per request was write amplification
+        proportional to total traffic, and it put the limiter's availability in
+        front of every endpoint's (a DB stall 503'd health probes too).
+
+        The set is narrowed by leg 5327 (#921 forward fix): the PUBLIC_PATHS
+        members in ``_COUNTED_PUBLIC_PATHS`` change state or mint a credential,
+        so they are NOT exempt and keep the generic per-IP cap. The exemption
+        is the probe/static/public-page surface, as the docstring above
+        always described it.
+
+        Only the GENERIC branch consults this — break-glass, cert-issuance and
+        auth classify first and keep their caps untouched. The public register
+        path keeps its dedicated shared-counter limiter
+        (``rate_limit_registration``), which is strictly stronger than the
+        generic tier it leaves.
+        """
+        if path.startswith("/static/"):
+            return True
+        from .auth import SessionMiddleware
+
+        return path in SessionMiddleware.PUBLIC_PATHS and path not in _COUNTED_PUBLIC_PATHS
 
     def _is_auth_endpoint(self, path: str) -> bool:
         """Check if path is an auth-related endpoint."""

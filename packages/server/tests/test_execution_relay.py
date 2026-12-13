@@ -1573,6 +1573,20 @@ class TestVersionTuple:
         assert _version_tuple("0.1.0alpha16") > _ENV_SHAPE_MIN_VERSION
         assert _version_tuple("0.1.0beta1") == _version_tuple("0.1.0b1")
 
+    def test_a_trailing_newline_input_parses_as_its_stripped_form(self):
+        """#922 #17 mirror of the cli's cell: strip() makes the trailing newline
+        dead today; the fullmatch pin holds the contract structurally."""
+        assert _version_tuple("1.2.3\n") == _version_tuple("1.2.3") == (1, 2, 3, "z", 0)
+        assert _version_tuple("1.2.3\n\n") == (1, 2, 3, "z", 0)
+
+    def test_no_input_parses_a_trailing_newline_group(self):
+        # The internal newline is not stripped, so it is never a parseable group:
+        assert _version_tuple("1.2.3\nbeta7") is None
+        # The prerelease form itself still parses — the hardening did not widen a hole
+        # into a closure of the whole optional group.
+        assert _version_tuple("1.2.3beta7") == (1, 2, 3, "b", 7)
+        assert _version_tuple("not-a-version") is None
+
     def test_final_sorts_above_every_spelling(self):
         assert _version_tuple("0.1.0") > _version_tuple("0.1.0alpha99")
         assert _version_tuple("0.1.0") > _version_tuple("0.1.0rc2")

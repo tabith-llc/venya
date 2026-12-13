@@ -21,6 +21,7 @@ import re
 import socket
 import ssl
 import subprocess  # nosec B404 — CRL capath bootstrap uses `openssl rehash`; same system-tool seam as utils/disk_encryption.py
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -116,7 +117,11 @@ def _version_tuple(reported: str | None) -> tuple | None:
     """
     if not reported:
         return None
-    m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:([a-z]+)(\d+))?$", reported.strip())
+    # #922 #17: fullmatch, not match-with-$ — the $ anchor matches before a trailing
+    # newline; the input is strip()ped above, so the anchor is dead at this face
+    # today, and fullmatch pins the contract structurally so a future caller cannot
+    # hand it a trailing-newline group. The cli copy carries the same pin.
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:([a-z]+)(\d+))?", reported.strip())
     if not m:
         return None
     pre_kind = m.group(4)
@@ -201,15 +206,39 @@ class CommandPolicyPayload(BaseModel):
     updated_at: str = Field(description="ISO timestamp — daemon-side change detection")
 
 
+#: #921 E2: the default policy row changes only on admin writes, but every
+#: heartbeat (30s per executor) and every register re-queried and re-parsed it.
+#: A short process cache keeps that hot path off the DB; the admin write path
+#: (``routes/admin.py::admin_set_command_policy``) invalidates it, so the TTL
+#: is the backstop for a writer outside this process, not the propagation
+#: mechanism. A racing recompute is benign: the read is idempotent and the
+#: last monotonic stamp wins.
+_POLICY_CACHE_TTL_SECONDS = 30.0
+_policy_cache: tuple[float, "CommandPolicyPayload | None"] | None = None
+
+
+def invalidate_default_command_policy_cache() -> None:
+    """Drop the cached default-policy payload — call after any write to the row."""
+    global _policy_cache
+    _policy_cache = None
+
+
 def _default_command_policy_payload(db: Session) -> CommandPolicyPayload | None:
     """The 'default' policy row as a wire payload, or None (unset/corrupt).
 
     Fail-soft by design: a corrupt row must never poison registration or
     heartbeats — the daemon keeps its current policy and the parse failure
-    is logged loudly here.
+    is logged loudly here. Cached for ``_POLICY_CACHE_TTL_SECONDS`` (#921 E2);
+    a test that mutates the row WITHOUT going through the admin write path
+    must reset the cache (``invalidate_default_command_policy_cache``).
     """
+    global _policy_cache
+    now = time.monotonic()
+    if _policy_cache is not None and now - _policy_cache[0] < _POLICY_CACHE_TTL_SECONDS:
+        return _policy_cache[1]
     row = db.query(CommandPolicy).filter(CommandPolicy.policy_name == "default").first()
     if row is None:
+        _policy_cache = (now, None)
         return None
     try:
         allowed = json.loads(row.allowed_commands) if row.allowed_commands else []
@@ -224,13 +253,16 @@ def _default_command_policy_payload(db: Session) -> CommandPolicyPayload | None:
             "re-set it via `venya admin set-command-policy`",
             e,
         )
+        _policy_cache = (now, None)
         return None
-    return CommandPolicyPayload(
+    payload = CommandPolicyPayload(
         preset=row.preset,
         allowed_commands=allowed,
         dangerous_patterns=patterns,
         updated_at=row.updated_at.isoformat() if row.updated_at else "",
     )
+    _policy_cache = (now, payload)
+    return payload
 
 
 class ExecutorRegisterResponse(BaseModel):

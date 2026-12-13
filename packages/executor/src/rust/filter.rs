@@ -238,6 +238,7 @@ fn scan_at_position(
     max_output: usize,
     result: &mut Vec<u8>,
     redacted_sids: &mut Vec<[u8; 64]>,
+    seen_sids: &mut HashSet<[u8; 64]>,
     truncated: &mut bool,
 ) -> Option<usize> {
     let first_byte = output[i];
@@ -256,7 +257,16 @@ fn scan_at_position(
             if !redact(result, sid, max_output) {
                 *truncated = true;
             }
-            redacted_sids.push(*sid);
+            // F-1 (#919): dedupe AT the push, not at id-build — the recorded
+            // list must not grow with the match COUNT. A dense output of a
+            // short secret pushed 64 bytes per match regardless of repetition
+            // (16× the input size for a 4-byte secret); distinct sids are
+            // bounded by the filter table itself, which is the bound the
+            // output cap implies. Id-build dedupes again below — harmless on
+            // an already-unique list, and the sort there owns the ordering.
+            if seen_sids.insert(*sid) {
+                redacted_sids.push(*sid);
+            }
             return Some(i + fe.len);
         }
     }
@@ -273,12 +283,13 @@ pub fn filter_output(
 
     let mut result = Vec::with_capacity(output.len() + 2048);
     let mut redacted_sids: Vec<[u8; 64]> = Vec::new();
+    let mut seen_sids: HashSet<[u8; 64]> = HashSet::new();
     let mut truncated = false;
     let mut i = 0;
     let max_output = output.len() + 2048;
 
     while i < output.len() {
-        if let Some(new_i) = scan_at_position(output, state, i, max_output, &mut result, &mut redacted_sids, &mut truncated) {
+        if let Some(new_i) = scan_at_position(output, state, i, max_output, &mut result, &mut redacted_sids, &mut seen_sids, &mut truncated) {
             i = new_i;
             continue;
         }
@@ -1196,6 +1207,56 @@ mod tests {
         let output = String::from_utf8_lossy(&result);
         let redact_count = output.matches("[REDACTED:x]").count();
         assert_eq!(redact_count, 10);
+    }
+
+    #[test]
+    fn test_redacted_sid_list_does_not_grow_with_match_count() {
+        // F-1 (#919) paired negative: the recorded-sid list is bounded by the
+        // DISTINCT sids, not the match count. A dense short-secret output is
+        // the finding's exotic scenario: every match of a 2-byte secret pushes
+        // its sid. RED without the push-time dedupe (5 matches -> 5 entries);
+        // GREEN with it (5 matches of one secret -> 1 entry).
+        let entries = vec![SecretEntry {
+            secret_id: "dense".to_string(),
+            secret_value: b"ab".to_vec(),
+        }];
+        let state = FilterState::new(&entries);
+        let output = b"ababababab"; // 5 matches of a 2-byte secret
+        let mut result: Vec<u8> = Vec::new();
+        let mut redacted_sids: Vec<[u8; 64]> = Vec::new();
+        let mut seen_sids: HashSet<[u8; 64]> = HashSet::new();
+        let mut truncated = false;
+        let mut i = 0;
+        let max_output = output.len() + 2048;
+        let mut matches = 0;
+        while i < output.len() {
+            if let Some(new_i) =
+                scan_at_position(output, &state, i, max_output, &mut result, &mut redacted_sids, &mut seen_sids, &mut truncated)
+            {
+                i = new_i;
+                matches += 1;
+                continue;
+            }
+            if result.len() < max_output - 1 {
+                result.push(output[i]);
+            }
+            i += 1;
+        }
+        assert_eq!(matches, 5, "the harness must actually produce the dense shape");
+        assert_eq!(
+            redacted_sids.len(),
+            1,
+            "the recorded-sid list grew with the match count — F-1 is back"
+        );
+        // And the observable output is unchanged by the bound: one id, all
+        // markers present (the cap is nowhere near hit).
+        let (refiltered, ids) = filter_output(output, &state);
+        assert_eq!(ids, vec!["dense"]);
+        assert_eq!(
+            String::from_utf8_lossy(&refiltered).matches("[REDACTED:dense]").count(),
+            5,
+            "every match still carries its marker"
+        );
     }
 
     #[test]

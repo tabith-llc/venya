@@ -44,6 +44,11 @@ def _mgr(rows):
     """SessionManager over a mock db; `rows` is the first() side_effect list."""
     db = MagicMock()
     db.query.return_value.filter.return_value.first.side_effect = list(rows)
+    # #920 H6: the rotation claim (atomic UPDATE … WHERE old token hash) SUCCEEDS
+    # in every cell below — each is a single-client scenario, so the rowcount the
+    # house shape reports is 1. The race itself (rowcount 0 for the loser) is
+    # pinned in test_refresh_rotation_race_920.py.
+    db.query.return_value.filter.return_value.update.return_value = 1
     return SessionManager(db, SessionConfig())
 
 

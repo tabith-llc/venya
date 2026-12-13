@@ -25,6 +25,11 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import BestAvailableEncryption
 
+from .admin_cert_status import (
+    _admin_cert_info,
+    _canonical_serial_text,
+    _parse_admin_cert,
+)
 from .api_client import (
     DEFAULT_SERVER_URL,
     APIClient,
@@ -1858,6 +1863,45 @@ def _resolve_run_executor_id(args: Any) -> str | None:
     return None
 
 
+def _run_exit_code(exec_result: Any) -> int | str:
+    """The exit code ``venya run`` may return, or the sentence naming why it may not.
+
+    ``.get("exit_code", 0)`` read three different replies as one success: a reply with
+    no ``exit_code`` field, a reply whose ``exit_code`` is null, and a reply whose code
+    is real. The first two are "the executor reported nothing" — the run's outcome is
+    unknown, and an unknown outcome must not become ``$?`` 0, because the caller's next
+    action is decided by that value (#922 finding 13). A code outside 0..255 cannot
+    reach ``sys.exit`` intact either: Python masks it modulo 256 (or raises), so 256
+    would read as success. The gate therefore requires an ``int`` in 0..255 — ``bool``
+    excluded, since JSON ``true`` is not an exit code — and returns the refusal sentence
+    for everything else, naming the field and the value's class. A valid code passes
+    through untouched: the CLI never second-guesses the code the executor reported.
+    """
+    if not isinstance(exec_result, dict) or "exit_code" not in exec_result:
+        return (
+            "Error: the executor's reply carried no exit_code field; venya run will not "
+            "report an unreported code as a success — the run's outcome is unknown."
+        )
+    raw = exec_result["exit_code"]
+    if raw is None:
+        return (
+            "Error: the executor's reply carried exit_code: null; the executor reported no "
+            "code, which is not the same as reporting success — the run's outcome is unknown."
+        )
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return (
+            f"Error: exit_code in the executor's reply is {type(raw).__name__} "
+            f"({repr(raw)[:120]}), not an int in 0..255; venya run will not guess what a "
+            "non-code value meant."
+        )
+    if not 0 <= raw <= 255:
+        return (
+            f"Error: exit_code in the executor's reply is {raw}, outside 0..255; the shell "
+            "masks or rejects such a value, so venya run will not return a code it cannot carry."
+        )
+    return raw
+
+
 def cmd_run(client: APIClient, args: Any) -> int:
     """Execute a command via the executor with secret injection and output filtering.
 
@@ -1931,7 +1975,12 @@ def cmd_run(client: APIClient, args: Any) -> int:
             # cli-execution-timeout-cold-start-default.
             timeout=execution_timeout(),
         )
-        exit_code = exec_result.get("exit_code", 0)
+        exit_code = _run_exit_code(exec_result)
+        if isinstance(exit_code, str):
+            # The refusal is a CLI error in its own sentence, on the operator's channel,
+            # and it names the executor the way every failure path here does (#712 AC2).
+            print(f"{exit_code} (executor={executor_id})", file=sys.stderr)
+            return 1
         stdout = exec_result.get("stdout", "")
         stderr = exec_result.get("stderr", "")
 
@@ -2012,240 +2061,30 @@ def _require_https_server_url(server_url: str, *, site: str, ticket: str, detail
     return False
 
 
-# --- Admin certificate: read-local parse + the ONE expiry refusal wording (RF-8a) ---
-#
-# Rule (RF-8a): one helpful expiry refusal, and one read-local lifetime check. Both
-# halves read ONE file — the admin CERTIFICATE — and never the private key, never the
-# network. The wording lives here, beside `_https_refusal`, because one wording is
-# reused rather than copied: `venya admin cert status` and the pre-dial guard in
-# `APIClient._http` print the SAME sentence rather than hand-copying two variants
-# that would rot apart, and a copied pair is how the two halves would drift. The
-# refusal is advice; the decision stays on the core side of the dial.
-
-
-def _admin_cert_info(cert: x509.Certificate) -> dict[str, Any]:
-    """The lifetime/identity readout of a parsed admin certificate.
-
-    Split out of `_parse_admin_cert` for RF-8b: a freshly minted certificate exists
-    as PEM bytes in the handler's memory before it exists as a file, and the renewal
-    printout has to read the SAME fields the core just signed. One parse path, two
-    carriers — never a second implementation that can rot apart from the first.
-    """
-    from datetime import datetime
-
-    now = datetime.now(UTC)
-    not_before = cert.not_valid_before_utc
-    not_after = cert.not_valid_after_utc
-    # Floor division keeps "42 minutes remaining" honest while those minutes are
-    # actually still left; a cert with 90 seconds reports 1, not 2.
-    minutes_remaining = int((not_after - now).total_seconds() // 60)
-    delta = now - not_after
-    expired = now > not_after
-    future = now < not_before
-
-    cn = "unknown"
-    for attr in cert.subject:
-        if attr.oid == x509.oid.NameOID.COMMON_NAME:
-            cn = attr.value
-            break
-
-    # Canonical serial form — the value an operator pastes into
-    # `venya admin revoke-admin-cert --serial`. core.utils.cert_serial.canonical_serial defines it;
-    # the CLI is barred from importing core (tests/test_capability_isolation.py), so this package
-    # keeps its own writer `_canonical_serial_text`, and the width rule lives in one place here
-    # rather than in a repeated literal. Byte-identical to the admin mint print further down, which
-    # calls the same function.
-    serial_hex = _canonical_serial_text(cert.serial_number)
-
-    return {
-        "identity": cn,
-        "serial": serial_hex,
-        "subject": cert.subject.rfc4514_string(),
-        "not_before": not_before,
-        "not_after": not_after,
-        "minutes_remaining": minutes_remaining,
-        # Whole minutes PAST not_valid_after, ceiling so a cert that died 10 seconds
-        # ago does not read as "0 minutes ago". Zero when not expired.
-        "minutes_expired": int((delta.total_seconds() + 59) // 60) if expired else 0,
-        # Whole minutes UNTIL not_valid_before, floored. Zero when already valid.
-        "minutes_until_valid": int((not_before - now).total_seconds() // 60) if future else 0,
-        "expired": expired,
-        "not_yet_valid": future,
-    }
-
-
-def _parse_admin_cert(cert_path: str) -> dict[str, Any] | None:
-    """Parse the admin certificate at `cert_path` and return its lifetime metadata.
-
-    Mirrors the shape of `_parse_executor_cert` (read-local, parse, report) with
-    MINUTES replacing DAYS: the short-lived admin cert can live about an hour, so a
-    `days_remaining` figure rounds to 0 and tells the operator nothing (dossier §4.5,
-    ruled). Returns None when the file is missing, unreadable or not a PEM
-    certificate — the caller decides how loudly to be, and an unreadable file is NOT
-    an expired file, so this helper never guesses at a validity window.
-
-    Reads ONLY the certificate. The private key is never opened: `status` must work
-    with the cert file alone, and a lifetime readout has no business touching key
-    material (ruled zero-mutation half of RF-8a).
-    """
-
-    from cryptography.x509 import load_pem_x509_certificate
-
-    path = Path(cert_path)
-    if not path.is_file():
-        return None
-
-    try:
-        cert = load_pem_x509_certificate(path.read_bytes())
-    except Exception:
-        return None
-
-    return _admin_cert_info(cert)
-
-
 def admin_cert_expiry_refusal(cert_path: str, *, site: str) -> str | None:
     """The ONE expiry-refusal sentence for the admin cert on disk, or None if usable.
 
-    Built like `_https_refusal`: one wording, every caller reuses it. Returns the
-    text when the certificate is past `not_valid_after` (EXPIRED) or before
-    `not_valid_before` (NOT YET VALID) as measured on THIS workstation's clock, and
-    None for everything else — including a file that cannot be parsed, because an
-    unreadable certificate is not an expired one and the existing TLS load path is
-    the honest place for THAT error to surface (never silenced, never invented here).
-
-    Carries the six ruled properties of dossier §4.4:
-    1. names `venya admin cert renew` — the exact command, not "refresh credentials";
-    2. names the file, the instant in ISO-8601 with its offset, and how long ago;
-    3. expired and not-yet-valid are DIFFERENT sentences with different repairs;
-    4. says nothing about what the core thinks (the server's own window is wider by
-       its clock-skew tolerance on purpose — §5.7; the CLI is advising, not deciding);
-    5. this function only returns text — the caller routes it to stderr and exits
-       non-zero, so a script's captured stdout never changes shape;
-    6. it is a refusal, not a prompt: no question, no ceremony offer, no retry.
+    The implementation lives in ``admin_cert_status`` — the read-local leaf the
+    read-local verbs dispatch through without loading this module (#9). This def
+    keeps the ``commands``-module name every caller, patch target and cite pin.
     """
-    info = _parse_admin_cert(cert_path)
-    if info is None:
-        return None
+    from .admin_cert_status import admin_cert_expiry_refusal as _refusal
 
-    not_before = info["not_before"]
-    not_after = info["not_after"]
-
-    if info["expired"]:
-        return (
-            f"Error: the admin certificate at {cert_path} EXPIRED at {not_after.isoformat()} "
-            f"({info['minutes_expired']} minutes ago by this workstation's clock) — refusing "
-            f"{site} without contacting the core. Repair: run `venya admin cert renew`, then "
-            "re-run this command. On Windows that ceremony opens only from an interactive "
-            "desktop session, not from a remote or scheduled shell. Order matters: renew the "
-            "pair BEFORE any passphrase guidance applies — while this certificate is expired "
-            "the refusal happens before the key is presented, so the passphrase door is never "
-            "reached and no passphrase variable can help yet. The ceremony is interactive on "
-            "every platform: a security key and, when the key needs its PIN, a terminal to "
-            "type the prompt into — on Linux and macOS that terminal must be attached, "
-            "because a headless or piped shell stops at 'No TTY available — cannot "
-            "prompt for PIN.'"
-        )
-
-    if info["not_yet_valid"]:
-        return (
-            f"Error: the admin certificate at {cert_path} is NOT YET VALID — it becomes valid "
-            f"at {not_before.isoformat()}, {info['minutes_until_valid']} minutes from now on "
-            "this workstation's clock — refusing "
-            f"{site} without contacting the core. A freshly minted certificate that is 'not yet "
-            "valid' locally almost always means CLOCK SKEW: fix the clock (NTP sync) FIRST; the "
-            "core judges the window by its own clock. Only once the clock is right, if this is "
-            "the wrong certificate, run `venya admin cert renew`."
-        )
-
-    return None
+    return _refusal(cert_path, site=site)
 
 
 def cmd_admin_cert_status(args: Any) -> int:
     """`venya admin cert status` — the readable lifetime of the local admin certificate.
 
-    Dossier §4.5 (ruled addition to ruling 4b): a headless job must be able to
-    pre-flight its own credential without hiding a ceremony inside the check. So this
-    command reads ONE file — the admin CERTIFICATE named by ``--cert-path`` or
-    ``VENYA_ADMIN_CERT`` — prints its remaining lifetime in MINUTES (the ruled unit: at
-    short-cert lifetimes a `days` figure rounds to 0 and lies), and stops.
-
-    Zero mutation, stated as three things the code never does: no HTTP request of any
-    kind (the caller dispatches this BEFORE an APIClient exists — see the gate in
-    ``run_command``), no FIDO2 ceremony, and no read of the private key. That last one
-    is why the command works with ``VENYA_ADMIN_KEY`` unset, which is also the shape a
-    locked-out operator is in: the key may be present, absent or on another machine,
-    and the lifetime readout must not care.
-
-    Three answers, per the ruled three-answers law:
-      * no readable certificate -> say so, name the mint/renew path, exit non-zero;
-      * readable but dying inside ``--within MINUTES`` -> "renew before starting", exit 0
-        (an advisory is information, not a failure);
-      * readable and comfortably valid -> print the lifetime, exit 0.
-    A certificate already OUTSIDE its validity window is the first case wearing the
-    second one's clothes: it prints the ONE refusal wording and exits non-zero.
-
-    Honesty clause: every number here is computed against THIS workstation's clock, and
-    the core is the authority on the real window (§5). The output says so in one line
-    rather than lecturing, and a future-dated certificate is labelled as likely clock
-    skew instead of printing a silently negative lifetime.
-
-    Windows carrier line: on Windows the renew ceremony this command points at opens
-    only from an interactive desktop session, not from a remote or scheduled shell.
+    The implementation lives in ``admin_cert_status`` (#9); this def keeps the
+    ``commands``-module name ``run_command``'s read-local gate and the cite tests
+    pin.
     """
-    cert_path = getattr(args, "cert_path", None) or os.environ.get("VENYA_ADMIN_CERT")
-    within = getattr(args, "within", None)
+    from .admin_cert_status import cmd_admin_cert_status as _status
 
-    if within is not None and within < 0:
-        print(
-            f"Error: --within must be a non-negative number of minutes (got {within}).",
-            file=sys.stderr,
-        )
-        return 1
+    return _status(args)
 
-    if not cert_path:
-        print(
-            "Error: no admin certificate to read — pass --cert-path or set VENYA_ADMIN_CERT. "
-            "Repair: mint/renew one with `venya admin cert renew` (or the workstation mint path "
-            "in the installer banner), then re-run this command.",
-            file=sys.stderr,
-        )
-        return 1
 
-    info = _parse_admin_cert(cert_path)
-    if info is None:
-        print(
-            f"Error: no admin certificate readable at {cert_path} — the file is missing, empty "
-            "or not a PEM certificate. Repair: run `venya admin cert renew`, or point "
-            "VENYA_ADMIN_CERT at the certificate this workstation actually holds.",
-            file=sys.stderr,
-        )
-        return 1
-
-    refusal = admin_cert_expiry_refusal(cert_path, site="the certificate readout")
-    if refusal is not None:
-        # Expired / not-yet-valid: the ONE wording, on stderr, stdout left clean, and
-        # still no network. Same sentence the pre-dial guard prints.
-        print(refusal, file=sys.stderr)
-        return 1
-
-    print("Admin certificate")
-    print(f"  File:             {cert_path}")
-    print(f"  Identity:         {info['identity']}")
-    print(f"  Serial:           {info['serial']}")
-    print(f"  Subject:          {info['subject']}")
-    print(f"  Valid from:       {info['not_before'].isoformat()}")
-    print(f"  Expires:          {info['not_after'].isoformat()}")
-    print(f"  Minutes remaining: {info['minutes_remaining']}")
-    print("  Clock:            local — computed on this workstation's clock, not the core's")
-
-    if within is not None and info["minutes_remaining"] < within:
-        print(
-            f"  ADVISORY: fewer than {within} minutes left — run `venya admin cert renew` "
-            "before starting the job. (Advisory only: exit code is unchanged.)",
-            file=sys.stderr,
-        )
-    print("  STATUS: OK")
-    return 0
 
 
 # --- RF-8b: the CSR curve list the admin CA accepts, mirrored for the client side ---
@@ -3320,50 +3159,6 @@ def cmd_exec_group(client: APIClient, args: Any) -> int:
         return 1
 
 
-def _padded_serial_hex(value: int) -> str:
-    """Hex of a serial at the value's own even width, never below the 16-digit floor.
-
-    This is the ONE place `venya_cli` states the width rule (#862); core's
-    `canonical_serial` carries the same two lines and
-    `packages/cli/tests/test_executor_list_serial_width_682.py` compares them on
-    every spelling, because capability isolation bars this package from importing
-    core, so a mirror is the only form available and a test is the only guard.
-    """
-    width = max(len(format(value, "x")), 16)
-    return format(value, f"0{width + (width % 2)}x")
-
-
-def _canonical_serial_text(value: Any) -> str:
-    """Render a serial in the ONE canonical form the revoke verbs match on (refs #682, #481, #862).
-
-    Deliberately RE-TYPED, not imported: ``test_capability_isolation.test_no_core_imports_in_source``
-    bars ``venya_cli`` sources from ``core.*``, and ``core.utils.cert_serial``'s own docstring records
-    that standing exception for the CLI's serial writer. The body mirrors ``parse_serial`` +
-    ``canonical_serial`` on every input the guard crosses, and a cell in
-    ``packages/cli/tests/test_executor_list_serial_width_682.py`` asserts that parity against the
-    SHIPPED function, so this copy cannot drift silently: lowercase hex at the width the VALUE
-    occupies, rounded up to even and never below a MINIMUM of 16 digits — a floor, never a mask —
-    which is the width ``openssl x509 -serial`` prints for a serial this product can carry (#862),
-    while a value that is not a hex serial comes back as its own casefolded text, which is what no
-    real serial ever renders as. Absent/empty keeps the empty cell it printed before; that is the
-    ONE deliberate difference from ``canonical_serial(None)`` (which casefolds to ``"none"``), because
-    a display column must not invent a word where the store held nothing.
-    """
-    if value is None:
-        return ""
-    if isinstance(value, int):
-        return _padded_serial_hex(value) if value >= 0 else str(value).strip().casefold()
-    text = str(value).strip()
-    if not text:
-        return ""
-    body = text[2:] if text[:2].lower() == "0x" else text
-    if text.startswith("-"):
-        return text.casefold()
-    try:
-        parsed = int(body, 16)
-    except ValueError:
-        return text.casefold()
-    return _padded_serial_hex(parsed)
 
 
 def executor_list(client: APIClient, args: Any) -> int:
@@ -5297,11 +5092,27 @@ def cmd_admin_restore_ca_key(args: Any) -> int:
             shares.append(bytes([share_id]) + data)
 
         if shares and not shares[0][1:].startswith(b"V2"):
+            # R-3359: the legacy pre-V2 branch REFUSES — warn-and-continue is
+            # rejected. Nothing is combined, no secret material is returned or
+            # written, and the one stderr line carries both repair arms: while the
+            # primary works the repair is a re-split (arm 1); with a dead primary
+            # the operator declares a key-custody incident and contacts the key
+            # custodian (arm 2 — the supervised offline process lives in the docs,
+            # not here). The URGENT V2 re-split duty is unconditional. The shape
+            # is R8-ADDENDUM's: our words, no mechanism named, the key path
+            # substituted, a remedy pointer — and per the amended custody ladder
+            # it implies NO backup credential exists, because backup enrollment
+            # is optional.
             print(
-                "warning: pre-V2 share files — threshold and integrity cannot be verified; "
-                "after restore, validate ca.key against ca.crt before trusting it",
+                f"The CA key at {ca_key_path} was not restored — these shares predate "
+                "the V2 format, and a key that cannot be verified is never returned. "
+                "URGENT: re-split a V2-marked set now; while the primary works, the "
+                "repair is a re-split, and the legacy shares are destroyed afterwards. "
+                "If the primary is gone, declare a key-custody incident and contact "
+                "your key custodian (the owner or a named technical contact).",
                 file=sys.stderr,
             )
+            return 1
 
         try:
             reconstructed = combine(shares)

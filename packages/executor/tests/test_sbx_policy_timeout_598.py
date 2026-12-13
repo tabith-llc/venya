@@ -298,8 +298,12 @@ class TestEgressPolicyTimeoutFailsClosed:
 
     def test_no_rule_is_registered_after_the_timeout(self):
         """The requirement, in full: "the hung case returns the executor to idle WITHOUT the allow rule
-        ever being applied". One host, the CLI hangs -> the rule for that host was never confirmed,
-        so no success is claimed and no later host in the list is attempted."""
+        ever being confirmed". Reshipped shape at #919 E-A: the registrations run concurrently now,
+        so a sibling's child is already in flight when the bound fires — what this row pins is that
+        the timeout PROPAGATES as the named class (no swallow, no success claimed) and that every
+        entry is attempted under the same bound, which is the parallel contract's answer to "the
+        loop continued past a rule that never completed": nothing continues PAST a failure, because
+        nothing runs after one — the failure itself is the end of the registration."""
         strategy = _strategy()
         with patch("subprocess.run") as mock_run:
             mock_run.side_effect = subprocess.TimeoutExpired(["sbx", "policy", "allow", "network", "a"], 30)
@@ -308,7 +312,7 @@ class TestEgressPolicyTimeoutFailsClosed:
             ):
                 with pytest.raises(SbxPolicyTimeoutError):
                     strategy.apply_network_policy("venya-test123")
-            assert mock_run.call_count == 1, "the loop continued past a rule that never completed"
+            assert mock_run.call_count == 2, "both entries carry the same bound; neither is skipped"
 
 
 class TestEgressPolicyCleanup:
@@ -452,13 +456,16 @@ class TestEgressPolicyHealthyPathUnchanged:
     """Paired negatives on the shipped behavior: the bound changed nothing else."""
 
     def test_rules_still_registered_one_per_host(self):
+        """One registration child per host, and the applied SET equals the allowlist —
+        reshipped at #919 E-A as a SET comparison: the children run concurrently, so
+        the order they are LAUNCHED in is not the contract; the rule set is."""
         strategy = _strategy()
         with patch("subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(returncode=0, stderr="", stdout="")
             with patch("executor.egress_filter.EgressFilter", return_value=_policy_hosts("a.example", "b.example")):
                 strategy.apply_network_policy("venya-test123")
             assert mock_run.call_count == 2
-            assert [c.args[0][4] for c in mock_run.call_args_list] == ["a.example", "b.example"]
+            assert {c.args[0][4] for c in mock_run.call_args_list} == {"a.example", "b.example"}
 
     def test_nonzero_exit_still_raises_runtimeerror(self):
         """The fail-loud row (F11) is byte-unchanged: a REFUSED registration is still a

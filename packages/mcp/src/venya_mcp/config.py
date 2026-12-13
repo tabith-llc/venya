@@ -122,10 +122,13 @@ class MCPConfig:
                 f"No Venya session token found: there is no session file at {self.path}. "
                 f"{RENEW_CLAUSE} to create it, then start the MCP server again."
             )
-        self._data = json.loads(self.path.read_text())
-        if isinstance(self._data, dict):
-            seen = self._data.get("server_url")
-            self._disk_server_url = seen if isinstance(seen, str) else None
+        parsed = json.loads(self.path.read_text())
+        # Mirror reload()'s gate: a file that parses to something other than an object is
+        # not a session. Coerce it to {} so every property answers through the existing
+        # "holds no access_token" sentence instead of dying with AttributeError (#923 M-4).
+        self._data = parsed if isinstance(parsed, dict) else {}
+        seen = self._data.get("server_url")
+        self._disk_server_url = seen if isinstance(seen, str) else None
 
     def _stat_mtime(self) -> int | None:
         """The session file's mtime in nanoseconds, or None when it cannot be seen.

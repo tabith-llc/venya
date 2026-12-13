@@ -343,6 +343,52 @@ def require_role(permission: str):
     return _checker
 
 
+def caller_role_names(user_info: dict, db: Session) -> list[str]:
+    """The caller's role NAMES for this request, in ONE statement over their own rows.
+
+    #921 E3. A route body that needs the names used to read the membership rows and
+    then lazy-load a role row per membership for each name — one statement plus one per
+    role held. This asks for both tables in a single join, so the cost stops growing
+    with the number of roles a caller holds.
+
+    WHAT THIS DELIBERATELY DOES NOT DO: take the names from the gate's request-scoped
+    ``_role_permissions`` carry. That map's keys are role ids and its values are tiers,
+    so answering names from it would make this AUTHZ-ADJACENT visibility scope depend on
+    a computation performed somewhere else: measured at this tip, where the carry and
+    the role table disagree the route answers with the carry's names and a scoped-out
+    caller is ADMITTED — five cells in ``test_secrets.py`` redden exactly that way, 200
+    where 404 is owed. Fail-open on a permission boundary is not a price an efficiency
+    fix may pay, so the names are read from the caller's own memberships.
+
+    WHAT IT ALSO DOES NOT DO: cache across requests. The per-request re-read is the
+    ruled design and stays — revocation is behavioural, remove a role and the NEXT
+    request refuses. A process-local cache would answer that refusal from stale rows on
+    every worker the load balancer did not serve the role write, which is a revocation
+    window measured in the cache's lifetime, so there is none here.
+
+    Args:
+        user_info: The request's identity dict, as the gate returns it.
+        db: The route's own session — the read goes through it, never a new one.
+
+    Returns:
+        The caller's role names, ordered by role id, or an empty list when the identity
+        carries no user (the executor injection plane, which core scopes by ownership).
+    """
+    from core.iam.models import Role, RoleMember
+
+    user_id = user_info.get("user_id")
+    if user_id is None:
+        return []
+    rows = (
+        db.query(Role.name)
+        .join(RoleMember, RoleMember.role_id == Role.id)
+        .filter(RoleMember.user_id == user_id)
+        .order_by(Role.id)
+        .all()
+    )
+    return [name for (name,) in rows]
+
+
 # --- #449 AC2: the route-side identity guard ---------------------------------
 #
 # Every user_id INDEX in the secret and executor routes sits in a body behind

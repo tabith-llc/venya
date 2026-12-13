@@ -330,7 +330,12 @@ def version_tuple(reported: str | None) -> tuple | None:
     and must not import server code."""
     if not reported:
         return None
-    m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:([a-z]+)(\d+))?$", reported.strip())
+    # #922 #17: fullmatch, not match-with-$ — the $ anchor matches before a trailing
+    # newline, and this is the same one-character defect finding 2 names for the
+    # executor-id pattern. The input is strip()ped above, so the anchor is dead at
+    # this face today (the finding measured stale); fullmatch pins the contract
+    # structurally so a future caller cannot hand it a trailing-newline group.
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:([a-z]+)(\d+))?", reported.strip())
     if not m:
         return None
     pre_kind = m.group(4)
@@ -779,8 +784,20 @@ class Config:
                 tmp_path = fd.name
                 fd.write(json.dumps(self._data).encode())
                 fd.flush()
+                # The house standard for at-rest writes (at_rest_key.atomic_write_key) fsyncs the
+                # data before the rename publishes it, so a crash cannot leave a truncated or
+                # zero-length file behind a completed name (#922).
+                os.fsync(fd.fileno())
                 os.fchmod(fd.fileno(), 0o600)
             os.replace(tmp_path, self.config_file)
+            # The rename itself is durable only once the directory's own record is fsynced. This
+            # step is new even to the house standard, which fsyncs the file but not the directory;
+            # that gap in atomic_write_key is booked forward (review finding 14), not worked here.
+            dir_fd = os.open(self.config_file.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
         except BaseException:
             if tmp_path is not None:
                 try:

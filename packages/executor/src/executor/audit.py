@@ -17,6 +17,7 @@ Serialization failures are written as error-marker lines, never dropped.
 
 # stdlib zstd compression (Python 3.14+, PEP 784)
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -162,6 +163,15 @@ class _SpoolObservability:
     #: still counts every single drop; only the log line is bounded.
     drop_latched: bool = False
     drops_since_statement: int = 0
+    #: #919 E-B: current spool depth, maintained under the path-keyed lock — an
+    #: emit increments it, ``_rewrite_spool`` sets it to the rewritten line count,
+    #: and a boot re-derives it from the file. It lives on THIS record because it
+    #: has the sharing problem the latch has: the shipped daemon holds two
+    #: AuditLogger instances over one file, and a per-instance depth would halve
+    #: the truth. A writer OUTSIDE this process is not seen until the next boot or
+    #: rewrite — the same trust model the path-keyed lock carries (#468: one
+    #: executor per home).
+    depth: int = 0
 
 
 _SPOOL_OBSERVABILITY: dict[Path, _SpoolObservability] = {}
@@ -271,6 +281,14 @@ class AuditLogger:
         self._session_id = session_id
         self._wakeup = threading.Event()
         self._forwarding = False
+        # #919 E-D: one forward client per AuditLogger. A full TLS handshake
+        # per drain cycle was the cost; the trust posture (#531) is a property
+        # of the MATERIAL the client is built from, not of the cycle, so the
+        # client is rebuilt only when that material changes and closed in
+        # shutdown(). Nothing here changes WHAT is dialed, only how long the
+        # dial survives.
+        self._forward_client: httpx2.Client | None = None
+        self._forward_client_key: tuple | None = None
         self._shutdown = False
         self._spool_path = self._resolve_spool_path(config.spool_path)
         # #468: the lock is keyed by the RESOLVED spool path, not by this
@@ -300,6 +318,9 @@ class AuditLogger:
         # waiting for an emit to trip an edge nobody can see.
         with self._lock:
             boot_depth = self._count_lines()
+            # #919 E-B: boot is the one place that re-derives depth from the file;
+            # every later move is the counter, so a re-boot also corrects any drift.
+            self._obs.depth = boot_depth
         boot_capacity = self._config.max_buffer_size
         boot_band = boot_capacity * self._config.alert_threshold
         logger.info(
@@ -379,7 +400,12 @@ class AuditLogger:
         with self._lock:
             with self._spool_append_handle() as f:
                 f.write(line + "\n")
-            count = self._count_lines()
+            # #919 E-B: depth is a counter maintained under this lock. The recount
+            # this replaced read the whole spool (up to the shipped 10,000 lines)
+            # on EVERY emit while holding the lock every other logger instance on
+            # this path needs.
+            self._obs.depth += 1
+            count = self._obs.depth
             capacity = self._config.max_buffer_size
             obs = self._obs
             if count >= capacity:
@@ -435,7 +461,11 @@ class AuditLogger:
         )
 
     def _count_lines(self) -> int:
-        """Number of lines in the spool. Caller must hold the lock."""
+        """Number of lines in the spool. Caller must hold the lock.
+
+        Boot-only since #919 E-B: the per-emit call sites moved to the counter on
+        ``_SpoolObservability``. Keep this exact — a boot re-derivation is what
+        corrects any drift a later counter could carry."""
         if not self._spool_path.exists():
             return 0
         with self._spool_path.open("r", encoding="utf-8") as f:
@@ -473,9 +503,11 @@ class AuditLogger:
 
     def spool_depth(self) -> int:
         """Current spool depth in lines, without the operator opening the file
-        (#651 AC3). Takes the same path-keyed lock every other spool read takes."""
+        (#651 AC3). Takes the same path-keyed lock every other spool read takes.
+        Since #919 E-B this reads the maintained counter, not the file: the value
+        is the file's line count as of the last append, rewrite, or boot."""
         with self._lock:
-            return self._count_lines()
+            return self._obs.depth
 
     # -- forward path (background thread + on-demand) -----------------------
 
@@ -547,6 +579,73 @@ class AuditLogger:
             )
         return ctx
 
+    @staticmethod
+    def _trust_material_identity(path: str) -> str:
+        """Content identity of one trust file — the bytes at the path, not the path.
+
+        The rebuild key used to watch PATHS, so a CA rotation written to the
+        SAME path was invisible for the life of the process and a removed
+        anchor kept being honoured (leg 5312 D-1). A sha256 of the file's
+        bytes cannot be defeated the way a path key is: replacing the file at
+        the same path necessarily changes the digest, and unlike an
+        mtime/size pair the change cannot be hidden by a rotation tool that
+        restores timestamps. Cost per drain with a busy spool: one read plus
+        one hash of the CA, client cert and client key files — negligible
+        beside the TLS handshake the reuse avoids; the leg report carries the
+        measured figure. A missing or unreadable file keys as a named
+        sentinel, so the build's own loud refusal (#531 fail-loud postures)
+        still names the repair instead of raising here.
+        """
+        try:
+            return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        except OSError:
+            return f"unreadable:{path}"
+
+    def _get_forward_client(self) -> httpx2.Client:
+        """The one client this logger dials with, built once and reused (#919 E-D).
+
+        Rebuilt only when the material the client is built from changes: the
+        CONTENTS of the anchor and of the client cert/key pair (keyed by
+        sha256, so an in-place rotation is seen) and the request timeout. The
+        trust set is untouched — this is the same
+        ``_build_forward_ssl_context()`` (#531, CA-only anchors, mTLS client
+        pair), called once per material instead of once per drain cycle. A
+        build failure (missing anchor, unreadable CA) raises into the
+        per-cycle handler exactly as before — spool lines kept, loud log, no
+        crash loop — and nothing is cached, so the next cycle retries the
+        build.
+        """
+        if self._client_cert is None:
+            cert_identity: tuple | None = None
+        else:
+            cert_identity = (
+                self._trust_material_identity(self._client_cert[0]),
+                self._trust_material_identity(self._client_cert[1]),
+            )
+        ca_path = self._config.ca_cert_path
+        key = (
+            self._trust_material_identity(ca_path) if ca_path else "absent",
+            cert_identity,
+            self._config.request_timeout_seconds,
+        )
+        with self._lock:
+            if self._forward_client is not None and self._forward_client_key == key:
+                return self._forward_client
+        client = httpx2.Client(
+            verify=self._build_forward_ssl_context(),
+            timeout=self._config.request_timeout_seconds,
+        )
+        with self._lock:
+            cached, cached_key = self._forward_client, self._forward_client_key
+            if cached is not None and cached_key == key:
+                # A concurrent drain won the race with identical material —
+                # keep the cached client, drop this one.
+                client.close()
+                return cached
+            self._forward_client = client
+            self._forward_client_key = key
+        return client
+
     def _forward_once(self) -> bool:
         """Drain up to min(max_buffer_size, max_batch_lines) spool lines to the remote.
 
@@ -587,41 +686,37 @@ class AuditLogger:
             if not lines:
                 return True
 
-            client = httpx2.Client(
-                verify=self._build_forward_ssl_context(),
-                timeout=self._config.request_timeout_seconds,
-            )
+            client = self._get_forward_client()
             batch = lines
-            with client:
-                while True:
-                    compressed = zstd.compress("".join(batch).encode(), level=3)
-                    response = client.post(
-                        remote_url,
-                        content=compressed,
-                        headers={
-                            "Content-Type": "application/x-ndjson",
-                            "Content-Encoding": "zstd",
-                        },
+            while True:
+                compressed = zstd.compress("".join(batch).encode(), level=3)
+                response = client.post(
+                    remote_url,
+                    content=compressed,
+                    headers={
+                        "Content-Type": "application/x-ndjson",
+                        "Content-Encoding": "zstd",
+                    },
+                )
+                if response.status_code < 400:
+                    break
+                if response.status_code == 413 and len(batch) > 1:
+                    # #310: a sink line cap below our batch must never
+                    # mean silent loss — halve and retry in-cycle.
+                    halved = max(1, len(batch) // 2)
+                    logger.warning(
+                        "Audit sink 413 on %d-line batch — splitting to %d lines and retrying in this drain cycle",
+                        len(batch),
+                        halved,
                     )
-                    if response.status_code < 400:
-                        break
-                    if response.status_code == 413 and len(batch) > 1:
-                        # #310: a sink line cap below our batch must never
-                        # mean silent loss — halve and retry in-cycle.
-                        halved = max(1, len(batch) // 2)
-                        logger.warning(
-                            "Audit sink 413 on %d-line batch — splitting to %d lines and retrying in this drain cycle",
-                            len(batch),
-                            halved,
-                        )
-                        batch = batch[:halved]
-                        continue
-                    logger.error(
-                        "Audit forward failed (HTTP %d): %s",
-                        response.status_code,
-                        response.text[:200],
-                    )
-                    return False
+                    batch = batch[:halved]
+                    continue
+                logger.error(
+                    "Audit forward failed (HTTP %d): %s",
+                    response.status_code,
+                    response.text[:200],
+                )
+                return False
             with self._lock:
                 self._remove_sent_lines(batch)
             logger.debug("Forwarded %d audit events", len(batch))
@@ -696,6 +791,9 @@ class AuditLogger:
             with os.fdopen(fd, "w", encoding="utf-8") as f:  # mkstemp creates 0600
                 f.writelines(lines)
             os.replace(tmp_name, self._spool_path)
+            # #919 E-B: the rewrite is the file's truth; the counter takes it. On the
+            # failure path below the file is unchanged, so the counter stays as it was.
+            self._obs.depth = len(lines)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(tmp_name)
@@ -709,3 +807,9 @@ class AuditLogger:
             if not self._forward_once():
                 break
         self._forwarder.join(timeout=5.0)
+        # #919 E-D: the reused client outlives the cycles; close it with the
+        # logger. Best-effort — a failed drain above already kept the lines.
+        with contextlib.suppress(Exception):
+            if self._forward_client is not None:
+                self._forward_client.close()
+                self._forward_client = None

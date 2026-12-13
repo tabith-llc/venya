@@ -14,7 +14,8 @@ for corrupt/truncated share files and shares from different splits.
 Fix: V2 share format — id | "V2" | K | shard(sha256-prefix-checksum + secret).
 combine() enforces len(shares) >= K up front and verifies the embedded
 checksum after reconstruction. Legacy (pre-V2) shares still combine with the
-old unverified behavior (backward compat, CLI warns); mixed sets are rejected.
+old unverified behavior (backward compat at the library; the CLI restore verb
+REFUSES the legacy set per R-3359); mixed sets are rejected.
 """
 
 import hashlib

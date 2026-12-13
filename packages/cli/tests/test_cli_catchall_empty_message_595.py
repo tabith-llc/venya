@@ -179,9 +179,16 @@ class TestCatchAllEndToEnd:
         assert type(exc).__name__ in err, err
 
     def test_non_empty_exception_line_is_unchanged(self, monkeypatch, capsys, tmp_path):
-        """AC2 paired negative through main(): byte-identical to the pre-fix print."""
+        """AC2 paired negative through main(): byte-identical to the pre-fix print.
+
+        The vehicle is `admin cert renew`, not `admin cert status`: #9 made the
+        status verb dispatch read-local from `main()` BEFORE `commands` is
+        imported, so a patched `run_command` never fires for it — `renew` still
+        goes through `run_command`, and the catch-all contract this cell guards
+        is tested through a live vehicle.
+        """
         message = "CA key not found at /var/lib/venya/ca"
-        rc = _run_main(monkeypatch, tmp_path, ValueError(message), ["admin", "cert", "status"])
+        rc = _run_main(monkeypatch, tmp_path, ValueError(message), ["admin", "cert", "renew"])
         err = capsys.readouterr().err
         assert rc == 1
         assert f"Error: {message}\n" in err, err
