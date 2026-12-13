@@ -490,6 +490,34 @@ class ExecutorConfig(BaseSettings):
         ),
     )
 
+    # The microVM guest bundle (#53): the kernel and initramfs the runtime
+    # boots. The factory's contract makes an option the named strategy does
+    # not accept a TypeError, never a silent drop, and SbxStrategy takes
+    # neither path — so the daemon passes these to the microVM face only.
+    # Unset on that face, validate() refuses with the bundle refusal by name.
+    # The rootfs is deliberately NOT a field here: the runtime's argv carries
+    # no rootfs argument, and a field for an unconsumed shape would be a
+    # config knob that changes nothing — the boot-shape question is the
+    # dogfood's to answer, not this file's.
+    kernel_path: str | None = Field(
+        default=None,
+        description=(
+            "Path to the guest kernel image (vmlinuz) the microVM runtime "
+            "boots. env VENYA_EXECUTOR_KERNEL_PATH or the `kernel_path` toml "
+            "key. Consumed by the microVM face only; unset on that face "
+            "refuses at validate() with the bundle refusal."
+        ),
+    )
+    initramfs_path: str | None = Field(
+        default=None,
+        description=(
+            "Path to the guest initramfs (the agent's cpio image) the microVM "
+            "runtime boots with. env VENYA_EXECUTOR_INITRAMFS_PATH or the "
+            "`initramfs_path` toml key. Consumed by the microVM face only; "
+            "unset on that face refuses at validate() with the bundle refusal."
+        ),
+    )
+
     # Egress allowlist
     egress_allowlist_path: str = Field(
         default="/etc/venya/egress-allowlist.txt",

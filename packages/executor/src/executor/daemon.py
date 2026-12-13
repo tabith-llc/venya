@@ -2028,12 +2028,24 @@ class ExecutorDaemon:
         # config load already refused a knob the build does not support, so this
         # factory call cannot silently fall back; a concrete class is never
         # constructed directly here again.
+        # The bundle paths are the microVM runtime's own knobs: the factory's
+        # contract makes an option the named strategy does not accept a
+        # TypeError, never a silent drop, and SbxStrategy takes neither path.
+        # Pass them to the runtime that consumes them; on every other face the
+        # call is byte-identical to before the fields existed. On the microVM
+        # face an unset field rides as None — the constructor's own default —
+        # so validate()'s bundle refusal is the one that fires.
+        bundle_options: dict[str, object] = {}
+        if self.config.strategy == "microvm":
+            bundle_options["kernel_path"] = self.config.kernel_path
+            bundle_options["initramfs_path"] = self.config.initramfs_path
         strategy = create_strategy(
             self.config.strategy,
             secret_base_fd=self.config.secret_base_fd,
             dns_resolver=self.config.dns_resolver,
             egress_allowlist_path=self.config.egress_allowlist_path,
             sandbox_memory_mb=self.config.sandbox_memory_mb,
+            **bundle_options,
         )
         # #307 D1: the audit sink is executor-mTLS-gated — forward with the
         # same client cert material the daemon client uses (existence is the
