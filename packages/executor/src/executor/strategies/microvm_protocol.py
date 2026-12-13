@@ -43,7 +43,11 @@ tightens the design's protocol, it does not invent one):
 from __future__ import annotations
 
 import enum
+import re
 from dataclasses import dataclass
+
+#: An environment variable name, as the guest's own execve boundary admits it.
+_ENV_NAME_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 #: The two magic bytes every frame starts with (``VM``).
 MAGIC = b"\x56\x4d"
@@ -51,6 +55,11 @@ MAGIC = b"\x56\x4d"
 PROTO_VERSION = 1
 #: Largest payload one frame may carry, in bytes (§3.1: 64 KiB).
 MAX_PAYLOAD = 65536
+#: Largest body one reassembled transfer may hold, in bytes. §3.1 caps the FRAME;
+#: a body split across frames needs a ceiling of its own or a guest that assembles
+#: bodies is a guest with no bound on what it will hold. Pinned in both halves —
+#: the agent refuses a body over its own copy of this number.
+MAX_BODY = 1048576
 #: Fixed header length: 2 magic + 1 version + 1 opcode + 1 flags + 4 seq + 4 len.
 HEADER_LEN = 13
 
@@ -71,6 +80,7 @@ class Op(enum.IntEnum):
     ASKPASS_PUT = 6
     ENV_PUT = 7
     EXEC_START = 8
+    SECRET_ACK = 9
     STDOUT_CHUNK = 10
     STDERR_CHUNK = 11
     EGRESS_NOTE = 12
@@ -107,8 +117,26 @@ AGENT_OPS = frozenset(
         Op.EXIT,
         Op.PONG,
         Op.REFUSE,
+        Op.SECRET_ACK,
     }
 )
+
+#: The transfer the ``SECRET_ACK`` answers, and the wire shape of its payload.
+#:
+#: §3.1 gives the agent one way to say no (``REFUSE``) and no way to say yes, which
+#: leaves the host unable to tell "the body landed at 0400" from "the frame was
+#: accepted and the write has not happened yet". A copy the host reports but the
+#: guest refused is the exact misreading this channel exists to prevent, so the
+#: build leg tightens the grammar with one agent-side opcode in the unused slot 9:
+#: the agent answers each completed put with the opcode it completed and the mode
+#: the file landed at. Silence stays a failure — an ack that never arrives is a
+#: timeout, and a timeout is not a success.
+ACK_PREFIX_LEN = 5  # 1 byte opcode + 4 bytes mode
+#: The index a ``SECRET_CHUNK`` carries ahead of its slice. The frame cap bounds the
+#: WHOLE payload, so a body is split at the cap minus this field: a chunk that
+#: filled a frame with bytes and then prepended its index would declare a length the
+#: grammar refuses, and the sender would meet its own cap on the way out.
+CHUNK_INDEX_LEN = 4
 
 #: The #322 C3 pair: argv tokens carried directly, or one ``sh -c`` string for the
 #: ruled sudo-redirect case. Both ride ``EXEC_ARGV``'s wire opcode; the ``FLAGS``
@@ -133,6 +161,12 @@ REFUSE_REASONS = frozenset(
         b"oom",
         b"pipe",
         b"fork",
+        b"bad-order",
+        b"bad-id",
+        b"bad-env",
+        b"body-too-large",
+        b"empty-body",
+        b"io",
     }
 )
 
@@ -340,6 +374,131 @@ class ChunkAssembler:
         self._open = None
         self._parts = []
         return body
+
+
+def secret_begin_payload(secret_id: str) -> bytes:
+    """The ``SECRET_BEGIN`` body: the destination secret id, and nothing else.
+
+    The id is the ONLY thing in the frame — a path, a mode or a value never rides
+    here. The wire check is the sender's half of the boundary: the guest re-checks
+    the charset itself and refuses anything it does not admit, because a host is
+    not a trusted party to the isolation boundary it is writing into.
+    """
+    if not secret_id:
+        raise ProtocolError("a secret id is required")
+    if "\x00" in secret_id or "/" in secret_id:
+        # A NUL would end the string early in the agent and a separator would let
+        # the id escape CONTAINER_SECRET_DIR; both refuse here, before the wire.
+        raise ProtocolError("a secret id carries a NUL byte or a path separator")
+    encoded = secret_id.encode()
+    if len(encoded) > 64:
+        raise ProtocolError(f"secret id of {len(encoded)} bytes exceeds the 64-byte wire field")
+    return encoded
+
+
+def chunk_payload(index: int, data: bytes) -> bytes:
+    """One ``SECRET_CHUNK`` body: the 4-byte big-endian index, then the slice.
+
+    The index is in the payload, not in the frame: ``SEQ`` is the replay rule's
+    counter and belongs to the channel, while the chunk index belongs to the body.
+    Conflating them would let a replay rule and a body order disagree about the
+    same number.
+    """
+    if index < 1:
+        raise ProtocolError(f"chunk indexes start at 1, got {index}")
+    if index > 0xFFFFFFFF:
+        raise ProtocolError(f"chunk index {index} does not fit the 4-byte wire field")
+    if len(data) > MAX_PAYLOAD - CHUNK_INDEX_LEN:
+        raise ProtocolError(f"a chunk of {len(data)} bytes exceeds the {MAX_PAYLOAD}-byte frame cap less its index")
+    return index.to_bytes(4, "big") + data
+
+
+def decode_chunk_payload(payload: bytes) -> tuple[int, bytes]:
+    """Read a chunk back. A short payload is a protocol error, never an empty slice."""
+    if len(payload) < 4:
+        raise ProtocolError(f"a chunk carries {len(payload)} bytes, too short for the 4-byte index")
+    return int.from_bytes(payload[:4], "big"), payload[4:]
+
+
+def split_body(body: bytes) -> list[bytes]:
+    """Split a body at the frame cap, in order. An empty body is one empty chunk.
+
+    The sender's half of :class:`ChunkAssembler`: a body the cap cannot carry is
+    split here rather than refused at the wire, and the pieces stay in order
+    because the assembler refuses anything else. The cap here is
+    ``MAX_PAYLOAD - CHUNK_INDEX_LEN`` because the index rides ahead of the slice
+    inside the same frame.
+    """
+    limit = MAX_PAYLOAD - CHUNK_INDEX_LEN
+    if not body:
+        return [b""]
+    return [body[i : i + limit] for i in range(0, len(body), limit)]
+
+
+def put_ack_payload(op: Op, mode: int) -> bytes:
+    """The ``SECRET_ACK`` body: the opcode completed, then the in-guest mode.
+
+    The mode is on the wire because "a write was sent" is not the claim — the
+    guest's own answer about the mode the file landed at is (#559: a noexec mount
+    makes ``chmod 755`` fail to exec with rc 126, so the mode is the fact that
+    matters and only the guest can report it).
+    """
+    if not isinstance(op, Op):
+        raise ProtocolError(f"opcode is not in the grammar: {op!r}")
+    if mode < 0 or mode > 0o7777:
+        raise ProtocolError(f"mode {mode:#o} does not fit the 4-byte wire field")
+    return bytes((int(op),)) + mode.to_bytes(4, "big")
+
+
+def decode_put_ack(payload: bytes, want: Op) -> tuple[Op, int]:
+    """Read an ack back and check it answers the transfer that was sent.
+
+    An ack for a different opcode is a protocol error: an ack that floats free of
+    its request would let a stale answer complete a transfer that never ran.
+    """
+    if len(payload) != ACK_PREFIX_LEN:
+        raise ProtocolError(f"an ack carries {len(payload)} bytes, expected {ACK_PREFIX_LEN}")
+    try:
+        answered = Op(payload[0])
+    except ValueError:
+        raise ProtocolError(f"an ack names opcode {payload[0]}, which is not in the grammar") from None
+    if answered is not want:
+        raise ProtocolError(f"an ack for {answered.name} arrived where {want.name} was awaited")
+    return answered, int.from_bytes(payload[1:], "big")
+
+
+def env_payload(env: dict[str, str]) -> bytes:
+    """Encode environment overrides as NUL-terminated ``KEY=VALUE`` records.
+
+    The value never rides argv (#322 C3) and never rides a log line; this is the
+    shape that keeps it off both. A name that is not a shell identifier or a value
+    carrying CR/LF/NUL is refused HERE, before the wire: the guest re-checks, and
+    a refusal on the sending side means nothing crossed the boundary at all.
+    """
+    records: list[bytes] = []
+    for name, value in env.items():
+        if not _ENV_NAME_PATTERN.fullmatch(name):
+            raise ProtocolError(f"invalid env var name: {name!r}")
+        if "\n" in value or "\r" in value or "\x00" in value:
+            raise ProtocolError(f"env var {name}: a multi-line or NUL value cannot ride the env channel")
+        records.append(f"{name}={value}".encode())
+    return b"\x00".join(records) + (b"\x00" if records else b"")
+
+
+def decode_env_payload(payload: bytes) -> list[tuple[str, str]]:
+    """Read env records back. A malformed record is a protocol error, not a skip."""
+    out: list[tuple[str, str]] = []
+    for record in payload.split(b"\x00"):
+        if not record:
+            continue  # the final terminator, and the empty record before it
+        try:
+            name, value = record.decode().split("=", 1)
+        except ValueError:
+            raise ProtocolError("an env record carries no '=' separator") from None
+        if not _ENV_NAME_PATTERN.fullmatch(name):
+            raise ProtocolError(f"invalid env var name: {name!r}")
+        out.append((name, value))
+    return out
 
 
 def argv_payload(tokens: list[str]) -> bytes:

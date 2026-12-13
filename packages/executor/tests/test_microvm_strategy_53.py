@@ -34,6 +34,7 @@ never killed (the registry's negative).
 
 from __future__ import annotations
 
+import logging
 import os
 import socket
 import subprocess
@@ -42,18 +43,26 @@ import time
 from pathlib import Path
 
 import pytest
+from venya_contract import CONTAINER_SECRET_DIR
 
+from executor.bundles import SecretBundle
+from executor.strategies import microvm_strategy as ms
 from executor.strategies import sbx_strategy as sbx
-from executor.strategies.base import InjectionStrategy, SecretMount
+from executor.strategies.base import InjectionStrategy
 from executor.strategies.factory import create_strategy
 from executor.strategies.microvm_protocol import (
     FLAG_EXEC_SH,
+    ChunkAssembler,
     FrameDecoder,
     Op,
+    ProtocolError,
     RefusedByPeer,
     argv_payload,
+    decode_chunk_payload,
+    decode_env_payload,
     encode_frame,
     exit_status_payload,
+    put_ack_payload,
 )
 from executor.strategies.microvm_strategy import (
     MicrovmCreateTimeoutError,
@@ -179,13 +188,27 @@ def _make_strategy(
 
 
 class _FakeAgent:
-    """The fixture handle: what the agent saw, and the knobs a cell sets."""
+    """The fixture handle: what the agent saw, and the knobs a cell sets.
+
+    ``config`` keys a cell may set: ``stdout``/``stderr``/``status`` for the exec
+    answer, ``refuse`` to refuse every exec, ``silent`` to answer nothing, ``on_exec``
+    as a callback, and for the put channels ``refuse_on`` (the opcode to refuse
+    instead of answering), ``no_ack`` (stay silent after a put) and ``secret_mode`` /
+    ``askpass_mode`` (the mode the guest reports for the file it wrote).
+
+    A fake that accepts what the real agent refuses is the false-green class, so
+    every knob here has a matching cell in the protocol file that drives the REAL
+    agent over a pty; this one exists to drive the STRATEGY's half of the channel.
+    """
 
     def __init__(self, sockpath: str, state: dict, stop: threading.Event):
         self.sockpath = sockpath
         self.state = state
         self.config: dict = {"on_exec": None}
         self._stop = stop
+        #: The bodies this agent has reassembled, by secret id — what the guest would
+        #: have written, so a cell can prove the bytes that crossed the channel.
+        self.bodies: dict[str, bytes] = {}
 
 
 @pytest.fixture
@@ -203,7 +226,7 @@ def fake_agent(tmp_path):
     server.bind(sockpath)
     server.listen(1)
     server.settimeout(0.25)
-    state: dict = {"received": []}
+    state: dict = {"received": [], "assembler_errors": [], "env": None}
     stop = threading.Event()
     agent = _FakeAgent(sockpath, state, stop)
     config = agent.config
@@ -231,7 +254,48 @@ def fake_agent(tmp_path):
         conn.settimeout(0.2)
         decoder = FrameDecoder()
         counter = [0]
+        assembler = ChunkAssembler()  # the SAME receive-side rules the host codec enforces
+        open_id = ""
         send(conn, counter, Op.HELLO, b"fake-agent-1")  # the boot announcement
+
+        def answer_put(op: Op, frame) -> None:
+            """One put frame, assembled under the real assembler's order rules."""
+            nonlocal open_id
+            if config.get("refuse_on") is op:
+                send(conn, counter, Op.REFUSE, config.get("refuse_reason", b"not-implemented"))
+                return
+            if op is Op.SECRET_BEGIN:
+                open_id = frame.payload.decode()
+                assembler.begin(open_id)
+                return
+            if op is Op.SECRET_CHUNK:
+                index, data = decode_chunk_payload(frame.payload)
+                if config.get("drop_chunk_index") == index:
+                    # The plant: the peer's view of the body is missing a chunk, so
+                    # its assembler meets an index out of order and refuses.
+                    return
+                assembler.chunk(index, data)
+                return
+            if op is Op.SECRET_END:
+                agent.bodies[open_id] = assembler.end()
+                if not config.get("no_ack"):
+                    send(conn, counter, Op.SECRET_ACK, put_ack_payload(Op.SECRET_END, config.get("secret_mode", 0o400)))
+                return
+            if op is Op.ASKPASS_PUT:
+                if not config.get("no_ack"):
+                    send(
+                        conn,
+                        counter,
+                        Op.SECRET_ACK,
+                        put_ack_payload(Op.ASKPASS_PUT, config.get("askpass_mode", 0o555)),
+                    )
+                return
+            if op is Op.ENV_PUT:
+                # No ack, exactly as the real agent answers: the env body is not
+                # complete until the exec boundary says so.
+                state["env"] = decode_env_payload(frame.payload)
+                return
+
         while not stop.is_set():
             try:
                 data = conn.recv(65536)
@@ -245,6 +309,16 @@ def fake_agent(tmp_path):
                 state["received"].append(frame)
                 if frame.op is Op.HELLO:
                     send(conn, counter, Op.HELLO, b"fake-agent-1")
+                elif frame.op in (Op.SECRET_BEGIN, Op.SECRET_CHUNK, Op.SECRET_END, Op.ASKPASS_PUT, Op.ENV_PUT):
+                    try:
+                        answer_put(frame.op, frame)
+                    except ProtocolError as exc:
+                        # A mis-ordered or truncated body: the real agent refuses and
+                        # tears the channel down, so this one does the same.
+                        state["assembler_errors"].append(str(exc))
+                        send(conn, counter, Op.REFUSE, b"bad-order")
+                        conn.close()
+                        return
                 elif frame.op is Op.EXEC_ARGV:
                     if config.get("on_exec") is not None:
                         config["on_exec"](frame)
@@ -487,44 +561,211 @@ def test_reaper_never_kills_an_unproved_pid(strategy_env, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# B4 and later phases: named refusals, never silent no-ops
+# B4: the secret, askpass and env channels — positives and their paired negatives
 # ---------------------------------------------------------------------------
 
 
-def test_secrets_are_refused_named_and_leave_no_tmpfs_write(tmp_path):
-    base = Path("/dev/shm/venya-secrets")
-    before = set(base.iterdir()) if base.is_dir() else set()
+def _stage(tmp_path, monkeypatch, secret_id: str = "4242", value: bytes = b"canary-value"):
+    """A strategy that has staged one secret, on a tmpfs base inside tmp_path.
+
+    The base is the sbx module's own constant and the microVM staging reads it at
+    call time, so pointing it here moves every byte this fixture writes into the
+    test's own directory — no cell writes to the host's real /dev/shm.
+    """
+    base = tmp_path / "secrets-base"
+    monkeypatch.setattr(sbx, "SECRET_TMPFS_BASE", str(base))
     strategy = _make_strategy(tmp_path, stand_in=_stand_in(tmp_path))
-    with pytest.raises(RuntimeError, match="does not carry secrets yet"):
-        strategy.prepare([object()], "5348-no-write")
-    after = set(base.iterdir()) if base.is_dir() else set()
-    assert after == before  # nothing staged, nothing created
-    assert not any("5348-no-write" in entry.name for entry in after)
+    result = strategy.prepare([SecretBundle(secret_id=secret_id, value=value, wrapped_value=b"")], "5355")
+    return strategy, result, base
 
 
-def test_copy_secrets_is_refused_by_name(tmp_path):
+def test_prepare_stages_secrets_on_tmpfs_at_0400_and_cleans_them_up(tmp_path, monkeypatch):
+    # The positive half of the staging row: the file exists, at 0400, in a 0700
+    # session dir under the sbx base, the mount names the contract's container
+    # path, and the registered cleanup callable takes the dir back.
+    _strategy, result, base = _stage(tmp_path, monkeypatch)
+    (mount,) = result.secret_mounts
+    assert mount.secret_id == "4242"
+    assert mount.container_path == f"{CONTAINER_SECRET_DIR}/4242"
+    assert Path(mount.path).read_bytes() == b"canary-value"
+    assert oct(Path(mount.path).stat().st_mode & 0o777) == "0o400"
+    assert oct(Path(mount.path).parent.stat().st_mode & 0o777) == "0o700"
+    assert Path(mount.path).parent.parent == base
+    assert result.cleanup() == [] and result.all_clean
+    assert not Path(mount.path).parent.exists(), "the cleanup callable left the session dir"
+
+
+def test_a_malformed_secret_id_aborts_prepare_with_nothing_on_tmpfs(tmp_path, monkeypatch):
+    """The re-pointed cell: the boundary refusal, with its no-write assertion kept.
+
+    BEFORE this leg the cell at this coordinate asserted that prepare() REFUSED a
+    secret by name ("the secret channel is B4") and left no tmpfs write. B4 lands
+    the channel, so the subject moved to the refusal the design's injection pair
+    names: a malformed id aborts prepare BEFORE any filesystem write. The
+    no-tmpfs-write assertion is kept and made non-vacuous — the base directory is
+    asserted absent, which the positive cell above proves the staging path does
+    create when the id is legal.
+    """
+    base = tmp_path / "secrets-base"
+    monkeypatch.setattr(sbx, "SECRET_TMPFS_BASE", str(base))
     strategy = _make_strategy(tmp_path, stand_in=_stand_in(tmp_path))
-    mount = SecretMount(secret_id="s1", path="/dev/shm/venya-secrets/x/s1", container_path="/run/secrets/venya/s1")
-    with pytest.raises(RuntimeError, match="does not carry secrets into the guest"):
-        strategy.copy_secrets_into_sandbox([mount])
+    bad = SecretBundle(secret_id="../../escape", value=b"x", wrapped_value=b"")
+    with pytest.raises(ValueError, match="unsafe secret_id"):
+        strategy.prepare([bad], "5355-no-write")
+    assert not base.exists(), "a refused id created the tmpfs base"
+    assert strategy._session_dir is None
+    # The real base keeps its own face: nothing for this session landed there.
+    real = Path("/dev/shm/venya-secrets")
+    assert not real.is_dir() or not any("5355-no-write" in entry.name for entry in real.iterdir())
 
 
-def test_askpass_is_refused_by_name(tmp_path):
-    strategy = _make_strategy(tmp_path, stand_in=_stand_in(tmp_path))
-    with pytest.raises(RuntimeError, match="does not carry the askpass helper"):
-        strategy.write_askpass_helper()
+def test_copy_secrets_sends_the_body_over_the_channel_and_never_argv(strategy_env, tmp_path, monkeypatch, fake_agent):
+    strategy, result, _base = _stage(tmp_path, monkeypatch)
+    strategy._console_opener = _agent_opener(fake_agent.sockpath)
+    strategy.create_sandbox("venya-b4-copy", session_id="s")
+    strategy.copy_secrets_into_sandbox(result.secret_mounts)
+
+    frames = fake_agent.state["received"]
+    kinds = [frame.op for frame in frames]
+    # What the AGENT received: the boot HELLO it sends is its own, and the strategy
+    # reads it lazily, so the recorded face is the transfer itself.
+    assert kinds == [Op.SECRET_BEGIN, Op.SECRET_CHUNK, Op.SECRET_END], kinds
+    assert frames[0].payload == b"4242"
+    _index, data = decode_chunk_payload(frames[1].payload)
+    assert data == b"canary-value"
+    assert fake_agent.bodies == {"4242": b"canary-value"}, "the guest did not reassemble the body"
+    # The claim is the mode the guest reported, and the channel is still open: a
+    # confirmed copy leaves the run usable.
+    assert strategy._channel is not None
+    # #322 C3: no value rode argv. There is no exec frame at all in this cell, and
+    # the bytes are not in any frame's payload outside the chunk that carries them.
+    assert not [f for f in frames if f.op is Op.EXEC_ARGV]
+    strategy.remove_sandbox()
 
 
-def test_env_override_is_refused_and_nothing_is_sent(strategy_env, tmp_path, fake_agent):
+def test_a_guest_refusal_mid_copy_tears_the_channel_down_and_raises(strategy_env, tmp_path, monkeypatch, fake_agent):
+    # The paired negative: an agent REFUSE is fatal. A copy that silently vanished
+    # would read to the caller as a secret that arrived.
+    strategy, result, _base = _stage(tmp_path, monkeypatch)
+    strategy._console_opener = _agent_opener(fake_agent.sockpath)
+    strategy.create_sandbox("venya-b4-refuse", session_id="s")
+    fake_agent.config["refuse_on"] = Op.SECRET_END
+    fake_agent.config["refuse_reason"] = b"io"
+    with pytest.raises(RuntimeError, match="did not confirm secret 4242"):
+        strategy.copy_secrets_into_sandbox(result.secret_mounts)
+    assert strategy._channel is None, "a refused transfer left the channel open"
+    strategy.remove_sandbox()
+
+
+def test_a_truncated_chunk_sequence_is_refused_and_raises(strategy_env, tmp_path, monkeypatch, fake_agent):
+    # The other half of the same pair: a body that arrives incomplete cannot become
+    # a whole one. The peer drops a chunk, its assembler refuses, and the strategy
+    # reports no copy.
+    strategy, result, _base = _stage(tmp_path, monkeypatch, value=b"a" * 200000)
+    strategy._console_opener = _agent_opener(fake_agent.sockpath)
+    strategy.create_sandbox("venya-b4-trunc", session_id="s")
+    fake_agent.config["drop_chunk_index"] = 1
+    with pytest.raises(RuntimeError, match="did not confirm secret 4242"):
+        strategy.copy_secrets_into_sandbox(result.secret_mounts)
+    assert fake_agent.state["assembler_errors"], "the guest never saw a mis-ordered body"
+    assert strategy._channel is None
+    strategy.remove_sandbox()
+
+
+def test_a_guest_that_never_answers_is_a_timeout_not_a_success(strategy_env, tmp_path, monkeypatch, fake_agent):
+    # Silence is not confirmation: the host waits for the guest's answer about the
+    # mode, and a guest that says nothing blows the bound instead of reporting a copy.
+    strategy, result, _base = _stage(tmp_path, monkeypatch)
+    strategy._console_opener = _agent_opener(fake_agent.sockpath)
+    strategy.create_sandbox("venya-b4-silent", session_id="s")
+    fake_agent.config["no_ack"] = True
+    monkeypatch.setattr(ms, "MICROVM_ACK_TIMEOUT", 1.0)
+    with pytest.raises((TimeoutError, RuntimeError)):
+        strategy.copy_secrets_into_sandbox(result.secret_mounts)
+    strategy.remove_sandbox()
+
+
+def test_a_secret_landed_at_the_wrong_mode_is_not_reported_as_copied(strategy_env, tmp_path, monkeypatch, fake_agent):
+    # #559's lesson at this layer: the claim is the mode the guest reports, not the
+    # fact that bytes left.
+    strategy, result, _base = _stage(tmp_path, monkeypatch)
+    strategy._console_opener = _agent_opener(fake_agent.sockpath)
+    strategy.create_sandbox("venya-b4-mode", session_id="s")
+    fake_agent.config["secret_mode"] = 0o644
+    with pytest.raises(RuntimeError, match="not 0400"):
+        strategy.copy_secrets_into_sandbox(result.secret_mounts)
+    assert strategy._channel is None
+    strategy.remove_sandbox()
+
+
+def test_write_askpass_helper_sends_the_static_text_and_asserts_the_mode(strategy_env, tmp_path, fake_agent):
     stand_in = _stand_in(tmp_path)
     strategy = _make_strategy(tmp_path, stand_in=stand_in, console_opener=_agent_opener(fake_agent.sockpath))
-    sandbox = "venya-env-0001"
-    strategy.create_sandbox(sandbox, session_id="s")
-    with pytest.raises(RuntimeError, match="environment override"):
-        strategy.execute_command("printenv", env_override={"K": "V"})
-    # The refusal happened before the channel was used: the agent saw no exec.
-    execs = [f for f in fake_agent.state["received"] if f.op is Op.EXEC_ARGV]
-    assert execs == []
+    strategy.create_sandbox("venya-b4-askpass", session_id="s")
+    strategy.write_askpass_helper()
+    frames = [f for f in fake_agent.state["received"] if f.op is Op.ASKPASS_PUT]
+    (frame,) = frames
+    assert frame.payload == sbx.ASKPASS_HELPER_CONTENT.encode("utf-8")
+    assert strategy._channel is not None
+    strategy.remove_sandbox()
+
+
+def test_an_askpass_helper_without_an_exec_bit_is_not_reported_as_written(strategy_env, tmp_path, fake_agent):
+    # A helper that cannot be exec'd fails the clone shape at rc 126 (#559), so the
+    # mode the guest reports is the claim and a mode with no exec bit is a failure.
+    stand_in = _stand_in(tmp_path)
+    strategy = _make_strategy(tmp_path, stand_in=stand_in, console_opener=_agent_opener(fake_agent.sockpath))
+    strategy.create_sandbox("venya-b4-askpass-bad", session_id="s")
+    fake_agent.config["askpass_mode"] = 0o644
+    with pytest.raises(RuntimeError, match="carries no exec bit"):
+        strategy.write_askpass_helper()
+    assert strategy._channel is None
+    strategy.remove_sandbox()
+
+
+def test_env_override_rides_the_env_channel_and_never_argv(strategy_env, tmp_path, fake_agent, caplog):
+    stand_in = _stand_in(tmp_path)
+    fake_agent.config.update({"stdout": b"", "status": 0})
+    strategy = _make_strategy(tmp_path, stand_in=stand_in, console_opener=_agent_opener(fake_agent.sockpath))
+    strategy.create_sandbox("venya-b4-env", session_id="s")
+    with caplog.at_level(logging.DEBUG, logger="venya.executor.strategies.microvm"):
+        result = strategy.execute_command("printenv", env_override={"VENYA_B4_CANARY": "canary-value-1"})
+    assert result.returncode == 0
+    frames = fake_agent.state["received"]
+    env_frames = [f for f in frames if f.op is Op.ENV_PUT]
+    (env_frame,) = env_frames
+    assert decode_env_payload(env_frame.payload) == [("VENYA_B4_CANARY", "canary-value-1")]
+    # The env frame precedes the exec frame: the guest holds the values for the
+    # child that the exec frame names.
+    assert [f.op for f in frames].index(Op.ENV_PUT) < [f.op for f in frames].index(Op.EXEC_ARGV)
+    # #322 C3: the value is in no argv frame, and in no log line either.
+    for frame in frames:
+        if frame.op is Op.EXEC_ARGV:
+            assert b"canary-value-1" not in frame.payload
+    logged = [record.getMessage() for record in caplog.records]
+    assert not any("canary-value-1" in line for line in logged), "an env value reached a log line"
+    strategy.remove_sandbox()
+
+
+def test_an_invalid_env_name_is_refused_before_anything_is_sent(strategy_env, tmp_path, fake_agent):
+    # Paired negative on the env channel: a name that is not an identifier refuses
+    # on the sending side, before a byte crosses the boundary.
+    stand_in = _stand_in(tmp_path)
+    strategy = _make_strategy(tmp_path, stand_in=stand_in, console_opener=_agent_opener(fake_agent.sockpath))
+    strategy.create_sandbox("venya-b4-env-bad", session_id="s")
+    with pytest.raises(ProtocolError):
+        strategy.execute_command("printenv", env_override={"NOT A NAME": "x"})
+    assert not [f for f in fake_agent.state["received"] if f.op in (Op.ENV_PUT, Op.EXEC_ARGV)]
+    strategy.remove_sandbox()
+
+
+def test_a_multi_line_env_value_is_refused_before_anything_is_sent(strategy_env, tmp_path, fake_agent):
+    stand_in = _stand_in(tmp_path)
+    strategy = _make_strategy(tmp_path, stand_in=stand_in, console_opener=_agent_opener(fake_agent.sockpath))
+    strategy.create_sandbox("venya-b4-env-nl", session_id="s")
+    with pytest.raises(ProtocolError, match="multi-line"):
+        strategy.execute_command("printenv", env_override={"K": "two\nlines"})
+    assert not [f for f in fake_agent.state["received"] if f.op in (Op.ENV_PUT, Op.EXEC_ARGV)]
     strategy.remove_sandbox()
 
 

@@ -22,11 +22,19 @@
  *   2. An opcode this build does not implement is REFUSED with a reason code, not
  *      accepted and ignored. B0 accepted the SECRET, ASKPASS and ENV opcodes and
  *      dropped them on the floor: a secret the agent silently discards reads to
- *      the caller as a secret that arrived. Those channels are cell B4; until they
- *      exist the honest answer is a refusal.
+ *      the caller as a secret that arrived. Those three channels are cell B4 and
+ *      this build implements them; the refusal stays armed for anything the
+ *      widened grammar has not implemented, and it is still reached AFTER the cap,
+ *      the direction and the replay checks — that order is load-bearing.
  *   3. Every frame is checked against the high-water mark BEFORE its payload is
  *      read, so a replay cannot make the agent consume bytes the grammar never
  *      admitted.
+ *   4. A body is assembled under the same order rules the host codec enforces
+ *      (microvm_protocol.py:ChunkAssembler): a CHUNK with no BEGIN, a second BEGIN
+ *      before an END, an out-of-order index or an END that never came are all
+ *      refused, and a body over MAX_BODY is refused rather than held. A
+ *      half-assembled body silently becoming a whole one is the failure this
+ *      protocol exists to prevent.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -37,6 +45,8 @@
 #include <errno.h>
 #include <signal.h>
 #include <sys/select.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <sys/wait.h>
 #include <termios.h>
 
@@ -56,6 +66,7 @@
 #define OP_ASKPASS_PUT 6
 #define OP_ENV_PUT 7
 #define OP_EXEC_START 8
+#define OP_SECRET_ACK 9
 #define OP_STDOUT_CHUNK 10
 #define OP_STDERR_CHUNK 11
 #define OP_EGRESS_NOTE 12
@@ -72,13 +83,55 @@
      (op) == OP_ENV_PUT || (op) == OP_EXEC_START || (op) == OP_PING)
 
 /* Opcodes this build implements. The rest are refused as not-implemented rather
- * than accepted-and-dropped: a silently discarded secret is worse than a refusal. */
-#define OP_IS_IMPLEMENTED(op) \
-    ((op) == OP_HELLO || (op) == OP_EXEC_ARGV || (op) == OP_EXEC_START || (op) == OP_PING)
+ * than accepted-and-dropped: a silently discarded secret is worse than a refusal.
+ * B4 widened this from the four B2 opcodes to the whole host-admitted set; the
+ * refusal branch stays armed for a host opcode a later cell has not implemented
+ * yet, and a table-level cell asserts the two sets and that the branch is still
+ * there. */
+#define OP_IS_IMPLEMENTED(op)                                                            \
+    ((op) == OP_HELLO || (op) == OP_EXEC_ARGV || (op) == OP_EXEC_START || (op) == OP_PING || \
+     (op) == OP_SECRET_BEGIN || (op) == OP_SECRET_CHUNK || (op) == OP_SECRET_END ||      \
+     (op) == OP_ASKPASS_PUT || (op) == OP_ENV_PUT)
+
+/* The guest paths are COMPILE-TIME constants. A secret path that an env var or a
+ * runtime knob could move is a host-writable path into the isolation boundary, so
+ * none exists: the shipped defaults are the contract's own and the tests override
+ * at compile time (gcc -D…) into their own tmp_path, which is why no cell ever
+ * writes to the host's real /run/secrets or /usr/local/bin. */
+#ifndef CONTAINER_SECRET_DIR
+#define CONTAINER_SECRET_DIR "/run/secrets/venya"
+#endif
+#ifndef ASKPASS_HELPER_PATH
+#define ASKPASS_HELPER_PATH "/usr/local/bin/venya-askpass"
+#endif
+
+#define MAX_BODY 1048576 /* 1 MiB: the assembled-body ceiling; microvm_protocol.py pins MAX_BODY too */
+#define SECRET_ID_LEN 64      /* the id field the host codec encodes */
+#define PATH_BUF 512
 
 static int console_fd = -1;
 static uint32_t my_seq = 0;
 static uint32_t host_hwm = 0;
+
+/* --- the secret transfer: one body at a time, assembled under ChunkAssembler's rules */
+static int secret_open = 0;
+static char secret_id[SECRET_ID_LEN + 1];
+static uint32_t secret_expected = 1;
+static uint8_t *secret_body = NULL;
+static size_t secret_len = 0;
+static size_t secret_cap = 0;
+
+/* --- the env records the host has sent for the NEXT child */
+static uint8_t *env_buf = NULL;
+static size_t env_len = 0;
+static size_t env_cap = 0;
+static char **env_names = NULL; /* set in our environ, taken back out after the fork */
+static size_t env_name_count = 0;
+static size_t env_name_cap = 0;
+
+/* --- every path this agent has written, so a failure rolls back ALL of them */
+static char **written = NULL;
+static size_t written_count = 0;
 
 static int write_full(int fd, const uint8_t *buf, size_t n)
 {
@@ -147,6 +200,398 @@ static void refuse_and_exit(const char *reason)
 {
     send_frame(OP_REFUSE, 0, (const uint8_t *)reason, (uint32_t)strlen(reason));
     exit(2);
+}
+
+/* Answer a completed put with the opcode it completed and the mode the FILESYSTEM
+ * reports for the file. "A write was sent" is not the claim — #559 measured a file
+ * chmod'd 755 on a noexec mount failing to exec with rc 126, so the mode the guest
+ * itself sees is the only fact the host can act on. */
+static void send_ack(uint8_t op, uint32_t mode)
+{
+    uint8_t ack[5];
+
+    ack[0] = op;
+    ack[1] = (uint8_t)(mode >> 24);
+    ack[2] = (uint8_t)(mode >> 16);
+    ack[3] = (uint8_t)(mode >> 8);
+    ack[4] = (uint8_t)mode;
+    if (send_frame(OP_SECRET_ACK, 0, ack, sizeof(ack)) < 0)
+        refuse_and_exit("pipe");
+}
+
+/* mkdir -p, scoped to the two paths this agent is allowed to create. A failure is
+ * reported, never guessed at: a secret written into a directory that does not exist
+ * would fail at the open, and refusing there is the same refusal with less to read. */
+static int mkdir_p(const char *path)
+{
+    char buf[PATH_BUF];
+    size_t n;
+    char *p;
+
+    n = strlen(path);
+    if (n == 0 || n >= sizeof(buf))
+        return -1;
+    memcpy(buf, path, n + 1);
+    for (p = buf + 1; *p; p++) {
+        if (*p != '/')
+            continue;
+        *p = '\0';
+        if (mkdir(buf, 0700) < 0 && errno != EEXIST)
+            return -1;
+        *p = '/';
+    }
+    if (mkdir(buf, 0700) < 0 && errno != EEXIST)
+        return -1;
+    return 0;
+}
+
+static int remember_written(const char *path)
+{
+    char **next;
+    char *copy;
+
+    next = realloc(written, (written_count + 1) * sizeof(char *));
+    if (!next)
+        return -1;
+    written = next;
+    copy = malloc(strlen(path) + 1);
+    if (!copy)
+        return -1;
+    memcpy(copy, path, strlen(path) + 1);
+    written[written_count++] = copy;
+    return 0;
+}
+
+/* The fail-closed rollback, verbatim from the sbx line's secret copy: a write or a
+ * permission failure in the guest removes EVERY file this agent has written and
+ * aborts. A secret left at default perms, or a half-written one, is worse than a
+ * transfer that refused. */
+static void rollback_written(void)
+{
+    size_t i;
+
+    for (i = 0; i < written_count; i++) {
+        if (written[i]) {
+            unlink(written[i]);
+            free(written[i]);
+        }
+    }
+    free(written);
+    written = NULL;
+    written_count = 0;
+}
+
+/* Write one file in the guest and lock its mode. The claim is the mode the
+ * filesystem reports afterwards, read back with stat — not the mode asked for.
+ * Returns 0 on success; the caller rolls back and refuses on anything else. */
+static int write_locked(const char *path, const uint8_t *body, size_t len, mode_t mode)
+{
+    int fd;
+    size_t off = 0;
+    struct stat st;
+
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, mode);
+    if (fd < 0)
+        return -1;
+    while (off < len) {
+        ssize_t w = write(fd, body + off, len - off);
+        if (w > 0) {
+            off += (size_t)w;
+            continue;
+        }
+        if (w < 0 && errno == EINTR)
+            continue;
+        close(fd);
+        return -1;
+    }
+    /* The mode at open is masked by the umask, so the lock-down is its own act. */
+    if (fchmod(fd, mode) < 0) {
+        close(fd);
+        return -1;
+    }
+    if (close(fd) < 0)
+        return -1;
+    if (stat(path, &st) < 0)
+        return -1;
+    if ((st.st_mode & 07777) != (mode & 07777))
+        return -1;
+    return remember_written(path);
+}
+
+/* The id is ONE safe path segment: the charset the host boundary enforces, checked
+ * again here because a host is not a trusted party to the isolation boundary it
+ * writes into. Dot-only names pass the charset and would escape the directory. */
+static int id_is_safe(const uint8_t *id, uint32_t len)
+{
+    uint32_t i;
+    int all_dots = 1;
+
+    if (len == 0 || len > SECRET_ID_LEN)
+        return 0;
+    for (i = 0; i < len; i++) {
+        char c = (char)id[i];
+        int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+                 c == '-';
+        if (!ok)
+            return 0;
+        if (c != '.')
+            all_dots = 0;
+    }
+    return !all_dots;
+}
+
+static int name_is_safe(const char *name, size_t len)
+{
+    size_t i;
+
+    if (len == 0 || len >= 128)
+        return 0;
+    if (!((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= 'A' && name[0] <= 'Z') || name[0] == '_'))
+        return 0;
+    for (i = 1; i < len; i++) {
+        char c = name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'))
+            return 0;
+    }
+    return 1;
+}
+
+/* --- the secret channel: BEGIN carries the id, CHUNK n carries a slice, END writes */
+
+static void secret_begin(const uint8_t *payload, uint32_t len)
+{
+    if (secret_open)
+        refuse_and_exit("bad-order"); /* a second BEGIN before an END */
+    if (!id_is_safe(payload, len))
+        refuse_and_exit("bad-id");
+    memcpy(secret_id, payload, len);
+    secret_id[len] = '\0';
+    secret_open = 1;
+    secret_expected = 1;
+    secret_len = 0;
+}
+
+static void secret_chunk(const uint8_t *payload, uint32_t len)
+{
+    uint32_t index;
+    size_t have;
+    uint8_t *next;
+    size_t want;
+
+    if (!secret_open)
+        refuse_and_exit("bad-order"); /* a CHUNK with no BEGIN open */
+    if (len < 4)
+        refuse_and_exit("bad-order");
+    index = ((uint32_t)payload[0] << 24) | ((uint32_t)payload[1] << 16) | ((uint32_t)payload[2] << 8) |
+            (uint32_t)payload[3];
+    if (index != secret_expected)
+        refuse_and_exit("bad-order"); /* chunks are numbered in order from 1 */
+    secret_expected++;
+    have = len - 4;
+    if (secret_len + have > MAX_BODY)
+        refuse_and_exit("body-too-large");
+    if (secret_len + have > secret_cap) {
+        want = secret_cap ? secret_cap : 4096;
+        while (want < secret_len + have)
+            want *= 2;
+        next = realloc(secret_body, want);
+        if (!next)
+            refuse_and_exit("oom");
+        secret_body = next;
+        secret_cap = want;
+    }
+    memcpy(secret_body + secret_len, payload + 4, have);
+    secret_len += have;
+}
+
+static void secret_end(void)
+{
+    char path[PATH_BUF];
+    int n;
+
+    if (!secret_open)
+        refuse_and_exit("bad-order"); /* an END with no BEGIN open */
+    n = snprintf(path, sizeof(path), "%s/%s", CONTAINER_SECRET_DIR, secret_id);
+    if (n < 0 || (size_t)n >= sizeof(path)) {
+        rollback_written();
+        refuse_and_exit("io");
+    }
+    if (mkdir_p(CONTAINER_SECRET_DIR) < 0) {
+        rollback_written();
+        refuse_and_exit("io");
+    }
+    if (write_locked(path, secret_body, secret_len, (mode_t)0400) < 0) {
+        rollback_written();
+        refuse_and_exit("io");
+    }
+    send_ack(OP_SECRET_END, 0400);
+    secret_open = 0;
+    secret_len = 0;
+}
+
+/* --- the askpass channel: one whole-frame body, staged executable in-guest */
+
+static void askpass_put(const uint8_t *payload, uint32_t len)
+{
+    char dir[PATH_BUF];
+    size_t n;
+    char *slash;
+
+    if (len == 0)
+        refuse_and_exit("empty-body");
+    n = strlen(ASKPASS_HELPER_PATH);
+    if (n == 0 || n >= sizeof(dir))
+        refuse_and_exit("io");
+    memcpy(dir, ASKPASS_HELPER_PATH, n + 1);
+    slash = strrchr(dir, '/');
+    if (slash)
+        *slash = '\0';
+    else
+        dir[0] = '\0';
+    if (dir[0] && mkdir_p(dir) < 0) {
+        rollback_written();
+        refuse_and_exit("io");
+    }
+    if (write_locked(ASKPASS_HELPER_PATH, payload, len, (mode_t)0555) < 0) {
+        rollback_written();
+        refuse_and_exit("io");
+    }
+    send_ack(OP_ASKPASS_PUT, 0555);
+}
+
+/* --- the env channel: NUL-terminated KEY=VALUE records, held for the NEXT child */
+
+static void env_put(const uint8_t *payload, uint32_t len)
+{
+    uint8_t *next;
+    size_t i;
+
+    if (len == 0)
+        refuse_and_exit("empty-body");
+    if (env_len + len > MAX_BODY)
+        refuse_and_exit("body-too-large");
+    if (env_len + len > env_cap) {
+        size_t want = env_cap ? env_cap : 4096;
+        while (want < env_len + len)
+            want *= 2;
+        next = realloc(env_buf, want);
+        if (!next)
+            refuse_and_exit("oom");
+        env_buf = next;
+        env_cap = want;
+    }
+    memcpy(env_buf + env_len, payload, len);
+    env_len += len;
+    /* Every record in this frame is a whole record (the host splits at record
+     * boundaries), so it is validated NOW rather than at exec time: a malformed
+     * record is refused while the host is still sending. */
+    i = 0;
+    while (i < len) {
+        const uint8_t *rec = payload + i;
+        size_t reclen = 0;
+        size_t j;
+        while (i + reclen < len && rec[reclen] != '\0')
+            reclen++;
+        i += reclen + 1;
+        if (reclen == 0)
+            continue;
+        j = 0;
+        while (j < reclen && rec[j] != '=')
+            j++;
+        if (j == reclen || !name_is_safe((const char *)rec, j))
+            refuse_and_exit("bad-env");
+        for (; j < reclen; j++)
+            if (rec[j] == '\r' || rec[j] == '\n')
+                refuse_and_exit("bad-env");
+    }
+}
+
+/* Put the pending records into OUR environment so the forked child inherits them.
+ * The parent takes them back out immediately after the fork, so nothing
+ * env-bearing outlives the child that needed it. */
+static int apply_env(void)
+{
+    size_t i = 0;
+
+    while (i < env_len) {
+        size_t start = i;
+        size_t j;
+        size_t namelen;
+
+        while (i < env_len && env_buf[i] != '\0')
+            i++;
+        if (i == start) {
+            if (i < env_len)
+                i++; /* step over the terminator of an empty record */
+            continue;
+        }
+        if (i < env_len)
+            i++; /* the terminator */
+        j = start;
+        while (j < i && env_buf[j] != '=')
+            j++;
+        if (j == i)
+            return -1;
+        namelen = j - start;
+        if (!name_is_safe((const char *)env_buf + start, namelen))
+            return -1;
+        {
+            char name[128];
+            char *copy;
+            if (namelen >= sizeof(name))
+                return -1;
+            memcpy(name, env_buf + start, namelen);
+            name[namelen] = '\0';
+            /* The record is NUL-terminated in the buffer, so the value pointer is
+             * already a C string; setenv copies it. */
+            if (setenv(name, (const char *)env_buf + j + 1, 1) < 0)
+                return -1;
+            copy = malloc(namelen + 1);
+            if (!copy)
+                return -1;
+            memcpy(copy, name, namelen + 1);
+            if (env_name_count == env_name_cap) {
+                char **grown = realloc(env_names, (env_name_cap + 1) * sizeof(char *));
+                if (!grown) {
+                    free(copy);
+                    return -1;
+                }
+                env_names = grown;
+                env_name_cap++;
+            }
+            env_names[env_name_count++] = copy;
+        }
+    }
+    return 0;
+}
+
+/* Take the overrides back out of our environ. The child was forked with them
+ * already copied, so the parent does not need them and must not keep them: nothing
+ * env-bearing outlives the child that needed it. */
+static void unset_env_names(void)
+{
+    size_t i;
+
+    for (i = 0; i < env_name_count; i++) {
+        if (env_names[i]) {
+            unsetenv(env_names[i]);
+            free(env_names[i]);
+            env_names[i] = NULL;
+        }
+    }
+    env_name_count = 0;
+}
+
+/* Zero and release the buffer that held the values, once the child is reaped. */
+static void free_env(void)
+{
+    if (env_buf) {
+        memset(env_buf, 0, env_len);
+        free(env_buf);
+    }
+    env_buf = NULL;
+    env_len = 0;
+    env_cap = 0;
 }
 
 /* One child, two streams. stdout and stderr go to separate pipes so the caller
@@ -403,10 +848,37 @@ int main(void)
              * keeps the grammar whole without inventing a second exec path. */
             continue;
         }
+        if (op == OP_SECRET_BEGIN) {
+            secret_begin(payload, len);
+            continue;
+        }
+        if (op == OP_SECRET_CHUNK) {
+            secret_chunk(payload, len);
+            continue;
+        }
+        if (op == OP_SECRET_END) {
+            secret_end();
+            continue;
+        }
+        if (op == OP_ASKPASS_PUT) {
+            askpass_put(payload, len);
+            continue;
+        }
+        if (op == OP_ENV_PUT) {
+            env_put(payload, len);
+            continue;
+        }
         {
             int argc = 0;
             char **argv;
             struct exec_child child;
+
+            /* The env records the host sent ride the CHILD's environment, never
+             * its argv (#322 C3) and never a log line. They are applied here, at
+             * the fork, so the child inherits them and the parent can take them
+             * back out immediately afterwards. */
+            if (apply_env() < 0)
+                refuse_and_exit("bad-env");
 
             if (flags & FLAG_EXEC_SH) {
                 /* The #322 C3 string posture: one sh -c string, for the ruled
@@ -441,7 +913,11 @@ int main(void)
                 }
                 free(argv);
             }
+            /* The fork has happened and the child holds its own copy of the
+             * environment, so the parent stops holding the values. */
+            unset_env_names();
             child_run_and_report(&child);
+            free_env();
         }
     }
 }

@@ -35,11 +35,29 @@ module carries the phase's realisation of that map:
   the reaper. :func:`reap_orphan_microvms` collects what a dead strategy left
   behind: a qemu process whose session dir is gone, killed by explicit pid.
 
-What this phase REFUSES, by name, instead of doing nothing: the secret and
-askpass channels (B4 — the agent answers those opcodes ``not-implemented``
-until they land, and a silent drop here would read as a secret that arrived),
-the env override and per-command cwd (no transport yet), and the version and
-runtime-exposure probes (B5).
+What this phase CARRIES, and what it still refuses:
+
+* ``prepare()`` stages the secrets on host tmpfs exactly as the sbx path does —
+  the boundary check before the first write, the session dir under the sbx base,
+  the cleanup callable registered before the first byte, ``0400`` files, and a
+  ``BaseException`` rollback that removes the session dir and re-raises. The
+  staging is host-side and runtime-agnostic (design §3's ``prepare()`` row), so
+  it is reused from :mod:`sbx_strategy` rather than written twice.
+* ``copy_secrets_into_sandbox()`` sends the bodies over the console channel —
+  ``SECRET_BEGIN`` / ``SECRET_CHUNK`` n / ``SECRET_END``, split at the frame cap,
+  never argv — and waits for the guest's own answer about the mode each file
+  landed at. An agent ``REFUSE`` or a ``ProtocolError`` is fatal: the channel is
+  torn down and the strategy raises, so it never reports a copy the peer refused.
+* ``write_askpass_helper()`` sends the same static, secret-free helper text the
+  sbx path stages, and asserts the mode the guest reports for it (#559: a write
+  that was sent is not a helper that can be exec'd).
+* ``execute_command()`` carries ``env_override`` over ``ENV_PUT``: values never
+  ride argv (#322 C3), never ride a log line, and the guest holds them only for
+  the child that needs them.
+
+What this phase still REFUSES, by name, instead of doing nothing: the per-command
+``cwd`` (the design's cell row is "secret / askpass / env"; cwd is a later phase),
+and the version and runtime-exposure probes (B5).
 
 The version floor and the runtime-exposure boot assertion are B5; this module
 does not probe the qemu version. The physical faces that need a real KVM host
@@ -55,11 +73,14 @@ import shutil
 import signal
 import socket
 import subprocess  # nosec B404 — the strategy spawns, proves and reaps the guest process; subprocess is this runtime's execution surface
+import tempfile
 import time
 from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+
+from venya_contract import ASKPASS_HELPER_PATH, CONTAINER_SECRET_DIR
 
 from ..egress_filter import DEFAULT_ALLOWLIST_PATH, ProxyEgressDenial
 from . import sbx_strategy as _sbx
@@ -68,6 +89,7 @@ from .microvm_egress import MicrovmEgress
 from .microvm_protocol import (
     AGENT_OPS,
     FLAG_EXEC_SH,
+    MAX_PAYLOAD,
     Frame,
     FrameDecoder,
     Op,
@@ -75,8 +97,13 @@ from .microvm_protocol import (
     RefusedByPeer,
     SequenceGate,
     argv_payload,
+    chunk_payload,
     decode_exit_status,
+    decode_put_ack,
     encode_frame,
+    env_payload,
+    secret_begin_payload,
+    split_body,
 )
 
 logger = logging.getLogger("venya.executor.strategies.microvm")
@@ -94,6 +121,12 @@ MICROVM_COMMAND_TIMEOUT = 3600  # 1 hour, the sbx command budget's face
 MICROVM_COMMAND_TIMEOUT_ENV = "VENYA_MICROVM_TIMEOUT"
 MICROVM_CREATE_TIMEOUT = 30.0
 MICROVM_CREATE_TIMEOUT_ENV = "VENYA_MICROVM_CREATE_TIMEOUT"
+
+#: How long the host waits for the guest's answer about a put transfer. The write
+#: happens inside the guest's own filesystem, so the bound is the same order as the
+#: channel's default read budget; an ack that never arrives is a timeout, and a
+#: timeout is never read as a success.
+MICROVM_ACK_TIMEOUT = 60.0
 
 CONSOLE_SOCKET_NAME = "console.sock"
 PIDFILE_NAME = "qemu.pid"
@@ -216,6 +249,74 @@ class _ConsoleChannel:
         self._seq += 1
         self.sock.sendall(encode_frame(op, self._seq, payload, flags))
 
+    def send_secret(self, secret_id: str, body: bytes) -> int:
+        """Send one secret body as BEGIN / CHUNK n / END; return the mode the guest landed it at.
+
+        The body is split at the frame cap and the chunks are numbered from 1 in
+        order — the assembler on the other end refuses anything else, so a body
+        that arrives half-assembled cannot silently become a whole one. The id
+        rides ``SECRET_BEGIN`` and the bytes ride the chunks; neither ever rides
+        argv.
+        """
+        self.send(Op.SECRET_BEGIN, secret_begin_payload(secret_id))
+        for index, piece in enumerate(split_body(body), start=1):
+            self.send(Op.SECRET_CHUNK, chunk_payload(index, piece))
+        self.send(Op.SECRET_END)
+        return self._await_ack(Op.SECRET_END)
+
+    def send_put(self, op: Op, payload: bytes) -> int:
+        """Send one whole-frame put (``ASKPASS_PUT``) and return the guest's mode for it.
+
+        A body over the cap is refused by the encoder rather than truncated: the
+        helper text is static and bounded, so a body that no longer fits the frame
+        is a change someone should hear about, not something to split quietly.
+        """
+        self.send(op, payload)
+        return self._await_ack(op)
+
+    def send_env(self, payload: bytes) -> None:
+        """Send environment records over ``ENV_PUT``, split at record boundaries.
+
+        No ack waits here, and that is the one asymmetry in this channel: the
+        guest cannot say "the env is complete" until the exec boundary tells it so,
+        so an ack after the last frame would be an ack for a transfer it has not
+        finished. The guest validates every record as it arrives and refuses a
+        malformed one (``bad-env``), and this side refuses an invalid name or a
+        multi-line value before anything crosses the wire (:func:`env_payload`),
+        so the refusal that can still happen arrives as a ``REFUSE`` inside the
+        exec read loop — which :meth:`MicrovmStrategy.execute_command` raises.
+        """
+        for piece in _split_at_records(payload):
+            self.send(Op.ENV_PUT, piece)
+
+    def _await_ack(self, op: Op) -> int:
+        """The guest's answer about a completed put, checked against the op sent.
+
+        A ``REFUSE`` arriving while the host waits is fatal HERE and now: the frame
+        loop below reads whatever the agent sends, so a refusal cannot be waited out
+        by a timeout. That order is the point — a refused transfer that surfaced as
+        a slow timeout would read, to anything watching the clock, like a guest that
+        was merely busy.
+        """
+        end = time.monotonic() + MICROVM_ACK_TIMEOUT
+        while True:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"no ack for {op.name} within {MICROVM_ACK_TIMEOUT}s; frames seen: {self.trace[-8:]}"
+                )
+            try:
+                frame = self.frame(timeout=remaining)
+            except TimeoutError:
+                continue  # the loop owns the deadline and raises it above
+            if frame.op is Op.REFUSE:
+                raise RefusedByPeer(frame.payload)
+            if frame.op is Op.SECRET_ACK:
+                _answered, mode = decode_put_ack(frame.payload, op)
+                return mode
+            # PONG, EGRESS_NOTE and any other legal agent frame are traced and
+            # skipped: the grammar admitted them and this wait wants the ack.
+
     def frame(self, want: Op | None = None, timeout: float = 60.0) -> Frame:
         end = time.monotonic() + timeout
         while time.monotonic() < end:
@@ -252,6 +353,29 @@ class _ConsoleChannel:
             self.sock.close()
         except OSError:
             pass
+
+
+def _split_at_records(payload: bytes) -> list[bytes]:
+    """Split an env body at NUL record boundaries, each piece within the frame cap.
+
+    A record is never cut in half: the guest validates a record as it arrives, and
+    a record split across two frames could not be validated until the second one
+    landed. A single record larger than the cap is refused rather than truncated.
+    """
+    records = [record for record in payload.split(b"\x00") if record]
+    pieces: list[bytes] = []
+    current = bytearray()
+    for record in records:
+        if len(record) > MAX_PAYLOAD:
+            raise ProtocolError(f"an env record of {len(record)} bytes exceeds the {MAX_PAYLOAD}-byte cap")
+        if len(current) + len(record) + 1 > MAX_PAYLOAD:
+            pieces.append(bytes(current))
+            current = bytearray()
+        current.extend(record)
+        current.append(0)
+    if current:
+        pieces.append(bytes(current))
+    return pieces or [b""]
 
 
 def _pid_argv(pid: int) -> str | None:
@@ -399,6 +523,7 @@ class MicrovmStrategy(InjectionStrategy):
         self.egress_denial: ProxyEgressDenial | None = None
         self.egress_log_unreadable: bool = False
         self._sandbox_name: str | None = None
+        self._session_dir: str | None = None  # set by prepare(), removed by its cleanup callable
         self._workspace_dir: str | None = None  # set only when WE created it
         self._run_dir: str | None = None  # the effective dir, created or given
         self._qemu: subprocess.Popen[bytes] | None = None
@@ -430,27 +555,81 @@ class MicrovmStrategy(InjectionStrategy):
             raise RuntimeError(microvm_bundle_refusal(self.kernel_path, self.initramfs_path))
 
     def prepare(self, secrets: list, session_id: str) -> InjectionResult:
-        """Stage secrets for the run — REFUSED this phase, by name, before any write.
+        """Stage secrets on host tmpfs — the sbx path's staging, reused unchanged.
 
-        The host-side staging machinery (the sbx path's tmpfs face) is
-        runtime-agnostic and returns with the secret channel in B4. Until
-        then a task carrying secrets is refused HERE, before a single byte
-        touches tmpfs: the paired negative this phase owes is "refused,
-        audit-logged, and leaves no tmpfs write", and a refusal after staging
-        could not pay the last clause.
+        The staging is host-side and runtime-agnostic (design §3's ``prepare()``
+        row: "UNCHANGED"), so this is the same machinery the sbx strategy runs,
+        reached through the same module: the id boundary check BEFORE the first
+        filesystem write, the session dir under the sbx tmpfs base with the sbx
+        prefix (the name embeds the execution-session id so the daemon reaper can
+        attribute a revoke), the cleanup callable registered IMMEDIATELY before
+        the first write, files opened and chmod'd ``0400``, and a ``BaseException`
+        rollback that removes the session dir and re-raises.
+
+        A secret VALUE never enters a log line here or anywhere else in this
+        module: names, counts and paths only.
         """
-        if secrets:
-            logger.warning(
-                "microVM prepare refused: %d secret(s) for session %s — the secret channel "
-                "is B4 and nothing was staged",
-                len(secrets),
-                session_id,
-            )
-            raise RuntimeError(
-                "the microVM strategy does not carry secrets yet — the secret channel "
-                "over the agent protocol is B4; nothing was staged on tmpfs for this run"
-            )
-        return InjectionResult()
+        # Boundary check BEFORE any filesystem write: a malformed id aborts with
+        # nothing created on tmpfs (no session dir, no partial mounts).
+        secret_ids = [_sbx._validated_secret_id(bundle.secret_id) for bundle in secrets]
+
+        os.makedirs(_sbx.SECRET_TMPFS_BASE, mode=0o700, exist_ok=True)
+        self._session_dir = tempfile.mkdtemp(
+            prefix=f"{_sbx.SESSION_DIR_PREFIX}{session_id}_", dir=_sbx.SECRET_TMPFS_BASE
+        )
+
+        # From the moment the directory exists it is owned: the cleanup callable
+        # is registered before any secret is written, and the whole window up to
+        # "registered" is wrapped in a rollback that removes the directory on ANY
+        # error and re-raises. The caller cannot run cleanup_funcs itself (the
+        # executor only holds the result after prepare() returns), so the
+        # rollback is the load-bearing guarantee on the raise path.
+        session_dir = self._session_dir
+        mounts: list[SecretMount] = []
+        cleanup_funcs: list[Callable[[], None]] = []
+
+        def _cleanup():
+            if session_dir and os.path.exists(session_dir):
+                shutil.rmtree(session_dir, ignore_errors=True)
+                logger.debug("Cleaned up microVM tmpfs session dir: %s", session_dir)
+
+        cleanup_funcs.append(_cleanup)
+
+        try:
+            os.chmod(session_dir, 0o700)
+            for bundle, secret_id in zip(secrets, secret_ids):
+                secret_path = os.path.join(session_dir, secret_id)
+                with os.fdopen(os.open(secret_path, os.O_WRONLY | os.O_CREAT, 0o400), "wb") as fh:
+                    fh.write(bundle.value)
+                # The mode at open is masked by the umask, so the lock-down is its
+                # own act — the same reason the sbx path chmods after writing.
+                os.chmod(secret_path, 0o400)
+                mounts.append(
+                    SecretMount(
+                        secret_id=secret_id,
+                        path=secret_path,
+                        container_path=f"{CONTAINER_SECRET_DIR}/{secret_id}",
+                    )
+                )
+                logger.debug(
+                    "Staged secret %s for microVM session %s: %s -> %s",
+                    secret_id,
+                    session_id,
+                    secret_path,
+                    mounts[-1].container_path,
+                )
+        except BaseException:
+            # An interrupted prepare() must not leave a session_* dir (possibly
+            # holding staged secret material) unreferenced on tmpfs.
+            shutil.rmtree(session_dir, ignore_errors=True)
+            self._session_dir = None
+            raise
+
+        return InjectionResult(
+            extra_fds=[],  # No FDs — the bodies ride the console channel, not a passed fd
+            secret_mounts=mounts,
+            cleanup_funcs=cleanup_funcs,
+        )
 
     def create_sandbox(self, sandbox_name: str, workspace: str | None = None, session_id: str | None = None) -> None:
         """Spawn the microVM, own the per-run workspace, register the claim.
@@ -583,29 +762,96 @@ class MicrovmStrategy(InjectionStrategy):
         self._qemu = None
 
     def copy_secrets_into_sandbox(self, mounts: list[SecretMount]) -> None:
-        """REFUSED this phase, by name — the secret channel is B4.
+        """Send the staged bodies to the guest over the console channel.
 
-        The agent answers the secret opcodes ``not-implemented`` until B4
-        lands, and a copy that silently vanished would read to the caller as
-        a secret that arrived. The refusal is the honest answer (the agent's
-        own face, one layer up).
+        ``SECRET_BEGIN`` carries the id, the bytes ride ``SECRET_CHUNK`` frames
+        split at the cap, ``SECRET_END`` closes the transfer, and the guest
+        answers with the mode each file landed at. The guest writes
+        ``CONTAINER_SECRET_DIR/<id>`` at ``0400`` and its fail-closed rollback
+        carries over verbatim: any write or permission failure in the guest
+        removes everything copied and aborts the transfer.
+
+        An agent ``REFUSE`` or a ``ProtocolError`` is fatal here. The channel is
+        torn down and the strategy raises, because a copy this method reports is
+        a copy the guest confirmed — a refused body that returned quietly would
+        read to the caller as a secret that arrived.
         """
-        logger.warning(
-            "microVM copy_secrets refused: %d mount(s) — the secret channel is B4 and " "nothing was sent to the guest",
-            len(mounts),
-        )
-        raise RuntimeError(
-            "the microVM strategy does not carry secrets into the guest yet — the "
-            "secret channel over the agent protocol is B4; nothing was sent"
-        )
+        if not self._sandbox_name:
+            raise RuntimeError("Sandbox not created yet")
+        channel = self._channel
+        if channel is None:
+            raise RuntimeError("the console channel is not open — the sandbox create did not complete")
+
+        for mount in mounts:
+            try:
+                with open(mount.path, "rb") as fh:
+                    body = fh.read()
+            except OSError as exc:
+                # A host-side staging fault names the host path and sends nothing:
+                # the guest is never told about a secret the host could not read.
+                raise RuntimeError(
+                    f"the staged secret {mount.secret_id} could not be read from {mount.path} "
+                    f"({exc.__class__.__name__}); nothing was sent to the guest"
+                ) from exc
+            try:
+                mode = channel.send_secret(mount.secret_id, body)
+            except (RefusedByPeer, ProtocolError, OSError) as exc:
+                self._teardown_channel(f"the guest refused or broke the transfer of secret {mount.secret_id}")
+                raise RuntimeError(
+                    f"the microVM guest did not confirm secret {mount.secret_id} "
+                    f"({exc.__class__.__name__}); the channel is torn down and no secret "
+                    "is reported as copied"
+                ) from exc
+            if mode != 0o400:
+                # #559's lesson at this layer: the claim is the mode the guest
+                # reports for the file it wrote, not the fact that bytes left.
+                self._teardown_channel(f"the guest landed secret {mount.secret_id} at mode {mode:#o}")
+                raise RuntimeError(
+                    f"the microVM guest wrote secret {mount.secret_id} at mode {mode:#o}, "
+                    f"not 0400; the channel is torn down and the secret is not reported as copied"
+                )
+            logger.debug("Guest confirmed secret %s at %s (mode %03o)", mount.secret_id, mount.container_path, mode)
 
     def write_askpass_helper(self) -> None:
-        """REFUSED this phase, by name — the askpass channel is B4."""
-        logger.warning("microVM write_askpass_helper refused — the askpass channel is B4")
-        raise RuntimeError(
-            "the microVM strategy does not carry the askpass helper yet — the "
-            "askpass channel over the agent protocol is B4; nothing was written"
-        )
+        """Send the static askpass helper to the guest and assert the mode it landed at.
+
+        The text is the sbx path's own static, secret-free helper
+        (:data:`sbx_strategy.ASKPASS_HELPER_CONTENT`) — the same script, the same
+        in-guest secret paths, transported by the agent channel instead of ``sbx
+        cp``. It is staged at :data:`ASKPASS_HELPER_PATH`, executable in-guest,
+        and the guest answers with the mode it actually wrote. That answer is the
+        claim: #559 measured a file placed on a noexec mount and chmod 755 failing
+        to exec with rc 126, so "a write was sent" is not evidence a helper can
+        run.
+        """
+        if not self._sandbox_name:
+            raise RuntimeError("Sandbox not created yet")
+        channel = self._channel
+        if channel is None:
+            raise RuntimeError("the console channel is not open — the sandbox create did not complete")
+        try:
+            mode = channel.send_put(Op.ASKPASS_PUT, _sbx.ASKPASS_HELPER_CONTENT.encode("utf-8"))
+        except (RefusedByPeer, ProtocolError, OSError) as exc:
+            self._teardown_channel("the guest refused or broke the askpass helper transfer")
+            raise RuntimeError(
+                f"the microVM guest did not confirm the askpass helper ({exc.__class__.__name__}); "
+                "the channel is torn down and no helper is reported as written"
+            ) from exc
+        if not mode & 0o111:
+            self._teardown_channel(f"the guest landed the askpass helper at mode {mode:#o}")
+            raise RuntimeError(
+                f"the microVM guest wrote the askpass helper at mode {mode:#o}, which carries no "
+                "exec bit — a helper that cannot be exec'd fails the clone shape at rc 126 (#559); "
+                "the channel is torn down"
+            )
+        logger.debug("Guest staged the askpass helper at %s (mode %03o)", ASKPASS_HELPER_PATH, mode)
+
+    def _teardown_channel(self, why: str) -> None:
+        """Close the channel and say why. A refused transfer leaves nothing to read from."""
+        logger.warning("microVM channel torn down: %s", why)
+        if self._channel is not None:
+            self._channel.close()
+            self._channel = None
 
     def apply_network_policy(self, sandbox_name: str) -> None:
         """The fail-closed enforcement point: bring up the egress pair.
@@ -654,10 +900,10 @@ class MicrovmStrategy(InjectionStrategy):
         streams arrive separately and stay separate (B2's finding), and the
         exit status is decoded from the agent's ``EXIT`` frame.
 
-        ``env_override`` and ``cwd`` have no transport yet (B4 and a later
-        phase respectively): both refuse by name. A silent drop would read to
-        the caller as an env that arrived — the one misreading this whole
-        design exists to prevent.
+        ``env_override`` rides ``ENV_PUT`` before the exec frame: values never ride
+        argv (#322 C3), never ride a log line, and the guest holds them only for the
+        child that needs them. ``cwd`` has no transport yet and refuses by name — a
+        silent drop would read to the caller as a directory the command changed into.
 
         After the exec the refusal record is read back and the two slots are
         filled exactly as the sbx path fills them; ``None`` from the record is
@@ -668,17 +914,6 @@ class MicrovmStrategy(InjectionStrategy):
             raise RuntimeError("Sandbox not created yet")
         if argv is not None and not argv:
             raise ValueError("argv must not be empty — nothing to exec in the sandbox")
-        if env_override:
-            logger.warning(
-                "microVM exec refused: env_override carries %d value(s) and the env "
-                "channel is B4 — nothing was sent to the guest",
-                len(env_override),
-            )
-            raise RuntimeError(
-                "the microVM strategy does not carry environment overrides yet — the "
-                "env channel over the agent protocol is B4; a value sent now would be "
-                "silently dropped, and a silent drop reads as a secret that arrived"
-            )
         if cwd is not None:
             raise RuntimeError(
                 "the microVM strategy does not carry a per-command cwd yet — the guest "
@@ -698,6 +933,16 @@ class MicrovmStrategy(InjectionStrategy):
             channel.frame(want=Op.HELLO, timeout=MICROVM_BOOT_TIMEOUT)
             self._hello_seen = True
             channel.send(Op.HELLO, b"venya-microvm-1")
+
+        if env_override:
+            # The body is refused here, before the wire, on an invalid name or a
+            # multi-line value; the count is logged and the values are not.
+            logger.debug(
+                "microVM exec carries %d env override(s) for %s over the env channel",
+                len(env_override),
+                self._sandbox_name,
+            )
+            channel.send_env(env_payload(env_override))
 
         cmd_shape = ["microvm-exec", self._sandbox_name, *(argv if argv is not None else ["sh", "-c", command])]
         budget = microvm_command_timeout()
