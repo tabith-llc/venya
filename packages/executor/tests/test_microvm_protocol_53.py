@@ -636,6 +636,61 @@ def test_the_sh_posture_is_selected_by_the_flag_and_not_guessed(tmp_path):
 
 
 @GCC_OR_SHELL
+def test_a_child_that_closes_its_streams_and_still_running_still_reports_exit(tmp_path):
+    # The deadlock this cell exists for, found on the guest and not by the suite:
+    # draining both pipes and polling for the child in ONE loop means that once
+    # both pipes reach EOF before waitpid has run, the fd set is empty and
+    # select() with an empty set and no timeout blocks forever. The streams are
+    # delivered and EXIT never is.
+    #
+    # The ordinary "echo and exit" cell above does NOT catch it — on a fast host
+    # the child is reaped in the same iteration the pipes close, so the race
+    # resolves the other way and the defective code passes. This cell removes the
+    # race: the child closes both streams and then lives briefly, so the pipes are
+    # at EOF while the child is still running, every time.
+    if not Path("/bin/sh").exists():
+        pytest.skip("no /bin/sh; the exec path cannot be exercised here")
+    binary = _build_agent(tmp_path)
+    session = _agent_session(binary, tmp_path)
+    try:
+        session.frame(want=Op.HELLO)
+        stdout, stderr, status = _run_and_collect(
+            session,
+            encode_frame(
+                Op.EXEC_ARGV,
+                1,
+                argv_payload(["/bin/sh", "-c", "exec 1>&- 2>&-; sleep 0.3; exit 7"]),
+            ),
+            timeout=30,
+        )
+        # The wait that used to never come: a status, and the child's own one.
+        assert status == 7, f"EXIT must carry the child's status, got {status!r}"
+        assert stdout == b"" and stderr == b""
+    finally:
+        _close_session(session.process, session.master)
+
+
+@GCC_OR_SHELL
+def test_a_nonzero_child_status_is_reported_not_swapped_for_zero(tmp_path):
+    # Paired with the cell above: the status word carries the child's exit code,
+    # and a failing command is reported as failing rather than as a clean run.
+    if not Path("/bin/sh").exists():
+        pytest.skip("no /bin/sh; the exec path cannot be exercised here")
+    binary = _build_agent(tmp_path)
+    session = _agent_session(binary, tmp_path)
+    try:
+        session.frame(want=Op.HELLO)
+        _stdout, _stderr, status = _run_and_collect(
+            session,
+            encode_frame(Op.EXEC_ARGV, 1, argv_payload(["/bin/sh", "-c", "exit 42"])),
+            timeout=30,
+        )
+        assert status == 42
+    finally:
+        _close_session(session.process, session.master)
+
+
+@GCC_OR_SHELL
 def test_an_argv_payload_that_is_only_a_terminator_is_refused_not_run(tmp_path):
     # Paired negative on the exec path: an empty argv is a refusal, never a spawn
     # of nothing.

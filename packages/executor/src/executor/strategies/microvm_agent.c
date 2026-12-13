@@ -207,20 +207,25 @@ static int child_spawn(struct exec_child *c, char **argv)
 /* Run the child to completion, then reap it and send EXIT with the 4-byte
  * big-endian status.
  *
- * Both pipes stay in the select set until they report EOF, and the child is
- * reaped with WNOHANG on the same loop. That ordering is the point: waiting for
- * the child first and reading afterwards deadlocks whenever the child writes
- * more than a pipe buffer, because the child blocks on a full pipe while we
- * block on waitpid. Reading both streams while the child runs is what keeps a
- * chatty child from hanging the channel. */
+ * Two loops, not one, and the split is the fix for a real deadlock this leg hit
+ * on the guest: draining both pipes with select() while ALSO polling for the
+ * child means that once both pipes reach EOF but waitpid has not run yet, the
+ * fd set is empty and select() with an empty set and no timeout blocks forever —
+ * the streams are delivered and EXIT never is. Measured on exec-1: the trace
+ * carried HELLO, HELLO, STDOUT_CHUNK, STDERR_CHUNK and then nothing.
+ *
+ * So: drain first, reap second. Once both pipes are at EOF the child has closed
+ * its output, and a blocking waitpid is the honest next step. A child that closes
+ * its streams and then never exits is the case the design gives to the host's
+ * reaper and the strategy's execute deadline, not something this loop can answer
+ * for alone.
+ */
 static void child_run_and_report(struct exec_child *c)
 {
     int maxfd = (c->out_rd > c->err_rd) ? c->out_rd : c->err_rd;
     int out_open = 1, err_open = 1;
-    int status = 0;
-    int reaped = 0;
 
-    while (out_open || err_open || !reaped) {
+    while (out_open || err_open) {
         fd_set rfds;
 
         FD_ZERO(&rfds);
@@ -228,8 +233,6 @@ static void child_run_and_report(struct exec_child *c)
             FD_SET(c->out_rd, &rfds);
         if (err_open)
             FD_SET(c->err_rd, &rfds);
-        if (reaped && !out_open && !err_open)
-            break;
         /* No timeout here: the child's own exit is the deadline, and a command
          * that never finishes is the host reaper's case, not this loop's. */
         if (select(maxfd + 1, &rfds, NULL, NULL, NULL) < 0) {
@@ -259,26 +262,28 @@ static void child_run_and_report(struct exec_child *c)
                     return;
             }
         }
-        if (!reaped) {
-            pid_t got = waitpid(c->pid, &status, WNOHANG);
-            if (got == c->pid)
-                reaped = 1;
-        }
     }
     if (out_open)
         close(c->out_rd);
     if (err_open)
         close(c->err_rd);
-    if (reaped) {
-        uint32_t st = WIFEXITED(status) ? (uint32_t)WEXITSTATUS(status)
-                                        : (0x100u | (uint32_t)WTERMSIG(status));
-        uint8_t stb[4];
-        stb[0] = (uint8_t)(st >> 24);
-        stb[1] = (uint8_t)(st >> 16);
-        stb[2] = (uint8_t)(st >> 8);
-        stb[3] = (uint8_t)st;
-        send_frame(OP_EXIT, 0, stb, 4);
-    }
+
+    int status = 0;
+    pid_t got;
+    do {
+        got = waitpid(c->pid, &status, 0);
+    } while (got < 0 && errno == EINTR);
+    if (got != c->pid)
+        return; /* the child is gone from under us; no status to report */
+
+    uint32_t st = WIFEXITED(status) ? (uint32_t)WEXITSTATUS(status)
+                                    : (0x100u | (uint32_t)WTERMSIG(status));
+    uint8_t stb[4];
+    stb[0] = (uint8_t)(st >> 24);
+    stb[1] = (uint8_t)(st >> 16);
+    stb[2] = (uint8_t)(st >> 8);
+    stb[3] = (uint8_t)st;
+    send_frame(OP_EXIT, 0, stb, 4);
 }
 
 /* argv tokens are NUL-terminated with a final empty token (microvm_protocol.py's
