@@ -474,15 +474,19 @@ class ExecutorConfig(BaseSettings):
     )
 
     # Execution-strategy selector (#53 option 2). Names the runtime the seam
-    # yields at create_executor. Default `sbx` until the microVM dogfood run
-    # lands; a value outside the supported set refuses at config load, so a
-    # misspelled knob is a named refusal and never a silent fallback.
+    # yields at create_executor. The default is `microvm` — the design's own
+    # runtime; anything else would quietly reintroduce the #53 gap on machines
+    # that never configure anything. `sbx` stays selectable (the sentinel
+    # implementation); a value outside the supported set refuses at config
+    # load, so a misspelled knob is a named refusal and never a silent
+    # fallback.
     strategy: str = Field(
-        default="sbx",
+        default="microvm",
         description=(
             "Execution strategy the seam yields (create_executor). env "
-            "VENYA_EXECUTOR_STRATEGY or the `strategy` toml key. Default `sbx`; "
-            "a value the build does not support refuses at config load."
+            "VENYA_EXECUTOR_STRATEGY or the `strategy` toml key. Default "
+            "`microvm`; `sbx` stays selectable; a value the build does not "
+            "support refuses at config load."
         ),
     )
 

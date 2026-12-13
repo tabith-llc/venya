@@ -30,6 +30,7 @@ from executor.daemon import ExecutorDaemon
 from executor.executor import Executor
 from executor.strategies.base import InjectionResult, InjectionStrategy, SecretMount
 from executor.strategies.factory import SUPPORTED_STRATEGIES, create_strategy
+from executor.strategies.microvm_strategy import MicrovmStrategy
 from executor.strategies.sbx_strategy import SbxStrategy
 
 
@@ -100,9 +101,11 @@ class TestTheFactoryIsTheRealSelector:
 
     def test_an_unknown_strategy_is_refused_by_name(self):
         # Paired negative: a misspelled or future knob is a named refusal
-        # carrying the supported set — never a silent fallback to sbx.
-        with pytest.raises(ValueError, match="unknown strategy 'microvm'"):
-            create_strategy("microvm")
+        # carrying the supported set — never a silent fallback to sbx. The
+        # example is a runtime the design considered and rejected (firecracker),
+        # so the name is unknown to the set by construction.
+        with pytest.raises(ValueError, match="unknown strategy 'firecracker'"):
+            create_strategy("firecracker")
 
     def test_an_empty_strategy_is_refused(self):
         with pytest.raises(ValueError, match="unknown strategy ''"):
@@ -117,18 +120,23 @@ class TestTheFactoryIsTheRealSelector:
 
 
 class TestTheConfigKnob:
-    def test_the_default_is_sbx(self):
-        assert ExecutorConfig().strategy == "sbx"
+    def test_the_default_is_microvm_and_sbx_stays_selectable(self):
+        # The strategy phase widened the set and moved the default: microvm is
+        # the default (#53's own runtime), sbx stays selectable as the opt-in
+        # second implementation — the selection pair's two faces.
+        assert ExecutorConfig().strategy == "microvm"
+        assert ExecutorConfig(strategy="sbx").strategy == "sbx"
 
     def test_the_knob_round_trips(self):
         assert ExecutorConfig(strategy="sbx").strategy == "sbx"
+        assert ExecutorConfig(strategy="microvm").strategy == "microvm"
 
     def test_an_unsupported_knob_refuses_at_config_load(self):
         # Paired negative: the config gate and the factory gate check the
         # SAME set, so a deployed toml with a future or misspelled name fails
         # at load with the set named, before any executor exists.
         with pytest.raises(ValidationError, match="strategy must be one of"):
-            ExecutorConfig(strategy="microvm")
+            ExecutorConfig(strategy="qemu")
 
     def test_the_env_spelling_is_the_same_knob(self):
         # env VENYA_EXECUTOR_STRATEGY — the carrier parity the #598 precedence
@@ -217,14 +225,25 @@ class TestCreateExecutorHonoursTheKnob:
         daemon.client = MagicMock()
         return daemon
 
-    def test_the_default_knob_yields_the_sbx_strategy(self):
+    def test_the_default_knob_yields_the_microvm_strategy(self):
+        # The default knob now yields the #53 runtime — the widening's whole
+        # point. This cell was red at the base for the same standing reason it
+        # is red now: create_executor validates the strategy it yields, and this
+        # machine carries no runtime (`command -v qemu-system-x86_64` rc 1, as
+        # `command -v sbx` was rc 1 at the base). The failure point IS the
+        # evidence: the factory yielded MicrovmStrategy (the refusal is the
+        # microVM one), so the knob→strategy wiring works; the named refusal is
+        # the machine's shape, not the wiring. The sbx knob's live face is
+        # test_the_knob_flows_through_the_factory, and the selection pair is
+        # held pairwise in test_strategy_contract_pairwise_53.py.
         executor = self._daemon().create_executor("session-53")
-        assert isinstance(executor.injection_strategy, SbxStrategy)
-        assert executor.injection_strategy.name() == "sbx"
+        assert isinstance(executor.injection_strategy, MicrovmStrategy)
+        assert executor.injection_strategy.name() == "microvm"
 
     def test_the_knob_flows_through_the_factory(self):
-        # The live call site reads the selector: an explicit knob value and
-        # the default yield the same named strategy through create_strategy.
+        # The live call site reads the selector: an explicit knob value yields
+        # the named strategy through create_strategy, at the call site the
+        # daemon actually runs.
         executor = self._daemon(strategy="sbx").create_executor("session-53")
         assert executor.injection_strategy.name() == "sbx"
 
@@ -236,7 +255,8 @@ class TestCreateExecutorHonoursTheKnob:
 
 
 def test_the_supported_set_is_the_contract():
-    # The selection pair's denominator: at this face the set carries exactly
-    # sbx. The microVM strategy joins it in Phase 4, and this cell turns red
-    # when that happens — the set is the contract, not a constant to forget.
-    assert SUPPORTED_STRATEGIES == ("sbx",)
+    # The selection pair's denominator: the set carries both runtimes now that
+    # the strategy phase has landed. This cell was written to turn red the
+    # moment microvm joined — it did, and the contract moved with it (the
+    # set is the contract, not a constant to forget).
+    assert SUPPORTED_STRATEGIES == ("sbx", "microvm")

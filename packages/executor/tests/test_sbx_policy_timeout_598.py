@@ -659,35 +659,53 @@ class TestSubprocessTimeoutCensus:
         out = buf.getvalue()
         assert "bare" in out and "aliased" in out, out
 
-    def test_the_single_shipped_exemption_is_the_legacy_direct_path(self):
-        """The named exemption, with its reason, asserted rather than assumed: exactly one entry,
-        it names ``_run_command_direct`` in ``executor.py``, and the reason carries the two facts
-        that make it survivable — test-only reach, and a bound that lives in communicate()/wait()."""
-        assert len(census.EXEMPTIONS) == 1, census.EXEMPTIONS
-        ((key, reason),) = census.EXEMPTIONS.items()
-        assert key.endswith("executor.py::_run_command_direct"), key
-        assert "VENYA_DIRECT_PATH_TIMEOUT" in reason and "#470" in reason, reason
-        # The site it excuses is real and is still excusable: no `timeout=` keyword on that Popen.
-        tree = ast.parse((REPO_ROOT / key.split("::")[0]).read_text())
-        parents = {}
-        for node in ast.walk(tree):
-            for child in ast.iter_child_nodes(node):
-                parents[child] = node
-        found = False
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "Popen"
-                and getattr(node.func.value, "id", None) == "subprocess"
-            ):
-                fn = node
-                while fn is not None and not isinstance(fn, ast.FunctionDef):
-                    fn = parents.get(fn)
-                if fn is not None and fn.name == "_run_command_direct":
-                    assert "timeout" not in {k.arg for k in node.keywords}
-                    found = True
-        assert found, "the exempted site no longer exists — delete the entry (the census would refuse too)"
+    def test_the_shipped_exemptions_are_named_reasoned_and_site_real(self):
+        """The exemption table, asserted rather than assumed. Every entry names a real
+        site that genuinely carries no ``timeout=`` keyword — the fact that makes it
+        exempt — and each reason carries the facts that make it survivable. The count
+        is pinned so a new exemption is a visible, reviewable edit; the census's own
+        ``MAX_EXEMPTIONS`` interlock is the other half of that pin.
+
+        Two entries at this face: the LEGACY direct path (test-only reach, bounded in
+        communicate()/wait(), #470) and the microVM guest process (#53 B3) — the
+        execution environment itself, a long-running child bounded twice over: the
+        kill path's ``wait(timeout=15)`` and the boot reaper ``reap_orphan_microvms()``.
+        """
+        assert len(census.EXEMPTIONS) == 2, census.EXEMPTIONS
+
+        def site_carries_an_unbounded_call(rel_path: str, func_name: str) -> bool:
+            tree = ast.parse((REPO_ROOT / rel_path).read_text())
+            parents = {}
+            for node in ast.walk(tree):
+                for child in ast.iter_child_nodes(node):
+                    parents[child] = node
+            found = False
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in census.SUBPROCESS_CALLS
+                    and getattr(node.func.value, "id", None) == "subprocess"
+                ):
+                    fn = node
+                    while fn is not None and not isinstance(fn, ast.FunctionDef):
+                        fn = parents.get(fn)
+                    if fn is not None and fn.name == func_name and "timeout" not in {k.arg for k in node.keywords}:
+                        found = True
+            return found
+
+        for key, reason in census.EXEMPTIONS.items():
+            rel_path, func_name = key.split("::")
+            assert reason.strip(), f"exemption {key} carries no reason — an unexplained exemption is not one"
+            assert site_carries_an_unbounded_call(rel_path, func_name), (
+                f"the exempted site for {key} no longer exists or gained a bound — "
+                "delete the entry (the census would refuse too)"
+            )
+
+        legacy = census.EXEMPTIONS["packages/executor/src/executor/executor.py::_run_command_direct"]
+        assert "VENYA_DIRECT_PATH_TIMEOUT" in legacy and "#470" in legacy, legacy
+        guest = census.EXEMPTIONS["packages/executor/src/executor/strategies/microvm_strategy.py::create_sandbox"]
+        assert "reap_orphan_microvms" in guest and "wait(timeout=15)" in guest, guest
 
     def test_the_egress_site_is_no_longer_unbounded(self):
         """And the instance this row fixed: the census's own walk of the shipped tree reports ZERO
