@@ -39,6 +39,12 @@
 #       Print the footprint as JSON: every piece's size, the compressed total,
 #       and the pass/fail against the §7.1 bar (512 MiB compressed, kernel +
 #       initramfs + rootfs).
+#   build-guest-rootfs.sh shell-check <workdir>
+#       Run the packed rootfs's OWN /bin/sh — through the rootfs's own loader,
+#       never the host's — and prove the two consumers R-3378 names: the shell
+#       works, and it satisfies the agent's FLAG_EXEC_SH string posture (the
+#       ruled sudo-redirect case: the guest shell performs the redirect) with
+#       its exit status propagating. Run it, do not test -x it.
 #   build-guest-rootfs.sh selftest
 #       Build a synthetic floor closure in a scratch dir and assert the layout,
 #       byte-identical rebuilds, and the paired negatives: a tampered deb, an
@@ -53,9 +59,10 @@ set -eu
 # seeing the measurement.
 BUNDLE_BAR_BYTES=$((512 * 1024 * 1024))
 
-# The workload floor (R-3376): what the executor's own tests exercise. The
-# list is the owner's to extend; this script only refuses when one is missing.
-FLOOR_PKGS="ca-certificates coreutils curl git openssh-client"
+# The workload floor (R-3376 as extended by R-3378): what the executor's own
+# tests exercise, plus the shell the guest boots on. The list is the owner's to
+# extend; this script only refuses when one is missing.
+FLOOR_PKGS="ca-certificates coreutils curl dash git openssh-client"
 
 die() { printf 'refused: %s\n' "$1" >&2; exit 1; }
 
@@ -196,6 +203,78 @@ measure() {
         "$complete" "$([ "$total" -le "$BUNDLE_BAR_BYTES" ] && echo true || echo false)"
 }
 
+# The R-3378 consumers, proved by running the rootfs's own shell. The office
+# ruled the ROOTFS's /bin/sh is the guest's interpreter; the initramfs busybox
+# sh stays a boot strap and is relied on for neither consumer. So the check
+# resolves sh inside the tree, runs it through the tree's own loader and
+# library path (the host's libc must not answer for it), and drives the same
+# string posture the agent does: /bin/sh -c <the command string>, the ruled
+# sudo-redirect case where the guest shell performs the `<` redirect itself.
+shebang_resolve() {
+    local root=$1
+    [ -d "$root" ] || die "no such rootfs tree: $root"
+    [ -x "$root/bin/sh" ] || die "the rootfs carries no /bin/sh"
+    [ -f "$root/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2" ] \
+        || die "the rootfs carries no dynamic loader; the check would answer for the host"
+}
+
+run_tree_sh() {
+    local root=$1 libdir=$2
+    shift 2
+    "$root/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2" \
+        --library-path "$libdir" "$root/bin/sh" "$@"
+}
+
+shell_check() {
+    local workdir=$1
+    local root="$workdir/rootfs"
+    local libdir="$root/usr/lib/x86_64-linux-gnu"
+    shebang_resolve "$root"
+
+    # What the tree's /bin/sh actually resolves to — printed, not assumed.
+    printf 'sh resolves to: %s\n' "$(readlink -f "$root/bin/sh")"
+
+    # Consumer (a): the shell works. Run it; do not test -x it.
+    local alive status=0
+    alive=$(run_tree_sh "$root" "$libdir" -c 'echo shell-alive') || status=$?
+    [ "$status" -eq 0 ] || die "shell-check: the rootfs /bin/sh did not run a command (status $status)"
+    [ "$alive" = "shell-alive" ] || die "shell-check: the rootfs /bin/sh did not run a command"
+
+    # Consumer (b): the agent's string posture. The agent execs
+    # /bin/sh -c <command string> (microvm_agent.c, FLAG_EXEC_SH path); the
+    # ruled case is the session-bound sudo-redirect, where the GUEST shell
+    # performs the `<` redirect. Drive the same shape: a marker file, a string
+    # that redirects it through the shell, and the shell's own exit status
+    # carried back out (the strategy decodes it from the agent's EXIT frame).
+    local scratch
+    scratch=$(mktemp -d)
+    # shellcheck disable=SC2064  # expand now: the trap must name THIS scratch dir
+    trap "rm -rf '$scratch'" RETURN
+    echo "redirect-payload" >"$scratch/payload-marker"
+    local out
+    status=0
+    out=$( cd "$scratch" && run_tree_sh "$root" "$libdir" -c 'cat < payload-marker' ) || status=$?
+    [ "$status" -eq 0 ] || die "shell-check: the redirect posture exited $status"
+    [ "$out" = "redirect-payload" ] || die "shell-check: the redirect posture did not perform the redirect"
+    status=0
+    run_tree_sh "$root" "$libdir" -c 'exit 7' || status=$?
+    [ "$status" -eq 7 ] || die "shell-check: the exit status did not propagate ($status, want 7)"
+
+    # The control the spec asks for: would busybox's sh have passed the same
+    # posture? Run the identical string through the host's busybox sh when one
+    # is present, so the report can say whether the guest's independence from
+    # the merge ordering is a behaviour gain or a dependency gain.
+    if command -v busybox >/dev/null 2>&1; then
+        if ( cd "$scratch" && busybox sh -c 'cat < payload-marker' ) | grep -q 'redirect-payload'; then
+            printf 'control: busybox sh passes the same posture — the gain is the dependency, not the behaviour\n'
+        else
+            printf 'control: busybox sh does NOT pass the posture — dash is load-bearing for it\n'
+        fi
+    fi
+
+    printf 'shell-check: PASS — the rootfs serves the interpreter and the string posture on its own\n'
+}
+
 # ---------------------------------------------------------------------------
 # The selftest builds a SYNTHETIC floor closure — five debs carrying one
 # marker file each — so every cell here is host-provable and none of them
@@ -290,6 +369,11 @@ selftest() {
         die "selftest: measure accepted a dir with no rootfs"
     fi
 
+    # Cell 7 (paired negative): shell-check refuses a dir with no rootfs tree.
+    if ( shell_check "$scratch/nope" ) >/dev/null 2>&1; then
+        die "selftest: shell-check accepted a dir with no rootfs"
+    fi
+
     # An incomplete bundle (no kernel, no initramfs) is measured AND marked
     # incomplete.
     measure "$scratch/out" | grep -q '"complete": false' \
@@ -323,10 +407,14 @@ case "${1:-}" in
         shift
         measure "${1:-}"
         ;;
+    shell-check)
+        shift
+        shell_check "${1:-}"
+        ;;
     selftest)
         selftest
         ;;
     *)
-        die "usage: build-guest-rootfs.sh {build <workdir> --packages <debdir> --pins <pinsfile> [--kernel <path>] | measure <workdir> | selftest}"
+        die "usage: build-guest-rootfs.sh {build <workdir> --packages <debdir> --pins <pinsfile> [--kernel <path>] | measure <workdir> | shell-check <workdir> | selftest}"
         ;;
 esac
