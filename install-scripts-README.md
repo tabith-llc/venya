@@ -115,10 +115,22 @@ the CLI installer reads `VENYA_UV_LOCAL_BIN` too (the same uv class, per-user).
 The bundle builder `scripts/build-airgap-bundle.sh` stages all of these beside
 the install tarballs from a committed ref — `build <ref> <outdir>` writes the
 wheelhouse, deb set (with a named, leg-5189-owned QEMU slot), cached uv binary,
-pre-staged CPython, Rust toolchain + vendor tree, the tarballs with sha256
-sidecars, and a MANIFEST naming every version resolved; `verify <outdir>`
-re-checks the whole bundle by sha256 and names the class of any hole. Classes
-not covered: the docker-sbx vendor deb (leg 5138) and the sbx runtime (ticket 53).
+pre-staged CPython, Rust toolchain + vendor tree, the microVM guest bundle (the
+kernel, rootfs and initramfs images, each with the pin record it was built
+against), the tarballs with sha256 sidecars, and a MANIFEST naming every version
+resolved; `verify <outdir>` re-checks the whole bundle by sha256 and names the
+class of any hole. Classes not covered: the docker-sbx vendor deb (leg 5138) and
+the sbx runtime (ticket 53).
+
+One of the builder's knobs is not a door, and it is worth understanding before a
+build fails on it: `VENYA_BUNDLE_GUEST_KERNEL_URI` names the archive URL of the
+pinned guest kernel deb. It arrives by knob rather than by derivation because the
+pin record beside the builder (`scripts/guest-kernel-pin.txt`) carries the deb's
+filename, version and sha256 — the proof of *what* the artifact is — and carries
+no URL. The pool path is a fact about a mirror, not about the package, so a
+builder that guessed one would fetch from a place nobody pinned. With the knob
+unset the guest-bundle class refuses by name before it fetches anything, and the
+build stops rather than producing a bundle with no kernel in it.
 
 ### `install-venya-executor.sh`
 
