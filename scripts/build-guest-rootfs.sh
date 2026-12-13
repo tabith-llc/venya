@@ -22,11 +22,13 @@
 # else is filtered: the vendored set carries the closure (libc6 and friends)
 # and the owner extends the floor, not this script.
 #
-# Reproducible from the start (R3): extraction order is sorted by filename,
-# every file timestamp is pinned to the epoch before packing, members are
-# packed in sorted order with fixed owner and device-independent inodes, and
-# gzip carries no name or timestamp header. Two builds from the same inputs are
-# byte-identical; the selftest proves it rather than claiming it.
+# Reproducible from the start (R3), on the shape leg 5360 landed in
+# scripts/build-microvm-bundle.sh: extraction order is sorted under a pinned
+# locale, every file timestamp is pinned to the epoch before packing, modes are
+# pinned against the caller's umask, members are packed in sorted order with
+# fixed owner and device-independent inode/dev numbers, and gzip carries no
+# name or timestamp header. Two builds from the same inputs are byte-identical;
+# the selftest proves it rather than claiming it, under two different umasks.
 #
 # Usage:
 #   build-guest-rootfs.sh build <workdir> --packages <debdir> --pins <pinsfile> [--kernel <path>]
@@ -57,6 +59,13 @@ FLOOR_PKGS="ca-certificates coreutils curl git openssh-client"
 
 die() { printf 'refused: %s\n' "$1" >&2; exit 1; }
 
+# Every mode this script creates is pinned rather than inherited: `mkdir` and
+# `cp` mask the caller's umask into the tree, and the packed image carries each
+# member's mode, so two builds under different umasks would differ by a byte.
+# Set inside the builders, not once at the top, so it holds against a caller
+# that changed the umask after this script started (the shape leg 5360 landed).
+pin_modes() { umask 022; }
+
 # The pins file: one line per package, "<filename> <version> <sha256>", taken
 # from the distro's index at vendoring time and verified against the bytes at
 # build time. Sorted by filename; the build re-sorts anyway, so the order the
@@ -71,6 +80,8 @@ read_pins() {
 build() {
     local workdir=$1 pkgdir=$2 pins_file=$3 kernel=${4:-}
     local root="$workdir/rootfs"
+
+    pin_modes
 
     command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is not on this host; the debs cannot be unpacked"
     command -v cpio >/dev/null 2>&1 || die "cpio is not on this host; the rootfs cannot be packed"
@@ -118,14 +129,25 @@ build() {
     # host did. -h touches the link itself, never the target.
     find "$root" -exec touch -h -d '@0' {} +
 
-    # Sorted member order, fixed owner, device-independent inodes, no name or
-    # timestamp in the gzip header: two builds from the same inputs are
-    # byte-identical. The inode field is the one the first selftest caught —
-    # cpio stores each file's st_ino, which follows the directory, and without
-    # --reproducible two builds of equal content differ by that field alone.
+    # A device node in the tree would lose its major/minor to the reproducible
+    # packer's zeroed device-number field. The distro debs carry none; refuse
+    # rather than ship a silent one (the shape leg 5360 landed).
+    if [ -n "$(find "$root" \( -type b -o -type c \) -print -quit)" ]; then
+        die "the guest tree carries a device node, and the reproducible packer zeroes device numbers"
+    fi
+
+    # Sorted member order under a pinned locale, fixed owner, device-independent
+    # inode/dev numbers, no name or timestamp in the gzip header: two builds
+    # from the same inputs are byte-identical. The locale is pinned beside the
+    # sort — an unpinned sort orders by the caller's collation. The inode field
+    # is the one the first selftest caught — cpio stores each file's st_ino,
+    # which follows the directory, and without --device-independent two builds
+    # of equal content differ by that field alone.
     (
         cd "$root"
-        find . | sort | cpio -o -H newc --owner 0:0 --reproducible 2>/dev/null | gzip -9n >"$workdir/rootfs.cpio.gz"
+        LC_ALL=C find . | LC_ALL=C sort |
+            cpio -o -H newc --owner 0:0 --device-independent 2>/dev/null |
+            gzip -9n >"$workdir/rootfs.cpio.gz"
     )
     [ -s "$workdir/rootfs.cpio.gz" ] || die "the packed rootfs is empty"
     chmod 644 "$workdir/rootfs.cpio.gz"
@@ -227,12 +249,17 @@ selftest() {
         [ -f "$probe/marker-$p/payload" ] || die "selftest: the packed rootfs does not carry $p"
     done
 
-    # Cell 2 (R3): two builds from the same inputs are byte-identical.
+    # Cell 2 (R3): two builds from the same inputs are byte-identical — and a
+    # third under a different umask still matches, because the builder pins its
+    # modes instead of inheriting the caller's.
     build "$scratch/out2" "$scratch/debs" "$scratch/pins.txt" >/dev/null
-    local h1 h2
+    local h1 h2 h3
     h1=$(sha256sum "$scratch/out/rootfs.cpio.gz" | cut -d' ' -f1)
     h2=$(sha256sum "$scratch/out2/rootfs.cpio.gz" | cut -d' ' -f1)
     [ "$h1" = "$h2" ] || die "selftest: two builds differ — the artifact is not reproducible"
+    ( umask 077; build "$scratch/out3" "$scratch/debs" "$scratch/pins.txt" >/dev/null )
+    h3=$(sha256sum "$scratch/out3/rootfs.cpio.gz" | cut -d' ' -f1)
+    [ "$h1" = "$h3" ] || die "selftest: a build under a foreign umask differs — the mode pin does not hold"
 
     # Cell 3 (paired negative, R6): a tampered deb is REFUSED, by name. A
     # check nobody has seen fail is a check nobody has measured.
