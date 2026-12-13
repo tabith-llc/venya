@@ -69,6 +69,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import signal
 import socket
@@ -211,6 +212,177 @@ def microvm_bundle_refusal(kernel: str | None, initramfs: str | None) -> str:
         "Build the bundle with scripts/build-microvm-bundle.sh and pin the guest "
         "kernel artifact (the builder refuses a rootfs with no agent); the paths "
         "arrive through the executor wiring (packaging is B6)."
+    )
+
+
+# ---------------------------------------------------------------------------
+# the boot probes (cell B5) — the same discipline as the sbx path's, on this runtime
+# ---------------------------------------------------------------------------
+
+
+class MicrovmVersionError(RuntimeError):
+    """The runtime is absent, below the floor, or its version cannot be read.
+
+    The microVM face of :class:`sbx_strategy.SbxVersionError`: a boot refusal, so
+    the one-shot enrollment token is never spent on a daemon that cannot execute.
+    """
+
+
+class MicrovmRuntimeExposureError(RuntimeError):
+    """The runtime-isolation boot assertion could not be made, or found an exposure.
+
+    The microVM face of :class:`sbx_strategy.SbxRuntimeExposureError`. Unreadable is
+    a refusal: a guard that passes on noise is not armed.
+    """
+
+
+#: The oldest QEMU release whose own source tree registers ``-machine microvm``.
+#:
+#: PROVENANCE, read at this leg from QEMU's own repository at its own release tags
+#: (the commands are in the leg report and re-derive the answer):
+#: ``hw/i386/microvm.c`` is ABSENT at tag ``v4.1.0`` and PRESENT at tag ``v4.2.0``,
+#: where ``include/hw/i386/microvm.h`` carries
+#: ``#define TYPE_MICROVM_MACHINE MACHINE_TYPE_NAME("microvm")`` and the machine is
+#: registered by ``type_init(microvm_machine_init)``. 4.2.0 is therefore the oldest
+#: release on which ``-machine microvm`` exists at all; below it qemu answers
+#: ``invalid machine type`` and the create fails with a sentence this product does
+#: not own.
+#:
+#: The WITNESSED face is far above it: B0/B2 measured QEMU 10.2.1 with /dev/kvm
+#: present on exec-1, and the air-gap bundle pins ``1:10.2.1+ds-1ubuntu3.4`` — the
+#: same 10.2.1. So the shipped path is six minor releases clear of the floor.
+#:
+#: What this constant asserts is the MINIMUM ON WHICH THE MACHINE TYPE EXISTS, not
+#: that every release between here and the witnessed face was measured; only 10.2.1
+#: has been physically witnessed, and a second face rides the dogfood slot. It also
+#: does not assert that the floor is a good runtime to RUN on — 4.2 is a 2019
+#: release — so if the office wants the floor at the measured face instead, that is
+#: a one-constant change and a ruling, not something a cell can decide.
+QEMU_MIN_VERSION = (4, 2, 0)
+
+#: The label the version is read beside. QEMU publishes no structured version face
+#: (no ``--json``, and ``query-version`` needs a running QMP server), so the
+#: design's "structured face first" half of the sbx probe's shape has no counterpart
+#: here and is not invented: the label-anchored parse IS the face.
+_QEMU_VERSION_LABEL = re.compile(r"\bversion\s+v?(\d+)\.(\d+)(?:\.(\d+))?")
+
+
+def _parse_qemu_version(raw: str) -> tuple[int, int, int] | None:
+    """Read the version BY NAME from ``qemu --version`` output; None means unreadable.
+
+    Anchored to the word ``version`` immediately before the number, so a distribution
+    revision, a copyright year or a build tag printed anywhere else in the output
+    cannot feed the gate. A partial version (``8.2``) reads as ``(8, 2, 0)``.
+    """
+    match = _QEMU_VERSION_LABEL.search(raw or "")
+    if match is None:
+        return None
+    major, minor, patch = match.groups()
+    return (int(major), int(minor), int(patch or 0))
+
+
+def require_supported_qemu(binary: str = QEMU_BINARY, timeout: float = 10.0) -> str:
+    """Refuse boot on a runtime below :data:`QEMU_MIN_VERSION`, or an unreadable one.
+
+    The shape is ``sbx_strategy.require_supported_sbx``'s: run the probe, parse the
+    version BY NAME, and treat an unparseable answer as a refusal rather than as a
+    pass. A runtime that cannot be read cannot be shown to be supported.
+    """
+    floor = ".".join(map(str, QEMU_MIN_VERSION))
+    try:
+        result = subprocess.run(  # nosec B603 B607
+            [binary, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,  # nonzero exit is still parsed below; unparseable is a refusal
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise MicrovmVersionError(
+            f"{binary} is not runnable on this host ({exc.__class__.__name__}) — the microVM "
+            f"strategy needs a QEMU >= {floor}. {microvm_qemu_refusal(binary)}"
+        ) from exc
+    raw = (result.stdout or "") + (result.stderr or "")
+    version = _parse_qemu_version(raw)
+    if version is None:
+        raise MicrovmVersionError(
+            f"cannot read a QEMU version from {binary} --version output: {raw.strip()[:200]!r}. "
+            f"The microVM strategy requires a readable runtime >= {floor}; an unreadable "
+            "answer is a refusal, not a pass."
+        )
+    if version < QEMU_MIN_VERSION:
+        found = ".".join(map(str, version))
+        raise MicrovmVersionError(
+            f"{binary} {found} is below the required {floor} — the microvm machine type "
+            "does not exist below that release, so the create would fail with a sentence "
+            f"this product does not own. Install a QEMU >= {floor} ({microvm_qemu_refusal(binary)})"
+        )
+    return raw.strip()
+
+
+def require_runtime_isolated_microvm(
+    memory_mb: int | None,
+    *,
+    qemu_binary: str | None = None,
+    kvm_device: str | None = None,
+    timeout: float = 10.0,
+) -> str:
+    """The boot assertion for this runtime, on the host half, refusing on noise.
+
+    ``sbx_strategy.require_runtime_isolated_sandbox`` spends a throwaway vendor
+    sandbox proving the guest can reach no container runtime. This runtime's guest is
+    ours: it carries no network device and no host mount by construction (design §5),
+    so the host half of the same assertion is the set of facts this process can read
+    before it will boot — a configured memory cap to run with (#578's rule, named
+    before anything is created), KVM this process can actually open, and the runtime
+    binary on PATH. Each of those refusing is the same discipline the sbx probe
+    follows: unreadable is a refusal.
+
+    The device and binary resolve at CALL TIME from the module constants when not
+    passed, so a deployment (or a cell) can point them without editing a default that
+    was bound at import.
+
+    Two things this function does NOT assert, and names both in the face it returns:
+
+    * the guest bundle. ``validate()`` owns that refusal — it runs when the strategy
+      is constructed, and a boot probe that re-declared it would be a second copy of
+      one rule rather than a second fact.
+    * the IN-GUEST half of the design's assertion: that no container-runtime socket is
+      present or writable inside the guest, and that the running kernel is the bundled
+      one. That half needs a booted guest, and its witness rides the dogfood slot.
+
+    Naming both in the returned face is the point: an operator reading the boot log
+    sees what was and was not proven, and no cell here claims the in-guest half.
+    """
+    binary = qemu_binary or QEMU_BINARY
+    device = kvm_device or KVM_DEVICE
+    if memory_mb is None:
+        raise MicrovmRuntimeExposureError(
+            "cannot verify runtime isolation — sandbox_memory_mb is not configured, so there "
+            "is no cap to run the guest with. Set VENYA_EXECUTOR_SANDBOX_MEMORY_MB to a value "
+            "between 512 and 75 percent of the executor guest memory. See "
+            "docs/deployment-sizing.md for sizing guidance (refs #312 item 3a, #578)."
+        )
+    try:
+        fd = os.open(device, os.O_RDWR)
+        os.close(fd)
+    except OSError as exc:
+        raise MicrovmRuntimeExposureError(
+            f"cannot verify runtime isolation — {device} could not be opened by this "
+            f"process ({exc.__class__.__name__}). {microvm_kvm_refusal(device, exc)}"
+        ) from exc
+    if shutil.which(binary) is None:
+        raise MicrovmRuntimeExposureError(
+            f"cannot verify runtime isolation — {binary} is not on this host. {microvm_qemu_refusal(binary)}"
+        )
+    return (
+        f"host-side facts asserted: memory cap {memory_mb} MiB configured, {device} opens, "
+        f"{binary} on PATH. NOT ASSERTED here: the guest bundle (validate() owns that "
+        "refusal) and the in-guest half — no container-runtime socket present or "
+        "writable inside the guest, and the running kernel is the bundled one. The "
+        "in-guest half needs a booted guest and its witness rides the dogfood slot; "
+        "this line is not a claim that it passed."
     )
 
 
@@ -1040,6 +1212,37 @@ class MicrovmStrategy(InjectionStrategy):
             notice = f"{notice}\n{unreadable}" if notice else unreadable
         return notice
 
+    def resident_resources(self) -> str:
+        """What THIS instance is still holding — the runtime's own answer.
+
+        ``InjectionResult.resident_resources()`` (``base.py``) names secret mounts and
+        passed fds and prints ``"unknown"`` when there are none. That carrier is
+        runtime-agnostic and stays untouched; the resource that matters for this
+        runtime is the guest process and the per-run workspace, and neither is a
+        secret mount — so a leaked VM would answer "unknown" or clean on the one
+        surface an operator reads. A leaked VM that reports clean is the defect this
+        row exists to prevent, so the instance answers for itself.
+
+        The pid is PROVED with ``ps -p`` before it is named (root law: the proof must
+        name the runtime's binary), so a reused pid is never reported as ours.
+        """
+        held: list[str] = []
+        if self._sandbox_name and self._sandbox_name in _sbx.live_sandbox_names():
+            # A RELEASED claim is not a held resource, so it is not listed: the
+            # defect this answers is a VM that is still claimed and still alive.
+            held.append(f"claim={self._sandbox_name} (live)")
+        if self._qemu is not None:
+            pid = self._qemu.pid
+            proved = _pid_is_ours(pid, self.qemu_binary)
+            held.append(f"guest pid={pid} ({'proved ' + self.qemu_binary if proved else 'NOT proved as ours'})")
+        if self._workspace_dir:
+            held.append(f"workspace={self._workspace_dir}")
+        if self._session_dir:
+            held.append(f"staged secrets dir={self._session_dir}")
+        if self._channel is not None:
+            held.append("console channel open")
+        return ", ".join(held) if held else "none held"
+
     def remove_sandbox(self) -> int:
         """Destroy the environment; return the removal's exit code.
 
@@ -1076,8 +1279,13 @@ class MicrovmStrategy(InjectionStrategy):
                 rc = 0
             else:
                 # The claim stays: a secrets-bearing VM that did not die is
-                # residue the reaper must still see.
-                logger.warning("microVM remove: pid %d did not die — the claim stays for the reaper", pid)
+                # residue the reaper must still see. The residue is NAMED, not
+                # merely counted — an operator reading this line can act on it.
+                logger.warning(
+                    "microVM remove: pid %d did not die — the claim stays for the reaper; " "still resident: %s",
+                    pid,
+                    self.resident_resources(),
+                )
                 rc = 1
             self._qemu = None
         if self._workspace_dir:

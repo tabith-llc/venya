@@ -68,7 +68,15 @@ from .key_passphrase import (
     ssl_password_callback,
 )
 from .relay_listener import REFUSE_NO_ANSWER, RelayListener
-from .strategies.factory import create_strategy
+from .strategies.factory import SUPPORTED_STRATEGIES, create_strategy
+from .strategies.microvm_strategy import (
+    QEMU_BINARY,
+    MicrovmRuntimeExposureError,
+    MicrovmVersionError,
+    reap_orphan_microvms,
+    require_runtime_isolated_microvm,
+    require_supported_qemu,
+)
 from .strategies.sbx_strategy import (
     ENV_DIR_PREFIX,
     SECRET_TMPFS_BASE,
@@ -83,6 +91,67 @@ from .strategies.sbx_strategy import (
 )
 
 logger = logging.getLogger("venya.executor.daemon")
+
+
+def _probe_runtime_version(strategy: str) -> str:
+    """The version floor of the SELECTED runtime, and only of that runtime.
+
+    Cell B5. Both boot probes used to be sbx-specific and ran unconditionally, so a
+    microvm-mode daemon still required a working vendor CLI at boot — it refused on a
+    missing or below-floor sbx and spent a throwaway sbx sandbox proving isolation
+    before it would start. On an air-gapped machine with no sbx the daemon refused to
+    boot even in microvm mode: the vendor dependency this runtime exists to remove,
+    still sitting on the boot path.
+
+    The discipline does not move. The sbx probes fire for the sbx strategy and only
+    for it, which is the negative this phase owes: a strategy-aware change that
+    silently disabled them is the failure mode, so the dispatch names both faces and
+    refuses anything else rather than falling through to no probe at all.
+    """
+    if strategy == "sbx":
+        return require_supported_sbx()
+    if strategy == "microvm":
+        return require_supported_qemu()
+    raise RuntimeError(
+        f"the boot probe set is chosen by the strategy knob, and {strategy!r} is not one of "
+        f"{SUPPORTED_STRATEGIES} — no probe ran and nothing was verified"
+    )
+
+
+def _reap_orphan_runtimes(strategy: str) -> int:
+    """Collect the residue of the SELECTED runtime, and only of that runtime.
+
+    The #474 reap used to be sbx-specific and ran unconditionally, so a microvm-mode
+    boot still invoked the vendor CLI to enumerate sandboxes it could never own. The
+    microVM reaper is host-side (a qemu process whose session dir is gone, killed by
+    explicit pid after the ``ps -p`` proof), so under microvm the boot path collects
+    its own residue and touches no vendor binary at all.
+    """
+    if strategy == "sbx":
+        return reap_orphan_sandboxes()
+    if strategy == "microvm":
+        return reap_orphan_microvms(expected_binary=QEMU_BINARY)
+    raise RuntimeError(
+        f"the residue pass is chosen by the strategy knob, and {strategy!r} is not one of "
+        f"{SUPPORTED_STRATEGIES} — nothing was collected"
+    )
+
+
+def _probe_runtime_isolation(strategy: str, *, memory_mb: int | None) -> str:
+    """The runtime-isolation boot assertion for the SELECTED runtime (cell B5).
+
+    Same dispatch and same discipline as :func:`_probe_runtime_version`: unreadable is
+    a refusal, and the sbx probe still fires when sbx is the selected strategy.
+    """
+    if strategy == "sbx":
+        return require_runtime_isolated_sandbox(memory_mb=memory_mb)
+    if strategy == "microvm":
+        return require_runtime_isolated_microvm(memory_mb=memory_mb)
+    raise RuntimeError(
+        f"the boot probe set is chosen by the strategy knob, and {strategy!r} is not one of "
+        f"{SUPPORTED_STRATEGIES} — no probe ran and nothing was verified"
+    )
+
 
 # Canonical bootstrap enrollment-token storage (ticket
 # daemon-bootstrap-token-clear-erofs): /etc/venya is ReadOnlyPaths for the
@@ -2059,14 +2128,16 @@ class ExecutorDaemon:
             "nameserver the runtime wrote answers AND the hostname is in the allowlist.",
             self.config.dns_resolver,
         )
-        # refs ticket sbx-exec-env-file-noop: refuse boot on an sbx CLI below
-        # the version floor — on a pre-floor CLI `sbx exec --env-file` is a
-        # silent no-op, so secrets would never land. Checked BEFORE registration so
-        # the one-shot enrollment token is never consumed on a doomed boot.
+        # Refuse boot on a runtime below its own version floor — for sbx that is the
+        # `sbx exec --env-file` silent no-op class (refs ticket
+        # sbx-exec-env-file-noop), for microvm the absence of the machine type the
+        # create names. The probe set is the SELECTED strategy's (cell B5), checked
+        # BEFORE registration so the one-shot enrollment token is never consumed on a
+        # doomed boot.
         try:
-            sbx_ver = require_supported_sbx()
-            logger.info("sbx CLI supported: %s", sbx_ver)
-        except SbxVersionError as exc:
+            sbx_ver = _probe_runtime_version(self.config.strategy)
+            logger.info("%s runtime supported: %s", self.config.strategy, sbx_ver)
+        except (SbxVersionError, MicrovmVersionError) as exc:
             logger.error("%s", exc)
             raise
         logger.info("Starting executor daemon: %s", self.config.executor_id)
@@ -2086,7 +2157,7 @@ class ExecutorDaemon:
         # the host is residue by definition. The pass is best-effort end to
         # end (every CLI call inside it is logged, not raised) — a boot must
         # not die over debris it came to clean.
-        reaped = reap_orphan_sandboxes()
+        reaped = _reap_orphan_runtimes(self.config.strategy)
         if reaped:
             logger.info("Collected %d orphaned sandbox(es) from previous run(s) (#474)", reaped)
 
@@ -2100,16 +2171,17 @@ class ExecutorDaemon:
             logger.info("Reclaimed %d stale temp file(s) from executor directories (#478)", reclaimed)
 
         # refs #312 item 3a (beta3 gate): refuse to boot an executor whose
-        # sandbox can reach a container runtime. Same position and shape as the
+        # sandbox can reach a container runtime. The probe is the SELECTED
+        # strategy's (cell B5). Same position and shape as the
         # empty-allowlist and missing-resolver guards at the top of this method —
         # BEFORE registration, so the one-shot enrollment token is never consumed
         # on a doomed boot — and deliberately AFTER the workspace sweep and the
         # #474 reap above, so the probe's throwaway `venya-rt-probe-*` sandbox is
         # never collected as debris while the probe is running inside it.
         try:
-            isolation = require_runtime_isolated_sandbox(memory_mb=self.config.sandbox_memory_mb)
+            isolation = _probe_runtime_isolation(self.config.strategy, memory_mb=self.config.sandbox_memory_mb)
             logger.info("Sandbox runtime isolation verified: %s", isolation)
-        except SbxRuntimeExposureError as exc:
+        except (SbxRuntimeExposureError, MicrovmRuntimeExposureError) as exc:
             logger.error("%s", exc)
             raise SystemExit(1) from None
 

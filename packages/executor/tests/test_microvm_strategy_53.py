@@ -65,10 +65,16 @@ from executor.strategies.microvm_protocol import (
     put_ack_payload,
 )
 from executor.strategies.microvm_strategy import (
+    QEMU_MIN_VERSION,
     MicrovmCreateTimeoutError,
+    MicrovmRuntimeExposureError,
     MicrovmStrategy,
+    MicrovmVersionError,
+    _parse_qemu_version,
     _pid_argv,
     reap_orphan_microvms,
+    require_runtime_isolated_microvm,
+    require_supported_qemu,
 )
 
 RESOLVER = "192.0.2.53"
@@ -777,6 +783,197 @@ def test_cwd_is_refused_by_name(strategy_env, tmp_path, fake_agent):
     with pytest.raises(RuntimeError, match="per-command cwd"):
         strategy.execute_command("pwd", cwd="/tmp")
     strategy.remove_sandbox()
+
+
+# ---------------------------------------------------------------------------
+# B5: the boot probes — version floor and the runtime-isolation assertion
+# ---------------------------------------------------------------------------
+
+
+def _version_binary(tmp_path: Path, line: str) -> Path:
+    """A stand-in runtime that answers ``--version`` with one line."""
+    script = tmp_path / "qemu-version-standin"
+    script.write_text(f'#!/bin/sh\necho {line!r} | tr -d "\'"\n')
+    script.chmod(0o755)
+    return script
+
+
+QEMU_10_2_1 = "QEMU emulator version 10.2.1 (Debian 1:10.2.1+ds-1ubuntu3.4)"
+
+
+def test_the_version_probe_reads_the_floor_by_name(tmp_path):
+    # The positive face: a runtime at and above the floor is admitted, and the answer
+    # it returns is the probe's own output for the boot log.
+    binary = _version_binary(tmp_path, QEMU_10_2_1)
+    assert require_supported_qemu(str(binary), timeout=10).find("10.2.1") >= 0
+
+
+def test_a_below_floor_runtime_is_a_refusal_not_a_pass(tmp_path):
+    binary = _version_binary(tmp_path, "QEMU emulator version 4.1.0")
+    with pytest.raises(MicrovmVersionError, match="below the required"):
+        require_supported_qemu(str(binary), timeout=10)
+
+
+def test_unparseable_version_output_is_a_refusal(tmp_path):
+    # The paired negative the design names: unreadable is a refusal, not a pass. A
+    # runtime that answers something without a labelled version cannot be shown to
+    # support the machine type, and a guard that passes on noise is not armed.
+    binary = _version_binary(tmp_path, "this runtime does not print a version")
+    with pytest.raises(MicrovmVersionError, match="cannot read a QEMU version"):
+        require_supported_qemu(str(binary), timeout=10)
+
+
+def test_an_absent_runtime_is_a_refusal_carrying_its_named_route(tmp_path):
+    with pytest.raises(MicrovmVersionError, match="not runnable"):
+        require_supported_qemu(str(tmp_path / "no-such-qemu"), timeout=10)
+
+
+def test_the_floor_is_the_boundary_the_provenance_names():
+    """The floor constant, and the pair that proves the comparison is real.
+
+    ``QEMU_MIN_VERSION`` is the oldest QEMU release whose own source tree registers
+    ``-machine microvm`` (provenance in the constant's comment and in the leg report:
+    the machine file is absent at tag v4.1.0 and present at v4.2.0). The boundary
+    pair is what makes the constant load-bearing rather than decorative: the release
+    at the floor is ADMITTED and the release just below it is REFUSED, so a floor
+    that had been raised or lowered by one would move one of these two cells.
+    """
+    assert QEMU_MIN_VERSION == (4, 2, 0)
+    assert _parse_qemu_version("QEMU emulator version 4.2.0") == QEMU_MIN_VERSION
+    assert _parse_qemu_version("QEMU emulator version 4.1.99") < QEMU_MIN_VERSION
+    # The label anchor is real: a version number that is not labelled by the word
+    # "version" feeds the gate nothing, so a distribution revision or a copyright
+    # year printed elsewhere in the output cannot be read as the runtime's version.
+    assert _parse_qemu_version("built 2019, revision 4.2.0, no label here") is None
+
+
+def test_the_isolation_probe_refuses_without_a_configured_cap(tmp_path):
+    # #578's rule at this layer, before anything is created: no cap, no probe.
+    with pytest.raises(MicrovmRuntimeExposureError, match="sandbox_memory_mb is not configured"):
+        require_runtime_isolated_microvm(None, kvm_device=str(tmp_path / "kvm"))
+
+
+def test_the_isolation_probe_refuses_when_kvm_cannot_be_opened(tmp_path):
+    with pytest.raises(MicrovmRuntimeExposureError, match="could not be opened"):
+        require_runtime_isolated_microvm(512, kvm_device=str(tmp_path / "no-such-kvm"))
+
+
+def test_the_bundle_refusal_belongs_to_validate_and_the_probe_says_so(tmp_path):
+    """The bundle is one rule with one home, and the probe's face names whose it is.
+
+    ``validate()`` refuses a missing bundle when the strategy is constructed (its own
+    cell above proves that face); a boot probe that re-declared the same rule would be
+    a second copy of one rule rather than a second fact. So the probe asserts the
+    runtime facts and its returned face names the bundle as validate()'s — a reader of
+    the boot log is told which guard owns which refusal.
+    """
+    kvm = tmp_path / "kvm-face"
+    kvm.write_bytes(b"")
+    # validate() checks KVM before the bundle, so the strategy under test gets a
+    # readable device face: the refusal under test is the bundle's, and this is the
+    # cell's way of reaching it without a hypervisor on the box.
+    strategy = MicrovmStrategy(
+        qemu_binary=str(_stand_in(tmp_path)),
+        kernel_path=str(tmp_path / "absent-kernel"),
+        initramfs_path=str(tmp_path / "absent-initramfs"),
+        kvm_device=str(kvm),
+    )
+    with pytest.raises(RuntimeError, match="guest bundle is not in place"):
+        strategy.validate()
+    face = require_runtime_isolated_microvm(
+        512,
+        qemu_binary=str(_version_binary(tmp_path, QEMU_10_2_1)),
+        kvm_device=str(kvm),
+    )
+    assert "validate() owns that refusal" in face
+
+
+def test_the_isolation_probe_names_the_half_it_did_not_assert(tmp_path):
+    """The positive path, and the cell that keeps the gap NAMED rather than green.
+
+    This venue has no ``/dev/kvm`` (``validate()``'s own cell covers the refusal
+    face), so the positive path injects a readable file as the device face: the
+    probe's predicate is "this process can open the device", and the injection proves
+    the code path without claiming a hypervisor. What the cell really guards is the
+    returned face: it must say which facts were asserted and must name the in-guest
+    half as NOT ASSERTED, so an operator reading the boot log cannot mistake this
+    line for a passed in-guest assertion.
+    """
+    kvm = tmp_path / "kvm-face"
+    kvm.write_bytes(b"")
+    kernel = tmp_path / "guest-kernel"
+    kernel.write_bytes(b"")
+    initramfs = tmp_path / "initramfs.cpio.gz"
+    initramfs.write_bytes(b"")
+    qemu = _version_binary(tmp_path, QEMU_10_2_1)
+    face = require_runtime_isolated_microvm(512, qemu_binary=str(qemu), kvm_device=str(kvm))
+    assert "memory cap 512 MiB configured" in face
+    assert "NOT ASSERTED here" in face
+    assert "in-guest half" in face
+    assert "witness rides the dogfood slot" in face
+
+
+# ---------------------------------------------------------------------------
+# B5: cleanup / degraded reporting parity — a leaked VM must not report clean
+# ---------------------------------------------------------------------------
+
+
+def test_a_failed_kill_leaves_the_claim_and_names_the_residue(strategy_env, tmp_path, monkeypatch, caplog):
+    """The parity cell: a guest that did not die reports what it is still holding.
+
+    The plant is a ``os.kill`` that does nothing, so the strategy's own kill path
+    runs to its real failure branch — the pid is proved, the kill is attempted, the
+    child does not die, and the claim must stay. The answer the instance gives is
+    checked against the registry, and the log line is checked to NAME the residue
+    rather than merely count it.
+    """
+    stand_in = _stand_in(tmp_path)
+    strategy = _make_strategy(tmp_path, stand_in=stand_in, console_opener=_pair_opener())
+    strategy.create_sandbox("venya-b5-leak", session_id="s")
+    monkeypatch.setattr(ms.os, "kill", lambda pid, sig: None)  # the plant: the kill lands nowhere
+    with caplog.at_level(logging.WARNING, logger="venya.executor.strategies.microvm"):
+        rc = strategy.remove_sandbox()
+    assert rc == 1, "a kill that did not land must not report success"
+    assert "venya-b5-leak" in sbx.live_sandbox_names(), "the claim dropped on a failed kill"
+    # The instance's steady-state answer after the failed removal: the claim is
+    # still LIVE, which is the answer that matters — a leaked VM that reports clean
+    # is the defect this row exists to prevent. The pid and the workspace are named
+    # at the moment of the failure, in the line below, and dropped from the instance
+    # afterwards exactly as the sbx path drops its own references.
+    held = strategy.resident_resources()
+    assert "claim=venya-b5-leak (live)" in held
+    assert held != "none held"
+    # The operator-facing line NAMES the residue rather than merely counting a
+    # failure: pid, workspace and claim, with the pid proved before it is named.
+    warned = " ".join(record.getMessage() for record in caplog.records)
+    assert "still resident" in warned
+    assert "claim=venya-b5-leak (live)" in warned
+    assert "guest pid=" in warned and "proved" in warned
+    assert "workspace=" in warned
+
+
+def test_a_clean_removal_reports_nothing_held(strategy_env, tmp_path):
+    stand_in = _stand_in(tmp_path)
+    strategy = _make_strategy(tmp_path, stand_in=stand_in, console_opener=_pair_opener())
+    strategy.create_sandbox("venya-b5-clean", session_id="s")
+    assert strategy.remove_sandbox() == 0
+    assert strategy.resident_resources() == "none held"
+    assert "venya-b5-clean" not in sbx.live_sandbox_names()
+
+
+def test_a_staged_secret_is_named_by_the_carrier_and_by_the_instance(tmp_path, monkeypatch):
+    # The three states' third one: a staged secret. The runtime-agnostic carrier
+    # names it (base.py, untouched) and the instance names the dir it staged into,
+    # so the two answers agree about what is resident.
+    base = tmp_path / "secrets-base"
+    monkeypatch.setattr(sbx, "SECRET_TMPFS_BASE", str(base))
+    strategy = _make_strategy(tmp_path, stand_in=_stand_in(tmp_path))
+    result = strategy.prepare([SecretBundle(secret_id="4242", value=b"canary-value", wrapped_value=b"")], "5355")
+    assert len(result.secret_mounts) == 1
+    assert "secret=4242 at " in result.resident_resources()
+    assert strategy._session_dir and strategy._session_dir in strategy.resident_resources()
+    result.cleanup()
+    assert "4242" not in strategy.resident_resources()
 
 
 # ---------------------------------------------------------------------------
