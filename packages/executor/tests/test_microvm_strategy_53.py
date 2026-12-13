@@ -831,16 +831,28 @@ def test_an_absent_runtime_is_a_refusal_carrying_its_named_route(tmp_path):
 def test_the_floor_is_the_boundary_the_provenance_names():
     """The floor constant, and the pair that proves the comparison is real.
 
-    ``QEMU_MIN_VERSION`` is the oldest QEMU release whose own source tree registers
-    ``-machine microvm`` (provenance in the constant's comment and in the leg report:
-    the machine file is absent at tag v4.1.0 and present at v4.2.0). The boundary
-    pair is what makes the constant load-bearing rather than decorative: the release
-    at the floor is ADMITTED and the release just below it is REFUSED, so a floor
-    that had been raised or lowered by one would move one of these two cells.
+    R-3374 raised the floor from the capability edge — 4.2.0, the oldest QEMU release
+    whose own source tree registers ``-machine microvm`` — to the witnessed, pinned
+    face 10.2.1. The reason is not capability: the hypervisor IS the isolation
+    boundary, and admitting a 2019 release admits years of unpatched guest-escape CVEs
+    into the one component a guest-escape attacker targets, while buying nothing here
+    because the air-gap bundle ships 10.2.1 pinned and 10.2.1 is the only version
+    physically witnessed on this programme. The provenance for BOTH facts is recorded
+    in the constant's comment, so a future seat does not "fix" it back to the edge.
+
+    The boundary pair is what makes the constant load-bearing rather than decorative:
+    the release at the floor is ADMITTED and the release just below it is REFUSED, so
+    moving the floor by one release in either direction reddens this cell. It was
+    proved to redden at the old constant before the constant was raised — a cell that
+    merely stops failing proves nothing.
     """
-    assert QEMU_MIN_VERSION == (4, 2, 0)
-    assert _parse_qemu_version("QEMU emulator version 4.2.0") == QEMU_MIN_VERSION
-    assert _parse_qemu_version("QEMU emulator version 4.1.99") < QEMU_MIN_VERSION
+    assert QEMU_MIN_VERSION == (10, 2, 1)
+    assert _parse_qemu_version("QEMU emulator version 10.2.1") == QEMU_MIN_VERSION
+    assert _parse_qemu_version("QEMU emulator version 10.2.0") < QEMU_MIN_VERSION
+    # The capability edge stays recorded on purpose: the machine type exists far below
+    # the floor, so a below-floor refusal is a boundary decision and not a capability
+    # one, and the sentence the host reads has to say so.
+    assert _parse_qemu_version("QEMU emulator version 4.2.0") < QEMU_MIN_VERSION
     # The label anchor is real: a version number that is not labelled by the word
     # "version" feeds the gate nothing, so a distribution revision or a copyright
     # year printed elsewhere in the output cannot be read as the runtime's version.

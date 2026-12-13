@@ -236,29 +236,47 @@ class MicrovmRuntimeExposureError(RuntimeError):
     """
 
 
-#: The oldest QEMU release whose own source tree registers ``-machine microvm``.
+#: The QEMU release the microVM strategy admits, and the version the product carries.
 #:
-#: PROVENANCE, read at this leg from QEMU's own repository at its own release tags
-#: (the commands are in the leg report and re-derive the answer):
-#: ``hw/i386/microvm.c`` is ABSENT at tag ``v4.1.0`` and PRESENT at tag ``v4.2.0``,
-#: where ``include/hw/i386/microvm.h`` carries
-#: ``#define TYPE_MICROVM_MACHINE MACHINE_TYPE_NAME("microvm")`` and the machine is
-#: registered by ``type_init(microvm_machine_init)``. 4.2.0 is therefore the oldest
-#: release on which ``-machine microvm`` exists at all; below it qemu answers
-#: ``invalid machine type`` and the create fails with a sentence this product does
-#: not own.
+#: TWO facts live here and both are recorded, so a future seat does not "fix" the
+#: constant back to the first one and lose the second.
 #:
-#: The WITNESSED face is far above it: B0/B2 measured QEMU 10.2.1 with /dev/kvm
-#: present on exec-1, and the air-gap bundle pins ``1:10.2.1+ds-1ubuntu3.4`` — the
-#: same 10.2.1. So the shipped path is six minor releases clear of the floor.
+#: 1. The CAPABILITY edge is 4.2.0 — the oldest QEMU release whose own source tree
+#:    registers ``-machine microvm``. Read at leg 5358 from QEMU's own repository at
+#:    its own release tags (the commands are in that leg's report and re-derive the
+#:    answer): ``hw/i386/microvm.c`` is ABSENT at tag ``v4.1.0`` and PRESENT at tag
+#:    ``v4.2.0``, where ``include/hw/i386/microvm.h`` carries
+#:    ``#define TYPE_MICROVM_MACHINE MACHINE_TYPE_NAME("microvm")`` and the machine is
+#:    registered by ``type_init(microvm_machine_init)``; and a stock build really has
+#:    it, because ``default-configs/i386-softmmu.mak`` at ``v4.2.0`` carries
+#:    ``CONFIG_MICROVM=y`` and ``hw/i386/Makefile.objs`` builds
+#:    ``obj-$(CONFIG_MICROVM) += microvm.o``. Below 4.2.0 qemu answers ``invalid
+#:    machine type`` and the create fails with a sentence this product does not own.
+#: 2. The FLOOR is above that edge, by ruling R-3374 (lead, booked ``f3f0ad58b4``).
+#:    The floor is not a capability question: the hypervisor IS the isolation boundary,
+#:    and admitting a 2019 release admits years of unpatched guest-escape CVEs into the
+#:    one component a guest-escape attacker targets. It buys nothing to go lower — the
+#:    air-gap bundle ships 10.2.1 pinned (``1:10.2.1+ds-1ubuntu3.4``, 116 debs) and
+#:    10.2.1 is the only version physically witnessed on this programme (B0/B2 measured
+#:    QEMU 10.2.1 with /dev/kvm present on exec-1).
 #:
-#: What this constant asserts is the MINIMUM ON WHICH THE MACHINE TYPE EXISTS, not
-#: that every release between here and the witnessed face was measured; only 10.2.1
-#: has been physically witnessed, and a second face rides the dogfood slot. It also
-#: does not assert that the floor is a good runtime to RUN on — 4.2 is a 2019
-#: release — so if the office wants the floor at the measured face instead, that is
-#: a one-constant change and a ruling, not something a cell can decide.
-QEMU_MIN_VERSION = (4, 2, 0)
+#: The cost, stated so it is not discovered later: a host running some other QEMU is
+#: now REFUSED, with the named route and the version the product carries. On an
+#: air-gap install that never happens — the bundle carries 10.2.1. On a non-air-gap
+#: install against a distro QEMU it is a refusal with a route, and the owner may widen
+#: or raise the floor with his word; that is a one-constant change and R-3374 records
+#: it as such.
+#:
+#: What the floor does NOT assert: that every release between 4.2.0 and here was
+#: measured to run this strategy's create command. Only 10.2.1 has been physically
+#: witnessed, and a second face rides the dogfood slot.
+QEMU_MIN_VERSION = (10, 2, 1)
+
+#: The air-gap bundle's pinned QEMU, named in the refusal so a host running a different
+#: one is told which version the product carries. Packaging (cell B6) owns the bundle;
+#: this string is the face recorded at the air-gap prep leg, and a bundle bump moves it
+#: with the bundle.
+QEMU_BUNDLE_PIN = "1:10.2.1+ds-1ubuntu3.4"
 
 #: The label the version is read beside. QEMU publishes no structured version face
 #: (no ``--json``, and ``query-version`` needs a running QMP server), so the
@@ -313,10 +331,14 @@ def require_supported_qemu(binary: str = QEMU_BINARY, timeout: float = 10.0) -> 
         )
     if version < QEMU_MIN_VERSION:
         found = ".".join(map(str, version))
+        shipped = ".".join(map(str, QEMU_MIN_VERSION))
         raise MicrovmVersionError(
-            f"{binary} {found} is below the required {floor} — the microvm machine type "
-            "does not exist below that release, so the create would fail with a sentence "
-            f"this product does not own. Install a QEMU >= {floor} ({microvm_qemu_refusal(binary)})"
+            f"{binary} {found} is below the required {shipped}. This is not a capability "
+            "refusal — the microvm machine type exists well below this floor (it first "
+            "ships in QEMU 4.2.0) — it is a boundary decision: the hypervisor IS the "
+            "isolation boundary, so venya admits only the release its air-gap bundle "
+            f"pins and has physically witnessed ({QEMU_BUNDLE_PIN}). Install the QEMU the "
+            f"product carries, >= {shipped} ({microvm_qemu_refusal(binary)})"
         )
     return raw.strip()
 
