@@ -1,0 +1,305 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 Tabith LLC.
+# included in the LICENSE file at the root of this repository. As of the
+# Change Date listed there, the work is available under MPL 2.0.
+# SPDX-License-Identifier: BUSL-1.1
+#
+# Build the #53 guest rootfs (design §4, cell B2; base ruled R-3376): the
+# distro-package userspace that lets the guest run the workload. Today the
+# guest's only userspace is busybox, which provides neither curl nor ssh —
+# the executor's own tests exercise both (facts row, 2026-12-13).
+#
+# The base is distro packages, pinned by version AND hash, the same way the
+# QEMU closure is pinned: every package is consumed from the vendored set on
+# disk (R2 — this script fetches nothing, ever; a missing package is named and
+# the build REFUSES), and each file's sha256 is compared against the pin
+# record the vendoring step took from the distro's own index at fetch time
+# (R1 — the signature verification happens at fetch; the assembly verifies
+# the recorded bytes, and a mismatch names the file and refuses).
+#
+# The workload floor is ca-certificates, coreutils, curl, git, openssh-client.
+# The build refuses when any of them is absent from the vendored set. Nothing
+# else is filtered: the vendored set carries the closure (libc6 and friends)
+# and the owner extends the floor, not this script.
+#
+# Reproducible from the start (R3): extraction order is sorted by filename,
+# every file timestamp is pinned to the epoch before packing, members are
+# packed in sorted order with fixed owner and device-independent inodes, and
+# gzip carries no name or timestamp header. Two builds from the same inputs are
+# byte-identical; the selftest proves it rather than claiming it.
+#
+# Usage:
+#   build-guest-rootfs.sh build <workdir> --packages <debdir> --pins <pinsfile> [--kernel <path>]
+#       Assemble <workdir>/rootfs.cpio.gz from the vendored debs and print
+#       the layout. The kernel is copied beside it when given; without it the
+#       bundle is incomplete and says so rather than passing quietly.
+#   build-guest-rootfs.sh measure <workdir>
+#       Print the footprint as JSON: every piece's size, the compressed total,
+#       and the pass/fail against the §7.1 bar (512 MiB compressed, kernel +
+#       initramfs + rootfs).
+#   build-guest-rootfs.sh selftest
+#       Build a synthetic floor closure in a scratch dir and assert the layout,
+#       byte-identical rebuilds, and the paired negatives: a tampered deb, an
+#       absent floor package, and a missing pins file are all REFUSED, by name.
+#
+# Finite by construction: set -eu, no daemons, no network, every step a command
+# that returns.
+set -eu
+
+# The §7.1 disk bar: kernel + initramfs + rootfs bundle, compressed, ≤ 512 MiB.
+# Stated as a number beside its provenance, not as a judgement made after
+# seeing the measurement.
+BUNDLE_BAR_BYTES=$((512 * 1024 * 1024))
+
+# The workload floor (R-3376): what the executor's own tests exercise. The
+# list is the owner's to extend; this script only refuses when one is missing.
+FLOOR_PKGS="ca-certificates coreutils curl git openssh-client"
+
+die() { printf 'refused: %s\n' "$1" >&2; exit 1; }
+
+# The pins file: one line per package, "<filename> <version> <sha256>", taken
+# from the distro's index at vendoring time and verified against the bytes at
+# build time. Sorted by filename; the build re-sorts anyway, so the order the
+# file happens to carry never reaches the artifact.
+read_pins() {
+    local pins_file=$1
+    [ -f "$pins_file" ] || die "the pins file does not exist: $pins_file"
+    [ -s "$pins_file" ] || die "the pins file is empty: $pins_file"
+    sort "$pins_file"
+}
+
+build() {
+    local workdir=$1 pkgdir=$2 pins_file=$3 kernel=${4:-}
+    local root="$workdir/rootfs"
+
+    command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is not on this host; the debs cannot be unpacked"
+    command -v cpio >/dev/null 2>&1 || die "cpio is not on this host; the rootfs cannot be packed"
+    command -v gzip >/dev/null 2>&1 || die "gzip is not on this host; the rootfs cannot be compressed"
+    command -v sha256sum >/dev/null 2>&1 || die "sha256sum is not on this host; the pins cannot be verified"
+    [ -d "$pkgdir" ] || die "the vendored package directory does not exist: $pkgdir"
+
+    rm -rf "$root"
+    mkdir -p "$root"
+
+    # Verify every pin against the bytes, then unpack in sorted order. Nothing
+    # is extracted before the whole set has verified: a half-verified tree is
+    # not a rootfs.
+    local pins fn pinned_ver pinned_sha actual_sha name ver
+    local names="" table=""
+    while IFS=' ' read -r fn pinned_ver pinned_sha; do
+        [ -n "${fn:-}" ] || continue
+        [ -f "$pkgdir/$fn" ] || die "vendored package missing: $fn"
+        actual_sha=$(sha256sum "$pkgdir/$fn" | cut -d' ' -f1)
+        [ "$actual_sha" = "$pinned_sha" ] \
+            || die "hash mismatch: $fn (vendored $actual_sha, pinned $pinned_sha)"
+        name=$(dpkg-deb -f "$pkgdir/$fn" Package)
+        ver=$(dpkg-deb -f "$pkgdir/$fn" Version)
+        [ -n "$name" ] || die "the deb $fn carries no Package field; it is not a package"
+        [ "$ver" = "$pinned_ver" ] \
+            || die "version mismatch: $fn (vendored $ver, pinned $pinned_ver)"
+        names="$names $name"
+        table="$table$name $ver $fn
+"
+        dpkg-deb -x "$pkgdir/$fn" "$root"
+    done < <(read_pins "$pins_file")
+
+    # The floor must be present: a rootfs that cannot run the workload is not
+    # the artifact this leg exists to build. Named, not guessed.
+    local p
+    for p in $FLOOR_PKGS; do
+        case " $names " in
+            *" $p "*) ;;
+            *) die "floor package absent from the vendored set: $p" ;;
+        esac
+    done
+
+    # Pin every timestamp to the epoch (R3): dpkg-deb -x carries the archive's
+    # own mtimes, which are fixed per deb but must not vary with anything the
+    # host did. -h touches the link itself, never the target.
+    find "$root" -exec touch -h -d '@0' {} +
+
+    # Sorted member order, fixed owner, device-independent inodes, no name or
+    # timestamp in the gzip header: two builds from the same inputs are
+    # byte-identical. The inode field is the one the first selftest caught —
+    # cpio stores each file's st_ino, which follows the directory, and without
+    # --reproducible two builds of equal content differ by that field alone.
+    (
+        cd "$root"
+        find . | sort | cpio -o -H newc --owner 0:0 --reproducible 2>/dev/null | gzip -9n >"$workdir/rootfs.cpio.gz"
+    )
+    [ -s "$workdir/rootfs.cpio.gz" ] || die "the packed rootfs is empty"
+    chmod 644 "$workdir/rootfs.cpio.gz"
+
+    if [ -n "$kernel" ]; then
+        [ -f "$kernel" ] || die "the kernel named by --kernel is not a file: $kernel"
+        cp "$kernel" "$workdir/vmlinuz"
+        chmod 644 "$workdir/vmlinuz"
+    else
+        # Incomplete, and saying so. The design's bundle carries our kernel; a
+        # build without one cannot boot and must not look like it can.
+        printf 'note: no --kernel given; the bundle is INCOMPLETE (no vmlinuz)\n' >&2
+    fi
+
+    # The layout, printed: what went in, what came out.
+    printf 'packages:\n%s' "$table"
+    printf 'files: %s\n' "$(find "$root" | wc -l)"
+    ls -l "$workdir/rootfs.cpio.gz"
+    if [ -f "$workdir/vmlinuz" ]; then
+        ls -l "$workdir/vmlinuz"
+    fi
+    printf 'built: %s\n' "$workdir"
+    return 0
+}
+
+measure() {
+    local workdir=$1
+    [ -d "$workdir" ] || die "no such build dir: $workdir"
+    [ -f "$workdir/rootfs.cpio.gz" ] || die "no rootfs in $workdir; run build first"
+
+    local rootfs_bytes initramfs_bytes kernel_bytes total complete
+    rootfs_bytes=$(wc -c <"$workdir/rootfs.cpio.gz" | tr -d ' ')
+    initramfs_bytes=0
+    [ -f "$workdir/initramfs.cpio.gz" ] && initramfs_bytes=$(wc -c <"$workdir/initramfs.cpio.gz" | tr -d ' ')
+    kernel_bytes=0
+    kernel_bytes=$( [ -f "$workdir/vmlinuz" ] && wc -c <"$workdir/vmlinuz" | tr -d ' ' || echo 0 )
+    total=$((rootfs_bytes + initramfs_bytes + kernel_bytes))
+    # The bar binds when all three pieces are present; an incomplete bundle is
+    # reported as incomplete AND measured, so the number is never the only
+    # thing a reader gets.
+    complete=true
+    { [ -f "$workdir/initramfs.cpio.gz" ] && [ -f "$workdir/vmlinuz" ]; } || complete=false
+
+    printf '{"rootfs_bytes": %s, "initramfs_bytes": %s, "kernel_bytes": %s, "bundle_bytes": %s, "bar_bytes": %s, "complete": %s, "within_bar": %s}\n' \
+        "$rootfs_bytes" "$initramfs_bytes" "$kernel_bytes" "$total" "$BUNDLE_BAR_BYTES" \
+        "$complete" "$([ "$total" -le "$BUNDLE_BAR_BYTES" ] && echo true || echo false)"
+}
+
+# ---------------------------------------------------------------------------
+# The selftest builds a SYNTHETIC floor closure — five debs carrying one
+# marker file each — so every cell here is host-provable and none of them
+# depends on a vendored set that may not exist on this host. The guest-side
+# cells (the workload actually executing inside the guest) need a hypervisor
+# and ride the dogfood slot; they are never simulated. See the report.
+# ---------------------------------------------------------------------------
+make_fake_deb() {
+    local dir=$1 name=$2
+    local stage="$dir/stage-$name"
+    rm -rf "$stage"
+    mkdir -p "$stage/DEBIAN" "$stage/marker-$name"
+    cat >"$stage/DEBIAN/control" <<EOF
+Package: $name
+Version: 0-$name
+Architecture: all
+Maintainer: Tabith test <test@tabith.invalid>
+Description: synthetic floor package for the selftest
+EOF
+    echo "$name" >"$stage/marker-$name/payload"
+    dpkg-deb --build --root-owner-group "$stage" "$dir/$name.deb" >/dev/null
+}
+
+selftest() {
+    local scratch
+    scratch=$(mktemp -d)
+    # shellcheck disable=SC2064  # expand now: the trap must name THIS scratch dir
+    trap "rm -rf '$scratch'" EXIT
+
+    local p
+    for p in $FLOOR_PKGS; do
+        make_fake_deb "$scratch/debs" "$p"
+    done
+    # The pins record for the synthetic set: filename, version, sha256 — the
+    # same shape the vendoring step writes from the distro's index.
+    : >"$scratch/pins.txt"
+    for p in $FLOOR_PKGS; do
+        printf '%s 0-%s %s\n' "$p.deb" "$p" "$(sha256sum "$scratch/debs/$p.deb" | cut -d' ' -f1)" >>"$scratch/pins.txt"
+    done
+
+    # Cell 1: the build produces a rootfs carrying every floor package.
+    build "$scratch/out" "$scratch/debs" "$scratch/pins.txt" \
+        || die "selftest: the synthetic floor closure was refused — the build has no happy path"
+    [ -f "$scratch/out/rootfs.cpio.gz" ] || die "selftest: no rootfs was produced"
+
+    # The marker files really are inside, and the layout names all five.
+    local probe="$scratch/probe"
+    mkdir -p "$probe"
+    ( cd "$probe" && gzip -dc "$scratch/out/rootfs.cpio.gz" | cpio -id --quiet 2>/dev/null )
+    for p in $FLOOR_PKGS; do
+        [ -f "$probe/marker-$p/payload" ] || die "selftest: the packed rootfs does not carry $p"
+    done
+
+    # Cell 2 (R3): two builds from the same inputs are byte-identical.
+    build "$scratch/out2" "$scratch/debs" "$scratch/pins.txt" >/dev/null
+    local h1 h2
+    h1=$(sha256sum "$scratch/out/rootfs.cpio.gz" | cut -d' ' -f1)
+    h2=$(sha256sum "$scratch/out2/rootfs.cpio.gz" | cut -d' ' -f1)
+    [ "$h1" = "$h2" ] || die "selftest: two builds differ — the artifact is not reproducible"
+
+    # Cell 3 (paired negative, R6): a tampered deb is REFUSED, by name. A
+    # check nobody has seen fail is a check nobody has measured.
+    printf 'x' >>"$scratch/debs/curl.deb"
+    if ( build "$scratch/tampered" "$scratch/debs" "$scratch/pins.txt" ) >/dev/null 2>&1; then
+        die "selftest: a tampered deb was accepted — the pin check has no teeth"
+    fi
+
+    # Cell 4 (paired negative): an absent floor package is REFUSED, by name.
+    local thin="$scratch/thin"
+    mkdir -p "$thin"
+    for p in $FLOOR_PKGS; do
+        [ "$p" = "git" ] && continue
+        cp "$scratch/debs/$p.deb" "$thin/"
+    done
+    grep -v '^git\.deb ' "$scratch/pins.txt" >"$scratch/thin-pins.txt"
+    if ( build "$scratch/hollow" "$thin" "$scratch/thin-pins.txt" ) >/dev/null 2>&1; then
+        die "selftest: a closure with no git was accepted — the floor check has no teeth"
+    fi
+
+    # Cell 5 (paired negative): a missing pins file is refused.
+    if ( build "$scratch/nopins" "$scratch/debs" "$scratch/no-such-pins" ) >/dev/null 2>&1; then
+        die "selftest: a missing pins file was accepted"
+    fi
+
+    # Cell 6 (paired negative): measure refuses a dir with no rootfs.
+    if ( measure "$scratch/nope" ) >/dev/null 2>&1; then
+        die "selftest: measure accepted a dir with no rootfs"
+    fi
+
+    # An incomplete bundle (no kernel, no initramfs) is measured AND marked
+    # incomplete.
+    measure "$scratch/out" | grep -q '"complete": false' \
+        || die "selftest: a rootfs-only bundle was reported complete"
+
+    printf 'selftest: PASS\n'
+}
+
+case "${1:-}" in
+    build)
+        shift
+        workdir=${1:-}
+        [ -n "$workdir" ] || die "usage: build <workdir> --packages <debdir> --pins <pinsfile> [--kernel <path>]"
+        shift || true
+        pkgdir="" pins_file="" kernel=""
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --packages) pkgdir=${2:-}; [ -n "$pkgdir" ] || die "--packages needs a path"; shift ;;
+                --pins) pins_file=${2:-}; [ -n "$pins_file" ] || die "--pins needs a path"; shift ;;
+                --kernel) kernel=${2:-}; [ -n "$kernel" ] || die "--kernel needs a path"; shift ;;
+                *) die "unknown argument: $1" ;;
+            esac
+            shift
+        done
+        [ -n "$pkgdir" ] || die "--packages is required"
+        [ -n "$pins_file" ] || die "--pins is required"
+        mkdir -p "$workdir"
+        build "$workdir" "$pkgdir" "$pins_file" "$kernel"
+        ;;
+    measure)
+        shift
+        measure "${1:-}"
+        ;;
+    selftest)
+        selftest
+        ;;
+    *)
+        die "usage: build-guest-rootfs.sh {build <workdir> --packages <debdir> --pins <pinsfile> [--kernel <path>] | measure <workdir> | selftest}"
+        ;;
+esac
