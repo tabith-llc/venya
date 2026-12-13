@@ -374,6 +374,23 @@ selftest() {
         die "selftest: shell-check accepted a dir with no rootfs"
     fi
 
+    # Cell 8 (paired negative): a rootfs that carries a shell but NO dynamic
+    # loader is refused BY NAME. The loader check existed and was proved by
+    # direct run only; a check the suite has never seen fail is a check nobody
+    # has measured. The NAME is the assertion, not just the exit status: a
+    # refusal that merely fails could be answering with the HOST's loader, and
+    # then the check would be answering a different question than the one it
+    # asks. This cell reddens if the loader check in shebang_resolve is removed.
+    local noloader="$scratch/noloader/rootfs" loader_out loader_rc=0
+    mkdir -p "$noloader/bin" "$noloader/usr/lib/x86_64-linux-gnu"
+    printf '#!/bin/sh\n' >"$noloader/bin/sh"
+    chmod 755 "$noloader/bin/sh"
+    loader_out=$(shell_check "$scratch/noloader" 2>&1) || loader_rc=$?
+    [ "$loader_rc" -ne 0 ] \
+        || die "selftest: a rootfs with no dynamic loader was accepted — the loader check has no teeth"
+    printf '%s' "$loader_out" | grep -q 'dynamic loader' \
+        || die "selftest: the loader refusal did not name the loader: $loader_out"
+
     # An incomplete bundle (no kernel, no initramfs) is measured AND marked
     # incomplete.
     measure "$scratch/out" | grep -q '"complete": false' \
