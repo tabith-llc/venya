@@ -26,7 +26,9 @@ etc.) for every human operator. **Executor hosts additionally require
 hardware-virtualization access (`/dev/kvm`, `kvm` group)** — the microVM
 runtime runs each command in a guest. If the executor itself is a virtual
 machine, nested virtualization must be enabled in the hypervisor; without it
-the install completes but every guest execution fails. Executor hosts also
+the install completes but every guest execution fails. A bare-metal executor
+needs no nested-virtualization setting — `/dev/kvm` is the real hardware
+there, with hardware virtualization enabled in firmware. Executor hosts also
 need a few GiB free on the state volume — the toolchain and the guest bundle
 (kernel + initramfs, and the rootfs on the air-gap face) live there.
 
