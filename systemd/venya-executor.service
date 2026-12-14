@@ -53,6 +53,13 @@ LockPersonality=true
 MemoryDenyWriteExecute=true
 SystemCallArchitectures=native
 PrivateDevices=true
+# #925: the private /dev above has no /dev/kvm, and the microVM strategy needs
+# it. When this install chose the microVM strategy, the installer writes the
+# allowance as a drop-in (venya-executor.service.d/50-microvm-kvm.conf: an
+# optional BindPaths plus a DeviceAllow for the device) instead of loosening
+# this unit for deployments that never run a guest. `systemctl cat
+# venya-executor` shows the merged view; the strategy's own probe refuses
+# loudly, with guidance, on a host where the device is absent.
 
 # Seccomp: deny the syscall groups the executor never needs.
 # Two entries below are single syscalls rather than groups, and that is deliberate.

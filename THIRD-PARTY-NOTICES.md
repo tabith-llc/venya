@@ -123,7 +123,6 @@ vendor's repository serves on the day of the install.
 
 | Component | Floor enforced | How to read the installed version |
 |-----------|----------------|-----------------------------------|
-| docker-sbx | `0.56.0` | `dpkg-query -W -f='${Version}' docker-sbx` |
 | rust-toolchain | `1.83` | `grep '^rust-version' packages/executor/Cargo.toml` |
 
 ### Install-time only — no version is knowable at build time
@@ -131,6 +130,7 @@ vendor's repository serves on the day of the install.
 | Component | Why | How to read it on a machine |
 |-----------|-----|-----------------------------|
 | docker-ce | distro/vendor package, not locked by Venya | `dpkg-query -W -f='${Version}' docker-ce + dpkg-query -W -f='${Version}' docker-ce-cli + dpkg-query -W -f='${Version}' containerd.io + dpkg-query -W -f='${Version}' docker-buildx-plugin` |
+| docker-sbx | distro/vendor package, not locked by Venya | `dpkg-query -W -f='${Version}' docker-sbx` |
 | nginx | distro/vendor package, not locked by Venya | `dpkg-query -W -f='${Version}' nginx` |
 | postgresql | distro/vendor package, not locked by Venya | `dpkg-query -W -f='${Version}' postgresql` |
 | uv | distro/vendor package, not locked by Venya | `uv --version` |

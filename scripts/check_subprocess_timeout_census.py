@@ -61,7 +61,7 @@ MIN_SCANNED_FILES = 100
 #: same change, which turns every new exemption into a visible, reviewable edit instead of a
 #: line someone appends to a list and nobody reads. ``MAX_EXEMPTIONS`` pinned at its own value is
 #: what the interlock's paired-negative cell proves can fire.
-MAX_EXEMPTIONS = 1
+MAX_EXEMPTIONS = 2
 
 #: Exemptions: ``"<relative path>::<enclosing function>" -> reason``. Site-scoped, NOT
 #: file-scoped: an unbounded call added anywhere else in an exempted file is still a violation,
@@ -77,6 +77,16 @@ EXEMPTIONS: dict[str, str] = {
         "SBX_TIMEOUT) is applied to the output capture AND to the wait that follows it, so the "
         "child cannot be reaped forever (#470). `Popen` accepts no `timeout=` keyword of its "
         "own; the bound lives in communicate()/wait()."
+    ),
+    "packages/executor/src/executor/strategies/microvm_strategy.py::create_sandbox": (
+        "the microVM guest process is the execution ENVIRONMENT, a long-running child rather "
+        "than a command that completes, so no completion timeout applies to its spawn (#53 B3). "
+        "It is bounded twice over: the kill path — remove_sandbox() and _kill_created_child() "
+        "each SIGKILL and then wait(timeout=15) on the very Popen this line creates — and the "
+        "boot reaper, reap_orphan_microvms(), which collects an orphaned guest by explicit pid "
+        "at daemon start, so a VM whose strategy died cannot be reaped forever. `Popen` accepts "
+        "no `timeout=` keyword of its own; the bound lives in the kill path's wait() and the "
+        "reaper, the same shape as the legacy direct-path exemption above."
     ),
 }
 

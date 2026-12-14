@@ -221,9 +221,14 @@ class TestInstallerTempsSurviveAbort475:
     def test_every_mktemp_site_is_registered_or_documently_excluded(self) -> None:
         """T5: no temp may sit outside the list without a reason printed on the spot.
 
-        Counts are lineage, not a wish: 12 mktemp sites existed at ``fb2fd97`` and 12
-        remain, 10 registered + 2 documented exclusions. A NEW unregistered temp fails
-        the uncovered assertion; a new legitimate temp only fails the count, with this
+        Counts are lineage, not a wish: 12 mktemp sites existed at ``fb2fd97``;
+        the docker-sbx sweep retired the warm site (the WARM_WS exclusion died
+        with its block) and added two REGISTERED guest-bundle temps (the
+        kernel dir and the bundle work dir), so 11 remained — 10 registered +
+        1 documented exclusion (the apt log); #925 added one more REGISTERED
+        temp (the microVM drop-in staging file), so 12 remain — 11 registered
+        + 1 documented exclusion. A NEW unregistered temp fails the uncovered
+        assertion; a new legitimate temp only fails the count, with this
         comment as the explanation.
         """
         registered, excluded, uncovered = [], [], []
@@ -235,7 +240,7 @@ class TestInstallerTempsSurviveAbort475:
                 site = f"{script.name}:{i + 1}"
                 following = "\n".join(lines[i + 1 : i + 4])
                 nearby = "\n".join(lines[i : i + 8])
-                if "WARM_WS=" in line or "venya-apt-" in line:
+                if "venya-apt-" in line:
                     assert "#475" in nearby, f"{site}: an exclusion must be documented on the spot"
                     assert "register_install_temp" not in following, f"{site}: excluded site got registered"
                     excluded.append(site)
@@ -254,11 +259,15 @@ class TestInstallerTempsSurviveAbort475:
                     else:
                         uncovered.append(site)
         assert uncovered == [], f"unregistered installer temps: {uncovered}"
-        assert len(registered) == 10, registered
-        assert len(excluded) == 2, excluded
+        assert len(registered) == 11, registered
+        assert len(excluded) == 1, excluded
 
-    def test_exclusions_are_the_apt_log_and_the_service_user_workspace(self) -> None:
-        """AC-3, static half: the two files that must stay off the list, named."""
+    def test_exclusions_are_the_apt_log_only(self) -> None:
+        """AC-3, static half, inverted by the sweep: the apt log is the ONE
+        exclusion left, named with the reason its line carries. The
+        service-user-workspace exclusion (WARM_WS) retired with the warm block
+        — and stays retired: the paired negative below is the retired site's
+        string, which may not return."""
         apt_body = _function("venya_apt")
         assert "log=$(mktemp /tmp/venya-apt-XXXXXX.log)" in apt_body
         assert 'error "Full apt log: $log"' in apt_body
@@ -266,9 +275,7 @@ class TestInstallerTempsSurviveAbort475:
             "register_install_temp" not in apt_body
         ), "registering the apt log deletes the diagnostic the log line names"
         warm = _code(EXECUTOR)
-        warm_block = warm[warm.index("WARM_WS=") : warm.index("WARM_WS=") + 1600]
-        assert "register_install_temp" not in warm_block
-        assert "sudo -H -u venya rmdir" in warm_block
+        assert "WARM_WS" not in warm, "the retired warm site returned — re-derive this cell"
 
     def test_one_list_trap_per_installer_and_no_per_file_trap(self) -> None:
         """The regression class #475 exists to close, gated.

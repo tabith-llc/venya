@@ -44,13 +44,20 @@ INSTALLATION_MD = REPO_ROOT / "docs" / "installation.md"
 UNINSTALLER = REPO_ROOT / "uninstall-venya-executor.sh"
 
 #: What the page must say about the order, and about what a stop costs.
-DOC_ORDER = ["after the package steps and", "before the Docker chain"]
+#: Inverted by the sweep (leg 5376): the Docker chain retired; the order clause
+#: now names the guest-bundle provisioning, and the consumption sentence is
+#: true of the new order — a stop AFTER registration spends the token, and the
+#: door refusal that precedes registration spends none.
+DOC_ORDER = [
+    "The shipped order runs registration after the package steps",
+    "guest-bundle provisioning first, then registration",
+]
 DOC_CONSUMPTION = [
-    "stops at the Docker-auth gate has already registered, so its token is spent",
+    "stops after registration has spent its token",
     "needs no token at all",
 ]
 #: What the installer's progress line must say — the same position, same words' worth.
-INSTALLER_PROGRESS = ["Registration runs after the package steps and before the Docker chain"]
+INSTALLER_PROGRESS = ["Registration runs after the package steps"]
 
 #: The pre-fix claims, one per face. None may survive in either file.
 OLD_CLAIMS = [
@@ -60,7 +67,7 @@ OLD_CLAIMS = [
 ]
 
 #: The idempotence claim's condition, per face — an install after an uninstall.
-DOC_CONDITION = ["An install following an executor", "asks for the Docker credentials again"]
+DOC_CONDITION = ["An install following an executor", "the next run rebuilds the"]
 INSTALLER_CONDITION = ["after an executor uninstall rebuilds the toolchain"]
 
 
@@ -75,7 +82,7 @@ def _missing(text: str, phrases: list[str]) -> list[str]:
 class TestInstallerDocOrder784:
     """#784 — the three faces state one order, and the fast-re-run claim is conditioned."""
 
-    def test_page_orders_registration_between_packages_and_docker(self):
+    def test_page_orders_registration_after_the_package_steps(self):
         doc = _text(INSTALLATION_MD)
         missing = _missing(doc, DOC_ORDER)
         assert not missing, f"installation.md: ordering clause missing {missing}"
@@ -103,7 +110,11 @@ class TestInstallerDocOrder784:
         """The check can fail: put the pre-fix ordering clause back beside the
         settled one and cell 1's predicate must find the honest phrase absent."""
         shipped = _text(INSTALLATION_MD)
-        anchor = "The shipped order runs registration after the package steps and\nbefore the Docker chain:"
+        anchor = (
+            "The shipped order runs registration after the package steps: system packages\n"
+            "and the guest-bundle provisioning first, then registration, then the unit\n"
+            "refresh and the service start."
+        )
         pre_fix = (
             "what a failing install burns is the **wall clock** "
             "(apt/Docker/sbx steps run before registration). The order is:"
