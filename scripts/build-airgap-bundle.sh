@@ -11,11 +11,14 @@
 # (class 1), a cached uv binary (class 2), a pre-staged uv-managed CPython
 # (class 3), the pinned-wheel wheelhouse (class 4), and the Rust toolchain +
 # vendored crate tree for the executor filter extension (class 5). Classes 7
-# and 8 are offline-capable as shipped and are not rebuilt here; classes 6
-# (docker-sbx vendor deb, leg 5138) and 9 (sbx runtime, #53) are cited, never
-# touched — the QEMU deb #53 routes through the deb class gets a NAMED SLOT
-# (debs-qemu/) that this script folds into the install set when populated,
-# but the artifact itself belongs to leg 5189.
+# and 8 are offline-capable as shipped and are not rebuilt here. The classes
+# this header once cited and no longer carries: the docker-sbx vendor deb
+# (leg 5138) and the sbx runtime (#53) — retired by the docker-sbx removal
+# sweep (leg 5376): the vendor dependency is gone from the installers, and
+# the microVM runtime is what ships. The QEMU deb #53 routes through the deb
+# class and gets a NAMED SLOT (debs-qemu/) that this script folds into the
+# install set when populated — that slot is the runtime now — but the artifact
+# itself belongs to leg 5189.
 #
 # Committed-state rule: every product input (requirements, Cargo.lock, the
 # tarballs) is read from a resolved git ref via `git archive` / the extracted
@@ -508,11 +511,11 @@ write_readme() {
 
 Staged beside the install tarballs. Every artifact class below closes one of
 the scoping report's NO rows; classes 7 (CA material) and 8 (tarball + shared
-library) are offline-capable as shipped and are not restaged here. Classes 6
-(docker-sbx vendor deb — leg 5138) and 9 (sbx runtime — #53) are cited, never
-touched; the QEMU deb #53 routes through the deb class has its named slot in
-`debs-qemu/` (artifact owned by leg 5189; a populated slot folds into `debs/`
-at build time).
+library) are offline-capable as shipped and are not restaged here. The
+docker-sbx vendor deb (leg 5138) and the sbx runtime (#53) retired with the
+docker-sbx removal sweep (leg 5376); the QEMU deb #53 routes through the deb
+class has its named slot in `debs-qemu/` (artifact owned by leg 5189; a
+populated slot folds into `debs/` at build time).
 
 | dir | class | installer door |
 |---|---|---|

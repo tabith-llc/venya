@@ -58,7 +58,7 @@ INSTALLER = REPO_ROOT / "install-venya-executor.sh"
 # --- anchors: the two carrier regions, lifted from the shipped bytes ---
 TOML_REGION_START = 'MANAGED_TOML_KEYS="server_url'
 TOML_WRITER_END = 'info "Executor config written to /etc/venya/executor.toml"'
-ENV_REGION_START = 'MANAGED_ENV_KEYS="VENYA_EXECUTOR_KEY_PASSPHRASE"'
+ENV_REGION_START = 'PRESERVED_ENV_LINES=""'
 ENV_WRITER_END = 'info "Executor key passphrase delivered via /etc/venya/venya-executor.env (0640 root:venya)."'
 TOML_REDIRECT = "} > /etc/venya/executor.toml"
 ENV_READ_BACK = "PRESERVED_ENV_LINES=$(awk -F="
@@ -180,6 +180,12 @@ _PRELUDE = (
     f'CORE_HOSTNAME="{INSTALLER_CORE_HOST}"\n'
     "CA_INSTALLED=true\n"
     f'EXECUTOR_KEY_PASSPHRASE="{INSTALLER_PASSPHRASE}"\n'
+    # The guest-bundle blocks sit ABOVE this region now (the re-anchor by leg 5376's
+    # ruling makes the region the env-write mechanism itself); the region's awk
+    # line and guest-key conditional still read these, so the prelude binds them.
+    'MANAGED_ENV_KEYS="VENYA_EXECUTOR_KEY_PASSPHRASE"\n'
+    'GUEST_KERNEL_PATH=""\n'
+    'GUEST_INITRAMFS_PATH=""\n'
 )
 _END = 'echo "REACHED_END=1"\n'
 

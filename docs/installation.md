@@ -23,13 +23,12 @@ Requirements: Ubuntu 26.04 LTS is the tested target for core and executor on ser
 nginx are installed automatically by the core installer; Python 3.14 is
 provisioned automatically via `uv`; a FIDO2 security key (YubiKey, TrustKey,
 etc.) for every human operator. **Executor hosts additionally require
-hardware-virtualization access (`/dev/kvm`, `kvm` group)** — sbx runs each
-command in a microVM. If the executor itself is a virtual machine, nested
-virtualization must be enabled in the hypervisor; without it the install
-completes but every sandboxed execution fails. Executor hosts also need a few
-GiB free on the state volume — the installer warms the agent template at
-install time (a throwaway `sbx create`), and the pull fails below ~3.5 GiB
-free (observed floor).
+hardware-virtualization access (`/dev/kvm`, `kvm` group)** — the microVM
+runtime runs each command in a guest. If the executor itself is a virtual
+machine, nested virtualization must be enabled in the hypervisor; without it
+the install completes but every guest execution fails. Executor hosts also
+need a few GiB free on the state volume — the toolchain and the guest bundle
+(kernel + initramfs, and the rootfs on the air-gap face) live there.
 
 **Host separation is enforced, not advisory.** Each installer detects the
 OTHER component system-wide and **refuses (exit 1) before any prompt or
@@ -82,8 +81,7 @@ form covers both. Classic `sudo` additionally accepts the other position when it
 `NOSETENV`.
 
 Secret-bearing variables — `VENYA_DB_PASSWORD`, `VENYA_DB_PASSPHRASE`, `VENYA_ADMIN_CA_KEY_PASSPHRASE`,
-`VENYA_CA_KEY_PASSPHRASE`, `VENYA_RECOVERY_CODE_PEPPER`, `VENYA_EXECUTOR_ENROLLMENT_TOKEN`,
-`VENYA_DOCKER_API_KEY` — never go after `sudo`: written there each one is an argument of the `sudo` process, and
+`VENYA_CA_KEY_PASSPHRASE`, `VENYA_RECOVERY_CODE_PEPPER`, `VENYA_EXECUTOR_ENROLLMENT_TOKEN` — never go after `sudo`: written there each one is an argument of the `sudo` process, and
 that process lives for the whole install with its command line readable to other local accounts (`#756`). The two
 shapes at the top of this section are how they arrive: the hidden prompt, or a root shell. A re-run needs
 neither, because the installer reuses what it stored — `VENYA_DB__PASSPHRASE=` in `/opt/venya/.env` (`0600`
@@ -531,23 +529,21 @@ encrypted, so this drive as printed does not open it — §3 states the pairing 
 for that class and names the one variable the CLI reads for it.
 
 The token expires in ~30 minutes and is consumed by the first **successful**
-registration. The shipped order runs registration after the package steps and
-before the Docker chain: system packages and the sbx CLI first, then
-registration, then the Docker-auth gate, the sandboxd unit, the network policy
-and the service start. A rejected attempt (expired, invalid, revoked, bound to
-a different id, unresolvable executor-id) consumes nothing; an install that
-stops at the Docker-auth gate has already registered, so its token is spent.
+registration. The shipped order runs registration after the package steps: system packages
+and the guest-bundle provisioning first, then registration, then the unit
+refresh and the service start. A rejected attempt (expired, invalid, revoked,
+bound to a different id, unresolvable executor-id) consumes nothing; an
+install that stops after registration has spent its token.
 That costs one re-mint, and only where the executor did not yet hold its client
 certificate — a re-run over an existing `/etc/venya/executor/executor.crt`
 needs no token at all. The TTL is server-configurable:
 `executor_enrollment.token_ttl_seconds` (raise it for slow or air-gapped
 installs). If the token expires, re-mint and re-run — over an install already
-on the host the re-run is fast (the system packages and the sbx CLI stay
-installed, the Docker images stay cached). An install following an executor
-**uninstall** is not that re-run: the uninstaller removes the venya account and
-its home — the Rust toolchain, uv and the sbx credential store — and
-`/opt/venya`, so the next run rebuilds the toolchain and the environment and
-asks for the Docker credentials again. Re-mint with the
+on the host the re-run is fast (the system packages stay installed, the
+guest bundle stays staged). An install following an executor **uninstall** is
+not that re-run: the uninstaller removes the venya account and its home — the
+Rust toolchain and uv — and `/opt/venya`, so the next run rebuilds the
+toolchain and the environment. Re-mint with the
 `sudo -u venya env …` command above, then re-run the executor installer with the
 fresh token; add `--output-dir <dir>` to write the token and both CA certs into a
 directory for transfer (the offline/air-gapped shape).
@@ -602,12 +598,11 @@ VENYA_SKIP_PROMPT=yes VENYA_SERVER_URL=https://<core-host> VENYA_EXECUTOR_ID=<ex
 
 ```bash
 # Re-run of an executor that already holds its client certificate: no token is needed, and at a terminal the
-# installer asks with hidden input for the executor key passphrase and the Docker API key.
+# installer asks with hidden input for the executor key passphrase.
 curl -fsSL https://github.com/tabith-llc/venya/releases/latest/download/install-venya-executor.sh -o /tmp/install-venya-executor.sh
 sudo VENYA_SERVER_URL=https://<core-host> bash /tmp/install-venya-executor.sh
-# Docker credentials are REQUIRED for sandbox execution — see "Docker account
-# credentials" below (piped installs: VENYA_DOCKER_USERNAME/VENYA_DOCKER_API_KEY,
-# or run the downloaded script interactively for the hidden prompt).
+# The microVM face needs a guest-bundle door (VENYA_GUEST_BUNDLE_DIR or
+# VENYA_BUNDLE_GUEST_KERNEL_URI) — see "The guest bundle" below.
 ```
 
 As in §1, root is the right identity here; the workstation CLI installer is the
@@ -679,26 +674,19 @@ the bootstrap design, not a change to it):
    (fingerprint-pin env with fail-closed comparison) is tracked as a separate
    ruling on ticket #23 and is **not** current installer behavior.
 
-**Docker account credentials are required.** The sbx sandbox runtime pulls
-its agent template from Docker: the installer prompts for a Docker username
-and API key/access token (interactive runs), or takes
-`VENYA_DOCKER_USERNAME` + `VENYA_DOCKER_API_KEY` (piped/non-interactive
-runs). The token is handled **stdin-only** — never in process arguments,
-never written by the installer (sbx keeps it in its own credential store
-under the service account's home). Without credentials the installer
-**fails closed**; `VENYA_SKIP_DOCKER_LOGIN=yes` forces a degraded install
-(on a from-scratch host the executor unit does not boot until Docker auth
-exists — the remedy that works is completing `sudo -H -u venya sbx login`
-by hand BEFORE the first boot).
-
-The installer also starts `venya-sandboxd.service` (the sbx daemon,
-persistent across reboots, ordered before `venya-executor.service`) and
-initializes the sbx global network policy to **deny-all** (per-sandbox
-allow rules come from the egress allowlist at execution time). The installer
-then **warms the agent template** with a throwaway sandbox (multi-GiB pull,
-once per host) so the first relayed command is seconds-scale; a failed warm
-is non-fatal — loud warning, and the first command falls back to the cold
-pull path.
+**The guest bundle is required, and the installer refuses to complete without
+a door.** The runtime the product defaults to boots a guest on the pinned
+kernel and initramfs. Two doors reach the same end state: `VENYA_GUEST_BUNDLE_DIR`
+(the air-gap roll-up's `guest-bundle/` directory — the pieces are sha-verified
+against the bundle's MANIFEST before anything is staged) or
+`VENYA_BUNDLE_GUEST_KERNEL_URI` (the archive URL the distro's index states for
+the pinned kernel deb — on a networked host the installer provisions QEMU from
+the distro, fetches the kernel pin-verified, and builds the initramfs on the
+target; the rootfs rides the air-gap roll-up). With neither door set the
+microVM face **fails closed**, naming both doors. The vendor Docker path is
+retired (leg 5376): no Docker credentials are asked for, no sandboxd unit is
+started, and no template is warmed — the guest bundle is the runtime's
+userspace, staged once per host.
 
 The sandbox DNS resolver is explicit config — `VENYA_DNS_RESOLVER` (required,
 no default; strict IPv4, validated before any write). It is always allowed
@@ -738,7 +726,8 @@ file.
 
 What it creates: `venya` service account; Rust toolchain + the compiled
 redaction filter (`venya_filter.*.so`); Python venv (executor+core+cli);
-sbx (Docker Sandboxes) CLI; mTLS certificate registration with the core at
+the microVM runtime (QEMU from the distro or the roll-up's slot, guest bundle
+staged at `/var/lib/venya/microvm`); mTLS certificate registration with the core at
 install time; egress allowlist (`/etc/venya/egress-allowlist.txt`,
 deny-by-default); `venya-executor.service` with seccomp profile; and the
 secrets tmpfs mount.
@@ -1101,7 +1090,8 @@ uninstaller **keeps `/var/lib/venya`** — the executor CA and its enrollment st
 and says so in its own output; remove it deliberately with
 `VENYA_PURGE_STATE=yes` (`#757`). Either of them refuses to run against a state
 directory that is a symlink, before removing anything (`#755`, `#757`). Shared
-infrastructure (nginx/postgres/sbx packages) is kept; revoking a removed
+infrastructure (nginx/postgres packages, and any docker-sbx packages a
+pre-sweep installer left — yours to remove) is kept; revoking a removed
 executor's certificate is a core-side admin operation. Uninstallers are
 **self-contained** — they embed their own helpers and fetch nothing at runtime,
 so they work offline and after the serving origin is gone.
@@ -1204,20 +1194,8 @@ only, not a security boundary.
   that is not a usable port number at all is different and does stop the service — see
   [deployment-config.md](deployment-config.md).
 - **First** `run_command`/`venya run` after an executor install is
-  seconds-scale: the installer warms the sbx agent template at install time
-  (throwaway sandbox, after Docker auth and policy init). If the warm failed
-  or was skipped (`VENYA_SKIP_DOCKER_LOGIN=yes` degraded install — on a
-  from-scratch host the unit does not boot until Docker auth is complete),
-  the first sandbox create pulls the multi-GiB template instead: ~60–90 s on a fast
-  uplink — slow, but inside the timeout chain (executor create cap 240 s <
-  relay 300 s < nginx 330 s < client 340 s). On uplinks slower than the
-  create cap, the first create fails with an explicit executor-side error;
-  re-run the installer (idempotent) or warm by hand with a throwaway
-  `sbx create -t docker.io/docker/sandbox-templates:shell` + `sbx rm --force`
-  pair. The `-t` argument is what makes the hand-warm the flavour the executor
-  creates: without it `sbx` pulls its own default, so the host warms a
-  multi-GiB template no command ever uses and the first command pulls the right
-  one anyway. Whenever a run looks like it failed, check the executor journal
+  seconds-scale: the guest bundle is staged or built at install time, so no
+  template pull rides the request path. Whenever a run looks like it failed, check the executor journal
   (`journalctl -u venya-executor`) and the
   target's actual state before retrying. For a command whose outcome is
   unknown — the client timed out or the connection dropped mid-run — read
@@ -1225,23 +1203,16 @@ only, not a security boundary.
   tool answers ran / did-not-run / still-running from the session id the
   failure path names. Never retry a mutating write on an unknown outcome;
   retry it only when the status read says the command did not run.
-- `503` with `You are not authenticated to Docker` in the executor journal:
-  sbx login missing/expired — rerun the installer with Docker credentials or
-  `sudo -H -u venya sbx login` on the executor. That failure string is the
-  vendor's own wording (https://docs.docker.com/ai/sandboxes/troubleshooting/,
-  accessed 2026-10-09). The `503` itself is Venya's own mapping of an
-  unauthenticated executor — it is not a status code the vendor returns.
-- The executor starts and then exits, with `cannot verify sandbox runtime isolation` in its journal: the
-  pre-flight probe could not create its throwaway sandbox, so the daemon refused the work rather than claim an
-  answer it did not have. Create one by hand (`sudo -H -u venya sbx create -t
-  docker.io/docker/sandbox-templates:shell …` + `sbx rm --force`) — the same
-  `-t` argument the probe and every command use — or run the
-  installer's warm, then restart `venya-executor`. If the vendor's own answer says authentication, the `503`
-  entry above is the one that applies. `VENYA_SBX_RT_PROBE_TIMEOUT` raises the 60 s bound for a host that needs
-  a cold pull — raise it, do not remove the check.
-- `503` with `global network policy has not been initialized`: run
-  `sudo -H -u venya sbx policy init deny-all` on the executor (the
-  installer does this automatically since the 2026-09 fix).
+- The install stops naming a guest-bundle door (or a bundle piece): the
+  microVM face needs `VENYA_GUEST_BUNDLE_DIR` or
+  `VENYA_BUNDLE_GUEST_KERNEL_URI` — set the door and re-run (idempotent);
+  the staging face re-verifies every piece against the bundle's MANIFEST.
+- The executor starts and then exits, with `the guest bundle is not in place`
+  in its journal: the staged pieces are missing or unreadable at boot —
+  re-run the installer and check `/var/lib/venya/microvm`. The vendor
+  Docker-auth entries (`503` not-authenticated, policy init, the runtime-isolation
+  probe) are retired with the sweep (leg 5376): the vendor runtime is no
+  longer provisioned by the installer.
 - `422` on otherwise-valid commands: the executor's trusted-path validation
   requires commands to resolve into trusted directories (`/usr/bin`,
   `/usr/sbin`, `/bin`, `/sbin`) — absolute paths like `/bin/echo` always

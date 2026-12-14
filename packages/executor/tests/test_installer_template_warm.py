@@ -4,50 +4,28 @@
 # Change Date listed there, the work is available under MPL 2.0.
 # SPDX-License-Identifier: BUSL-1.1
 
-"""Interlock: the executor installer warms the sbx agent template at install time.
+"""Retirement record — the installer's template warm (leg 5376, docker-sbx sweep).
 
-Ticket sbx-cold-start-prepull: the first relayed
-command on a fresh executor must not carry the multi-GiB template pull
-(cold 60-90 s vs warm ~5 s). Pins the warm block's load-bearing properties:
-throwaway create+rm pair (the executor's own sbx surface), the degraded-install
-skip gate, non-fatal warn-and-continue, and the F7 prerequisite ORDER (warm
-strictly after the deny-all policy init, which is after Docker auth).
+This file held three cells pinning the sbx agent-template warm (ticket
+sbx-cold-start-prepull). The warm block died with the vendor dependency the
+sweep removed, and under AC7's first disposition — a cell whose pinned
+behavior dies with sbx RETIRES, named cell by cell, never a silent deletion —
+all three retire here, named:
+
+  - ``test_installer_warms_agent_template`` — the throwaway create+rm pair,
+    the named template assignment, and the mktemp-into-workspaces-base
+    pattern: warm-block bytes, gone with the block.
+  - ``test_installer_template_warm_is_gated_and_nonfatal`` — the degraded
+    skip gate (``VENYA_SKIP_DOCKER_LOGIN``) and the warn-and-continue: the
+    degraded install died with the knob; the new face refuses or completes,
+    with nothing between.
+  - ``test_installer_template_warm_runs_after_policy_init`` — the F7
+    prerequisite order (auth -> sandboxd -> deny-all policy -> warm): the
+    whole chain is gone.
+
+The guest bundle is the install-time provision now, and its refusals and
+order are pinned by the inverted cells in ``test_installer_docker_gate_order.py``
+(refusal precedes registration — a refused install consumes no token) and
+``test_installer_abort_fresh_host_785.py`` (the refusal names the remedy).
+No cell runs here: this file IS the record.
 """
-
-from pathlib import Path
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
-INSTALLER = (REPO_ROOT / "install-venya-executor.sh").read_text()
-
-
-def test_installer_warms_agent_template() -> None:
-    # Throwaway create+rm pair on the executor's own sbx surface.
-    assert 'WARM_SANDBOX="venya-install-warm"' in INSTALLER
-    # The warm names the template rather than letting the vendor resolve a bare agent
-    # name, so it warms the flavour the executor will actually create (see
-    # test_sbx_socket_free_template_1343.py for the four-site pairing).
-    assert 'sbx create --name "$WARM_SANDBOX" -t "$SBX_SANDBOX_TEMPLATE" shell "$WARM_WS"' in INSTALLER
-    assert 'SBX_SANDBOX_TEMPLATE="docker.io/docker/sandbox-templates:shell"' in INSTALLER
-    assert 'sbx rm --force "$WARM_SANDBOX"' in INSTALLER
-    # The workspace must pre-exist (sbx create prompts on a missing dir and
-    # dies on non-TTY EOF) — pin the mktemp-into-workspaces-base pattern.
-    assert "mktemp -d /home/venya/.venya-workspaces/warm." in INSTALLER
-
-
-def test_installer_template_warm_is_gated_and_nonfatal() -> None:
-    # Paired negative: the degraded no-auth install must NOT attempt the pull.
-    assert "Skipping agent-template warm (VENYA_SKIP_DOCKER_LOGIN=yes" in INSTALLER
-    # Failure warns and continues — never `error`+exit for the warm itself.
-    assert "Agent-template warm FAILED" in INSTALLER
-
-
-def test_installer_template_warm_runs_after_policy_init() -> None:
-    # F7 prerequisite order: Docker auth -> sandboxd -> deny-all policy -> warm.
-    assert INSTALLER.index("sbx policy init deny-all") < INSTALLER.index("WARM_SANDBOX=")
-    # #363 (executor-docker-gate-before-enrollment, ruled A) moved the whole
-    # sbx-prereq chain to AFTER enrollment so cert/identity lands first. The
-    # warm's load-bearing predecessor is the deny-all policy (asserted above);
-    # it now also runs after registration, and still before the service unit is
-    # installed (so a restarted service finds a warm cache, never a cold pull).
-    assert INSTALLER.index("Register mTLS certificate") < INSTALLER.index("WARM_SANDBOX=")
-    assert INSTALLER.index("WARM_SANDBOX=") < INSTALLER.index("Install systemd service")

@@ -53,15 +53,14 @@ at [agent-skills/venya-agent-operations.md](agent-skills/venya-agent-operations.
    IP and CIDR entries authorize connections to those addresses but never
    enable name resolution — use IP addresses for targets not allowlisted
    by name. Everything else is deny-by-default.
-6. **First run after an executor install is normally warm** — the executor
-   installer pre-pulls the sbx agent template with a throwaway sandbox
-   (`sbx-cold-start-prepull`), so a first command is seconds-scale, not a
-   ~60-90 s pull. The slow case survives only when that warm step failed or
-   was skipped (`VENYA_SKIP_DOCKER_LOGIN=yes` — on a from-scratch host the
-   unit does not boot until Docker auth is complete), and it warns loudly at install.
-   If a first run does look slow or times out client-side, check the result of
-   the first attempt (audit/target state, executor journal) BEFORE retrying —
-   it may already have succeeded server-side.
+6. **First run after an executor install is normally warm** — the guest bundle
+   (kernel + initramfs, and the rootfs on the air-gap face) is staged or built
+   at install time, so no template pull rides the first command's request path.
+   The install refuses rather than completing on a host whose guest has no
+   bundle (there is no degraded path — the vendor Docker-auth chain is retired,
+   leg 5376). If a first run does look slow or times out client-side, check the
+   result of the first attempt (audit/target state, executor journal) BEFORE
+   retrying — it may already have succeeded server-side.
 7. On `401`/expired session: **ask your human to re-authenticate**
    (`venya login`, physical key touch). Sessions idle out after 15 minutes
    and hard-cap at 4 hours. You cannot and must not renew authorization

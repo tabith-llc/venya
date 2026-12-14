@@ -18,7 +18,8 @@ set -euo pipefail
 #   - /var/lib/venya (executor CA + enrollment state) — ONLY with
 #     VENYA_PURGE_STATE=yes, see the header below
 #   - Venya CA trust-store entries (+ update-ca-certificates)
-#   - venya service account (home carries Rust toolchain, uv, sbx state)
+#   - venya service account (home carries Rust toolchain, uv; a pre-sweep host
+#     may also carry retired sandbox state, which goes with the home)
 #
 # NOT removed by default (#757): /var/lib/venya — it carries the executor's
 # trust anchor and its 0600 bootstrap token, and a routine software removal is
@@ -26,7 +27,9 @@ set -euo pipefail
 # printed at the end.
 #
 # NOT removed (shared infrastructure / provisioning-owned):
-#   - sbx/docker OS packages (dpkg -r docker-sbx yourself if desired)
+#   - docker-sbx packages a PRE-SWEEP installer installed (the sweep no longer
+#     installs them; dpkg -r docker-sbx yourself if desired — Venya does not
+#     manage vendor packages on customer machines)
 #   - the /etc/hosts core entry (written by provisioning as well)
 #   - the executor's registration ON THE CORE: revoke it there with
 #     `venya admin revoke-executor <executor-id>` (or it expires with the core DB)
@@ -156,7 +159,7 @@ else
     info "Kept /var/lib/venya (executor CA and enrollment state) — set VENYA_PURGE_STATE=yes to remove it."
 fi
 
-info "Removing venya service account (Rust, uv, sbx state)..."
+info "Removing venya service account (Rust, uv)..."
 userdel -r venya 2> /dev/null || true
 
 # #396: never claim success before the removals are proven — same contract as
@@ -208,6 +211,6 @@ elif [ "$STATE_PRESENT" = "yes" ]; then
     echo "Left in place: /var/lib/venya (the executor CA and enrollment state)."
     echo "To remove it deliberately, re-run with VENYA_PURGE_STATE=yes."
 fi
-echo "Kept: sbx/docker packages, /etc/hosts (provisioning-owned)."
+echo "Kept: docker-sbx packages from a pre-sweep install (yours to remove: dpkg -r docker-sbx), /etc/hosts (provisioning-owned)."
 echo "Remember: revoke this executor's cert on the core if it stays online:"
 echo "  venya admin revoke-executor <executor-id>"

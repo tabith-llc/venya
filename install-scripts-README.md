@@ -65,8 +65,7 @@ matches `ALL` (the manual states the SETENV tag is implied there) and refuses `-
 `NOSETENV`.
 
 *Secret-bearing variables* — `VENYA_DB_PASSWORD`, `VENYA_DB_PASSPHRASE`, `VENYA_ADMIN_CA_KEY_PASSPHRASE`,
-`VENYA_CA_KEY_PASSPHRASE`, `VENYA_RECOVERY_CODE_PEPPER`, `VENYA_EXECUTOR_ENROLLMENT_TOKEN`,
-`VENYA_DOCKER_API_KEY` — do **not** go after `sudo`. Written there, each one is an argument of the `sudo`
+`VENYA_CA_KEY_PASSPHRASE`, `VENYA_RECOVERY_CODE_PEPPER`, `VENYA_EXECUTOR_ENROLLMENT_TOKEN` — do **not** go after `sudo`. Written there, each one is an argument of the `sudo`
 process and stays readable in its command line for the whole install, which is what `#756` removed; that is why
 the two shapes above put them in a terminal prompt or in a root shell instead. A re-run needs neither: the
 installer reuses what it stored — `VENYA_DB__PASSPHRASE=` in `/opt/venya/.env` (created delete-then-create with
@@ -119,8 +118,9 @@ pre-staged CPython, Rust toolchain + vendor tree, the microVM guest bundle (the
 kernel, rootfs and initramfs images, each with the pin record it was built
 against), the tarballs with sha256 sidecars, and a MANIFEST naming every version
 resolved; `verify <outdir>` re-checks the whole bundle by sha256 and names the
-class of any hole. Classes not covered: the docker-sbx vendor deb (leg 5138) and
-the sbx runtime (ticket 53).
+class of any hole. No class is retired-and-uncarried: the docker-sbx vendor
+deb and the sbx runtime retired with the removal sweep (leg 5376) — the QEMU
+slot and the guest-bundle class are the runtime this ships.
 
 One of the builder's knobs is not a door, and it is worth understanding before a
 build fails on it: `VENYA_BUNDLE_GUEST_KERNEL_URI` names the archive URL of the
@@ -142,7 +142,7 @@ Installs the Venya Executor daemon on a fresh VM. Includes:
 - Python virtual environment + executor/core packages
 - Rust extension build (`venya_filter.so`)
 - Code fixes (same as core, including the dead-anchor stop)
-- **sbx** CLI (Docker Sandboxes)
+- the microVM runtime: QEMU from the distro (or the roll-up's QEMU slot) plus the guest bundle — staged from the roll-up when `VENYA_GUEST_BUNDLE_DIR` is set, built on the target when `VENYA_BUNDLE_GUEST_KERNEL_URI` is set
 - Configuration: `executor.toml` — a re-run keeps the settings you added there (and in
   `venya-executor.env`) and names each one it carries; the installer's own keys still take the
   installer's value (#738)
@@ -168,7 +168,7 @@ the shape; there is no hidden prompt for a token today.
 
 ```bash
 # Re-run of an executor that already holds its client certificate — no token needed, and the installer asks
-# for what it does need with hidden input (the executor key passphrase, and the Docker API key).
+# for what it does need with hidden input (the executor key passphrase).
 curl -fsSL https://github.com/tabith-llc/venya/releases/latest/download/install-venya-executor.sh -o /tmp/install-venya-executor.sh
 sudo VENYA_SERVER_URL=https://<core-host> bash /tmp/install-venya-executor.sh
 ```
@@ -181,13 +181,16 @@ curl -fsSL https://github.com/tabith-llc/venya/releases/latest/download/install-
   sudo VENYA_SKIP_PROMPT=yes VENYA_SERVER_URL=https://<core-host> VENYA_EXECUTOR_ID=<executor-id> bash -s
 ```
 
-Docker credentials are REQUIRED for sandbox execution (`VENYA_DOCKER_USERNAME`
-+ `VENYA_DOCKER_API_KEY`, see the table) — a piped install without them fails
-closed unless `VENYA_SKIP_DOCKER_LOGIN=yes` (documented degraded install — the
-unit does not boot on a from-scratch host until Docker auth is complete). To
-keep the API key out of argv/shell history entirely, download the script and
-run it from an interactive session so the key is entered at the hidden prompt
-(stdin-only handling, never argv/disk).
+The microVM runtime needs a guest bundle, and the installer refuses to complete
+on a host whose guest cannot boot. Two doors reach the same end state: point
+`VENYA_GUEST_BUNDLE_DIR` at the air-gap roll-up's `guest-bundle/` directory
+(staging face — the pieces are sha-verified against the bundle's MANIFEST
+before anything is staged), or set `VENYA_BUNDLE_GUEST_KERNEL_URI` to the
+archive URL the distro's index states for the pinned kernel deb (build-on-target
+face — QEMU from the distro, the kernel fetched pin-verified,
+the initramfs built on the target). With neither door set, the microVM face
+stops with the named refusal. The vendor Docker path is retired (leg 5376): no
+Docker credentials are asked for or needed.
 
 **Environment variables:**
 
@@ -200,9 +203,8 @@ run it from an interactive session so the key is entered at the hidden prompt
 | `VENYA_EXECUTOR_ID` | this host's own name (`hostname`; `venya-exec-1` only if that answers nothing) | Executor identifier — CONTRACT: used as the relay dial hostname + client-cert SAN; must be resolvable from every core. Unset on a TTY the installer confirms the derived name; unset unattended it prints what it chose and why (#745), and an unattended re-run over an existing install that would CHANGE the installed ID refuses, names both values and writes nothing — name the ID you want to consent to either outcome (#746). The local resolvability look runs in the parameter region — before the toolchain install, the venv and the Rust build — and stays non-fatal by ruling, because a core-side-only `/etc/hosts` entry is a valid strategy |
 | `VENYA_SERVER_URL` | (required — no default; re-runs reuse the stored toml value) | Core server URL; unset with no `/etc/venya/executor.toml` to read back from aborts with an actionable error (the server hostname cannot be guessed). An unset re-run prints "read back from /etc/venya/executor.toml"; an explicit value wins and names the stored value it replaced (ticket 822). Accepted form: the value must carry a host component, checked on every road — typed or read back. `https://core.example`, `https://core.example:8443` and a bare `core.example:8443` are all accepted; the scheme is optional. A value with no host (`https://`, `https://:8443`) stops the install and names this variable, because `CORE_HOSTNAME` is derived from it and an empty host would write `relay_client_ids = ["-relay"]` (ticket 828) |
 | `VENYA_EXECUTOR_ENROLLMENT_TOKEN` | (empty) | Bootstrap enrollment token — enables mTLS cert registration and heartbeat bootstrap at install time |
-| `VENYA_DOCKER_USERNAME` | (prompt if TTY) | Docker account for sbx agent-template pulls |
-| `VENYA_DOCKER_API_KEY` | (prompt if TTY) | Docker access token — stdin-only handling, never argv/disk; required unless already authenticated |
-| `VENYA_SKIP_DOCKER_LOGIN` | (empty) | `yes` = degraded install (on a from-scratch host the executor unit does not boot until Docker auth exists — complete `sudo -H -u venya sbx login` BEFORE the first boot) |
+| `VENYA_GUEST_BUNDLE_DIR` | (empty) | The air-gap roll-up's `guest-bundle/` directory: vmlinuz / rootfs.cpio.gz / initramfs.cpio.gz are sha-verified against the bundle's MANIFEST, staged under `/var/lib/venya/microvm`, and the runtime's two config keys are written. A bundle missing any piece REFUSES the install by name |
+| `VENYA_BUNDLE_GUEST_KERNEL_URI` | (empty) | The archive URL the distro's index states for the pinned guest kernel deb. On the networked face the installer fetches it pin-verified and builds the initramfs on the target; with no guest-bundle door set the microVM face REFUSES the install rather than completing on a host whose guest cannot boot |
 | `VENYA_EGRESS_ALLOW` | (empty) | Optional seed for `/etc/venya/egress-allowlist.txt` — comma/space-separated IPs, CIDRs, hostnames (e.g. `203.0.113.0/24,nas.example.com`). Unset: file written empty by design (fail-closed: all sandbox egress blocked except DNS; edit it, effective on the next command run). Any invalid entry aborts the install — never half-applied |
 | `VENYA_DNS_RESOLVER` | (required, no default; re-runs reuse the stored toml value) | Resolver IP always allowed for sandbox egress — strict IPv4, validated before any write; find it via `resolvectl status` / `/etc/resolv.conf` |
 | `VENYA_WHEELHOUSE_DIR` | (empty) | Air-gapped install (#5): a directory of wheels/sdists staged inside the enclave. When set, the requirements install runs `uv pip install --find-links <dir> --no-index` — no registry request fires. Unset: today's registry install, unchanged |
@@ -301,7 +303,7 @@ they work offline and after the serving origin is gone:
 | Script | Runs as | Removes | Keeps |
 |---|---|---|---|
 | `uninstall-venya-core.sh` | root (on core VM) | service+unit, nginx site, /opt/venya, /etc/venya, /var/log/venya, /var/backups/venya, the rest of /var/lib/venya, well-known CA, trust entries, PostgreSQL db+role, venya user; `/var/lib/venya/ca` only with `VENYA_PURGE_CA=yes` | **`/var/lib/venya/ca` by default** (the estate CA the rest of the estate was enrolled against, `#749`), nginx/postgresql OS packages, uv/Python installed for other users |
-| `uninstall-venya-executor.sh` | root (on executor VM) | service+mount+seccomp units, /opt/venya, /etc/venya (mTLS key), /var/log/venya, trust entries, venya user (Rust/uv/sbx state); `/var/lib/venya` only with `VENYA_PURGE_STATE=yes` | **`/var/lib/venya` by default** (executor CA + enrollment state, `#757`), sbx/docker packages, /etc/hosts (provisioning-owned); revoke the cert on the core separately |
+| `uninstall-venya-executor.sh` | root (on executor VM) | service+mount+seccomp units, /opt/venya, /etc/venya (mTLS key), /var/log/venya, trust entries, venya user (Rust/uv); `/var/lib/venya` only with `VENYA_PURGE_STATE=yes` | **`/var/lib/venya` by default** (executor CA + enrollment state, `#757`), docker-sbx packages from a pre-sweep install (yours to remove: `dpkg -r docker-sbx`), /etc/hosts (provisioning-owned); revoke the cert on the core separately |
 | `uninstall-venya-cli.sh` | operator user (no sudo) | uv tools `venya-cli` + `venya-mcp` and shims; optionally `~/.config/venya` (`VENYA_PURGE_CONFIG=yes`) | uv itself |
 | `uninstall-venya-cli.ps1` | Administrator (Windows, machine-wide) | the install root (pinned uv, uv-managed Python, both tool venvs, shims), its bin dir from the MACHINE PATH; optionally the invoking user's `%APPDATA%\venya` (`VENYA_PURGE_CONFIG=yes`) | other users' per-profile config (a find-command is printed, not run) |
 
@@ -392,7 +394,7 @@ pkill -f 'python3 -m http.server 8080'
 | `Rust / cargo` | No | Yes |
 | `Nginx` | Yes | No |
 | `PostgreSQL` | Yes | No |
-| `sbx CLI` | No | Yes |
+| `QEMU` (qemu-system-x86, the microVM runtime) | No | Yes |
 
 ## Post-Install
 

@@ -19,7 +19,7 @@ umask 077
 #   - venya user, system packages, Rust, uv
 #   - Python venv, executor + core packages
 #   - Rust extension build
-#   - sbx CLI, executor.toml
+#   - executor.toml, the microVM runtime (QEMU + the guest bundle)
 #   - venya-executor.service
 #
 # Re-run behavior: executor.toml and /etc/venya/venya-executor.env are rebuilt from the
@@ -80,13 +80,14 @@ umask 077
 #                                    (REQUIRED on a fresh install — no executor
 #                                    certificate yet; not needed to re-run over an
 #                                    existing certificate)
-#   VENYA_DOCKER_USERNAME  - Docker account for sbx agent-template pulls (prompted if TTY)
-#   VENYA_DOCKER_API_KEY   - Docker access token — handled stdin-only, never argv/disk
-#                            (required unless already authenticated or skipped)
-#   VENYA_SKIP_DOCKER_LOGIN - "yes" = degraded install: on a from-scratch host
-#                            the executor unit does not boot until Docker auth
-#                            exists — complete `sudo -H -u venya sbx login`
-#                            BEFORE the first boot
+#   VENYA_BUNDLE_GUEST_KERNEL_URI
+#                           the archive URL the distro's index states for the
+#                           pinned guest kernel deb (#53). On the networked
+#                           face the installer fetches it pin-verified
+#                           (scripts/fetch-guest-kernel.sh) and builds the
+#                           initramfs on the target; with no guest-bundle door
+#                           set the microVM face REFUSES the install rather
+#                           than completing on a host whose guest cannot boot.
 #   VENYA_GUEST_BUNDLE_DIR - the air-gap roll-up's `guest-bundle/` directory
 #                            (#53, cell B6). When set, vmlinuz / rootfs.cpio.gz /
 #                            initramfs.cpio.gz are installed under
@@ -488,85 +489,12 @@ venya_write_egress_allowlist
 chmod 750 /var/log/venya
 chown venya:adm /var/log/venya 2>/dev/null || chown venya:venya /var/log/venya
 
-# --- Install Docker Sandboxes (sbx) CLI (executor-specific) ---
-info "Installing Docker Sandboxes (sbx) CLI..."
-if ! command -v sbx &>/dev/null; then
-    # #475: both files sit between creation and the rm below, and a curl or
-    # repo-setup failure used to leave them behind — registered here, and the
-    # inline removals stay as the prompt-release path.
-    SBX_SCRIPT=$(mktemp /tmp/docker-sbx-install-XXXXXX.sh)
-    register_install_temp "$SBX_SCRIPT"
-    SBX_LOG=$(mktemp /tmp/venya-sbx-repo-XXXXXX.log)   # #317: static name = root symlink-clobber
-    register_install_temp "$SBX_LOG"
-    curl -fsSL https://get.docker.com -o "$SBX_SCRIPT"
-    if ! REPO_ONLY=1 sh "$SBX_SCRIPT" > "$SBX_LOG" 2>&1; then
-        error "Docker sbx apt-repo setup failed; last 25 lines:"
-        tail -25 "$SBX_LOG" >&2
-        rm -f "$SBX_SCRIPT" "$SBX_LOG"
-        exit 1
-    fi
-    rm -f "$SBX_SCRIPT" "$SBX_LOG"
-    # refs ticket apt-repo-file-mode-unreadable-sbx-upgrade (#434): apt's _apt
-    # downloader cannot read a 600 sources file, and the get.docker.com helper
-    # leaves the mode to the invoking umask (entry umask 077) — deliberate
-    # world-readables carry an explicit chmod line (#317 convention).
-    chmod 644 /etc/apt/sources.list.d/docker.list
-    venya_apt install -y -qq docker-sbx
-    info "sbx CLI installed. kvm group is re-asserted on every install (see #384 block below)."
-else
-    # refs ticket sbx-exec-env-file-noop (fix B'): DETECT AND TELL ONLY.
-    # Two claims live here and they are not the same kind of fact, so they are
-    # attributed separately (refs #560).
-    #
-    # The vendor documents its SECRET-INJECTION FLAGS at 0.39.0, and that number
-    # stays the vendor cite:
-    #   "The -e/--env and --env-file flags require sbx version 0.39.0 or later"
-    #   docs.docker.com/ai/sandboxes/usage/, accessed 2026-10-09 19:26:13Z
-    #
-    # The FLOOR this installer enforces sits ABOVE the vendor's flag requirement,
-    # and the higher number is our own pin (R-3354), not a vendor statement:
-    # 0.56.0 is the version the product was measured end to end on — package
-    # docker-sbx 0.56.0-1~ubuntu.26.04~resolute, CLI bytes `sbx version v0.56.0
-    # 2b954326...` — so a guest that clears this floor is a guest the product has
-    # been run on.
-    #
-    # WHY a pre-floor CLI is refused is OUR observation, not a vendor statement:
-    # on 2026-09-21 a pre-floor sbx accepted `sbx exec --env-file` and injected
-    # nothing, and the claim was re-measured on the real 0.38.0 package
-    # (docker-sbx 0.38.0-1~ubuntu.24.04~noble): the flag is accepted and injects
-    # nothing, `-e` works, and a MISSING env file is silent rc 0 (cells:
-    # wave78-specs-20261207/flash4-sbx-verification-report-20261209.md §3).
-    # That is why the executor refuses to start rather than run without secrets.
-    # The vendor's 0.39.0 release note credits `sbx run` and `sbx create`
-    # and says nothing about pre-floor behaviour, so this half must never be read
-    # as vendor-documented. The admin upgrades the vendor package on their own
-    # policy. This path NEVER runs apt — Venya does not manage vendor packages on
-    # customer machines.
-    SBX_MIN_VERSION="0.56.0"
-    # `|| true` inside the substitution: grep-no-match would fail the
-    # pipeline at the assignment under set -o pipefail (same guard class as
-    # the build-id block above).
-    SBX_FOUND=$(sbx version 2>/dev/null | grep -oE "v?[0-9]+\.[0-9]+\.[0-9]+" | head -n1 || true)
-    if [ -z "$SBX_FOUND" ]; then
-        error "sbx found on PATH but 'sbx version' gave no version — repair the vendor package yourself, then re-run this installer. Venya does not manage vendor packages."
-        exit 1
-    fi
-    SBX_FOUND="${SBX_FOUND#v}"
-    if [ "$(printf '%s\n%s\n' "$SBX_MIN_VERSION" "$SBX_FOUND" | sort -V | head -n1)" = "$SBX_MIN_VERSION" ]; then
-        info "sbx CLI $SBX_FOUND meets the requirement (>= $SBX_MIN_VERSION) — no change made."
-    else
-        error "Docker Sandboxes CLI $SBX_FOUND is older than the required $SBX_MIN_VERSION. Older versions accept the secret-injection file Venya depends on and inject nothing — that is what we observed on a pre-floor CLI in our own testing, not a vendor statement — so the executor would refuse to start. Venya will not upgrade your Docker installation — versions of vendor packages on your machines are yours to choose. Upgrade the docker-sbx package yourself (for example: sudo apt-get install docker-sbx), then re-run this installer."
-        exit 1
-    fi
-fi
-
-# Ensure sbx state directory exists with correct ownership (runs every install;
-# sbx daemon fails as venya if root-owned from a prior degraded install)
-# #358: same pin class as the uv tree — under the entry umask 077 a root
-# mkdir -p here left .local/share 0700 root:root, blocking the venya sbx
-# daemon traversal; parents pinned 0750 root:venya, leaf 0770 venya:venya.
+# Pin the venya user's home parents for traversal (#358 class — kept for the
+# uv tree: uv lands at /home/venya/.local/bin/uv, venya-common.sh's own note
+# names the 0700-root:root trap under the entry umask). The sbx state leaf
+# these parents once carried (/home/venya/.local/share/sandboxes) is retired
+# with the docker-sbx sweep: the vendor runtime is no longer provisioned here.
 install -d -m 0750 -g venya /home/venya/.local /home/venya/.local/share
-install -d -m 0770 -o venya -g venya /home/venya/.local/share/sandboxes
 
 # --- Resolve Core Hostname ---
 # CORE_HOSTNAME is the relay CN-derivation base: the core signs its
@@ -959,6 +887,80 @@ if [ -n "$GUEST_BUNDLE_DIR" ]; then
     MANAGED_ENV_KEYS="$MANAGED_ENV_KEYS VENYA_EXECUTOR_KERNEL_PATH VENYA_EXECUTOR_INITRAMFS_PATH"
 fi
 
+# --- Networked face: provision the microVM runtime on the target (#53) ---------
+# A machine WITH network gets the runtime the product defaults to, each piece
+# built on the target by the unit that owns it — never reimplemented here: QEMU
+# from the distro, the kernel deb fetched pin-verified
+# (scripts/fetch-guest-kernel.sh, the pin record the roll-up holds to), the
+# initramfs by scripts/build-microvm-bundle.sh. The air-gap face above stages
+# the same end state from the roll-up; this block reaches it from the network.
+#
+# The closure (rootfs) piece is NOT built here, and the reason is in the leg
+# report: the roll-up's closure-fetch unit lives inside
+# build-airgap-bundle.sh's step_guest_bundle and is not cleanly invocable from
+# this script (no class verb; sourcing runs main; `build` pulls every class).
+# The runtime consumes the kernel and the initramfs — the two config keys
+# below — so the networked face reaches the runtime's own admission end state,
+# and the rootfs rides the air-gap roll-up.
+#
+# The sbx face consumes no guest bundle, and the vendor runtime it would need
+# is no longer provisioned by this installer (the sweep): that face gets
+# nothing here, by design.
+if [ -z "$GUEST_BUNDLE_DIR" ] && [ "${VENYA_EXECUTOR_STRATEGY:-microvm}" = "microvm" ]; then
+    INSTALLER_SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+    [ -f "$INSTALLER_SCRIPT_DIR/scripts/fetch-guest-kernel.sh" ] || {
+        error "the networked guest-bundle face needs the repository scripts beside this installer (scripts/fetch-guest-kernel.sh, scripts/build-microvm-bundle.sh); run the installer from a venva-dev checkout, or stage the bundle with VENYA_GUEST_BUNDLE_DIR."
+        exit 1
+    }
+    # QEMU from the distro. The admission face is the strategy's own
+    # (require_supported_qemu: below the floor refuses, newer passes); distro
+    # QEMU at or above the floor is admissible, and this path does not
+    # reimplement the check — the strategy's refusal stays the backstop.
+    venya_apt install -y -qq qemu-system-x86
+    if command -v qemu-system-x86_64 >/dev/null 2>&1; then
+        info "QEMU: $(qemu-system-x86_64 --version 2>/dev/null | head -n1 || true) — distro QEMU at or above the floor (10,2,1) is admissible; the strategy's own refusal stays the backstop."
+    else
+        error "qemu-system-x86_64 is not on PATH after the apt step — the microVM runtime cannot boot a guest; fix the package and re-run."
+        exit 1
+    fi
+    if [ -s "$GUEST_BUNDLE_PRODUCT_DIR/vmlinuz" ] && [ -s "$GUEST_BUNDLE_PRODUCT_DIR/initramfs.cpio.gz" ]; then
+        # Already staged (a prior run, or staged by hand): the keys point at it.
+        GUEST_KERNEL_PATH="$GUEST_BUNDLE_PRODUCT_DIR/vmlinuz"
+        GUEST_INITRAMFS_PATH="$GUEST_BUNDLE_PRODUCT_DIR/initramfs.cpio.gz"
+        info "microVM guest bundle already staged at $GUEST_BUNDLE_PRODUCT_DIR — the two config keys ride it."
+    elif [ -n "${VENYA_BUNDLE_GUEST_KERNEL_URI:-}" ]; then
+        KERNDIR=$(mktemp -d /tmp/venya-guest-kernel-XXXXXX)
+        register_install_temp "$KERNDIR"
+        NETBUNDLE_WORK=$(mktemp -d /tmp/venya-guest-bundle-XXXXXX)
+        register_install_temp "$NETBUNDLE_WORK"
+        bash "$INSTALLER_SCRIPT_DIR/scripts/fetch-guest-kernel.sh" fetch "$KERNDIR" "$VENYA_BUNDLE_GUEST_KERNEL_URI" \
+            || { error "the pinned kernel deb could not be fetched and verified — refusing to complete an install whose guest cannot boot."; exit 1; }
+        bash "$INSTALLER_SCRIPT_DIR/scripts/fetch-guest-kernel.sh" extract "$KERNDIR" "$NETBUNDLE_WORK/vmlinuz" \
+            || { error "the vmlinuz could not be extracted from the verified kernel deb."; exit 1; }
+        bash "$INSTALLER_SCRIPT_DIR/scripts/build-microvm-bundle.sh" build "$NETBUNDLE_WORK/initramfs" \
+            || { error "the initramfs build was refused — see the refusal above."; exit 1; }
+        [ -s "$NETBUNDLE_WORK/vmlinuz" ] && [ -s "$NETBUNDLE_WORK/initramfs/initramfs.cpio.gz" ] \
+            || { error "the networked bundle build produced an empty piece."; exit 1; }
+        install -d -m 0755 -o root -g venya "$GUEST_BUNDLE_PRODUCT_DIR"
+        install -m 0640 -o root -g venya "$NETBUNDLE_WORK/vmlinuz" "$GUEST_BUNDLE_PRODUCT_DIR/vmlinuz"
+        install -m 0640 -o root -g venya "$NETBUNDLE_WORK/initramfs/initramfs.cpio.gz" "$GUEST_BUNDLE_PRODUCT_DIR/initramfs.cpio.gz"
+        GUEST_KERNEL_PATH="$GUEST_BUNDLE_PRODUCT_DIR/vmlinuz"
+        GUEST_INITRAMFS_PATH="$GUEST_BUNDLE_PRODUCT_DIR/initramfs.cpio.gz"
+        info "microVM guest bundle built on the target and staged at $GUEST_BUNDLE_PRODUCT_DIR (kernel + initramfs; the rootfs rides the air-gap roll-up)."
+    else
+        error "no guest bundle door: set VENYA_GUEST_BUNDLE_DIR (air-gap roll-up staging) or VENYA_BUNDLE_GUEST_KERNEL_URI (build on the target, with the archive URL the distro's index states) — refusing to complete an install whose guest cannot boot."
+        error "This run stopped at the guest-bundle door: the payload ($INSTALL_DIR) and the config"
+        error "(/etc/venya/executor.toml) are already on the new face, but no unit step ran — a"
+        error "later 'systemctl restart venya-executor' would switch the service to the new code"
+        error "without those unit refreshes. Re-run this installer with a door set; the re-run is"
+        error "idempotent, and over this partial face it is the fast one."
+        exit 1
+    fi
+    if [ -n "$GUEST_KERNEL_PATH" ]; then
+        MANAGED_ENV_KEYS="$MANAGED_ENV_KEYS VENYA_EXECUTOR_KERNEL_PATH VENYA_EXECUTOR_INITRAMFS_PATH"
+    fi
+fi
+
 PRESERVED_ENV_LINES=""
 if [ -f /etc/venya/venya-executor.env ]; then
     PRESERVED_ENV_LINES=$(awk -F= -v managed="$MANAGED_ENV_KEYS" '
@@ -993,10 +995,10 @@ info "Sandbox DNS resolver: $DNS_RESOLVER"
 # remedy text printed there, and by the failure branch below.
 if [ -n "${VENYA_EXECUTOR_ENROLLMENT_TOKEN:-}" ]; then
     # TTL timing guidance (ticket installer-enrollment-token-expiry-guidance, #784):
-    # up to this point a failed install burns the WALL CLOCK, not the token; past it
-    # the Docker chain can still abort, and that token is spent.
+    # up to this point a failed install burns the WALL CLOCK, not the token; past
+    # it a run that fails after registration has spent that token.
     info "Enrollment token provided — TTL ~30 min by default (server knob: executor_enrollment.token_ttl_seconds)."
-    info "Registration runs after the package steps and before the Docker chain — mint the token immediately before running the installer."
+    info "Registration runs after the package steps — mint the token immediately before running the installer."
     info "Attempting mTLS certificate registration..."
 
     if [ "$CA_INSTALLED" = true ]; then
@@ -1057,10 +1059,9 @@ if [ -n "${VENYA_EXECUTOR_ENROLLMENT_TOKEN:-}" ]; then
                 error "  venya admin executor-enroll $EXECUTOR_ID"
                 error "  (offline/air-gapped: 'venya admin executor-enroll --bundle ...' copies CA + token together)"
                 error "Then re-run this installer with the fresh token — the re-run is FAST over an"
-                error "  install already on the host (packages and sbx CLI stay installed, Docker"
-                error "  images stay cached, so TTL window pressure mostly evaporates). An install"
-                error "  after an executor uninstall rebuilds the toolchain and re-asks for Docker"
-                error "  credentials — that re-run is not the fast one:"
+                error "  install already on the host (packages stay installed, so TTL window pressure mostly"
+                error "  evaporates). An install after an executor uninstall rebuilds the toolchain — that"
+                error "  re-run is not the fast one:"
                 error "  VENYA_EXECUTOR_ENROLLMENT_TOKEN=<new-token> <same installer command as before>"
             elif printf '%s' "$REG_OUTPUT" | grep -qiF "must never be stored unencrypted"; then
                 error "CLASS: executor key passphrase NOT AVAILABLE to the register step."
@@ -1156,16 +1157,20 @@ if [ -n "${VENYA_EXECUTOR_ENROLLMENT_TOKEN:-}" ] && [ "$CA_INSTALLED" != true ];
 fi
 
 # Reordered AFTER enrollment (#363 ruled A, executor-docker-gate-before-enrollment):
-# the CSR/register section runs first so a certificate/identity ALWAYS lands even
-# when the optional Docker chain aborts or degrades below.
+# the CSR/register section runs first so a certificate/identity ALWAYS lands
+# even when an optional chain aborts below. (#363 ruled A — historical: the
+# Docker chain this guarded is retired by the sweep; the guest-bundle refusal
+# that took its place fires BEFORE registration and spends no token, so the
+# order stands for the same class of reason.)
 # Moved BEFORE the Docker gate (#370 ruled, executor-installer-docker-abort-before-
 # harden-leaves-root-owned-keys): hardening ran after the whole Docker chain, so a
 # creds-less abort left root-owned /etc/venya/executor keys and a crash-looping
 # daemon until a completing re-run. Hardening right after cert creation means any
-# later abort leaves a bootable degraded install (sandbox 503s, daemon runs) — but
-# ONLY on a host that already had units on disk: on a first install the abort lands
-# BEFORE any unit is written, so no unit exists and nothing is bootable yet (refs
-# #785; the refusal below names which case this host is in).
+# later abort leaves a bootable install on a host that already had units — but
+# ONLY on a host that already had units on disk: on a first install the abort
+# lands BEFORE any unit is written, so no unit exists and nothing is bootable yet
+# (refs #785 — the refusal class this named is retired with the chain; the
+# position stands for the same class of reason).
 # --- Harden executor credentials (executor-specific) ---
 # chown venya:venya (not just chmod 600): venya-executor.service runs User=venya
 # with ReadOnlyPaths=/etc/venya and must READ these — a root-owned 600 file would
@@ -1257,255 +1262,36 @@ info "Executor credentials hardened (venya:venya, dir 700, key 600, cert 644)"
 # hosts that rebuild or lose the venya user's supplemental groups silently
 # lose sandbox capability while the daemon stays active + heartbeats
 # (live: exec-1 'id venya' missing 993, 2026-10-03; exec-3 keeps its copy).
-# Idempotent re-assert on EVERY install path, after venya_create_user (:135)
-# and before the optional Docker chain, so a Docker-gate abort still lands
-# the capability (#370 lesson). The getent guard skips hosts without a kvm
+# Idempotent re-assert on EVERY install path, after venya_create_user (:135).
+# The capability it lands is the microVM guest's KVM access (#384; the
+# re-assert's origin is the #370-class abort lesson — even an aborted run must
+# land it). The getent guard skips hosts without a kvm
 # group; usermod -aG is a no-op when the group is already set.
 getent group kvm >/dev/null && usermod -aG kvm venya 2>/dev/null || true
 
-# --- Docker auth (sbx template pulls) + sandboxd daemon ---
-# sbx runs microVMs via KVM but pulls its agent template from Docker and
-# requires a per-user sandboxd daemon. Without auth the executor installs
-# fine but every sandbox create fails with the vendor's "You are not
-# authenticated to Docker" (docs.docker.com/ai/sandboxes/troubleshooting/,
-# accessed 2026-10-09). The 503 we hand back is Venya's own mapping of an
-# unauthenticated executor, not a vendor status code.
-# The API key travels stdin-only (never argv, never written by this script;
-# sbx stores it in its own credential store under /home/venya).
-if [ "${VENYA_SKIP_DOCKER_LOGIN:-}" = "yes" ]; then
-    warn "VENYA_SKIP_DOCKER_LOGIN=yes — skipping Docker auth."
-    warn "On a from-scratch host the executor unit will not boot until Docker"
-    warn "auth exists — complete it before the first boot: sudo -H -u venya sbx login"
-    # #701: the skip path records itself so the summary's completion claim can
-    # carry the degraded qualifier — the same remedy the warn above already names.
-    DEGRADED_DOCKER_AUTH=1
-elif sudo -H -u venya sbx ls < /dev/null > /dev/null 2>&1; then
-    info "sbx already authenticated (sbx ls OK)"
-else
-    DOCKER_USER="${VENYA_DOCKER_USERNAME:-}"
-    DOCKER_KEY="${VENYA_DOCKER_API_KEY:-}"
-    if { [ -z "$DOCKER_USER" ] || [ -z "$DOCKER_KEY" ]; } && [ -t 0 ]; then
-        [ -z "$DOCKER_USER" ] && read -r -p "Docker username (sbx template pulls): " DOCKER_USER
-        if [ -z "$DOCKER_KEY" ]; then
-            venya_read_secret_confirm "Docker API key / access token" DOCKER_KEY
-        fi
-    fi
-    if [ -n "$DOCKER_USER" ] && [ -n "$DOCKER_KEY" ]; then
-        info "Authenticating sbx to Docker as '${DOCKER_USER}' (token via stdin)..."
-        if printf '%s' "$DOCKER_KEY" | sudo -H -u venya sbx login --username "$DOCKER_USER" --password-stdin > /dev/null 2>&1; then
-            info "Docker auth OK"
-        else
-            error "sbx login failed for '${DOCKER_USER}'. Check the API key/token."
-            error "Re-run the installer with corrected VENYA_DOCKER_USERNAME/VENYA_DOCKER_API_KEY."
-            error "sbx login is venya-scoped — a login under your own account leaves this gate"
-            error "refusing even though you signed in."
-            error "This run stopped at the Docker-auth gate: the payload ($INSTALL_DIR) and the"
-            error "config (/etc/venya/executor.toml) are already on the new face, but no unit step"
-            error "ran — the sandboxd unit/drop-in and the executor unit were not refreshed, and a"
-            error "later 'systemctl restart venya-executor' would switch the service to the new"
-            error "code without those unit refreshes. Re-run this installer with valid credentials"
-            error "to finish the unit steps."
-            if [ ! -e /etc/systemd/system/venya-executor.service ]; then
-                error "This host had no prior install: no unit exists here and nothing is running — there"
-                error "is no degraded install to boot yet; the completing re-run writes and enables both"
-                error "units. The core's roster will list this executor as enrolled with status 'active':"
-                error "that is an enrollment word, not a running word — ONLINE and LAST_HEARTBEAT say"
-                error "running, and this host answers neither until a completed install boots it."
-            fi
-            exit 1
-        fi
-    else
-        error "Docker credentials are required for sandbox execution."
-        error "Set VENYA_DOCKER_USERNAME + VENYA_DOCKER_API_KEY (token; stdin-only handling),"
-        error "or run this installer interactively to be prompted."
-        error "Degraded install (unit does not boot on a from-scratch host until Docker auth is complete): VENYA_SKIP_DOCKER_LOGIN=yes"
-        error "This run stopped at the Docker-auth gate: the payload ($INSTALL_DIR) and the"
-        error "config (/etc/venya/executor.toml) are already on the new face, but no unit step"
-        error "ran — the sandboxd unit/drop-in and the executor unit were not refreshed, and a"
-        error "later 'systemctl restart venya-executor' would switch the service to the new"
-        error "code without those unit refreshes. Re-run this installer with valid credentials"
-        error "to finish the unit steps."
-        if [ ! -e /etc/systemd/system/venya-executor.service ]; then
-            error "This host had no prior install: no unit exists here and nothing is running — there"
-            error "is no degraded install to boot yet; the completing re-run writes and enables both"
-            error "units. The core's roster will list this executor as enrolled with status 'active':"
-            error "that is an enrollment word, not a running word — ONLINE and LAST_HEARTBEAT say"
-            error "running, and this host answers neither until a completed install boots it."
-        fi
-        exit 1
-    fi
-fi
-
-# --- Disable the bundled llmman model server (runs every install; refs #915) ---
-# sandboxd starts the llmman model server by default (model.server.enabled=true,
-# verified against docker-sbx 0.56.0's own `sbx settings ls`). An executor guest
-# has no docker/podman runtime by design, so llmman finds none, exits 1, and the
-# daemon restarts it every 30 s for the life of the host (measured: 723 exits in
-# the guest's daemon.log before this block existed). Executor guests do not
-# serve models, so the installer sets the override itself — under the daemon's
-# own account (venya), because the override is per-user. `sbx settings set` is
-# idempotent: re-setting false over an existing false is rc 0 (verified on
-# 0.56.0), so repair re-runs neither error nor flap. The key is marked
-# RESTART=yes; the sandboxd restart in the next block brings the daemon up with
-# the model server already off (the daemon logs "model.server.enabled is false;
-# not starting llmman" and llmman-status.json reads {"state":"disabled"}).
-# Sandbox create/exec/rm are unaffected with it off (verified on 0.56.0).
-# A failure here is not fatal — an admin constraint may pin the key true — and
-# the guest is fully functional without it; only the daemon log stays busy.
-MODEL_SERVER_OUT="$(sudo -H -u venya sbx settings set model.server.enabled false < /dev/null 2>&1)" && MODEL_SERVER_RC=0 || MODEL_SERVER_RC=$?
-if [ "$MODEL_SERVER_RC" -eq 0 ]; then
-    info "sbx model server disabled (model.server.enabled=false override, re-applied on every install)"
-else
-    warn "could not set model.server.enabled=false (rc $MODEL_SERVER_RC) — llmman may keep restart-looping in the daemon log until an admin lifts the constraint; the setting's answer:"
-    printf '%s\n' "$MODEL_SERVER_OUT" | tail -n 3 | sed 's/^/  /' >&2
-fi
-
-# --- sandboxd daemon (system-managed, persists across reboots) ---
-# #381: fresh inode (cat > over an incumbent unit kept its stale mode)
-rm -f /etc/systemd/system/venya-sandboxd.service
-cat > /etc/systemd/system/venya-sandboxd.service <<'SANDBOXD_UNIT'
-[Unit]
-Description=Venya sbx sandboxd (Docker Sandboxes daemon, user venya)
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-Restart=on-failure
-RestartSec=5
-User=venya
-Environment=HOME=/home/venya
-ExecStart=/usr/bin/sbx daemon start
-TimeoutStartSec=60
-
-[Install]
-WantedBy=multi-user.target
-SANDBOXD_UNIT
-chmod 600 /etc/systemd/system/venya-sandboxd.service
-# Executor ordering drop-in (does not touch the vendored unit template)
-mkdir -p /etc/systemd/system/venya-executor.service.d
-# #381: fresh inode; the .d dir itself is installer-created 0700 under the
-# entry umask and self-consistent across re-runs (no incumbent-widening path)
-rm -f /etc/systemd/system/venya-executor.service.d/10-sandboxd.conf
-cat > /etc/systemd/system/venya-executor.service.d/10-sandboxd.conf <<'DROPIN'
-[Unit]
-Wants=venya-sandboxd.service
-After=venya-sandboxd.service
-DROPIN
-chmod 600 /etc/systemd/system/venya-executor.service.d/10-sandboxd.conf
-systemctl daemon-reload
-systemctl enable venya-sandboxd.service > /dev/null 2>&1
-systemctl restart venya-sandboxd.service
-sleep 2
-if systemctl is-active --quiet venya-sandboxd.service && sudo -H -u venya sbx daemon status < /dev/null > /dev/null 2>&1; then
-    info "sandboxd running (venya-sandboxd.service, enabled)"
-else
-    warn "sandboxd not healthy yet — check: journalctl -u venya-sandboxd; sudo -H -u venya sbx diagnose"
-fi
-
-# --- sbx global network policy (required before any sandbox create) ---
-# deny-all baseline; per-sandbox allow rules are applied from the egress
-# allowlist at execution time. Without this, every sbx create fails with
-# "global network policy has not been initialized".
-# #801: the vendor answers the same non-zero status for two opposite outcomes --
-# a re-run over a policy that is already in place (harmless) and a host with no
-# policy at all (this guest cannot sandbox). Its sentence, not its status, is
-# what tells them apart, so the sentence is kept instead of discarded.
-# `sbx policy ls` is the operator's read and NOT this branch's test: measured
-# on a guest, its status follows the reading user's session rather than the
-# policy state, so it can fail on a host whose policy is fine.
-POLICY_INIT_RC=0
-POLICY_INIT_OUT="$(sudo -H -u venya sbx policy init deny-all < /dev/null 2>&1)" || POLICY_INIT_RC=$?
-if [ "$POLICY_INIT_RC" -eq 0 ]; then
-    info "sbx global network policy initialized (deny-all)"
-elif printf '%s\n' "$POLICY_INIT_OUT" | grep -qi 'already initialized'; then
-    info "sbx global network policy already initialized — left as it is (read it: sudo -H -u venya sbx policy ls)"
-else
-    error "sbx global network policy is not initialized — sandbox creation fails with 'global network policy has not been initialized' until it is"
-    error "sbx policy init deny-all exited $POLICY_INIT_RC; its answer:"
-    printf '%s\n' "$POLICY_INIT_OUT" | tail -n 5 | sed 's/^/  /' >&2
-    error "Repair: sudo -H -u venya sbx policy init deny-all   (read the state: sudo -H -u venya sbx policy ls)"
-    warn "The install continues; sandbox execution stays unavailable until the policy is in place."
-fi
-
-# --- sbx agent-template warm (ticket sbx-cold-start-prepull) ---
-# The first `sbx create` on a fresh host pulls the multi-GiB `shell` agent
-# template inside the first relayed command's request path (~60-90 s on a
-# fast uplink; longer on slow links). Warm the cache here with a throwaway
-# sandbox so every real command takes the ~5 s cached path. Prereq order is
-# load-bearing: Docker auth + sandboxd + deny-all policy init all precede
-# this (a create without the global policy fails). Failure is NON-FATAL by
-# design: the product still works, the first run is merely slow (the pre-fix
-# behavior) — warn loudly and continue. Skipped under the documented
-# degraded install (no Docker auth → the pull cannot work).
-if [ "${VENYA_SKIP_DOCKER_LOGIN:-}" = "yes" ]; then
-    info "Skipping agent-template warm (VENYA_SKIP_DOCKER_LOGIN=yes — no Docker auth)."
-else
-    info "Warming sbx agent template (throwaway sandbox; multi-GiB pull on a fresh host can take several minutes)..."
-    WARM_SANDBOX="venya-install-warm"
-    # SBX_SANDBOX_TEMPLATE must equal SANDBOX_TEMPLATE in
-    # packages/executor/src/executor/strategies/sbx_strategy.py. A shell script cannot import a
-    # Python constant, so this pairing is documented rather than shared, and the drift is loud:
-    # warm the socket-mounting flavour here and the installer pulls a multi-GiB template the
-    # executor never creates, while the shape record and the boot guard then describe two
-    # different sandboxes and every boot prints a drift line about a change that never happened.
-    # A cell holds it: packages/executor/tests/test_sbx_socket_free_template_1343.py parses this
-    # assignment, so editing one side alone goes red.
-    SBX_SANDBOX_TEMPLATE="docker.io/docker/sandbox-templates:shell"
-    sudo -H -u venya mkdir -p /home/venya/.venya-workspaces 2>/dev/null || true
-    WARM_WS="$(sudo -H -u venya mktemp -d /home/venya/.venya-workspaces/warm.XXXXXX 2>/dev/null || true)"
-    # #475: deliberately NOT registered with the EXIT-cleanup list. It is not
-    # an installer temp — the venya user creates it inside its own home, and
-    # the throwaway retire below is a non-fatal rmdir on purpose (an
-    # in-progress sandbox dir is the service user's to keep, and a root
-    # `rm -rf` at script exit would be a new capability, not a leak fix).
-    # Clear a stale warm sandbox from a previous failed run (create would refuse the name).
-    sudo -H -u venya sbx rm --force "$WARM_SANDBOX" < /dev/null > /dev/null 2>&1 || true
-    if [ -n "$WARM_WS" ] && timeout 1800 sudo -H -u venya sbx create --name "$WARM_SANDBOX" -t "$SBX_SANDBOX_TEMPLATE" shell "$WARM_WS" < /dev/null > /dev/null 2>&1; then
-        info "Agent template warm (first sandbox create is now seconds-scale)"
-    else
-        warn "Agent-template warm FAILED — the first sandbox execution will pull the template itself (~60-90 s+; slow but within the timeout chain). Check disk free (>= ~3.5 GiB), Docker auth, and: sudo -H -u venya sbx diagnose"
-        warn "Manual warm: sudo -H -u venya sbx create --name warm -t \"$SBX_SANDBOX_TEMPLATE\" shell <existing-empty-dir> && sudo -H -u venya sbx rm --force warm"
-    fi
-    sudo -H -u venya sbx rm --force "$WARM_SANDBOX" < /dev/null > /dev/null 2>&1 || true
-    if [ -n "$WARM_WS" ]; then
-        sudo -H -u venya rmdir "$WARM_WS" < /dev/null 2>/dev/null || true
-    fi
-fi
-
-# --- Sandbox shape record (refs #312; R-2928 cl.4, R-2938 cl.2 item 1) --------------
-# The face this executor's sandbox actually has: vendor package and version, the sbx
-# build sha, the template's image id, the settings behind the three channels leg 1325
-# measured, and — from one throwaway sandbox — the group set the sandbox user receives
-# and which runtime socket paths it can see, and which of those it can write.
-# Why: without a recorded face there is no such thing as "changed". Two weeks of
-# estate-versus-wyoming argument settled nothing because nothing had been written down
-# (leg 1326's estate face at 0.50.1, against leg 1289's test-bed face on the same vendor
-# product showing no socket at all). The boot guard compares
-# against this file and names the field that moved; it never writes it, so a shape that
-# has already moved cannot define the baseline it is judged against.
-# Prereq order is load-bearing, and it is the warm block's: sbx present + sandboxd +
-# deny-all policy + a pulled template all precede here, because the in-sandbox half
-# creates one throwaway sandbox of its own.
-# NON-FATAL by design, like the warm above it. A host that cannot answer some question
-# records that field as unread with the failing command's rc, and installs anyway; the
-# executor still refuses at boot on a writable socket whether or not a record exists
-# (R-2923 cl.1 / R-2928 cl.2 are not gated on this file).
-info "Recording the sandbox shape face (refs #312)..."
-SHAPE_RECORD="${VENYA_SANDBOX_SHAPE_FILE:-/var/lib/venya/executor/sandbox-shape.json}"
-if SHAPE_OUT=$(sudo -H -u venya "$VENV_PYTHON" -m executor.sandbox_shape record --out "$SHAPE_RECORD" 2>&1); then
-    printf '%s\n' "$SHAPE_OUT" | sed 's/^/    /'
-else
-    warn "Sandbox-shape record FAILED — the boot guard still runs, but there is nothing recorded to compare against:"
-    printf '%s\n' "$SHAPE_OUT" | sed 's/^/    /'
-    warn "Manual re-record: sudo -H -u venya $VENV_PYTHON -m executor.sandbox_shape record"
+# --- Migration: retire the sandboxd units the OLDER installer wrote --------------
+# Hosts that ran the pre-sweep installer carry venya-sandboxd.service and the
+# executor's 10-sandboxd.conf drop-in — product-owned units wrapping the vendor
+# daemon this sweep stops provisioning. They are retired here, on the re-run, so
+# an upgraded host does not keep a sandboxd daemon alive for a runtime the
+# installer no longer serves. The vendor package itself (docker-sbx) is the
+# operator's to remove: Venya does not manage vendor packages on customer
+# machines — the uninstaller says the same.
+if [ -e /etc/systemd/system/venya-sandboxd.service ] || [ -e /etc/systemd/system/venya-executor.service.d/10-sandboxd.conf ]; then
+    info "Retiring the sandboxd units the pre-sweep installer wrote (the vendor runtime is no longer provisioned)."
+    systemctl disable --now venya-sandboxd.service > /dev/null 2>&1 || true
+    rm -f /etc/systemd/system/venya-executor.service.d/10-sandboxd.conf
+    rm -f /etc/systemd/system/venya-sandboxd.service
+    rmdir /etc/systemd/system/venya-executor.service.d 2>/dev/null || true
+    systemctl daemon-reload
 fi
 
 # NOTE: executor credential hardening ("Harden executor credentials") runs
-# immediately after registration and BEFORE the Docker gate (#370) — an abort
-# in the optional Docker chain below must leave a bootable degraded install on a
-# host that already had units; on a first install it leaves no unit at all
-# (refs #785 — the refusal names which case this host is in).
+# immediately after registration and BEFORE the optional chain that used to
+# follow (#370 — historical: the Docker-auth gate is retired by the sweep; the
+# position stands for the same class of reason): an abort must leave a
+# bootable install on a host that already had units; on a first install it
+# leaves no unit at all (refs #785 — the refusal names which case this host is in).
 
 # --- Install systemd service and mount unit (executor-specific) ---
 info "Installing systemd service..."
@@ -1541,24 +1327,14 @@ venya_verify_install \
 # --- Summary ---
 echo ""
 echo "============================================"
-if [ -n "${DEGRADED_DOCKER_AUTH:-}" ]; then
-    # #701: on the skip path the completion claim carries the degraded qualifier
-    # naming the same remedy the gate's warn already gives — the last lines of the
-    # run are what an automated deployment reads.
-    echo "  Venya Executor installed to $INSTALL_DIR — DEGRADED:"
-    echo "  Docker auth was skipped (VENYA_SKIP_DOCKER_LOGIN=yes); on a from-scratch"
-    echo "  host the executor unit will not boot until Docker auth is complete."
-    echo "  Run before the first boot: sudo -H -u venya sbx login"
-else
-    echo "  Venya Executor installed to $INSTALL_DIR"
-fi
+echo "  Venya Executor installed to $INSTALL_DIR"
 echo "============================================"
 echo ""
 echo "Manage the executor:"
 echo "  systemctl start|stop|restart|status venya-executor"
 echo ""
 echo "Next steps:"
-echo "  1. Run 'newgrp kvm' or re-login to activate KVM group (needed for Docker sandbox/KVM access)"
+echo "  1. Run 'newgrp kvm' or re-login to activate KVM group (needed for the microVM guest's KVM access)"
 echo ""
 echo "Executor ID contract:"
 echo "  '$EXECUTOR_ID' is the relay dial hostname + client-cert SAN — EVERY core"

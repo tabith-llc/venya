@@ -50,12 +50,19 @@ class TestInstallerDirPins:
         assert "install -d -m 0750 -g venya /etc/venya" in core
         assert 'install -d -m 0700 -o venya -g venya "$ADMIN_CERT_DIR"' in core  # #610: was 0770
 
-    def test_sbx_state_tree_pinned(self):
-        """Executor sbx state dir: parents venya must traverse, leaf is venya-owned."""
+    def test_venya_home_parents_pinned_and_sbx_leaf_retired(self):
+        """#358 class, inverted by the sweep (leg 5376): the venya home parents
+        stay pinned for the uv tree (venya-common.sh installs uv at
+        /home/venya/.local/bin/uv, and its own note names the 0700-root:root
+        trap). The sbx state leaf retired with the docker-sbx removal — and
+        stays retired: the paired negative is the leaf's install line, which
+        may not return."""
         executor = _script("install-venya-executor.sh")
         assert "mkdir -p /home/venya/.local/share/sandboxes" not in executor
         assert "install -d -m 0750 -g venya /home/venya/.local /home/venya/.local/share" in executor
-        assert "install -d -m 0770 -o venya -g venya /home/venya/.local/share/sandboxes" in executor
+        assert (
+            "install -d -m 0770 -o venya -g venya /home/venya/.local/share/sandboxes" not in executor
+        ), "the retired sbx state leaf returned to the installer"
 
     def test_executor_daemon_dir_pin_unconditional(self):
         """#380: the /var/lib/venya/executor pin lives OUTSIDE the CA/token guard."""
@@ -69,13 +76,14 @@ class TestInstallerDirPins:
         assert src.index(pin) < guard_at  # positive: unconditional, precedes guard
 
     def test_executor_kvm_group_assert_unconditional(self):
-        """#384: the kvm group re-assert is idempotent and OUTSIDE the fresh-sbx guard."""
+        """#384: the kvm group re-assert is idempotent and unconditional —
+        inverted by the sweep (leg 5376): the fresh-sbx guard this cell used to
+        keep the assert OUTSIDE no longer exists, and the discipline that
+        survives is the unconditional shape itself: one source of truth, the
+        full idempotent line, after the user exists, and nested in nothing."""
         src = _script("install-venya-executor.sh")
         pin = "usermod -aG kvm venya"
-        guard = "if ! command -v sbx &>/dev/null; then"
         assert src.count(pin) == 1  # single source of truth
         assert src.count("getent group kvm >/dev/null && usermod -aG kvm venya 2>/dev/null || true") == 1
-        guard_at = src.index(guard)
-        guard_end = guard_at + src[guard_at:].index("\nfi")
-        assert pin not in src[guard_at:guard_end]  # negative half: not re-nestable
         assert src.index(pin) > src.index("venya_create_user")  # positive: runs after the user exists
+        assert "if ! command -v sbx" not in src, "the retired sbx guard returned — re-derive this cell"

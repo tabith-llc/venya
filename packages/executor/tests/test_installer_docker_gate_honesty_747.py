@@ -4,26 +4,29 @@
 # Change Date listed there, the work is available under MPL 2.0.
 # SPDX-License-Identifier: BUSL-1.1
 
-"""#747 — the Docker-auth refusal names its stage; the gate does not move.
+"""#747 — the refusal names its stage (INVERTED onto the guest-bundle door, leg 5376).
 
-The gate's refusals exit 1 AFTER the payload (:305 ``venya_extract_tarball``)
-and the config (:773 ``Executor config written``) are on the new face and
-BEFORE every unit step, so an aborted run leaves the on-disk face newer than
-the running one — and the error lines said none of it. The position is
-deliberate and partly guarded (#363/#370, pinned by
-``test_installer_docker_gate_order.py``): **the fix is the message, not the
-move.** Moving the gate reddens the order family and re-opens those rulings.
+The Docker-auth gate this file was filed against is retired by the docker-sbx
+sweep. The #747 discipline SURVIVES the gate: an install that stops with the
+payload and the config already on the new face must say so, name the remedy,
+and never let a later `systemctl restart` switch the service onto code whose
+unit steps never ran. The witness follows the mechanism — the mechanism is
+now the guest-bundle door refusal, which fires at the same position the gate
+occupied: AFTER the payload extract and the config write, BEFORE every unit
+step.
 
-The bands that were pinned by NOTHING before this file: payload-extract < gate,
-config-write < gate, gate < executor-unit-install. The position cells below
-read the SAME anchors the order family uses (imported from it, so the two
-cannot drift) plus the three band markers named above.
+Retired with the gate (AC7, named cell by cell):
+  - ``test_login_failed_refusal_names_its_stage_and_repair`` — the sbx-login
+    failure block is gone with the auth chain.
+  - ``test_no_creds_refusal_names_its_stage_and_repair`` — the no-credentials
+    block is gone; the disclosure discipline it held moves to
+    ``test_door_refusal_names_its_stage_and_repair`` below.
+  - ``test_skip_arm_keeps_its_fall_through_contract`` — the skip arm died with
+    the knob; nothing between refusal and completion remains.
 
-Cells: the two refusal blocks must each name the stage, the already-written
-state, the skipped unit steps, the restart hazard and the re-run instruction
-(the ticket's AC1, string-asserted); a planted removal of the disclosure lines
-must redden the predicate; the skip arm keeps its #701 fall-through contract
-untouched (AC2's second half); the healthy path's position is unchanged.
+The air-gap face's refusals keep their 5370/5373 text exactly (AC3: the face
+the dogfood rides is not regressed); this file's inverted cells pin the
+networked door refusal, whose text this leg authored.
 """
 
 from pathlib import Path
@@ -33,25 +36,23 @@ INSTALLER = REPO_ROOT / "install-venya-executor.sh"
 
 # The order family's own anchors, imported so the two families cannot drift.
 from .test_installer_docker_gate_order import (
-    DOCKER_ABORT_MARKER,
+    REFUSAL_MARKER,
     REGISTER_MARKER,
 )
 
-# The three band markers that no cell pinned before #747.
+#: The bands the refusal sits in, as markers.
 PAYLOAD_MARKER = "venya_extract_tarball"
 CONFIG_MARKER = 'info "Executor config written to /etc/venya/executor.toml"'
 UNIT_INSTALL_MARKER = "# --- Install systemd service and mount unit (executor-specific) ---"
 
-LOGIN_FAIL_ANCHOR = 'error "sbx login failed'
-
-#: What a refusal must say, as single-line substrings of the shipped text.
+#: What the door refusal must say, as single-line substrings of the shipped text.
 DISCLOSURE_PHRASES = [
-    "stopped at the Docker-auth gate",
-    "the payload ($INSTALL_DIR) and the",
+    "refusing to complete an install whose guest cannot boot",
+    "stopped at the guest-bundle door",
     "are already on the new face",
-    "the sandboxd unit/drop-in and the executor unit were not refreshed",
+    "but no unit step ran",
     "systemctl restart venya-executor",
-    "Re-run this installer with valid credentials",
+    "Re-run this installer with a door set",
 ]
 
 
@@ -72,56 +73,39 @@ def _missing(block: str) -> list[str]:
 
 
 class TestExecutorDockerGateHonesty747:
-    """#747 — the refusal discloses its stage; the ordering stays put."""
+    """#747's discipline on the door refusal: it discloses its stage, and the
+    bands stay where the old gate held them."""
 
-    def test_login_failed_refusal_names_its_stage_and_repair(self):
-        block = _refusal_block(LOGIN_FAIL_ANCHOR)
+    def test_door_refusal_names_its_stage_and_repair(self):
+        block = _refusal_block(REFUSAL_MARKER)
         missing = _missing(block)
-        assert not missing, f"login-failed refusal does not disclose: {missing}"
-
-    def test_no_creds_refusal_names_its_stage_and_repair(self):
-        block = _refusal_block(DOCKER_ABORT_MARKER)
-        missing = _missing(block)
-        assert not missing, f"no-credentials refusal does not disclose: {missing}"
+        assert not missing, f"door refusal does not disclose: {missing}"
 
     def test_planted_removal_reddens_the_predicate(self):
         """The predicate must be able to fail: strip the disclosure lines from
-        the shipped no-creds block (the pre-#747 shape) and every phrase must
+        the shipped door refusal (the pre-#747 shape) and every phrase must
         come back missing."""
-        block = _refusal_block(DOCKER_ABORT_MARKER)
+        block = _refusal_block(REFUSAL_MARKER)
         planted = "\n".join(ln for ln in block.splitlines() if not any(p in ln for p in DISCLOSURE_PHRASES))
         assert (
             _missing(planted) == DISCLOSURE_PHRASES
         ), "the planted shape still discloses something — the differential is vacuous"
 
-    def test_position_pins_the_three_unpinned_bands(self):
-        """payload-extract < gate, config-write < gate, gate < executor-unit
-        install — the bands the order family never covered. The gate anchor is
-        the order family's own marker, imported above."""
+    def test_position_pins_the_bands(self):
+        """payload-extract < config-write < door refusal < executor-unit
+        install — the bands #747 settled for the gate, held for the refusal
+        that took its position. Moving the refusal reddens this cell."""
         src = _source()
         payload = src.index(PAYLOAD_MARKER)
         config = src.index(CONFIG_MARKER)
-        gate = src.index(DOCKER_ABORT_MARKER)
+        refusal = src.index(REFUSAL_MARKER)
         unit_install = src.index(UNIT_INSTALL_MARKER)
-        assert payload < gate, "the payload replacement must stay before the Docker-auth gate"
-        assert config < gate, "the config write must stay before the Docker-auth gate"
-        assert gate < unit_install, (
-            "the gate must stay before the executor unit install — moving it is "
-            "the #363/#370 re-opening this ticket's settle ruled out"
+        assert payload < config, "the payload replacement must stay before the config write"
+        assert config < refusal, "the config write must stay before the door refusal"
+        assert refusal < unit_install, (
+            "the refusal must stay before the executor unit install — the "
+            "disclosure's whole point is that no unit step ran"
         )
         # Sanity: the imported anchors resolve in this tree (the order family
         # runs its own cells on the same strings).
         assert REGISTER_MARKER in src
-
-    def test_skip_arm_keeps_its_fall_through_contract(self):
-        """AC2's second half: the ``VENYA_SKIP_DOCKER_LOGIN=yes`` arm still
-        takes its own path — no exit, the disclosure text belongs to the
-        refusals, and #701's flag is what the arm records."""
-        src = _source()
-        start = src.index('if [ "${VENYA_SKIP_DOCKER_LOGIN:-}" = "yes" ]; then')
-        arm = src[start : src.index("elif sudo -H -u venya sbx ls", start)]
-        assert "exit" not in arm, "the skip arm must fall through (#701's contract)"
-        assert (
-            "stopped at the Docker-auth gate" not in arm
-        ), "the refusal disclosure does not belong in the opt-in degraded path"
-        assert "DEGRADED_DOCKER_AUTH=1" in arm, "the skip arm no longer records #701's flag"
