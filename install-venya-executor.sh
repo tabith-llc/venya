@@ -1301,6 +1301,51 @@ SYSTEMD_DIR="/etc/systemd/system"
 install -m 0600 "$INSTALL_DIR/systemd/venya-executor.service" "$SYSTEMD_DIR/"
 install -m 0600 "$INSTALL_DIR/systemd/tmp-venya_secrets.mount" "$SYSTEMD_DIR/"
 install -m 0600 "$INSTALL_DIR/systemd/venya-executor.seccomp" "$SYSTEMD_DIR/"
+# --- #925: the microVM /dev/kvm allowance — drop-in, conditional on the strategy ---
+# The unit above keeps PrivateDevices=true for EVERY deployment: a host that
+# never runs a guest keeps its private /dev untouched. The microVM strategy
+# needs /dev/kvm inside that private /dev, so when THIS run chose the microVM
+# strategy the allowance is granted through a drop-in instead of loosening the
+# unit. The strategy face is the same one the guest-bundle block above reads
+# (VENYA_EXECUTOR_STRATEGY, default microvm); the runtime also reads the toml
+# `strategy` key, so an operator who switches strategy later re-runs the
+# installer to move the drop-in with it — until then the strategy's own probe
+# refuses loudly, with guidance, on the face that is missing. Measured on a
+# systemd-259 guest, both directions: the optional bind plus DeviceAllow opens
+# the device on a KVM host; on a host without KVM the unit still starts and
+# the probe refuses there; a MANDATORY bind (no - prefix) fails the unit on a
+# no-KVM host, which is why the bind below is optional.
+if [ "${VENYA_EXECUTOR_STRATEGY:-microvm}" = "microvm" ]; then
+    info "microVM strategy: granting the /dev/kvm device allowance through a unit drop-in (#925)."
+    install -d -m 0755 "$SYSTEMD_DIR/venya-executor.service.d"
+    KVM_DROPIN_TMP=$(mktemp)
+    register_install_temp "$KVM_DROPIN_TMP"   # #381 class: backstop if the write aborts
+    cat > "$KVM_DROPIN_TMP" <<'KVM_DROPIN'
+# Written by install-venya-executor.sh when the microVM strategy was chosen
+# (#925). The base unit's PrivateDevices=true stays; these two lines map the
+# host's /dev/kvm into the executor's private /dev and allow the device in the
+# cgroup. The bind is OPTIONAL: a host without KVM still boots the unit, and
+# the microVM strategy's probe refuses there with guidance.
+[Service]
+BindPaths=-/dev/kvm
+DeviceAllow=/dev/kvm rw
+KVM_DROPIN
+    # install (unlink+create, mode pinned) — a re-run over an existing drop-in
+    # must not keep its stale mode (#381 class); measured: install from a
+    # regular file re-pins 0600 over an incumbent 0644.
+    install -m 0600 "$KVM_DROPIN_TMP" "$SYSTEMD_DIR/venya-executor.service.d/50-microvm-kvm.conf"
+    rm -f "$KVM_DROPIN_TMP"
+else
+    # A non-microVM strategy must not carry the allowance: remove a drop-in a
+    # previous run wrote, so the re-run leaves the strict unit strict. Only the
+    # file this installer owns is touched — any other drop-in stays.
+    if [ -e "$SYSTEMD_DIR/venya-executor.service.d/50-microvm-kvm.conf" ]; then
+        info "Strategy is not microVM: removing the /dev/kvm allowance drop-in (#925)."
+        rm -f "$SYSTEMD_DIR/venya-executor.service.d/50-microvm-kvm.conf"
+        rmdir "$SYSTEMD_DIR/venya-executor.service.d" 2>/dev/null || true
+    fi
+fi
+# --- end #925 drop-in ---
 systemctl daemon-reload
 systemctl enable venya-executor.service tmp-venya_secrets.mount
 

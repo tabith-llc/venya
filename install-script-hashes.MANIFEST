@@ -6,7 +6,7 @@
 ed0fd1c901966e5866c79d96f425c5bb13a1ef80c79b6f4398997af6d41889bd  install-venya-cli.ps1  served Windows installer, conditional by ref
 7369864c61a39e8913a78df1ee6906f7c1062539308248dd491b4dcb5c4a23ff  install-venya-cli.sh  served installer, workstation
 40c52e5bce6286f9cfac1c826198332156f07b0afc763878378414c47e459bd3  install-venya-core.sh  served installer, root-run
-6e95e50d5cbfe8b20d19464f8756084c5abbd3822227d433a44bd2bb8b0b6c2f  install-venya-executor.sh  served installer, root-run
+772d24e324daa446b5c2d9984deb2edc5c4ba6b568db49493c601f0d49086a6b  install-venya-executor.sh  served installer, root-run
 79eeffc7864c7885749df48cf46580e61e4014e6cd222157f224f3f8eb73ff07  scripts/build-airgap-bundle.sh  tracked script, unclassified
 6ba1b09986cba1e22fca0dd66d9fefc8b239008a5c7592783ea0c74abe89facc  scripts/build-guest-rootfs.sh  tracked script, unclassified
 bda387581e69036d2d2f99fa24a789357f37667dc371111bd03499a658ad59b0  scripts/build-microvm-bundle.sh  tracked script, unclassified

@@ -224,10 +224,12 @@ class TestInstallerTempsSurviveAbort475:
         Counts are lineage, not a wish: 12 mktemp sites existed at ``fb2fd97``;
         the docker-sbx sweep retired the warm site (the WARM_WS exclusion died
         with its block) and added two REGISTERED guest-bundle temps (the
-        kernel dir and the bundle work dir), so 11 remain — 10 registered +
-        1 documented exclusion (the apt log). A NEW unregistered temp fails
-        the uncovered assertion; a new legitimate temp only fails the count,
-        with this comment as the explanation.
+        kernel dir and the bundle work dir), so 11 remained — 10 registered +
+        1 documented exclusion (the apt log); #925 added one more REGISTERED
+        temp (the microVM drop-in staging file), so 12 remain — 11 registered
+        + 1 documented exclusion. A NEW unregistered temp fails the uncovered
+        assertion; a new legitimate temp only fails the count, with this
+        comment as the explanation.
         """
         registered, excluded, uncovered = [], [], []
         for script in (CORE, EXECUTOR, COMMON):
@@ -257,7 +259,7 @@ class TestInstallerTempsSurviveAbort475:
                     else:
                         uncovered.append(site)
         assert uncovered == [], f"unregistered installer temps: {uncovered}"
-        assert len(registered) == 10, registered
+        assert len(registered) == 11, registered
         assert len(excluded) == 1, excluded
 
     def test_exclusions_are_the_apt_log_only(self) -> None:

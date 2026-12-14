@@ -202,7 +202,15 @@ def microvm_kvm_refusal(device: str, exc: BaseException) -> str:
     return (
         f"KVM is not available to this process: {device} could not be opened "
         f"({exc.__class__.__name__}). The microVM strategy requires KVM. "
-        f"{_sbx._KVM_NOTE}"
+        "Three faces to check, in order: the executor's systemd unit must carry "
+        "the /dev/kvm device allowance — the installer writes it as a drop-in "
+        "(an optional BindPaths plus a DeviceAllow for the device) when this "
+        "install chose the microVM strategy, and `systemctl cat venya-executor` "
+        "shows whether it is there; on a virtual-machine host the hypervisor "
+        "must have nested virtualization enabled, and on bare metal the firmware "
+        "must have hardware virtualization on; and the `venya` service account "
+        "must be in the `kvm` group — the installer grants it, and `getent "
+        "group kvm` shows the grant."
     )
 
 

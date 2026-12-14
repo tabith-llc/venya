@@ -457,6 +457,28 @@ def test_validate_refuses_when_kvm_cannot_be_opened(tmp_path):
         strategy.validate()
 
 
+def test_the_kvm_refusal_names_the_unit_allowance_before_the_group_grant():
+    """#925: the old text appended the sbx note, which sent the operator to the
+    `kvm` group grant — the grant the installer had already made — while the
+    unit's PrivateDevices hid the device. The refusal now names the three faces
+    in the order they actually bite: the unit's device allowance first, then
+    nested/hardware virtualization, and the group grant last. The sbx note
+    itself is untouched (test_sbx_install_route_795.py pins it for that face)."""
+    text = ms.microvm_kvm_refusal("/dev/kvm", FileNotFoundError())
+    assert (
+        "BindPaths" in text and "DeviceAllow" in text
+    ), "the refusal must name the unit's /dev/kvm allowance — the measured cause"
+    assert "nested virtualization" in text, (
+        "a VM host missing nested virtualization is the face an operator cannot " "see from the refusal alone"
+    )
+    unit_pos = text.index("BindPaths")
+    group_pos = text.index("getent group kvm")
+    assert unit_pos < group_pos, (
+        "the group grant is checked LAST now: it was the wrong-path advice when " "it was the only face named"
+    )
+    assert text.count("getent group kvm") == 1
+
+
 def test_validate_refuses_when_the_bundle_is_not_in_place(tmp_path):
     pieces = _piece_files(tmp_path)
     strategy = MicrovmStrategy(
