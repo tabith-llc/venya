@@ -301,10 +301,14 @@ Integrity: pin `VENYA_TARBALL_SHA256` (hashes on the release page) for strict ve
 **While Docker's `registry-1.docker.com` name is missing from public DNS ([docker/sbx-releases#1019](https://github.com/docker/sbx-releases/issues/1019), open):** sbx's cold agent-template pull resolves that name and currently fails on it. Until Docker restores it, give each executor one `/etc/hosts` entry mapping it to the address YOUR network's resolver returns for `registry-1.docker.io` — run this on the executor before installing:
 
 ```bash
-echo "$(getent ahostsv4 registry-1.docker.io | awk 'NR==1{print $1}') registry-1.docker.com" | sudo tee -a /etc/hosts
+addr=$(getent ahostsv4 registry-1.docker.io | awk 'NR==1{print $1}')
+[ -n "$addr" ] || { echo "registry-1.docker.io did not resolve — fix that first"; false; }
+echo "$addr registry-1.docker.com" | sudo tee -a /etc/hosts
 ```
 
-Derive the address on the host — it is not one universal number: resolvers return different pool addresses and they rotate. TLS stays fully verified; the registry serves a certificate valid for both names. Remove the entry once Docker's issue 1019 is resolved.
+The guard matters: on a host where neither name resolves, the bare one-liner would append a
+malformed entry and report success. Re-running appends a duplicate line — harmless to name
+resolution, tidy it if you prefer. Derive the address on the host — it is not one universal number: resolvers return different pool addresses and they rotate. TLS stays fully verified; the registry serves a certificate valid for both names. Remove the entry once Docker's issue 1019 is resolved.
 
 Where a variable goes depends on what it holds. **Control variables** — `VENYA_SKIP_PROMPT`,
 `VENYA_SERVER_URL`, `VENYA_EXECUTOR_ID`, `VENYA_TARBALL`, `VENYA_TARBALL_SHA256`, the `VENYA_PURGE_*` switches —

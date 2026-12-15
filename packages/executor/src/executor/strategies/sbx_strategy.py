@@ -653,7 +653,12 @@ RUNTIME_EXPOSED_GROUPS: frozenset[str] = frozenset({"docker", "sudo", "wheel", "
 #: the same pull a 1800 s budget, so 900 s here is patience consistent with the
 #: installer and still finite: systemd cycles retry, and an interrupted pull
 #: keeps its downloaded layers, so a slow host converges across boots instead of
-#: hanging forever. A warm create takes seconds. Override per host with
+#: hanging forever. A warm create takes seconds. The bound now sits ABOVE
+#: SBX_CREATE_TIMEOUT (240 s) on purpose: the old "far below" ordering assumed the
+#: installer's warm always ran; on a host where the warm never ran, the probe
+#: carries the cold pull and must outlast it. The ceiling follows: create and exec
+#: each take the bound, so a wedged probe costs at most twice the bound, and the
+#: unit declares no TimeoutStartSec to cut it. Override per host with
 #: VENYA_SBX_RT_PROBE_TIMEOUT, the same env-at-call-time idiom as
 #: sbx_command_timeout(), so a unit cell can inject a short bound.
 SBX_RT_PROBE_TIMEOUT = 900.0
@@ -701,7 +706,7 @@ class RuntimeProbe(NamedTuple):
 
 
 def rt_probe_timeout() -> float:
-    """Probe bound, read at call time (VENYA_SBX_RT_PROBE_TIMEOUT, else 60 s).
+    """Probe bound, read at call time (VENYA_SBX_RT_PROBE_TIMEOUT, else 900 s).
 
     An unusable value falls back to the default rather than disabling the guard:
     a typo in a timeout must never read as "skip the check".
