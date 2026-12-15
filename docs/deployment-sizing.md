@@ -96,21 +96,6 @@ Both: the OS face of that dated reading is Ubuntu 24.04; the 26.04 sizing measur
 floor — the measured serial floor is ~1.2 GB per executor (OS + services + one
 ~527 MB sandbox); the extra room covers OS overhead and safety margin.
 
-### microVM runtime floor — measured 2026-12-14 (Ubuntu 26.04.1)
-
-The microVM execution strategy (the `qemu-system-x86_64 -machine microvm` runtime) has an
-end-to-end floor measured on a 2 vCPU / 5 GB executor guest: **OS + executor services + one
-microVM guest** puts host used memory at **~763 MB with a 512 MiB cap and ~797 MB with a
-2048 MiB cap** (instrument: `free -m` used column, paired idle→active in the same run; guest
-QEMU RSS 265–287 MB; host delta 228–269 MB; the guest agent's boot confirmed on the serial
-console).
-
-The cap (`VENYA_EXECUTOR_SANDBOX_MEMORY_MB`, below) is a **ceiling, not a pre-allocation**: a
-minimal guest's footprint is dominated by VMM + kernel + initramfs and moves only ~34 MB
-between 512 and 2048 MiB — a workload-bearing guest is what approaches the cap. Below the
-floor a 64 MiB-cap guest does not boot, and create refuses without a cap in the 512–75%
-range. This is a 26.04-face measurement; it does not merge with the 24.04 row above.
-
 ### Per-sandbox memory cap — `sandbox_memory_mb` (#578, #589)
 
 **Config key:** `sandbox_memory_mb` (top-level field on the executor config; env
