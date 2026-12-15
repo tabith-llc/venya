@@ -25,8 +25,9 @@ The cell is KVM-gated and skips cleanly wherever the physical pieces are not
 staged: no ``/dev/kvm`` openable read-write, no qemu at the product's floor, no
 ``systemd-run``, or the bundle/workspace env contract unset
 (``VENYA_TEST_GUEST_KERNEL_PATH``, ``VENYA_TEST_GUEST_INITRAMFS_PATH``,
-``VENYA_TEST_WORKSPACE`` — the control guarantees its own inputs, so nothing is
-inherited from a caller's config).
+``VENYA_TEST_WORKSPACE``, ``VENYA_TEST_DNS_RESOLVER`` — the control guarantees
+its own inputs, so nothing is inherited from a caller's config or a host's
+egress state: the driver stages its own one-entry allowlist beside the guest).
 
 Two directions, paired (root §2): the merged (fixed) confinement boots a guest,
 the console socket exists while the guest lives, and a command completes rc=0;
@@ -56,6 +57,7 @@ DROPIN_END = "# --- end #925 drop-in ---"
 KERNEL_ENV = "VENYA_TEST_GUEST_KERNEL_PATH"
 INITRAMFS_ENV = "VENYA_TEST_GUEST_INITRAMFS_PATH"
 WORKSPACE_ENV = "VENYA_TEST_WORKSPACE"
+DNS_RESOLVER_ENV = "VENYA_TEST_DNS_RESOLVER"
 
 #: [Service] directives that map 1:1 onto systemd-run properties — the unit's
 #: hardening face. Everything the unit carries for reasons OTHER than
@@ -96,9 +98,23 @@ from executor.strategies.microvm_strategy import MicrovmCreateTimeoutError, Micr
 kernel = os.environ["VENYA_TEST_GUEST_KERNEL_PATH"]
 initramfs = os.environ["VENYA_TEST_GUEST_INITRAMFS_PATH"]
 workspace = os.environ["VENYA_TEST_WORKSPACE"]
-mode = os.environ["VENYA_TEST_DRIVER_MODE"]
+dns_resolver = os.environ["VENYA_TEST_DNS_RESOLVER"]
 
-strategy = MicrovmStrategy(kernel_path=kernel, initramfs_path=initramfs, sandbox_memory_mb=1024)
+# The policy snapshot the cell controls: its own one-entry allowlist beside
+# the guest (an RFC 5737 documentation address), so the egress pair comes up
+# on a test-owned input instead of whatever the host's allowlist happens to
+# carry — the control guarantees its own inputs.
+allowlist_path = os.path.join(workspace, "egress-allowlist.txt")
+with open(allowlist_path, "w", encoding="utf-8") as fh:
+    fh.write("# staged by the 5399 physical cell\\n198.51.100.7\\n")
+
+strategy = MicrovmStrategy(
+    kernel_path=kernel,
+    initramfs_path=initramfs,
+    sandbox_memory_mb=1024,
+    dns_resolver=dns_resolver,
+    egress_allowlist_path=allowlist_path,
+)
 strategy.validate()
 name = "real-kvm-5399"
 try:
@@ -180,7 +196,9 @@ def _skip_reason() -> str | None:
         return "qemu-system-x86_64 is not on this host"
     if shutil.which("systemd-run") is None:
         return "systemd-run is not on this host"
-    missing = [name for name in (KERNEL_ENV, INITRAMFS_ENV, WORKSPACE_ENV) if not os.environ.get(name)]
+    missing = [
+        name for name in (KERNEL_ENV, INITRAMFS_ENV, WORKSPACE_ENV, DNS_RESOLVER_ENV) if not os.environ.get(name)
+    ]
     if missing:
         return f"the physical-face env contract is unset: {', '.join(missing)}"
     for name in (KERNEL_ENV, INITRAMFS_ENV):
@@ -189,17 +207,22 @@ def _skip_reason() -> str | None:
     return None
 
 
-def _run_under_confinement(tmp_path: Path, *, force_memdenyw: str | None) -> subprocess.CompletedProcess[str]:
+def _run_under_confinement(workspace_root: Path, *, force_memdenyw: str | None) -> subprocess.CompletedProcess[str]:
     """systemd-run the driver under the merged confinement. ``force_memdenyw``
-    overrides exactly one property — the paired negative changes nothing else."""
+    overrides exactly one property — the paired negative changes nothing else.
+
+    The driver rides in the WORKSPACE, not in the caller's tmp: the unit's
+    ``PrivateTmp=true`` gives the transient unit a /tmp namespace of its own,
+    so a file written under pytest's tmp_path is invisible from inside the
+    unit (measured on the bed: the driver path 404'd, rc=2)."""
     props = _merged_confinement_properties()
     assert "MemoryDenyWriteExecute" in props, "the merged confinement lost the W^X property entirely"
     if force_memdenyw is not None:
         props["MemoryDenyWriteExecute"] = force_memdenyw
 
-    workspace = Path(os.environ[WORKSPACE_ENV])
+    workspace = workspace_root
     workspace.mkdir(parents=True, exist_ok=True)
-    driver = tmp_path / "driver_5399.py"
+    driver = workspace / "driver_5399.py"
     driver.write_text(_DRIVER_SOURCE, encoding="utf-8")
 
     argv = [
@@ -211,6 +234,7 @@ def _run_under_confinement(tmp_path: Path, *, force_memdenyw: str | None) -> sub
         f"--setenv={KERNEL_ENV}={os.environ[KERNEL_ENV]}",
         f"--setenv={INITRAMFS_ENV}={os.environ[INITRAMFS_ENV]}",
         f"--setenv={WORKSPACE_ENV}={workspace}",
+        f"--setenv={DNS_RESOLVER_ENV}={os.environ[DNS_RESOLVER_ENV]}",
     ]
     argv += [f"--property={name}={value}" for name, value in props.items()]
     argv += ["--", sys.executable, str(driver)]
@@ -219,28 +243,38 @@ def _run_under_confinement(tmp_path: Path, *, force_memdenyw: str | None) -> sub
 
 @pytest.mark.skipif(_skip_reason() is not None, reason=_skip_reason() or "")
 class TestRealKvmUnderTheShippedConfinement:
-    def test_the_fixed_confinement_boots_a_guest_and_completes_a_dispatch(self, tmp_path):
+    def _workspace(self) -> Path:
+        return Path(os.environ[WORKSPACE_ENV])
+
+    def test_the_fixed_confinement_boots_a_guest_and_completes_a_dispatch(self):
         """The merged unit+drop-in face: qemu survives the confinement, the
         console socket exists while the guest lives, the command completes."""
-        run = _run_under_confinement(tmp_path, force_memdenyw=None)
+        run = _run_under_confinement(self._workspace(), force_memdenyw=None)
         output = (run.stdout or "") + (run.stderr or "")
         assert run.returncode == 0, f"the transient unit failed: rc={run.returncode}\n{output}"
         assert "SOCKET-OK" in output, f"the console socket was not asserted created:\n{output}"
         assert "DISPATCH-OK rc=0" in output, f"the dispatch did not complete:\n{output}"
 
-    def test_the_prefix_face_fails_with_the_defects_own_signature(self, tmp_path):
+    def test_the_prefix_face_fails_with_the_defects_own_signature(self):
         """Paired negative (root §2): the SAME confinement with only
         ``MemoryDenyWriteExecute=true`` restored — the pre-fix merged view —
         must fail the way the defect failed: create hits its deadline because
         qemu died before the console socket existed. A cell that cannot fail
         here is not the gate this file exists to be."""
-        run = _run_under_confinement(tmp_path, force_memdenyw="true")
+        run = _run_under_confinement(self._workspace(), force_memdenyw="true")
         output = (run.stdout or "") + (run.stderr or "")
         assert run.returncode == 0, f"the driver itself broke (a refusal is the expectation, not a crash):\n{output}"
         assert "CREATE-TIMEOUT MicrovmCreateTimeoutError" in output, (
             "the pre-fix face did NOT reproduce the defect signature — the "
             "positive cell may be passing for a reason this cell cannot see:\n" + output
         )
+
+
+def test_the_driver_source_compiles():
+    """The driver source is a string inside this file; a syntax error in it is
+    invisible to every cell here (the physical cells skip off a bed) and only
+    detonates on the guest. Compile it where it can be seen."""
+    compile(_DRIVER_SOURCE, "driver_5399.py", "exec")
 
 
 def test_the_merged_confinement_carries_the_fix_and_only_the_fix():
