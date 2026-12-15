@@ -1322,33 +1322,13 @@ if [ "${VENYA_EXECUTOR_STRATEGY:-microvm}" = "microvm" ]; then
     register_install_temp "$KVM_DROPIN_TMP"   # #381 class: backstop if the write aborts
     cat > "$KVM_DROPIN_TMP" <<'KVM_DROPIN'
 # Written by install-venya-executor.sh when the microVM strategy was chosen
-# (#925). The base unit's PrivateDevices=true stays; these lines map the
+# (#925). The base unit's PrivateDevices=true stays; these two lines map the
 # host's /dev/kvm into the executor's private /dev and allow the device in the
 # cgroup. The bind is OPTIONAL: a host without KVM still boots the unit, and
 # the microVM strategy's probe refuses there with guidance.
-#
-# MemoryDenyWriteExecute=no lifts the base unit's W^X denial for the daemon
-# process, on the microVM face only (#5399): qemu's startup path needs one
-# W+X mprotect, and systemd's seccomp-based denial turns it into EPERM, so
-# qemu exits before the console socket exists and create hits its deadline
-# (bisected on the dogfood exec bed: this property alone is the wall — every
-# other hardening line, seccomp groups included, is compatible with qemu).
-# Trade-off, stated in full. The property is static for the life of the unit:
-# nothing in the daemon toggles it around a guest, so from the moment this
-# drop-in is installed the daemon process runs without W^X enforcement for its
-# own address space for as long as the unit runs on the microVM face — not
-# merely while a guest is planned. The process is also the one that stages
-# customer secret bodies on host tmpfs at 0400 (MicrovmStrategy.prepare(),
-# microvm_strategy.py), and W^X is one of the mitigations that makes a
-# memory-disclosure bug in that process harder to turn into code execution.
-# So what is traded is one layer of defence in the daemon's own address space,
-# against the ability to boot a guest on this face at all. The alternative —
-# qemu in a dedicated, less-confined helper unit — keeps both, and is the
-# larger change held for a later release (R-3403).
 [Service]
 BindPaths=-/dev/kvm
 DeviceAllow=/dev/kvm rw
-MemoryDenyWriteExecute=no
 KVM_DROPIN
     # install (unlink+create, mode pinned) — a re-run over an existing drop-in
     # must not keep its stale mode (#381 class); measured: install from a
