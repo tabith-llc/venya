@@ -1108,13 +1108,8 @@ class Executor:
         Returns:
             CommandResult with filtered output.
         """
-        # #53 option 2: the typed guard is relaxed from the concrete sbx class to
-        # the widened ABC — any strategy that answers the whole execution surface
-        # is admissible; anything else is still refused here, by name.
-        if not isinstance(self.injection_strategy, InjectionStrategy):
-            raise TypeError(
-                f"an InjectionStrategy implementation is required but got: " f"{type(self.injection_strategy).__name__}"
-            )
+        if not isinstance(self.injection_strategy, SbxStrategy):
+            raise TypeError(f"SBX strategy required but got: {type(self.injection_strategy).__name__}")
 
         strategy = self.injection_strategy
         session_uuid = uuid.uuid4().hex[:12]

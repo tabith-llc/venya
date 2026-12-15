@@ -85,7 +85,6 @@ enrollment_token = "enrl_exec_toml_legacy"
         if toml_text is not None:
             config_file.write_text(toml_text)
         config = ExecutorConfig(
-            strategy="sbx",  # the boot probes are the SELECTED strategy's (cell B5); these cells are the sbx face
             server_url="https://example.com",
             executor_id="test-executor",
             bootstrap=BootstrapConfig(enrollment_token=toml_token),

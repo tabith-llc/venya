@@ -825,22 +825,10 @@ class TestReaperOrphanCleanup:
 
 class TestCreateExecutorPlumbing:
     """create_executor must wire the config's dns_resolver /
-    egress_allowlist_path / sandbox_memory_mb into the strategy it yields
-    (previously it constructed a bare SbxStrategy() and the hardcoded values
-    won).
-
-    The strategy default moved to ``microvm`` in the #53 strategy phase, so
-    these cells name ``sbx`` explicitly: they assert the SBX runtime's knobs
-    and create argv, and on this machine (no KVM group) the default microVM
-    strategy cannot be constructed through ``create_executor`` at all — its
-    ``validate()`` opens ``/dev/kvm``. The daemon hop is one runtime-agnostic
-    ``create_strategy(config.strategy, ...)`` call; pinning it through sbx pins
-    the hop, and the microVM default's yield-and-carry is pinned by the
-    strategy-phase cells (test_microvm_strategy_53.py) and the seam-widening
-    default cell."""
+    egress_allowlist_path into the SbxStrategy (previously it constructed a
+    bare SbxStrategy() and the hardcoded values won)."""
 
     def test_create_executor_plumbs_config_knobs(self, config: ExecutorConfig):
-        config.strategy = "sbx"  # the runtime these knobs are asserted on; the default moved
         config.dns_resolver = "198.51.100.53"
         config.egress_allowlist_path = "/tmp/venya-t5.txt"
 
@@ -876,7 +864,6 @@ class TestCreateExecutorPlumbing:
         won"). Asserted on the strategy create_executor BUILT, and then on the argv that strategy
         emits.
         """
-        config.strategy = "sbx"  # the runtime whose create argv is asserted below
         config.sandbox_memory_mb = 2048
         with patch("shutil.which", return_value="/usr/bin/sbx"):
             strategy = self._daemon(config).create_executor("sess-mem").injection_strategy
@@ -904,16 +891,11 @@ class TestCreateExecutorPlumbing:
         ], f"the daemon-built strategy emitted {argv!r} — the configured cap did not reach the argument"
 
     def test_create_executor_shipped_default_reaches_the_argv_too(self, config: ExecutorConfig):
-        """SECOND POSITIVE: the shipped memory default, through the daemon, in the
-        vendor's unit form.
+        """SECOND POSITIVE: the shipped default, through the daemon, in the vendor's unit form.
 
-        `config` carries no sandbox_memory_mb (the package fixture never sets it),
-        so this is the fresh-install path for the MEMORY knob: 1024 -> `--memory
-        1024m`, with no operator action in between. The strategy is named sbx
-        explicitly — the memory default is what is under test, and the default
-        STRATEGY moved to microvm (whose create path the strategy-phase cells pin).
+        `config` carries no sandbox_memory_mb (the package fixture never sets it), so this is the
+        fresh-install path: 1024 -> `--memory 1024m`, with no operator action in between.
         """
-        config.strategy = "sbx"  # the memory default is the subject; the runtime is named
         assert config.sandbox_memory_mb == SANDBOX_MEMORY_DEFAULT_MB
         with patch("shutil.which", return_value="/usr/bin/sbx"):
             strategy = self._daemon(config).create_executor("sess-def").injection_strategy
@@ -932,7 +914,6 @@ class TestCreateExecutorPlumbing:
         A hardcoded `sandbox_memory_mb=1024` in create_executor passes both positives above and
         FAILS here, because the #578 create-time refusal is the shipped contract for a nulled knob.
         """
-        config.strategy = "sbx"  # the runtime whose #578 refusal is asserted below
         config.sandbox_memory_mb = None
         with patch("shutil.which", return_value="/usr/bin/sbx"):
             strategy = self._daemon(config).create_executor("sess-null").injection_strategy

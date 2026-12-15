@@ -32,7 +32,6 @@ SPOOL_LINE = '{"event_type":"command_executed","session_id":"sess-real-7","comma
 def _config(tmp_path: Path, *, remote_url: str | None, spool_path: Path | None) -> ExecutorConfig:
     cert, key = make_cert_pair(tmp_path)
     return ExecutorConfig(
-        strategy="sbx",  # the boot probes are the SELECTED strategy's (cell B5); these cells are the sbx face
         server_url="https://test-server.local",
         executor_id="test-executor",
         relay_client_ids=["core-relay"],

@@ -186,7 +186,6 @@ class TestDaemonReclaimScope:
         identity.mkdir()
         (tmp_path / "audit").mkdir()
         config = ExecutorConfig(
-            strategy="sbx",  # the boot probes are the SELECTED strategy's (cell B5); these cells are the sbx face
             server_url="https://test-server.local",
             executor_id="test-executor",
             dns_resolver="192.0.2.53",

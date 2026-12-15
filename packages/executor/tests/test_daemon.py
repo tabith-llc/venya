@@ -227,7 +227,6 @@ def tmp_ca_dir(tmp_path: Path) -> Path:
 def config(tmp_path: Path, tmp_ca_dir: Path) -> ExecutorConfig:
     """Create an executor config pointing to the temporary CA."""
     return ExecutorConfig(
-        strategy="sbx",  # the boot probes are the SELECTED strategy's (cell B5); these cells are the sbx face
         server_url="https://example.com",
         executor_id="test-executor",
         dns_resolver="192.0.2.53",

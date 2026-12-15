@@ -909,38 +909,6 @@ entry above, where the database exists and the schema inside it does not.
 
 ---
 
-### The microVM execution strategy needs a host with KVM — in a VM that means nested virtualization, which is not enabled by default
-
-Status: known limitation in beta · Target: none — this is a host requirement, not a defect waiting
-for a fix · Tracked as: ticket 925 (the unit-side half of the requirement — the shipped executor unit hiding
-`/dev/kvm` behind `PrivateDevices` — is fixed there; the host-requirement half this entry names stays
-true after that fix and is why the entry is not deleted with it)
-
-**What the limitation is:** the microVM strategy boots every guest through KVM, so an executor host
-must be able to open `/dev/kvm`. On bare metal that is the real hardware, with hardware
-virtualization enabled in firmware — no nested-virtualization setting exists or is needed. On a
-virtual-machine executor the guest needs the hypervisor to expose virtualization to it: nested
-virtualization must be enabled on the host, and most hypervisors do not enable it by default. The
-install does not check for this — it completes either way — and the first guest execution on a host
-without it fails, with the executor's own refusal naming the three faces to check (the unit's device
-allowance, nested/hardware virtualization, and the `venya` account's `kvm` group membership).
-
-**What to do about it:** on a VM host, enable nested virtualization on the hypervisor before choosing
-the microVM strategy (the requirement is stated in [installation.md](installation.md), Requirements,
-and beside the executor row of [deployment-sizing.md](deployment-sizing.md)); on bare metal, confirm
-hardware virtualization is on in firmware. An executor that cannot reach KVM still runs the sbx
-strategy on its own terms — the two strategies are independent, and this limitation names only the
-microVM one.
-
-**What is NOT claimed here:** not that the installed unit hides the device — when the
-install chose the microVM strategy the installer writes the measured `/dev/kvm`
-allowance as a drop-in under `PrivateDevices`, and an older or hand-edited install
-may not carry it; not that a no-KVM host is refused at install time — the install
-completes and the runtime probe is where the refusal lands; not that bare metal
-needs any nested-virtualization configuration.
-
----
-
 ## Running commands
 
 ### Administrator commands that issue no request asked for a security-key ceremony

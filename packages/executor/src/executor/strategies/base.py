@@ -8,7 +8,6 @@
 
 import abc
 import logging
-import subprocess  # nosec B404 — the execution surface's return type is CompletedProcess; the ABC names it, it does not spawn
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -141,20 +140,13 @@ class InjectionResult:
 
 
 class InjectionStrategy(abc.ABC):
-    """Interface for secret injection methods AND the execution surface.
+    """Interface for secret injection methods.
 
     Each strategy is responsible for:
     - Validating platform availability (validate)
     - Preparing the secret injection (prepare)
     - Returning an InjectionResult with everything the executor needs
     - Registering cleanup functions to destroy injected secrets
-
-    The execution-surface methods (create_sandbox through remove_sandbox) are
-    the contract map of design §3: every responsibility the sbx runtime
-    answers, the seam names. #53 option 2 widens the seam so a second
-    runtime (self-managed microVM) can implement the same surface; the ABC
-    check is the widened typed guard the executor enforces — not a runtime
-    protocol lookup. SbxStrategy remains the sentinel implementation.
     """
 
     def __init__(self, secret_base_fd: int = 100) -> None:
@@ -176,35 +168,3 @@ class InjectionStrategy(abc.ABC):
     @abc.abstractmethod
     def name(self) -> str:
         """Return the unique identifier for this strategy."""
-
-    # --- The execution surface (design §3 contract map) ---
-
-    @abc.abstractmethod
-    def create_sandbox(self, sandbox_name: str, workspace: str | None = None, session_id: str | None = None) -> None:
-        """Create the isolated execution environment for one run."""
-
-    @abc.abstractmethod
-    def copy_secrets_into_sandbox(self, mounts: list[SecretMount]) -> None:
-        """Make the prepared secrets available inside the environment."""
-
-    @abc.abstractmethod
-    def write_askpass_helper(self) -> None:
-        """Write the static in-environment askpass helper, if the runtime needs one."""
-
-    @abc.abstractmethod
-    def apply_network_policy(self, sandbox_name: str) -> None:
-        """Enforce the egress allowlist for the created environment, fail-closed."""
-
-    @abc.abstractmethod
-    def execute_command(
-        self,
-        command: str,
-        env_override: dict[str, str] | None = None,
-        cwd: str | None = None,
-        argv: list[str] | None = None,
-    ) -> subprocess.CompletedProcess:
-        """Run one command inside the environment and return its completed process."""
-
-    @abc.abstractmethod
-    def remove_sandbox(self) -> int:
-        """Destroy the environment; return the runtime's removal exit code."""

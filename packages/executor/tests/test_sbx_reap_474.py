@@ -279,7 +279,6 @@ class TestBootReap:
         from executor.daemon import ExecutorDaemon
 
         config = ExecutorConfig(
-            strategy="sbx",  # the boot probes are the SELECTED strategy's (cell B5); these cells are the sbx face
             server_url="https://example.com",
             executor_id="test-executor",
             bootstrap=BootstrapConfig(),

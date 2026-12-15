@@ -13,16 +13,6 @@ at the cat > sites; the three cp unit installs become install -m 0600
 (unlink+create with the mode pinned); the bootstrap-token write gets a
 fresh inode INSIDE the CA/token guard, leaving the #380 unconditional dir
 pin untouched above it. Design: installer-mode-preservation-381-propose-20261003.md §3.
-
-Retired by the docker-sbx sweep (leg 5376, AC7, named cell by cell):
-  - ``test_p3_sandboxd_rm_write_chmod_ordering`` and
-    ``test_p4_dropin_rm_write_chmod_ordering`` — the sandboxd unit and the
-    ordering drop-in are no longer written by the installer; their rm/write/
-    chmod triples are gone with them. The #381 mode discipline SURVIVES and
-    keeps its witness in ``test_p5_unit_files_install_m_replaces_cp``: the
-    three unit files that remain are still install -m 0600, and no cp revival.
-    The sweep's migration block (retiring the units a PRE-SWEEP installer
-    wrote) is rm-only — it writes no unit, so it carries no mode to pin.
 """
 
 from pathlib import Path
@@ -35,6 +25,24 @@ def _executor() -> str:
 
 
 class TestExecutorInstallerModePreservation381:
+    def test_p3_sandboxd_rm_write_chmod_ordering(self):
+        """P3: rm before the sandboxd unit heredoc, chmod after its close."""
+        ex = _executor()
+        rm = "rm -f /etc/systemd/system/venya-sandboxd.service\n"
+        w = "cat > /etc/systemd/system/venya-sandboxd.service <<'SANDBOXD_UNIT'"
+        pin = "chmod 600 /etc/systemd/system/venya-sandboxd.service\n"
+        assert rm in ex and w in ex and pin in ex
+        assert ex.index(rm) < ex.index(w) < ex.index(pin)
+
+    def test_p4_dropin_rm_write_chmod_ordering(self):
+        """P4: rm before the ordering drop-in heredoc, chmod after its close."""
+        ex = _executor()
+        rm = "rm -f /etc/systemd/system/venya-executor.service.d/10-sandboxd.conf\n"
+        w = "cat > /etc/systemd/system/venya-executor.service.d/10-sandboxd.conf <<'DROPIN'"
+        pin = "chmod 600 /etc/systemd/system/venya-executor.service.d/10-sandboxd.conf\n"
+        assert rm in ex and w in ex and pin in ex
+        assert ex.index(rm) < ex.index(w) < ex.index(pin)
+
     def test_p5_unit_files_install_m_replaces_cp(self):
         """P5: all three unit files land via install -m 0600; no cp revival."""
         ex = _executor()

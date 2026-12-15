@@ -276,7 +276,6 @@ class TestBootGate:
 
     def _config(self, resolver: str, allowlist: Path) -> ExecutorConfig:
         return ExecutorConfig(
-            strategy="sbx",  # the boot probes are the SELECTED strategy's (cell B5); these cells are the sbx face
             server_url="https://example.invalid",
             executor_id="test-executor",
             dns_resolver=resolver,

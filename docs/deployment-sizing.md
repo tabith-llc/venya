@@ -90,7 +90,7 @@ new enrollment token. No code changes required.
 | Role | CPU / RAM | Disk | Notes |
 |------|-----------|------|-------|
 | Core server | 2 vCPU / 4–8 GB | 10 GB class | nginx + PostgreSQL + core service |
-| Executor | 2 vCPU / 5 GB | 60 GB provisioned; ~7 GB used post-install (warm template ~3.7 GB) | needs `/dev/kvm` for the microVM strategy — on a VM host that means nested virtualization enabled on the hypervisor, on bare metal hardware virtualization in firmware (see [installation.md](installation.md), Requirements); ~1.2 GB RAM floor measured on the serial path (one active sandbox); concurrent-sandbox RAM on this shape is **unmeasured beyond 2** |
+| Executor | 2 vCPU / 5 GB | 60 GB provisioned; ~7 GB used post-install (warm template ~3.7 GB) | needs `/dev/kvm`; ~1.2 GB RAM floor measured on the serial path (one active sandbox); concurrent-sandbox RAM on this shape is **unmeasured beyond 2** |
 
 Both: the OS face of that dated reading is Ubuntu 24.04; the 26.04 sizing measurement is owed. The "5–8 GB RAM" sizing figure is **headroom**, not a
 floor — the measured serial floor is ~1.2 GB per executor (OS + services + one
