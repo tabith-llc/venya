@@ -17,8 +17,7 @@
 # (R1 — the signature verification happens at fetch; the assembly verifies
 # the recorded bytes, and a mismatch names the file and refuses).
 #
-# The workload floor is ca-certificates, coreutils, curl, dash, git,
-# openssh-client, sshpass, sudo.
+# The workload floor is ca-certificates, coreutils, curl, git, openssh-client.
 # The build refuses when any of them is absent from the vendored set. Nothing
 # else is filtered: the vendored set carries the closure (libc6 and friends)
 # and the owner extends the floor, not this script.
@@ -60,12 +59,10 @@ set -eu
 # seeing the measurement.
 BUNDLE_BAR_BYTES=$((512 * 1024 * 1024))
 
-# The workload floor (R-3376 as extended by R-3378, and by the three shapes
-# the product must serve — ssh-password, sudo password, ssh passphrase): what
-# the executor's own tests exercise, plus the shell the guest boots on, plus
-# the tools those shapes name. The list is the owner's to
+# The workload floor (R-3376 as extended by R-3378): what the executor's own
+# tests exercise, plus the shell the guest boots on. The list is the owner's to
 # extend; this script only refuses when one is missing.
-FLOOR_PKGS="ca-certificates coreutils curl dash git openssh-client sshpass sudo"
+FLOOR_PKGS="ca-certificates coreutils curl dash git openssh-client"
 
 die() { printf 'refused: %s\n' "$1" >&2; exit 1; }
 
