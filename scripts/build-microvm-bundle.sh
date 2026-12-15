@@ -72,22 +72,6 @@ GUEST_INIT="$REPO_ROOT/scripts/microvm-guest-init.sh"
 
 die() { printf 'refused: %s\n' "$1" >&2; exit 1; }
 
-# The pty the guest's command shapes need (leg 5413, F-C). /dev/ptmx is a
-# device node, and this packer refuses device nodes — it zeroes their numbers —
-# so the node is made at boot by the init, beside the nodes it already makes.
-# That makes the init the artifact that carries the pty, and the init is ours:
-# so the build checks the init it is about to pack and REFUSES by name when the
-# pty wiring is absent. An image with no pty cannot serve sshpass, and sudo's
-# own sudoers carries `Defaults use_pty`, so this is not a nicety.
-verify_guest_init() {
-    local init=$1
-    [ -f "$init" ] || die "the guest init is not a file: $init"
-    grep -q '/dev/ptmx' "$init" \
-        || die "the guest init makes no /dev/ptmx — sshpass needs a pty and the closure's sudoers carries Defaults use_pty; refusing by name"
-    grep -q 'devpts' "$init" \
-        || die "the guest init mounts no devpts — the pty slaves would have nowhere to appear; refusing by name"
-}
-
 # The commands the guest needs. Busybox provides all of them; the symlinks are
 # what makes `sh`, `echo` and friends resolvable inside the guest, where PATH is
 # whatever the kernel's init handed us.
@@ -264,7 +248,6 @@ build() {
 
     cp "$GUEST_INIT" "$root/init"
     chmod 755 "$root/init"
-    verify_guest_init "$root/init"
 
     # A bundle with no agent in it is not a bundle. Refuse rather than pack an
     # image that would boot to a dead console.
@@ -481,19 +464,6 @@ selftest() {
     build "$scratch/merged-boot-2" "" "$plain_rootfs" >/dev/null 2>&1
     [ "$(sha256sum "$mdir/initramfs.cpio.gz" | cut -d' ' -f1)" = "$(sha256sum "$scratch/merged-boot-2/initramfs.cpio.gz" | cut -d' ' -f1)" ] \
         || die "selftest: two merges of one input differ — the merge is not reproducible"
-
-    # The pty wiring cell (leg 5413): the init that ships carries it, and an
-    # init without it is refused BY NAME. The paired negative is the point — a
-    # check the suite has never seen fail is a check nobody has measured.
-    verify_guest_init "$GUEST_INIT" \
-        || die "selftest: the shipping guest init does not carry the pty wiring"
-    local nopty="$scratch/init-no-pty"
-    grep -v 'ptmx\|devpts' "$GUEST_INIT" >"$nopty"
-    local pty_out pty_rc=0
-    pty_out=$( verify_guest_init "$nopty" 2>&1 >/dev/null ) || pty_rc=$?
-    [ "$pty_rc" -ne 0 ] || die "selftest: an init with no pty was accepted — the pty refusal has no teeth"
-    printf '%s' "$pty_out" | grep -q 'ptmx' \
-        || die "selftest: the pty refusal did not name the device: $pty_out"
 
     printf 'selftest: PASS\n'
 }

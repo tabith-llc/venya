@@ -27,15 +27,6 @@
 /bin/mknod -m 666 /dev/zero c 1 5 2>/dev/null || true
 /bin/mknod -m 666 /dev/urandom c 1 9 2>/dev/null || true
 
-# The guest's command shapes need a pty: sshpass drives ssh through one, and
-# the closure's own sudoers carries `Defaults use_pty`. /dev/ptmx is the clone
-# device and /dev/pts is where its slaves appear. The packed image carries no
-# device nodes by construction (the reproducible packer zeroes their numbers),
-# so both are made here, at boot, beside the nodes above.
-/bin/mknod -m 666 /dev/ptmx c 5 2 2>/dev/null || true
-/bin/mkdir -p /dev/pts 2>/dev/null || true
-/bin/mount -t devpts devpts /dev/pts 2>/dev/null || true
-
 # The agent writes secrets here at 0400 (design §3, copy_secrets_into_sandbox).
 # The directory exists before the agent starts so the agent never has to create
 # a path it will hold secret bytes in.
