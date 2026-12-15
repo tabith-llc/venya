@@ -47,7 +47,7 @@ The blessed taxonomy is `BUILTIN_SHAPES` in
 | Shape | Consumption | Example command (path canon only — `{secret_path}` = the injected file `/run/secrets/venya/<decimal-id>`) |
 |---|---|---|
 | `ssh-password` | sshpass reads the password file. Available in **balanced** and **permissive** policy; refused under **strict**, and by the empty allowlist (`STRICT_DEFAULT_COMMANDS`), not by a named pattern. Not supported in the same command as a remote `sudo -S` — see [beta-known-limitations.md](beta-known-limitations.md) | `sshpass -f {secret_path} ssh -o StrictHostKeyChecking=accept-new bot@web-server-3 uptime` |
-| `ssh-key` | key material presented to ssh from the file. **Recommended default for any key an agent consumes: generate it passphrase-protected and bind the `askpass` companion in the same call — a bare key works and is the weaker shape.** **If the key is passphrase-protected, the `askpass` secret holding that passphrase must be bound in the SAME call** — the pairing is by what you bind, not by any name convention, and a passphrase-protected key bound alone does not work; see note 1 below the table | `ssh -i {secret_path} -o StrictHostKeyChecking=accept-new bot@web-server-3 uptime` (see the operator note in architecture.md: ssh-carried commands must avoid space-bearing argument traps) |
+| `ssh-key` | key material presented to ssh from the file. **Recommended default for any key an agent consumes: generate it passphrase-protected and bind the `askpass` companion in the same call — a bare key works and is the weaker shape.** **If the key is passphrase-protected, the `askpass` secret holding that passphrase must be bound in the SAME call** — the pairing is by what you bind, not by any name convention, and a passphrase-protected key bound alone does not work; see note 1 below the table, and the two-ways walkthrough beneath it | `ssh -i {secret_path} -o StrictHostKeyChecking=accept-new bot@web-server-3 uptime` (see the operator note in architecture.md: ssh-carried commands must avoid space-bearing argument traps) |
 | `http-netrc` | curl/netrc credential file | `curl -n --netrc-file {secret_path} https://api.example.com/data` |
 | `http-header-file` | header lives INSIDE the file; curl reads the config | `curl -K {secret_path} https://api.example.com/data` — the file carries the `header = …` line |
 | `mysql-defaults` | client option file | `mysql --defaults-file={secret_path} -e "status"` |
@@ -94,6 +94,58 @@ fault.
    in the clear, so `-l` prints a fingerprint that is byte-identical to the one the `.pub` file gives —
    and therefore matches the target's `authorized_keys` perfectly — while the key remains impossible to
    sign with. A fingerprint match proves the key is the right key, never that it is usable.
+
+### The two ways to use a passphrase-protected SSH key
+
+Both ways keep the passphrase away from the agent's context, the command text, and argv — the
+store takes values from a hidden prompt or piped stdin, byte-exact (`cli.py` store parser; a
+piped `< keyfile` preserves the trailing newline OpenSSH >= 10 requires in a private key — the
+PEM-corruption note at `commands.py:cmd_store`). What differs is **where the key lives**.
+
+**Way 1 — store only the passphrase; the key stays where it naturally sits.** Place the private
+key the traditional way — its ordinary home on whatever machine runs ssh (an operator-managed
+`~/.ssh`, or a key provisioned into the execution environment by deployment) — and store only
+the passphrase:
+
+```
+venya store deploy_key_passphrase - --roles admin user --shape askpass
+```
+
+The hidden prompt opens; pipe with `printf %s` for a byte-exact single line. Bind it in the same
+call as the command:
+
+```
+venya run --secret deploy_key_passphrase --executor-id <executor-id> -- ssh -o StrictHostKeyChecking=accept-new bot@web-server-3 uptime
+```
+
+The server wires the askpass helper for any bound secret whose stored shape is `askpass` (note 1),
+so ssh finds the key wherever it lives and the helper answers the passphrase prompt. Venya holds
+the passphrase; it never holds the key bytes.
+
+**Way 2 — store both; the key goes wherever venya runs.** Nothing is pre-placed: the key and its
+passphrase both live in the store, and both travel to the session as injected files:
+
+```
+venya store deploy_key - --roles admin user --shape ssh-key < ~/.ssh/deploy_key
+venya store deploy_key_passphrase - --roles admin user --shape askpass
+```
+
+Bind BOTH secrets in the SAME call — the pairing is by binding, not by name (note 1):
+
+```
+venya run --secret deploy_key --secret deploy_key_passphrase --executor-id <executor-id> -- ssh -i /run/secrets/venya/<decimal-id> -o StrictHostKeyChecking=accept-new bot@web-server-3 uptime
+```
+
+The key material reaches ssh as the 0400 tmpfs injection file (§1), and the helper answers the
+passphrase. Neither value appears in the command text, the audit trail, `/proc`, or the agent's
+context (§6).
+
+**Which way.** Way 2 keeps the whole credential inside venya — nothing to pre-place on a new
+host, and the only copies of the key are the session-scoped injections. Way 1 suits keys an
+organization already manages traditionally (config-managed, HSM-backed, or baked into an
+execution image); venya governs the passphrase only. Under either way the recommended default
+holds: generate keys passphrase-protected and bind the askpass companion in the same call — a
+bare key works and is the weaker shape (the `ssh-key` row above).
 
 ## 3. Custom shape recipe (works today)
 
