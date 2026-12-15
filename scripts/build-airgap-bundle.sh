@@ -193,7 +193,11 @@ GUEST_ROOTFS_PINS="$REPO_ROOT/scripts/guest-rootfs-pins.txt"
 # that file is not this leg's to edit — and the duplication is guarded, not
 # trusted: build-guest-rootfs.sh runs its own floor check during build, so a
 # list that drifts fails the build by name rather than shipping a thin rootfs.
-GUEST_FLOOR_PKGS="ca-certificates coreutils curl dash git openssh-client"
+# sshpass and sudo ride the three shapes the product must serve (ssh-password,
+# sudo password, ssh passphrase); the closure record beside this list carries
+# them and their dependencies (libssl3t64/libcrypto.so.3, libnghttp2-14) so
+# curl and ssh load.
+GUEST_FLOOR_PKGS="ca-certificates coreutils curl dash git openssh-client sshpass sudo"
 
 # The name the bytes arrive under is the URL's last segment, percent-DECODED:
 # the archive serves `libzstd1_1.5.7%2bdfsg-…` while the pins record and the
