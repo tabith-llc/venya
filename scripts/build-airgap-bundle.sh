@@ -48,11 +48,7 @@
 #
 # The guest bundle class (#53, cell B6) stages the microVM guest as one named
 # class under guest-bundle/: vmlinuz, rootfs.cpio.gz, initramfs.cpio.gz and the
-# two pins records the install side re-verifies against. The staged
-# initramfs.cpio.gz is the BOOT image (#5403): the rootfs tree overlaid onto
-# the busybox/agent/init tree and repacked as one archive by the bundle
-# builder's --rootfs, so the runtime's existing -initrd loads the distro
-# userspace with no argv change. Its userspace is a
+# two pins records the install side re-verifies against. Its userspace is a
 # BUILD-HOST fetch act, the shape classes 2/3/5 already use: the closure is
 # resolved with apt-get --print-uris against an empty status file, downloaded,
 # and every sha256 compared against the COMMITTED record
@@ -300,18 +296,14 @@ step_guest_bundle() {
 
     # (3) The two images, by the builders that own them. Each refuses its own
     # holes by name: the rootfs builder for a missing or mismatched package, the
-    # bundle builder for a rootfs with no agent in it — and, with --rootfs, for
-    # a rootfs that would replace /agent or /init, carries no loader, or carries
-    # no shell (#5403, R-3378). The initramfs built WITH --rootfs is the boot
-    # image: the rootfs overlaid, repacked as one archive.
+    # bundle builder for a rootfs with no agent in it.
     bash "$src/scripts/build-guest-rootfs.sh" build "$work/guest-rootfs" \
         --packages "$debdir" --pins "$GUEST_ROOTFS_PINS" > /dev/null \
         || die "guest bundle: the rootfs build was refused — see the refusal above"
     [ -s "$work/guest-rootfs/rootfs.cpio.gz" ] || die "guest bundle: the rootfs build produced no image"
     install -m 0644 "$work/guest-rootfs/rootfs.cpio.gz" "$out/guest-bundle/rootfs.cpio.gz"
 
-    bash "$src/scripts/build-microvm-bundle.sh" build "$work/guest-initramfs" \
-        --rootfs "$work/guest-rootfs/rootfs.cpio.gz" > /dev/null \
+    bash "$src/scripts/build-microvm-bundle.sh" build "$work/guest-initramfs" > /dev/null \
         || die "guest bundle: the initramfs build was refused — see the refusal above"
     [ -s "$work/guest-initramfs/initramfs.cpio.gz" ] || die "guest bundle: the initramfs build produced no image"
     install -m 0644 "$work/guest-initramfs/initramfs.cpio.gz" "$out/guest-bundle/initramfs.cpio.gz"
@@ -324,7 +316,7 @@ step_guest_bundle() {
     # (5) The recorded shas ride with the pieces (see write_guest_manifest above).
     write_guest_manifest "$out/guest-bundle"
 
-    info "guest bundle: vmlinuz + rootfs.cpio.gz + initramfs.cpio.gz (the boot image: the rootfs overlaid, #5403) + 2 pin records staged"
+    info "guest bundle: vmlinuz + rootfs.cpio.gz + initramfs.cpio.gz + 2 pin records staged"
 }
 
 step_qemu_slot() {

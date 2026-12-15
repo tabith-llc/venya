@@ -16,27 +16,10 @@
 # kernel must ride the bundle).
 #
 # Usage:
-#   build-microvm-bundle.sh build   <workdir> [--kernel <path>] [--rootfs <rootfs.cpio.gz>]
+#   build-microvm-bundle.sh build   <workdir> [--kernel <path>]
 #       Assemble <workdir>/initramfs.cpio.gz and print its layout. The kernel is
 #       copied beside it when given; without it the bundle is incomplete and says
-#       so rather than passing quietly. With --rootfs the assembled archive is
-#       the BOOT image (#5403): the rootfs tree is overlaid onto the
-#       busybox/agent/init tree and the result repacked as ONE cpio archive —
-#       the shape the kernel's initramfs unpacker consumes without question,
-#       and the shape the selftest can read with its own tools. The overlay
-#       adds the two links the closure itself does not carry: /lib64 ->
-#       usr/lib64, named by the dynamic binaries' PT_INTERP and provided on a
-#       full distro root by base-files (absent from this closure); and
-#       /bin/sh -> ../usr/bin/sh, because R-3378 rules the ROOTFS's shell is
-#       the guest's interpreter for both load-bearing consumers — the init's
-#       #!/bin/sh shebang (PID 1) and the agent's FLAG_EXEC_SH exec of
-#       /bin/sh — while busybox's sh stays a boot strap. The rootfs may ADD
-#       programs; it may not REPLACE /agent or /init — a rootfs carrying a
-#       top-level init or agent member is refused by name — and it must carry
-#       a loader (usr/lib64 or lib64) and a shell (usr/bin/sh or bin/sh) or
-#       the merge refuses by name: the merged image would boot to a guest
-#       whose workload cannot exec, or whose interpreter the ruling does not
-#       cover.
+#       so rather than passing quietly.
 #   build-microvm-bundle.sh measure <workdir>
 #       Print the footprint as JSON: every piece's size, the compressed bundle
 #       total, and the pass/fail against the §7.1 bar (512 MiB compressed).
@@ -44,10 +27,7 @@
 #       Build into a scratch dir and assert the layout, then assert the paired
 #       negative: a rootfs with no agent is REFUSED, not packed. It also runs the
 #       reproducibility cell (R3): two builds of one input are byte-identical, and
-#       a changed input byte moves the hash. The merge cells (#5403) drive the
-#       synthetic rootfs the selftest builds: the two replacement refusals by
-#       name, the loader refusal, the nested-path control, and the merged shape
-#       and reproducibility.
+#       a changed input byte moves the hash.
 #
 # Finite by construction: set -eu, no daemons, no network, every step a command
 # that returns.
@@ -113,109 +93,8 @@ pack_rootfs() {
     )
 }
 
-# The criterion-2 guard (#5403): the boot archive's /agent and /init are ours,
-# and the kernel unpacks concatenated members in order with later members
-# winning, so a rootfs carrying a top-level init or agent member would REPLACE
-# them. Refuse by name BEFORE any merge — a rule that only lives in a comment is
-# not a rule, and the selftest drives this with a synthetic rootfs that carries
-# each member. Nested paths (usr/bin/agent) do not replace /agent — the guard
-# names the two paths the boot path actually consumes, and the selftest's
-# control cell pins that boundary.
-refuse_replacement_members() {
-    local archive=$1 member
-    [ -s "$archive" ] || die "the rootfs archive named by --rootfs is empty or absent: $archive"
-    while IFS= read -r member; do
-        member=${member#./}
-        case "$member" in
-            init|agent)
-                die "the rootfs archive carries $member — the boot archive's /$member is ours and a later member would win the unpack; an image may add programs, not replace the agent or the init"
-                ;;
-        esac
-    done < <(gzip -dc "$archive" | cpio -t --quiet 2>/dev/null)
-}
-
-# The member listing, normalised: one member path per line, no ./ prefix.
-rootfs_member_listing() {
-    gzip -dc "$1" | cpio -t --quiet 2>/dev/null | sed 's|^\./||'
-}
-
-# The loader and interpreter wiring (#5403, R-3378). The closure's dynamic
-# binaries carry PT_INTERP /lib64/ld-linux-x86-64.so.2; on a full distro root
-# that link comes from base-files, and this closure carries no base-files — so
-# without the link the kernel cannot exec ANY dynamic binary in the image.
-# And R-3378 rules the ROOTFS's shell is the guest's interpreter for both
-# load-bearing consumers — the init's #!/bin/sh shebang (PID 1) and the agent's
-# FLAG_EXEC_SH exec of /bin/sh — while busybox's sh stays a boot strap; the
-# closure places the shell at usr/bin/sh (usrmerged, no top-level bin at all),
-# so the merge wires /bin/sh to it. Both decisions are made FROM the rootfs's
-# own member listing, never assumed: a rootfs that carries the member itself
-# is authoritative and the merge adds nothing over it; a rootfs missing the
-# loader or the shell is REFUSED by name, because the merged image would boot
-# to a guest that cannot exec its workload or cannot honour the ruling.
-#
-# The merge itself is an overlay, repacked as ONE archive: the rootfs's members
-# are extracted onto the boot tree (the refusals above are what make the
-# overlay's only forbidden collisions — /agent, /init — impossible), the links
-# are added where the rootfs carries nothing, and the tree is repacked by the
-# same reproducible packer. One cpio archive in, one out: no multi-archive
-# semantics for the unpacker or the reader to depend on.
-merge_rootfs_into_boot() {
-    local workdir=$1 rootfs=$2
-    local root="$workdir/root"
-    local listing
-
-    [ -f "$rootfs" ] || die "the rootfs named by --rootfs is not a file: $rootfs"
-    refuse_replacement_members "$rootfs"
-    listing=$(rootfs_member_listing "$rootfs")
-
-    # Overlay the rootfs onto the boot tree. The refusals above ran first, so
-    # the overlay cannot carry /agent or /init over ours; the post-checks name
-    # what the overlay must have landed. The -u is load-bearing: both trees
-    # carry epoch timestamps, and plain `cpio -i` SKIPS a same-age existing
-    # member ("newer or same age version exists") — measured: the rootfs's
-    # own bin/sh never landed over the boot strap's applet symlink. -u makes
-    # the overlay unconditional, which is what an overlay means.
-    gzip -dc "$rootfs" | ( cd "$root" && cpio -idu --quiet 2>/dev/null )
-
-    if printf '%s\n' "$listing" | grep -qxF 'lib64'; then
-        printf 'note: the rootfs carries its own lib64 member — authoritative, no link added\n' >&2
-        [ -e "$root/lib64" ] || die "the overlay did not land the rootfs's own lib64 member"
-    elif printf '%s\n' "$listing" | grep -qE '^usr/lib64(/|$)'; then
-        ln -sfn usr/lib64 "$root/lib64"
-        [ -e "$root/usr/lib64" ] || die "the rootfs names a usr/lib64 loader but the overlay did not land it"
-    else
-        die "the rootfs archive carries no loader (no lib64 and no usr/lib64 member) — the merged image's dynamic binaries name PT_INTERP /lib64/ld-linux-x86-64.so.2 and could not exec; refusing by name"
-    fi
-
-    if printf '%s\n' "$listing" | grep -qxF 'bin/sh'; then
-        printf 'note: the rootfs carries its own bin/sh member — authoritative, no link added\n' >&2
-        [ -e "$root/bin/sh" ] || die "the overlay did not land the rootfs's own bin/sh member"
-    elif printf '%s\n' "$listing" | grep -qxF 'usr/bin/sh'; then
-        # R-3378: the rootfs's shell is the guest's interpreter for PID 1's
-        # shebang and the agent's /bin/sh exec alike. Relative link inside the
-        # tree: /bin/sh -> ../usr/bin/sh. The -f replaces the boot strap's own
-        # bin/sh applet symlink — the strap stays in the image for the init's
-        # other applet calls, and the ruling names the shell consumers only;
-        # the -n keeps a symlink-to-directory from being followed.
-        mkdir -p "$root/bin"
-        ln -sfn ../usr/bin/sh "$root/bin/sh"
-        [ -e "$root/usr/bin/sh" ] || die "the rootfs names a usr/bin/sh but the overlay did not land it"
-    else
-        die "the rootfs archive carries no shell member (no bin/sh and no usr/bin/sh) — R-3378 rules the rootfs's shell is the guest's interpreter for both consumers, and this image would leave busybox's sh in place; refusing by name"
-    fi
-
-    # Ours, still ours: the guard refused a rootfs carrying either, and the
-    # re-check says so in the artifact rather than in a comment.
-    [ -x "$root/agent" ] || die "the overlay displaced the agent — it must stay ours"
-    [ -x "$root/init" ] || die "the overlay displaced the init — it must stay ours"
-
-    pack_rootfs "$root" "$workdir/initramfs.cpio.gz"
-    [ -s "$workdir/initramfs.cpio.gz" ] || die "the merged boot archive is empty"
-    printf 'merged: the boot archive carries the busybox/agent/init image overlaid with the rootfs, as one archive\n'
-}
-
 build() {
-    local workdir=$1 kernel=${2:-} rootfs=${3:-}
+    local workdir=$1 kernel=${2:-}
     local root="$workdir/root"
 
     pin_modes
@@ -255,15 +134,6 @@ build() {
 
     pack_rootfs "$root" "$workdir/initramfs.cpio.gz"
     [ -s "$workdir/initramfs.cpio.gz" ] || die "the packed initramfs is empty"
-
-    # The merge (#5403): with a rootfs named, the packed archive becomes the
-    # BOOT image — the kernel unpacks the concatenated members in order and
-    # later members win, so the rootfs's programs join the guest without this
-    # image's /agent or /init being touched (the guard below makes that a
-    # refusal, not a coincidence).
-    if [ -n "$rootfs" ]; then
-        merge_rootfs_into_boot "$workdir" "$rootfs"
-    fi
 
     if [ -n "$kernel" ]; then
         [ -f "$kernel" ] || die "the kernel named by --kernel is not a file: $kernel"
@@ -384,117 +254,7 @@ selftest() {
     [ "$third" != "$first" ] \
         || die "selftest: a changed input byte produced the same hash — the reproducibility comparison has no teeth"
 
-    # ---- The merge cells (#5403) ----
-    # The synthetic rootfs: the shapes the refusals test, plus the positive
-    # shape — a program under usr/bin, a shell link at usr/bin/sh, a loader
-    # placeholder under usr/lib64. Built by the same reproducible packer; no
-    # vendored set involved, so every cell here is host-provable.
-    local plain_rootfs
-    plain_rootfs=$(make_synthetic_rootfs "$scratch" plain)
-
-    # Positive: the merged boot archive carries BOTH halves in order — our
-    # agent before the rootfs's program — plus the two compatibility links,
-    # and the wired /bin/sh resolves inside the tree.
-    local mdir="$scratch/merged-boot" mlist
-    build "$mdir" "" "$plain_rootfs" >/dev/null 2>&1 \
-        || die "selftest: the merge of a well-formed synthetic rootfs was refused"
-    mlist=$(gzip -dc "$mdir/initramfs.cpio.gz" | cpio -t --quiet 2>/dev/null | sed 's|^\./||')
-    printf '%s\n' "$mlist" | grep -qxF 'agent' \
-        || die "selftest: the merged archive lost our agent"
-    printf '%s\n' "$mlist" | grep -qxF 'init' \
-        || die "selftest: the merged archive lost our init"
-    printf '%s\n' "$mlist" | grep -qxF 'usr/bin/fake-tool' \
-        || die "selftest: the merged archive lost the rootfs's program"
-    printf '%s\n' "$mlist" | grep -qxF 'bin/sh' \
-        || die "selftest: the merged archive has no /bin/sh wiring (R-3378)"
-    printf '%s\n' "$mlist" | grep -qxF 'lib64' \
-        || die "selftest: the merged archive has no /lib64 link"
-    # One archive out, one packer through: the merged listing keeps the
-    # packer's pinned order (the same property the ours-only cell above pins).
-    [ "$mlist" = "$(printf '%s\n' "$mlist" | LC_ALL=C sort)" ] \
-        || die "selftest: the merged archive's member order is not LC_ALL=C sorted — the repack lost the packer's pin"
-    local mprobe="$scratch/merged-probe"
-    mkdir -p "$mprobe"
-    ( cd "$mprobe" && gzip -dc "$mdir/initramfs.cpio.gz" | cpio -id --quiet 2>/dev/null )
-    [ -L "$mprobe/bin/sh" ] || die "selftest: the merged /bin/sh is not a link"
-    [ "$(readlink "$mprobe/bin/sh")" = "../usr/bin/sh" ] \
-        || die "selftest: the merged /bin/sh points at $(readlink "$mprobe/bin/sh"), want ../usr/bin/sh"
-    [ -e "$mprobe/bin/sh" ] || die "selftest: the merged /bin/sh link does not resolve inside the tree"
-    [ -L "$mprobe/lib64" ] || die "selftest: the merged /lib64 is not a link"
-    [ "$(readlink "$mprobe/lib64")" = "usr/lib64" ] \
-        || die "selftest: the merged /lib64 points at $(readlink "$mprobe/lib64"), want usr/lib64"
-    [ -f "$mprobe/usr/bin/fake-tool" ] || die "selftest: the rootfs's program did not unpack"
-
-    # The paired negatives: each refusal must fire AND name the member. A
-    # refusal that merely fails could be answering for a different hole.
-    local variant vout vrc refusal
-    for variant in with-agent with-init no-loader no-sh; do
-        vout=$(make_synthetic_rootfs "$scratch" "$variant")
-        vrc=0
-        refusal=$( build "$scratch/refuse-$variant" "" "$vout" 2>&1 >/dev/null ) || vrc=$?
-        [ "$vrc" -ne 0 ] || die "selftest: a rootfs carrying $variant was accepted — the refusal has no teeth"
-    done
-    refusal=$( { build "$scratch/refuse-named" "" "$(make_synthetic_rootfs "$scratch" with-agent)"; } 2>&1 >/dev/null ) || true
-    printf '%s' "$refusal" | grep -q 'agent' \
-        || die "selftest: the agent refusal did not name the member: $refusal"
-    refusal=$( { build "$scratch/refuse-named2" "" "$(make_synthetic_rootfs "$scratch" with-init)"; } 2>&1 >/dev/null ) || true
-    printf '%s' "$refusal" | grep -q 'init' \
-        || die "selftest: the init refusal did not name the member: $refusal"
-
-    # The control that pins the guard's boundary: a NESTED usr/bin/agent does
-    # not replace /agent, and refusing it would be a guard broader than the
-    # rule — the boot path consumes exactly /agent and /init.
-    build "$scratch/nested-ok" "" "$(make_synthetic_rootfs "$scratch" nested-agent)" >/dev/null 2>&1 \
-        || die "selftest: a rootfs with a nested usr/bin/agent was refused — the guard must name the two paths the boot path consumes, not every path carrying the word"
-
-    # The authoritative branch: a rootfs carrying its OWN top-level bin/sh
-    # takes it (the overlay lands the rootfs's member) and the merge adds no
-    # shell link over it — in the artifact, not just in the note.
-    local own_note="$scratch/own-bin-note.txt" own_probe="$scratch/own-bin-probe"
-    build "$scratch/own-bin" "" "$(make_synthetic_rootfs "$scratch" own-bin-sh)" >/dev/null 2>"$own_note" \
-        || die "selftest: a rootfs with its own bin/sh was refused"
-    grep -q 'its own bin/sh' "$own_note" \
-        || die "selftest: a rootfs with its own bin/sh did not take the authoritative branch"
-    mkdir -p "$own_probe"
-    ( cd "$own_probe" && gzip -dc "$scratch/own-bin/initramfs.cpio.gz" | cpio -id --quiet 2>/dev/null )
-    [ ! -L "$own_probe/bin/sh" ] || die "selftest: the merge overwrote the rootfs's own bin/sh with a link"
-    [ -f "$own_probe/bin/sh" ] || die "selftest: the rootfs's own bin/sh is not in the merged archive as the rootfs shipped it"
-
-    # Reproducibility of the merge: two merges of one input are byte-identical.
-    build "$scratch/merged-boot-2" "" "$plain_rootfs" >/dev/null 2>&1
-    [ "$(sha256sum "$mdir/initramfs.cpio.gz" | cut -d' ' -f1)" = "$(sha256sum "$scratch/merged-boot-2/initramfs.cpio.gz" | cut -d' ' -f1)" ] \
-        || die "selftest: two merges of one input differ — the merge is not reproducible"
-
     printf 'selftest: PASS\n'
-}
-
-# The synthetic rootfs the merge cells drive (#5403). One tree per variant:
-# plain carries the positive shapes; the rest carry exactly the member the
-# named refusal must catch (or, for the controls, the shape the guard must
-# NOT catch). Prints the packed archive's path on stdout.
-make_synthetic_rootfs() {
-    local w=$1 variant=${2:-plain}
-    local root="$w/synthetic-root-$variant"
-    local out="$w/rootfs-synthetic-$variant.cpio.gz"
-    pin_modes
-    rm -rf "$root"
-    mkdir -p "$root/usr/bin" "$root/usr/lib64"
-    printf 'synthetic-tool\n' >"$root/usr/bin/fake-tool"
-    chmod 755 "$root/usr/bin/fake-tool"
-    ln -s fake-tool "$root/usr/bin/sh"
-    : >"$root/usr/lib64/ld-linux-x86-64.so.2"
-    case "$variant" in
-        plain) ;;
-        with-agent) printf 'x\n' >"$root/agent" ;;
-        with-init) printf 'x\n' >"$root/init" ;;
-        nested-agent) printf 'x\n' >"$root/usr/bin/agent" ;;
-        no-loader) rm -rf "$root/usr/lib64" ;;
-        no-sh) rm -f "$root/usr/bin/sh" ;;
-        own-bin-sh) mkdir -p "$root/bin"; printf 'x\n' >"$root/bin/sh"; chmod 755 "$root/bin/sh" ;;
-        *) die "unknown synthetic variant: $variant" ;;
-    esac
-    pack_rootfs "$root" "$out"
-    printf '%s\n' "$out"
 }
 
 # The hollow rootfs the paired negative builds: everything the real build does
@@ -519,20 +279,15 @@ case "${1:-}" in
     build)
         shift
         workdir=${1:-}
-        [ -n "$workdir" ] || die "usage: build <workdir> [--kernel <path>] [--rootfs <rootfs.cpio.gz>]"
+        [ -n "$workdir" ] || die "usage: build <workdir> [--kernel <path>]"
         shift || true
         kernel=""
-        rootfs=""
-        while [ $# -gt 0 ]; do
-            case "$1" in
-                --kernel) kernel=${2:-}; [ -n "$kernel" ] || die "--kernel needs a path"; shift ;;
-                --rootfs) rootfs=${2:-}; [ -n "$rootfs" ] || die "--rootfs needs a path"; shift ;;
-                *) die "unknown argument: $1" ;;
-            esac
-            shift
-        done
+        if [ "${1:-}" = "--kernel" ]; then
+            kernel=${2:-}
+            [ -n "$kernel" ] || die "--kernel needs a path"
+        fi
         mkdir -p "$workdir"
-        build "$workdir" "$kernel" "$rootfs"
+        build "$workdir" "$kernel"
         ;;
     measure)
         shift
@@ -542,6 +297,6 @@ case "${1:-}" in
         selftest
         ;;
     *)
-        die "usage: build-microvm-bundle.sh {build <workdir> [--kernel <path>] [--rootfs <rootfs.cpio.gz>] | measure <workdir> | selftest}"
+        die "usage: build-microvm-bundle.sh {build <workdir> [--kernel <path>] | measure <workdir> | selftest}"
         ;;
 esac
