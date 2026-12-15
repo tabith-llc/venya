@@ -62,6 +62,7 @@ from .injector import (
     verify_fd_whitelist,
 )
 from .strategies.base import InjectionResult, InjectionStrategy
+from .strategies.microvm_strategy import MicrovmCreateTimeoutError
 from .strategies.sbx_strategy import (
     SBX_TIMEOUT,  # noqa: F401
     SbxCreateTimeoutError,
@@ -1216,6 +1217,15 @@ class Executor:
                     f"Sandbox egress policy apply timed out after {exc.timeout} seconds; "
                     "the command was not executed"
                 )
+            elif isinstance(exc, MicrovmCreateTimeoutError):
+                # #5398: the microVM runtime's create window is its own bound
+                # (MICROVM_CREATE_TIMEOUT, VENYA_MICROVM_CREATE_TIMEOUT), and its class is a
+                # SIBLING of the two above, not a descendant — so without this branch a create
+                # that never produced a console read as "Sandbox command timed out": the wrong
+                # stage for a failure that happened before any command ran, and the wrong
+                # number for the bound that fired. Same lesson as #639, second runtime.
+                logger.error("Sandbox microVM CREATE timed out after %s seconds", exc.timeout)
+                timed_out = f"Sandbox microVM create timed out after {exc.timeout} seconds"
             else:
                 logger.error("Sandbox command timed out after %s seconds", exc.timeout)
                 timed_out = f"Sandbox command timed out after {exc.timeout} seconds"
