@@ -1322,13 +1322,25 @@ if [ "${VENYA_EXECUTOR_STRATEGY:-microvm}" = "microvm" ]; then
     register_install_temp "$KVM_DROPIN_TMP"   # #381 class: backstop if the write aborts
     cat > "$KVM_DROPIN_TMP" <<'KVM_DROPIN'
 # Written by install-venya-executor.sh when the microVM strategy was chosen
-# (#925). The base unit's PrivateDevices=true stays; these two lines map the
+# (#925). The base unit's PrivateDevices=true stays; these lines map the
 # host's /dev/kvm into the executor's private /dev and allow the device in the
 # cgroup. The bind is OPTIONAL: a host without KVM still boots the unit, and
 # the microVM strategy's probe refuses there with guidance.
+#
+# MemoryDenyWriteExecute=no lifts the base unit's W^X denial for the daemon
+# process, on the microVM face only (#5399): qemu's startup path needs one
+# W+X mprotect, and systemd's seccomp-based denial turns it into EPERM, so
+# qemu exits before the console socket exists and create hits its deadline
+# (bisected on the dogfood exec bed: this property alone is the wall — every
+# other hardening line, seccomp groups included, is compatible with qemu).
+# Trade-off, stated: the daemon process loses W^X enforcement for its own
+# address space while a guest is planned. The alternative — qemu via a
+# dedicated, less-confined helper unit — is a larger change and is not what
+# ships here.
 [Service]
 BindPaths=-/dev/kvm
 DeviceAllow=/dev/kvm rw
+MemoryDenyWriteExecute=no
 KVM_DROPIN
     # install (unlink+create, mode pinned) — a re-run over an existing drop-in
     # must not keep its stale mode (#381 class); measured: install from a

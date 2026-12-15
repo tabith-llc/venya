@@ -7,9 +7,10 @@
 """refs #925 — the executor installer's /dev/kvm drop-in block, run for real.
 
 The block between its own markers in ``install-venya-executor.sh`` writes
-``venya-executor.service.d/50-microvm-kvm.conf`` (an optional BindPaths plus a
-DeviceAllow) when the strategy resolved to microVM, and removes a stale drop-in
-when it did not. This cell sources the block under bash with a fake
+``venya-executor.service.d/50-microvm-kvm.conf`` (an optional BindPaths, a
+DeviceAllow, and the ``MemoryDenyWriteExecute=no`` the microVM face needs for
+qemu — #5399) when the strategy resolved to microVM, and removes a stale
+drop-in when it did not. This cell sources the block under bash with a fake
 ``SYSTEMD_DIR`` and a fake ``info``/``register_install_temp`` — the block's own
 filesystem calls (mktemp, install, rm, rmdir) are the real ones, against a
 tmp_path, so the measured artifact is the file the installer would leave on a
@@ -85,6 +86,11 @@ class TestMicrovmFace:
         text = dropin.read_text(encoding="utf-8")
         assert "BindPaths=-/dev/kvm" in text, "the bind must be the OPTIONAL form"
         assert "DeviceAllow=/dev/kvm rw" in text, "the device-cgroup half is missing"
+        assert "MemoryDenyWriteExecute=no" in text, (
+            "the microVM face must lift the base unit's W^X denial: qemu's "
+            "startup needs one W+X mprotect and the seccomp-based denial "
+            "turns it into EPERM before the console socket exists (#5399)"
+        )
         assert "[Service]" in text, "the drop-in must open a [Service] section"
 
     def test_the_dropin_mode_is_pinned_0600(self, tmp_path):

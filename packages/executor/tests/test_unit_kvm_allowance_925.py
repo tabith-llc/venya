@@ -119,6 +119,11 @@ class TestTheInstallerCarriesTheConditionalDropIn:
         assert "DeviceAllow=/dev/kvm rw" in block, (
             "the device-cgroup half is missing — measured: the bind alone is " "refused by the cgroup (PermissionError)"
         )
+        assert "MemoryDenyWriteExecute=no" in block, (
+            "the microVM face must carry the W^X lift (#5399): the base unit's "
+            "MemoryDenyWriteExecute=true denial turns qemu's startup W+X mprotect "
+            "into EPERM, and the guest never boots"
+        )
         assert "[Service]" in block, "the drop-in must open a [Service] section"
 
     def test_a_stale_dropin_is_removed_when_the_strategy_is_not_microvm(self):
