@@ -69,6 +69,72 @@ FLOOR_PKGS="ca-certificates coreutils curl dash git openssh-client sshpass sudo"
 
 die() { printf 'refused: %s\n' "$1" >&2; exit 1; }
 
+# ---------------------------------------------------------------------------
+# Leg 5413 — the postinst effects this assembly never runs.
+#
+# The assembly extracts with `dpkg-deb -x` and runs no maintainer script, so
+# everything a postinst does is absent from the image. Two of the owner's
+# command shapes die on that: bare `sudo` is an alternatives link the sudo
+# postinst creates, and the user database is what base-passwd's postinst
+# installs from the masters the package already ships.
+#
+# THE CHOICE, AND WHY: create the artifacts and verify them, rather than run
+# the maintainer scripts. Running them means executing package maintenance code
+# inside the build — a larger trust surface than extracting files, for the same
+# two results — and these particular scripts are not runnable here anyway:
+# base-passwd's prompts on a terminal, and sudo's calls update-alternatives and
+# systemd-tmpfiles, neither of which this image carries. So nothing below
+# executes package code; it wires data the closure already ships, the way the
+# distro wires it, and then REFUSES the build when an artifact is absent. A
+# guest missing sudo, or a resolvable user, or a pty is not shipped quietly.
+#
+# The pty is the third shape and it is not a file: /dev/ptmx is a device node,
+# and this packer refuses device nodes (it zeroes their numbers), so the node is
+# made at boot by scripts/microvm-guest-init.sh and refused there by the
+# bundler's own check.
+# ---------------------------------------------------------------------------
+wire_postinst_effects() {
+    local root=$1
+
+    # sudo's bare name. The package ships /usr/bin/sudo.ws and its postinst runs
+    # update-alternatives to link /usr/bin/sudo at it; the executor invokes sudo
+    # by bare name, so the link is what the guest needs. Relative, inside the
+    # tree, and only when the package's own binary is there to point at.
+    if [ -e "$root/usr/bin/sudo.ws" ] && [ ! -e "$root/usr/bin/sudo" ]; then
+        ln -s sudo.ws "$root/usr/bin/sudo"
+        printf 'wired: /usr/bin/sudo -> sudo.ws (the alternatives link the sudo postinst creates)\n' >&2
+    fi
+
+    # The user database. base-passwd ships the masters under
+    # /usr/share/base-passwd/ and its postinst runs update-passwd, whose act on
+    # a system with no /etc/passwd is to install those masters. The masters are
+    # the distro's own base accounts — no user is added here, and the guest's
+    # identity model is unchanged: the agent still runs as root, and root is now
+    # resolvable, which is what ssh and sudo ask for.
+    if [ -f "$root/usr/share/base-passwd/passwd.master" ] && [ ! -e "$root/etc/passwd" ]; then
+        mkdir -p "$root/etc"
+        cp "$root/usr/share/base-passwd/passwd.master" "$root/etc/passwd"
+        cp "$root/usr/share/base-passwd/group.master" "$root/etc/group"
+        chmod 644 "$root/etc/passwd" "$root/etc/group"
+        printf 'wired: /etc/passwd and /etc/group from the closure base-passwd masters\n' >&2
+    fi
+}
+
+# The refusal, by name. Structural on purpose: a guest-side run would answer
+# with the BUILD host's own /etc/passwd, which is exactly the inherited input a
+# check may not take. What is checked here is the artifact; what proves the
+# artifact resolves is the guest run the report pastes.
+verify_shapes() {
+    local root=$1
+
+    [ -e "$root/usr/bin/sudo" ] || [ -e "$root/bin/sudo" ] \
+        || die "the assembled guest carries no bare sudo — the executor invokes sudo by name and the sudo postinst's alternatives link was never created"
+    [ -s "$root/etc/passwd" ] \
+        || die "the assembled guest carries no /etc/passwd — ssh and sudo cannot resolve a uid without a user database"
+    cut -d: -f3 "$root/etc/passwd" | grep -qx 0 \
+        || die "the guest's user database resolves no uid 0 — root is not resolvable in it"
+}
+
 # Every mode this script creates is pinned rather than inherited: `mkdir` and
 # `cp` mask the caller's umask into the tree, and the packed image carries each
 # member's mode, so two builds under different umasks would differ by a byte.
@@ -133,6 +199,11 @@ build() {
             *) die "floor package absent from the vendored set: $p" ;;
         esac
     done
+
+    # The postinst effects, then the refusal that makes their absence impossible
+    # to ship (leg 5413).
+    wire_postinst_effects "$root"
+    verify_shapes "$root"
 
     # Pin every timestamp to the epoch (R3): dpkg-deb -x carries the archive's
     # own mtimes, which are fixed per deb but must not vary with anything the
@@ -285,6 +356,22 @@ shell_check() {
 # cells (the workload actually executing inside the guest) need a hypervisor
 # and ride the dogfood slot; they are never simulated. See the report.
 # ---------------------------------------------------------------------------
+# The pins record for a set of debs already on disk: filename, version, sha256 —
+# the same shape the vendoring step writes. Cells that build a VARIANT set use
+# this rather than filtering the main record, because rebuilding a deb from its
+# stage dir does not reproduce the original bytes (the packer carries a time),
+# and a stale sha would make the cell fail on the hash instead of the property
+# it exists to drive.
+pins_for() {
+    local debdir=$1 out=$2 fn
+    : >"$out"
+    for f in "$debdir"/*.deb; do
+        fn=$(basename "$f")
+        printf '%s %s %s\n' "$fn" "$(dpkg-deb -f "$f" Version)" \
+            "$(sha256sum "$f" | cut -d' ' -f1)" >>"$out"
+    done
+}
+
 make_fake_deb() {
     local dir=$1 name=$2
     local stage="$dir/stage-$name"
@@ -298,6 +385,21 @@ Maintainer: Tabith test <test@tabith.invalid>
 Description: synthetic floor package for the selftest
 EOF
     echo "$name" >"$stage/marker-$name/payload"
+    # The two packages whose postinst effects the assembly now wires carry the
+    # same shapes the real ones do, so the wiring cells below drive the real
+    # code path rather than a special case (leg 5413).
+    case "$name" in
+        sudo)
+            mkdir -p "$stage/usr/bin"
+            printf 'synthetic-sudo-ws\n' >"$stage/usr/bin/sudo.ws"
+            chmod 755 "$stage/usr/bin/sudo.ws"
+            ;;
+        base-passwd)
+            mkdir -p "$stage/usr/share/base-passwd"
+            printf 'root:*:0:0:root:/root:/bin/sh\n' >"$stage/usr/share/base-passwd/passwd.master"
+            printf 'root:*:0:\n' >"$stage/usr/share/base-passwd/group.master"
+            ;;
+    esac
     dpkg-deb --build --root-owner-group "$stage" "$dir/$name.deb" >/dev/null
 }
 
@@ -308,13 +410,13 @@ selftest() {
     trap "rm -rf '$scratch'" EXIT
 
     local p
-    for p in $FLOOR_PKGS; do
+    for p in $FLOOR_PKGS base-passwd; do
         make_fake_deb "$scratch/debs" "$p"
     done
     # The pins record for the synthetic set: filename, version, sha256 — the
     # same shape the vendoring step writes from the distro's index.
     : >"$scratch/pins.txt"
-    for p in $FLOOR_PKGS; do
+    for p in $FLOOR_PKGS base-passwd; do
         printf '%s 0-%s %s\n' "$p.deb" "$p" "$(sha256sum "$scratch/debs/$p.deb" | cut -d' ' -f1)" >>"$scratch/pins.txt"
     done
 
@@ -351,13 +453,17 @@ selftest() {
     fi
 
     # Cell 4 (paired negative): an absent floor package is REFUSED, by name.
+    # The set is rebuilt from the untouched stage dirs, not copied from
+    # $scratch/debs: cell 3 tampers curl.deb in place, and a copy of a tampered
+    # deb would make this cell pass on the hash refusal instead of the floor
+    # refusal it exists to drive.
     local thin="$scratch/thin"
     mkdir -p "$thin"
     for p in $FLOOR_PKGS; do
         [ "$p" = "git" ] && continue
-        cp "$scratch/debs/$p.deb" "$thin/"
+        dpkg-deb --build --root-owner-group "$scratch/debs/stage-$p" "$thin/$p.deb" >/dev/null
     done
-    grep -v '^git\.deb ' "$scratch/pins.txt" >"$scratch/thin-pins.txt"
+    pins_for "$thin" "$scratch/thin-pins.txt"
     if ( build "$scratch/hollow" "$thin" "$scratch/thin-pins.txt" ) >/dev/null 2>&1; then
         die "selftest: a closure with no git was accepted — the floor check has no teeth"
     fi
@@ -393,6 +499,62 @@ selftest() {
         || die "selftest: a rootfs with no dynamic loader was accepted — the loader check has no teeth"
     printf '%s' "$loader_out" | grep -q 'dynamic loader' \
         || die "selftest: the loader refusal did not name the loader: $loader_out"
+
+    # Cell 9 (leg 5413, positive): the two postinst effects are wired into the
+    # packed rootfs — the alternatives link and the user database — and the
+    # database it carries resolves uid 0.
+    local wired="$scratch/wired"
+    mkdir -p "$wired"
+    ( cd "$wired" && gzip -dc "$scratch/out/rootfs.cpio.gz" | cpio -id --quiet 2>/dev/null )
+    [ -L "$wired/usr/bin/sudo" ] || die "selftest: the packed rootfs carries no bare sudo link"
+    [ "$(readlink "$wired/usr/bin/sudo")" = "sudo.ws" ] \
+        || die "selftest: the bare sudo link does not point at the package's own binary"
+    [ -e "$wired/usr/bin/sudo" ] || die "selftest: the bare sudo link does not resolve"
+    [ -s "$wired/etc/passwd" ] || die "selftest: the packed rootfs carries no user database"
+    cut -d: -f3 "$wired/etc/passwd" | grep -qx 0 \
+        || die "selftest: the wired user database resolves no uid 0"
+
+    # Cell 10 (paired negative, the sudo wiring refusal): sudo is a floor
+    # package so the closure passes the floor check, but the package carries no
+    # binary for the alternatives link to point at — the build refuses and NAMES
+    # sudo. Without this cell the wiring is a comment.
+    local hollow_sudo="$scratch/debs-nosudo-ws" sudo_stage="$scratch/stage-sudo-nows"
+    mkdir -p "$hollow_sudo" "$sudo_stage/DEBIAN" "$sudo_stage/marker-sudo"
+    cat >"$sudo_stage/DEBIAN/control" <<EOF
+Package: sudo
+Version: 0-sudo
+Architecture: all
+Maintainer: Tabith test <test@tabith.invalid>
+Description: synthetic floor package with no binary to link
+EOF
+    echo sudo >"$sudo_stage/marker-sudo/payload"
+    dpkg-deb --build --root-owner-group "$sudo_stage" "$hollow_sudo/sudo.deb" >/dev/null
+    for p in $FLOOR_PKGS base-passwd; do
+        [ "$p" = "sudo" ] && continue
+        dpkg-deb --build --root-owner-group "$scratch/debs/stage-$p" "$hollow_sudo/$p.deb" >/dev/null
+    done
+    pins_for "$hollow_sudo" "$scratch/nosudo-ws-pins.txt"
+    local sudo_out sudo_rc=0
+    sudo_out=$( build "$scratch/nosudo-ws-out" "$hollow_sudo" "$scratch/nosudo-ws-pins.txt" 2>&1 >/dev/null ) || sudo_rc=$?
+    [ "$sudo_rc" -ne 0 ] || die "selftest: a closure with no bare sudo was accepted — the sudo wiring refusal has no teeth"
+    printf '%s' "$sudo_out" | grep -q 'sudo' \
+        || die "selftest: the sudo refusal did not name it: $sudo_out"
+
+    # Cell 11 (paired negative, the user-database wiring refusal): base-passwd
+    # is not a floor package, so the closure passes the floor and reaches the
+    # wiring refusal, which names the database.
+    local hollow="$scratch/debs-hollow" wout wrc=0
+    mkdir -p "$hollow"
+    for p in $FLOOR_PKGS; do
+        dpkg-deb --build --root-owner-group "$scratch/debs/stage-$p" "$hollow/$p.deb" >/dev/null
+    done
+    pins_for "$hollow" "$scratch/hollow-pins.txt"
+    # base-passwd is not a floor package, so the closure passes the floor and
+    # reaches the wiring refusal.
+    wout=$( build "$scratch/hollow-out" "$hollow" "$scratch/hollow-pins.txt" 2>&1 >/dev/null ) || wrc=$?
+    [ "$wrc" -ne 0 ] || die "selftest: a closure with no user database was accepted — the wiring refusal has no teeth"
+    printf '%s' "$wout" | grep -q 'passwd' \
+        || die "selftest: the user-database refusal did not name it: $wout"
 
     # An incomplete bundle (no kernel, no initramfs) is measured AND marked
     # incomplete.
