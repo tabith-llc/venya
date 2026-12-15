@@ -643,12 +643,25 @@ RUNTIME_SOCKET_PATHS: tuple[str, ...] = (
 #: socket behind it grants nothing. The criterion is `-w` inside the sandbox.
 RUNTIME_EXPOSED_GROUPS: frozenset[str] = frozenset({"docker", "sudo", "wheel", "root"})
 
-#: The probe creates, execs in, and removes ONE throwaway sandbox at boot. Bound
-#: far below SBX_CREATE_TIMEOUT (240 s) — a boot must not sit on a doomed create
-#: for four minutes — and far above a warm container start. Override per host
-#: with VENYA_SBX_RT_PROBE_TIMEOUT, the same env-at-call-time idiom as
+#: The probe creates, execs in, and removes ONE throwaway sandbox at boot. The
+#: bound covers a COLD agent-template pull on the hosts where the installer's
+#: template warm never ran (a degraded install completed by hand) or failed:
+#: measured on the beta7 bed, one cold pull moved a 361.7 MB layer inside 130 s
+#: on a fast link, and a 60 s default refuses every boot on slower networks —
+#: 60 s needs >= ~48 Mbps before a customer's first sandbox can exist, and most
+#: customer links are slower than a Starlink one. The installer's own warm gives
+#: the same pull a 1800 s budget, so 900 s here is patience consistent with the
+#: installer and still finite: systemd cycles retry, and an interrupted pull
+#: keeps its downloaded layers, so a slow host converges across boots instead of
+#: hanging forever. A warm create takes seconds. The bound now sits ABOVE
+#: SBX_CREATE_TIMEOUT (240 s) on purpose: the old "far below" ordering assumed the
+#: installer's warm always ran; on a host where the warm never ran, the probe
+#: carries the cold pull and must outlast it. The ceiling follows: create and exec
+#: each take the bound, so a wedged probe costs at most twice the bound, and the
+#: unit declares no TimeoutStartSec to cut it. Override per host with
+#: VENYA_SBX_RT_PROBE_TIMEOUT, the same env-at-call-time idiom as
 #: sbx_command_timeout(), so a unit cell can inject a short bound.
-SBX_RT_PROBE_TIMEOUT = 60.0
+SBX_RT_PROBE_TIMEOUT = 900.0
 
 #: The sandbox template both create sites name, by image NAME at both sites.
 #: Passing the bare agent name lets the vendor choose the flavour, and the flavour it
@@ -693,7 +706,7 @@ class RuntimeProbe(NamedTuple):
 
 
 def rt_probe_timeout() -> float:
-    """Probe bound, read at call time (VENYA_SBX_RT_PROBE_TIMEOUT, else 60 s).
+    """Probe bound, read at call time (VENYA_SBX_RT_PROBE_TIMEOUT, else 900 s).
 
     An unusable value falls back to the default rather than disabling the guard:
     a typo in a timeout must never read as "skip the check".
@@ -1907,9 +1920,7 @@ class SbxStrategy(InjectionStrategy):
         # exactly as the serial loop did. The drained siblings' rules are keyed
         # to a sandbox the teardown is about to remove — the residue the
         # `shortcut:` note above already names.
-        with ThreadPoolExecutor(
-            max_workers=EGRESS_REGISTRATION_CONCURRENCY, thread_name_prefix="egress-reg"
-        ) as pool:
+        with ThreadPoolExecutor(max_workers=EGRESS_REGISTRATION_CONCURRENCY, thread_name_prefix="egress-reg") as pool:
             futures = [pool.submit(_register, host) for host in hosts]
             for future in futures:
                 future.result()

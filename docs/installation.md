@@ -1237,8 +1237,9 @@ only, not a security boundary.
   docker.io/docker/sandbox-templates:shell …` + `sbx rm --force`) — the same
   `-t` argument the probe and every command use — or run the
   installer's warm, then restart `venya-executor`. If the vendor's own answer says authentication, the `503`
-  entry above is the one that applies. `VENYA_SBX_RT_PROBE_TIMEOUT` raises the 60 s bound for a host that needs
-  a cold pull — raise it, do not remove the check.
+  entry above is the one that applies. `VENYA_SBX_RT_PROBE_TIMEOUT` raises the 900 s default bound for a host that
+  needs a cold pull on a slow link — raise it further if the link needs it, do
+  not remove the check.
 - `503` with `global network policy has not been initialized`: run
   `sudo -H -u venya sbx policy init deny-all` on the executor (the
   installer does this automatically since the 2026-09 fix).
