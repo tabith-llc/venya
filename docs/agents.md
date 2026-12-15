@@ -15,7 +15,13 @@ to that human.
 
 The full operating skill — credential renewal, secret consumption, remote
 sudo, the passphrase-protected-key default, the failure faces — is shipped
-at [agent-skills/venya-agent-operations.md](agent-skills/venya-agent-operations.md).
+at [.agents/skills/venya-agent-operations.md](.agents/skills/venya-agent-operations.md).
+Read it in full BEFORE your first `run_command`, not after the first
+failure: its §4 is the proven remote-sudo shape, its §5 is the
+passphrase-protected-key binding rule (the askpass companion must be bound
+in the SAME call as the key). Every fire is audited and attributed to your
+human, including the ones that fail; a fire that reading-first would have
+prevented is a failure your human eats.
 
 ## Your four tools (MCP)
 
@@ -74,6 +80,19 @@ at [agent-skills/venya-agent-operations.md](agent-skills/venya-agent-operations.
    be.
 8. Sandbox execution failures return 503 with the cause in the executor
    journal — surface the error to your human verbatim; do not loop retries.
+9. **Derive the connection tuple; never guess one.** A task's nickname for a
+   host ("ssh to <core-host>") is not a resolvable name unless allowlisted
+   (rule 5), and secret metadata can come back empty (`executor`/`purpose`/
+   `username`: N/A, no usage template) — stored state, not a tool fault, and
+   not license to guess. Derive the tuple in order: (1) the `list_secrets`
+   entry — its `id` fields are authoritative; (2) `get_audit` history — past
+   `command_executed` events using the same secret ids carry the proven
+   shape: real user, real address, real redirect pair. Two limits on (2): the
+   `command=` text is a display copy that does not record WHICH secrets were
+   bound — the binding set comes from the operations skill §5, never from
+   history — and a plain-read caller is denied the log (403), so ask your
+   human. A fired guess is not free: a wrong name burns the ~10 s egress
+   timeout and exits 255 reading like an auth failure but not being one.
 
 ## Sandbox mechanics
 

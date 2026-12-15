@@ -74,8 +74,18 @@ venya run --secret tabith_agent_ssh_key --secret tabith_agent_ssh_password \
 ```
 
 - Paths are `/run/secrets/venya/<decimal-id>` — decimal ids, never a shape name, never a hex uuid.
-- `list_secrets` gives you a ready-to-run `usage` template with the path already resolved. Copy
-  it; fill the host/user. Never build a path yourself.
+- `list_secrets` gives you a ready-to-run `usage` template with the path already resolved —
+  when the secret carries one. Metadata can come back empty (`executor: N/A`, `purpose: N/A`,
+  `username: N/A`, no usage entry): that is stored state, not a tool fault, and it is not
+  license to guess host or user. Never build a path yourself.
+- **Empty metadata: derive the tuple from audit history, then bind by rule.** `get_audit` over
+  a lookback window; find past `command_executed` events that used the same secret ids — their
+  `command=` text is the proven shape: real user, real address, real redirect pair. Two
+  cautions: the display copy does not record WHICH secrets were bound, so the binding set is
+  not readable from history — bind by §5 regardless; and a plain-read caller is denied the log
+  (403), in which case ask the human. A fired guess is not free: a nickname that is not in the
+  egress allowlist burns the ~10 s DNS/egress timeout and exits 255 with `egress_denied` —
+  a face that reads like auth failure and is not.
 - A secret VALUE in command text is stored UNMASKED — in the audit log, the spool, the session
   row, and the target's `/proc/<pid>/cmdline`. Masking covers stdout/stderr only; it does not
   cover your command text. Do not treat a redaction pass as permission to type a value.
@@ -92,9 +102,9 @@ The arm that works, unattended, with key auth:
 … ssh -i /run/secrets/venya/2 … agent@host 'sudo -S <command>' '<' /run/secrets/venya/1
 ```
 
-The decimal ids are the ones YOUR binding assigned — copy them from the `list_secrets` usage
-template; they are never names or placeholders, and a redirect target that is not a real decimal
-id can never validate.
+The decimal ids are the ones YOUR binding assigned — copy them from the `list_secrets` entry
+(the `usage` template when the secret carries one, the `id` field otherwise); they are never
+names or placeholders, and a redirect target that is not a real decimal id can never validate.
 
 - The `<` must be its OWN argv element, immediately followed by the injected path. Fusing it into
   another token — `'<file'`, `sudo -S<file` — is refused before the sandbox starts, and the
@@ -134,11 +144,14 @@ the secret files on the same create call — there is no window where the helper
 credential.
 
 **If you bind the key alone, the symptom lies.** The target answers `Permission denied
-(publickey)` and the log line reads `ssh_askpass: exec(/usr/bin/ssh-askpass): No such file or
-directory`. That is not a broken `authorized_keys`; the target is irrelevant. Check the binding
-first. Diagnostic, in the sandbox with the passphrase bound:
-`printenv SSH_ASKPASS SSH_ASKPASS_REQUIRE DISPLAY SSH_AUTH_SOCK` — `SSH_ASKPASS` unset IS the
-whole bug.
+(publickey)` — or, when the client falls through to password auth with no askpass wired, the
+full face is `Permission denied (publickey,password)` with repeated `ssh_askpass:
+exec(/usr/bin/ssh-askpass): No such file or directory` lines and exit 255 (observed live
+2026-12-15). That is not a broken `authorized_keys`; the target is irrelevant. Check the
+binding first — and read this section BEFORE the first fire: every fire is audited and
+attributed to your human, failed ones included. Diagnostic, in the sandbox with the passphrase
+bound: `printenv SSH_ASKPASS SSH_ASKPASS_REQUIRE DISPLAY SSH_AUTH_SOCK` — `SSH_ASKPASS` unset
+IS the whole bug.
 
 ## 6. An isolated config needs its CA named. Verification is never the thing you turn off.
 
