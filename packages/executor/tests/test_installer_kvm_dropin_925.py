@@ -30,6 +30,13 @@ from pathlib import Path
 
 import pytest
 
+# The unit-file parse, reused rather than re-written: it reads the
+# ``Name=value`` lines of a ``[Service]`` section and skips comment lines, so a
+# directive and a comment that happens to carry its text are not the same
+# assertion (the substring form the first cut of this cell used could not tell
+# them apart).
+from tests.test_real_kvm_microvm_confinement_5399 import _service_directives
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 INSTALLER = REPO_ROOT / "install-venya-executor.sh"
 
@@ -86,10 +93,13 @@ class TestMicrovmFace:
         text = dropin.read_text(encoding="utf-8")
         assert "BindPaths=-/dev/kvm" in text, "the bind must be the OPTIONAL form"
         assert "DeviceAllow=/dev/kvm rw" in text, "the device-cgroup half is missing"
-        assert "MemoryDenyWriteExecute=no" in text, (
+        props = _service_directives(text)
+        assert props.get("MemoryDenyWriteExecute") == "no", (
             "the microVM face must lift the base unit's W^X denial: qemu's "
             "startup needs one W+X mprotect and the seccomp-based denial "
-            "turns it into EPERM before the console socket exists (#5399)"
+            "turns it into EPERM before the console socket exists (#5399) — "
+            "the drop-in's [Service] section resolved to "
+            f"{props.get('MemoryDenyWriteExecute')!r}"
         )
         assert "[Service]" in text, "the drop-in must open a [Service] section"
 

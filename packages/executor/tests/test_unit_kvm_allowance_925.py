@@ -34,6 +34,12 @@ artifacts, assert on them, no VM touched.
 import re
 from pathlib import Path
 
+# The unit-file parse, reused rather than re-written: it reads the
+# ``Name=value`` lines of a ``[Service]`` section and skips comment lines, so
+# the assertion is about the directive the drop-in carries, not about the
+# literal appearing anywhere in the block's prose.
+from tests.test_real_kvm_microvm_confinement_5399 import _service_directives
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 UNIT = REPO_ROOT / "systemd" / "venya-executor.service"
 INSTALLER = REPO_ROOT / "install-venya-executor.sh"
@@ -119,10 +125,12 @@ class TestTheInstallerCarriesTheConditionalDropIn:
         assert "DeviceAllow=/dev/kvm rw" in block, (
             "the device-cgroup half is missing — measured: the bind alone is " "refused by the cgroup (PermissionError)"
         )
-        assert "MemoryDenyWriteExecute=no" in block, (
+        props = _service_directives(block)
+        assert props.get("MemoryDenyWriteExecute") == "no", (
             "the microVM face must carry the W^X lift (#5399): the base unit's "
             "MemoryDenyWriteExecute=true denial turns qemu's startup W+X mprotect "
-            "into EPERM, and the guest never boots"
+            "into EPERM, and the guest never boots — the drop-in's [Service] "
+            f"section resolved to {props.get('MemoryDenyWriteExecute')!r}"
         )
         assert "[Service]" in block, "the drop-in must open a [Service] section"
 
