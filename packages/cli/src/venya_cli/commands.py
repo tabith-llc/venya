@@ -28,7 +28,7 @@ from cryptography.hazmat.primitives.serialization import BestAvailableEncryption
 from .admin_cert_status import (
     _admin_cert_info,
     _canonical_serial_text,
-    _parse_admin_cert,
+    _parse_admin_cert,  # noqa: F401 — re-export: api_client.py does `from .commands import _parse_admin_cert`
 )
 from .api_client import (
     DEFAULT_SERVER_URL,
@@ -547,10 +547,12 @@ def cmd_init(client: APIClient, args: Any) -> int:
 def cmd_store(client: APIClient, args: Any) -> int:
     """Store a secret.
 
-    Value input, in precedence order: explicit positional argument; stdin
-    (positional ``-``, or omitted value with piped stdin); hidden TTY prompt
-    (omitted value with interactive stdin). The stdin/prompt paths keep the
-    value out of argv — /proc/*/cmdline and shell history are not secret
+    Value input, in precedence order: explicit positional argument; hidden TTY
+    prompt (positional ``-``, or omitted value, with interactive stdin);
+    stdin (positional ``-``, or omitted value, with piped stdin). The ``-``
+    form takes the prompt at a TTY too (ticket 926): reading an interactive
+    stdin echoes the typed secret and blocks until EOF. The stdin/prompt paths
+    keep the value out of argv — /proc/*/cmdline and shell history are not secret
     stores (ticket cli-store-stdin-help-false; same stdin-carriage discipline
     the installers use for passwords). Piped stdin is stored BYTE-EXACT —
     no trailing-newline stripping (ticket cli-store-stdin-rstrip-pem-corruption:
@@ -562,10 +564,14 @@ def cmd_store(client: APIClient, args: Any) -> int:
     """
     value = args.value
     if value is None or value == "-":
-        if value == "-" or not sys.stdin.isatty():
-            value = sys.stdin.read()
-        else:
+        if sys.stdin.isatty():
+            # Interactive terminal: the hidden prompt covers BOTH the `-` and the
+            # omitted form (ticket 926), so the help line is true for every form.
             value = getpass.getpass("Secret value (input hidden): ")
+        else:
+            # Piped stdin stays BYTE-EXACT, carriage and all — the rule the
+            # PEM-corruption ticket earned; a prompt would break it.
+            value = sys.stdin.read()
         if not value:
             print(
                 "Error: secret value required (provide as argument, pipe via stdin, or pass '-' to read stdin)",
@@ -2085,8 +2091,6 @@ def cmd_admin_cert_status(args: Any) -> int:
     return _status(args)
 
 
-
-
 # --- RF-8b: the CSR curve list the admin CA accepts, mirrored for the client side ---
 #
 # `packages/server/src/server/ca.py::ACCEPTED_CSR_CURVE_LABELS` is the authority and
@@ -3157,8 +3161,6 @@ def cmd_exec_group(client: APIClient, args: Any) -> int:
     else:
         print(f"Unknown exec command: {exec_command}", file=sys.stderr)
         return 1
-
-
 
 
 def executor_list(client: APIClient, args: Any) -> int:

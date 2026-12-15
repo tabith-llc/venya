@@ -7,7 +7,10 @@
 """Tests for the venya store command (ticket cli-store-omits-key-version-id)."""
 
 import json
+import os
+import pty
 import tempfile
+import traceback
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -294,6 +297,156 @@ class TestCmdStoreStdin:
             assert cmd_store(client, _make_args(value="plain", key_version="v1")) == 0
             assert _post_payload(mock_http)["value"] == "plain"
             fake_stdin.read.assert_not_called()
+        finally:
+            client.close()
+            config_file.unlink()
+
+
+class TestCmdStoreTtyDash926:
+    """The `-` form at a REAL terminal takes the hidden prompt (ticket 926).
+
+    At base the `-` form read stdin unconditionally, so an interactive operator
+    saw their secret echoed and a block until EOF, while the help line promised
+    a hidden prompt for both forms. The cells below drive a real pty — no
+    mocked isatty — and prove all three halves: the prompt appears, the typed
+    secret is never echoed back on the terminal, and the stored value is the
+    typed line WITHOUT a trailing newline. That last assertion is the paired
+    negative for the fall-through: a raw ``stdin.read()`` would have stored
+    ``typed-secret-926\\n`` and left terminal echo on, so it fails this cell.
+    """
+
+    SECRET = "typed-secret-926"  # pragma: allowlist secret — TEST literal, never a real credential
+    PROMPT_MARK = b"Secret value"
+
+    def _client_with_post(self):
+        client, config_file = _make_client()
+        mock_http = MagicMock()
+        mock_http.request.return_value = _make_mock_response(201, {"id": 1, "key": "mykey", "role_names": ["admin"]})
+        client._http = mock_http
+        return client, config_file, mock_http
+
+    def _drive_pty(self, tmp_path, argv_value):
+        """Run cmd_store in a forked child on a real pty; type SECRET at its prompt.
+
+        The child calls setsid() so it holds NO controlling terminal: getpass's
+        /dev/tty probe then fails deterministically and it prompts on the pty
+        slave wired to its stdin — the same shape an operator meets, without
+        depending on whether the pytest process itself has a tty.
+        Returns (master_output, result_dict) where result_dict carries the rc
+        and the value the mocked HTTP layer received.
+        """
+        import contextlib
+        import select
+        import sys
+        import time
+
+        master, slave = pty.openpty()
+        result_file = tmp_path / "result.json"
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.setsid()
+                os.dup2(slave, 0)
+                os.dup2(slave, 1)
+                os.dup2(slave, 2)
+                os.close(master)
+                os.close(slave)
+                # The child lives only to answer one prompt; the fd rebindings
+                # are deliberate leaks, closed by os._exit (SIM115 noqa: a
+                # context manager here would close the stdio the child reads).
+                sys.stdin = open(0, "r", closefd=False)  # noqa: SIM115
+                sys.stdout = open(1, "w", closefd=False)  # noqa: SIM115
+                sys.stderr = open(2, "w", closefd=False)  # noqa: SIM115
+                client, config_file, mock_http = self._client_with_post()
+                try:
+                    rc = cmd_store(client, _make_args(value=argv_value, key_version="v1"))
+                    payload = _post_payload(mock_http) if mock_http.request.call_count else {}
+                    result_file.write_text(
+                        json.dumps({"rc": rc, "value": payload.get("value"), "posts": mock_http.request.call_count})
+                    )
+                finally:
+                    config_file.unlink(missing_ok=True)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    result_file.write_text(json.dumps({"rc": -1, "error": traceback.format_exc()}))
+            finally:
+                os._exit(0)
+        os.close(slave)
+
+        def read_until(deadline_s, want=None):
+            buf = b""
+            end = time.monotonic() + deadline_s
+            while time.monotonic() < end:
+                ready, _, _ = select.select([master], [], [], 0.2)
+                if not ready:
+                    continue
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    break  # child exited and closed the slave
+                if not chunk:
+                    break
+                buf += chunk
+                if want is not None and want in buf:
+                    break
+            return buf
+
+        out = read_until(10, want=self.PROMPT_MARK)
+        assert self.PROMPT_MARK in out, f"no hidden prompt on the pty; master saw: {out!r}"
+        os.write(master, (self.SECRET + "\n").encode())
+        out += read_until(10)
+        _, status = os.waitpid(pid, 0)
+        # Drain anything the child wrote before its slave fd closed.
+        while True:
+            ready, _, _ = select.select([master], [], [], 0.2)
+            if not ready:
+                break
+            try:
+                chunk = os.read(master, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out += chunk
+        os.close(master)
+        assert result_file.exists(), f"child produced no result (exit status {status})"
+        return out, json.loads(result_file.read_text())
+
+    def test_dash_form_at_pty_prompts_hidden_and_stores(self, tmp_path):
+        """The defect half: `-` at a terminal prompts, does not echo, stores the typed line."""
+        out, result = self._drive_pty(tmp_path, argv_value="-")
+        assert result["rc"] == 0, result
+        assert result["posts"] == 1, result
+        # getpass strips the line terminator; a raw stdin.read() fall-through
+        # would have stored the newline too (the paired negative, root §2).
+        assert result["value"] == self.SECRET, result
+        # No echo: the terminal never showed the typed secret back.
+        assert self.SECRET.encode() not in out, f"the pty echoed the secret: {out!r}"
+
+    def test_omitted_form_at_pty_unchanged(self, tmp_path):
+        """The form that already worked keeps working on the same instrument."""
+        out, result = self._drive_pty(tmp_path, argv_value=None)
+        assert result["rc"] == 0, result
+        assert result["value"] == self.SECRET, result
+        assert self.SECRET.encode() not in out, f"the pty echoed the secret: {out!r}"
+
+    def test_piped_stdin_never_prompts(self, monkeypatch):
+        """Paired negative on the pipe face: `-` with piped stdin reads stdin
+        BYTE-EXACT and never reaches getpass — the prompt is the TTY-only half
+        of the ruling, and stripping or prompting here is the corruption the
+        PEM ticket retired."""
+        import io
+        import sys
+
+        def no_getpass(*a, **k):
+            raise AssertionError("getpass must not run on the piped face")
+
+        monkeypatch.setattr("getpass.getpass", no_getpass)
+        monkeypatch.setattr(sys, "stdin", io.StringIO("piped-926\n"))
+        client, config_file, mock_http = self._client_with_post()
+        try:
+            assert cmd_store(client, _make_args(value="-", key_version="v1")) == 0
+            assert _post_payload(mock_http)["value"] == "piped-926\n"
         finally:
             client.close()
             config_file.unlink()
