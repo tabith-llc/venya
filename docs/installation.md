@@ -917,8 +917,8 @@ server did not connect:
 pi mcp list
 ```
 
-You should see four tools — `run_command`, `list_executors`, `list_secrets`,
-`get_audit` — registered to pi as `mcp__venya__run_command` and so on. Then
+You should see five tools — `run_command`, `list_executors`, `list_secrets`,
+`get_audit`, `get_session_status` — registered to pi as `mcp__venya__run_command` and so on. Then
 start `pi` and use them by asking: "list the venya secrets", "run `uptime` on
 exec-3". They are model-invoked, not slash commands. `/mcp` inside a session
 shows each server's state, tool count, and the tail of stderr if it failed to
@@ -927,7 +927,7 @@ start; run `/reload` after adding or changing a server outside the session.
 Two pi-specific choices in that command:
 
 - **`--exposure direct`.** pi's own default for an MCP server is `codemode`,
-  which keeps Venya's four tools one step away from the model's direct view;
+  which keeps Venya's tools one step away from the model's direct view;
   Venya recommends `direct` so they can be called by name. The mode list,
   what each mode costs, and how to change the choice are under "Choosing
   exposure" below.
@@ -987,16 +987,16 @@ model does NOT get is the tool declarations themselves.
 The cost of a wrong choice is not a failed connection — a `codemode` server
 connects fine and lists fine. The cost is indirection: your agent has to
 search for the tool and script the call instead of simply calling it by name,
-and many won't. Venya's server offers four small, named tools, so the
+and many won't. Venya's server offers a handful of small, named tools, so the
 registration above uses `--exposure direct`. Read the state back with
 `pi mcp list`; the server line names the exposure and the scope (shape read
 from pi's CLI source at the same face — the second line is the transport, and
 your server's tool list comes from the server itself):
 
 ```text
-venya: connected, 4 tools (direct, global)
+venya: connected, 5 tools (direct, global)
   venya-mcp
-  tools: run_command, list_executors, list_secrets, get_audit
+  tools: run_command, list_executors, list_secrets, get_audit, get_session_status
 ```
 
 If that line reads `(codemode, global)` while you expected calls by name, you
