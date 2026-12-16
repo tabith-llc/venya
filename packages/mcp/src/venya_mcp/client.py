@@ -20,6 +20,7 @@ from pathlib import Path
 
 import httpx2
 
+from .agent_seat import agent_seat_marker_path, agent_seat_refusal
 from .config import RENEW_CLAUSE, MCPConfig
 
 logger = logging.getLogger("venya.mcp")
@@ -112,6 +113,17 @@ class SessionExpiredError(Exception):
     the core refused, and a session this process never held, are different faults and the
     operator reads different words for each (#706). An unreachable core is not carried here
     at all — that is a ``VenyaAPIError`` (#707).
+    """
+
+
+class AgentSeatRefusalError(Exception):
+    """This host is an agent seat and the act would present a bearer that is not the seat's
+    own credential (ticket 625).
+
+    The message is the operator-facing refusal — it names the credential file, the resolved
+    principal class, and the repair — so the class carries no state beyond that sentence.
+    It joins ``SessionExpiredError``/``VenyaAPIError`` in the tool-dispatch's known set so
+    the refusal surfaces as the tool error it is, never as an "unexpected" wrapper.
     """
 
 
@@ -370,6 +382,13 @@ class VenyaClient:
             # The remedy names the renewing verb only — a read verb is not a way back, since a
             # refused transparent refresh clears the stored token (#776, leg 1554).
             raise self._session_error()
+        # 625: on an agent-bound host the act bearer must be this seat's OWN agent credential.
+        # The marker (written by `venya agent renew` on this host) names the credential file;
+        # a presented bearer that is not that token is refused BEFORE the request rides. Inert
+        # on a host with no marker (workstation).
+        _seat_refusal = agent_seat_refusal(marker_path=agent_seat_marker_path(), presented_token=self._access_token)
+        if _seat_refusal is not None:
+            raise AgentSeatRefusalError(_seat_refusal)
         return {"Authorization": f"Bearer {self._access_token}"}
 
     def _session_error(self, *, refused: bool = False) -> SessionExpiredError:

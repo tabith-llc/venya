@@ -30,6 +30,7 @@ from .admin_cert_status import (
     _canonical_serial_text,
     _parse_admin_cert,  # noqa: F401 — re-export: api_client.py does `from .commands import _parse_admin_cert`
 )
+from .agent_seat import agent_seat_marker_path, agent_seat_refusal, write_agent_seat_marker
 from .api_client import (
     DEFAULT_SERVER_URL,
     APIClient,
@@ -1918,6 +1919,15 @@ def cmd_run(client: APIClient, args: Any) -> int:
         4. Execute command via executor daemon API
         5. Display filtered output
     """
+    # 625: on an agent-bound host the act bearer must be this seat's OWN agent credential.
+    # The marker (written by `venya agent renew`) names the credential file; a presented
+    # bearer that is not that token is refused BEFORE the request rides, so a human session
+    # bearer can never ride an agent act again. Inert on a host with no marker (workstation).
+    _seat_refusal = agent_seat_refusal(marker_path=agent_seat_marker_path(), presented_token=client.config.access_token)
+    if _seat_refusal is not None:
+        print(f"Error: {_seat_refusal}", file=sys.stderr)
+        return 1
+
     command_args = getattr(args, "command_args", None)
     # argparse REMAINDER captures a leading `--` separator literally (verified
     # on CPython 3.14): strip exactly one so `venya run -- cmd...` sends
@@ -6524,6 +6534,22 @@ def cmd_agent_renew(client: APIClient, args: Any) -> int:
     with os.fdopen(fd, "w") as fh:
         fh.write(cred["token"] + "\n")
     os.chmod(cred_path, 0o600)
+
+    # 625: the renewed token has landed HERE, so this host provably holds its own
+    # credential — record the agent seat beside the platform config. The marker carries no
+    # secret (agent id, credential path, timestamp) and is what every act path on this host
+    # checks against. A failure to write it never fails the renewal: the credential is the
+    # operator's, and the marker is this product's local enforcement record — say so plainly
+    # rather than swallow it.
+    try:
+        write_agent_seat_marker(agent_id=resp["agent_id"], credential_file=cred_path.resolve())
+    except OSError as e:
+        print(
+            f"Warning: the agent-seat marker could not be written ({e}); this host's act paths "
+            "will not enforce the agent credential until `venya agent renew` succeeds again "
+            "with a writable config directory.",
+            file=sys.stderr,
+        )
 
     print(f"Renewed: agent {resp['agent_id']} ({resp['agent_name']})")
     print(f"  new credential written to {cred_path} (0600) — the old token is superseded")

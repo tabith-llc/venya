@@ -214,7 +214,7 @@ class CommandPolicyPayload(BaseModel):
 #: mechanism. A racing recompute is benign: the read is idempotent and the
 #: last monotonic stamp wins.
 _POLICY_CACHE_TTL_SECONDS = 30.0
-_policy_cache: tuple[float, "CommandPolicyPayload | None"] | None = None
+_policy_cache: tuple[float, CommandPolicyPayload | None] | None = None
 
 
 def invalidate_default_command_policy_cache() -> None:
@@ -1979,9 +1979,10 @@ async def create_execution_session(
         event_type="execution_session_created",
         user_id=auth_user["user_id"],
         # #743 AC-D / bar 4: the agent's act is NAMED in the trail, separable from the
-        # grantor's. A non-agent caller stamps nothing (the columns stay NULL — the
-        # shipped shape); an agent caller stamps its class and its handle.
-        actor_type=auth_user.get("actor_type"),
+        # grantor's. An agent caller stamps its class and its handle; a human-session caller
+        # stamps 'human' (625: the trail must TELL a human act from a legacy row, so only
+        # rows written before this stamp read NULL — append-only, nothing is rewritten).
+        actor_type=auth_user.get("actor_type") or "human",
         actor_agent_id=auth_user.get("agent_id"),
         fields={
             "session_id": session.id,
@@ -2604,8 +2605,10 @@ async def execute_command_on_executor(
         event_type="command_executed",
         user_id=auth_user["user_id"],
         # #743 AC-D / bar 4: the agent's act is NAMED in the trail, separable from the
-        # grantor's (same posture as the session-created row above).
-        actor_type=auth_user.get("actor_type"),
+        # grantor's (same posture as the session-created row above: 'agent' + handle for an
+        # agent caller, 'human' for a human-session caller, NULL only for rows predating
+        # the stamp — 625).
+        actor_type=auth_user.get("actor_type") or "human",
         actor_agent_id=auth_user.get("agent_id"),
         fields={
             "session_id": session.id,
