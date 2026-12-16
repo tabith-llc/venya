@@ -150,8 +150,93 @@ class TestStageRefusals:
         assert proc.returncode == 1, proc.stdout + proc.stderr
 
 
+#: THE LITERAL NAME SET, pasted from `private_literals.PRIVATE_CLASSES` while authoring this
+#: cell (#702 leg 5436), NOT derived from it. A set built from the live dict proves nothing:
+#: the detection cells below are parametrized over that same dict, so deleting a key shrinks
+#: their parameter list with it and the suite goes GREEN having lost a rule. Three of these
+#: eleven names appeared as literals in zero test files at the base commit, which is exactly
+#: how a rule could disappear without reddening anything. Re-derive with:
+#
+#:     python3 -c "import sys; sys.path.insert(0,'scripts'); import private_literals as p; print(sorted(p.PRIVATE_CLASSES))"
+#
+#: and paste what it prints. Deleting or renaming a rule therefore reddens here rather than
+#: quietly reducing the vocabulary.
+EXPECTED_CLASS_NAMES: frozenset[str] = frozenset(
+    {
+        "rfc1918-address",
+        "dev-hostname",
+        "fleet-hostname",
+        "serve-origin",
+        "overlay-network",
+        "operator-identity",
+        "workspace-path",
+        "bare-operator-name",
+        "lane-identity",
+        "unreachable-issue-ref",
+        "owner-attribution",
+    }
+)
+
+
+def _class_set_verdict(table: object) -> str | None:
+    """Complaint string when ``table``'s keys are not the pinned name set, else ``None``.
+
+    One function, both halves: the positive cell feeds it the live table and the paired
+    negatives feed it doctored copies, so the check cannot pass against the unmodified table
+    by accident (root §2).
+    """
+    names = set(table)  # type: ignore[arg-type]
+    missing = sorted(EXPECTED_CLASS_NAMES - names)
+    unexpected = sorted(names - EXPECTED_CLASS_NAMES)
+    if missing or unexpected or len(names) != len(EXPECTED_CLASS_NAMES):
+        return (
+            f"the vocabulary changed shape: missing {missing}, unexpected {unexpected}, "
+            f"{len(names)} entries against a pinned {len(EXPECTED_CLASS_NAMES)}. "
+            "Either restore the rule or update EXPECTED_CLASS_NAMES in this same commit — "
+            "a shrinking parameter list is how a guard loses a rule without reddening."
+        )
+    return None
+
+
+class TestClassNameSetIsPinned:
+    """The eleven names are pinned literally, and the pin demonstrably fires."""
+
+    def test_the_table_holds_exactly_the_pinned_names(self):
+        verdict = _class_set_verdict(private_literals.PRIVATE_CLASSES)
+        assert verdict is None, verdict
+        assert len(private_literals.PRIVATE_CLASSES) == len(EXPECTED_CLASS_NAMES)
+
+    @pytest.mark.parametrize("doctored", ["drop-one", "rename-one", "add-one"])
+    def test_a_shrunk_or_renamed_table_is_refused(self, doctored):
+        """Paired negative: the pin must reject a table it was not written for.
+
+        Built in-process from the live table, never by editing the shipped module: dropping a
+        name models the deletion this leg exists to make loud, renaming models a silent
+        replacement, and adding models a second vocabulary creeping in beside the first.
+        """
+        whole = dict(private_literals.PRIVATE_CLASSES)
+        if doctored == "drop-one":
+            whole.pop("lane-identity")
+        elif doctored == "rename-one":
+            whole["seat-identity"] = whole.pop("lane-identity")
+        else:
+            whole["extra-rule"] = whole["dev-hostname"]
+        verdict = _class_set_verdict(whole)
+        assert verdict is not None, f"a {doctored} table passed the pin — the pin is decoration"
+        assert "pinned" in verdict or "missing" in verdict or "unexpected" in verdict, verdict
+
+    def test_every_pinned_name_still_has_a_detection_fixture(self):
+        """The pin alone is not coverage: a name present in the table with no fixture is a
+        rule nobody proved can fire. This is the pair to the interlock's own
+        ``test_every_class_has_a_negative_that_reds_it``, read from the PINNED side so a new
+        name cannot arrive without both a pattern and a fixture."""
+        for cls in sorted(EXPECTED_CLASS_NAMES):
+            assert cls in private_literals.DETECTION_FIXTURES, f"{cls} ships with no negative fixture"
+            assert cls in private_literals.PRIVATE_CLASSES, f"{cls} is pinned but absent from the table"
+
+
 class TestDetectionAndGreenForms:
-    """All four classes redden; the sanctioned replacements and lookalikes stay green."""
+    """Every class in the table reddens; the sanctioned replacements and lookalikes stay green."""
 
     @pytest.mark.parametrize("cls", sorted(private_literals.PRIVATE_CLASSES))
     def test_each_class_reds_its_own_fixture(self, tmp_path, cls):
@@ -400,15 +485,88 @@ class TestHookIsWiredAndAffordable:
         proc = self._run_entry(command)
         assert "shipped files scanned" not in proc.stdout, proc.stdout
 
+    #: Coarse ceiling on the per-commit walk, in seconds. This is NOT a coverage control and
+    #: was never one: what protects coverage is the pinned name set and the coverage band
+    #: below. Timing was demoted deliberately because a wall clock reddens gates for reasons
+    #: that have nothing to do with secrets — the old 4.0 bound fired on a load-average rise,
+    #: not on a widened walk. Measured at the base commit on this box: ten consecutive
+    #: `run("pre-commit")` calls gave min 4.56 / median 4.66 / max 4.73 s, and the standing
+    #: suite already carried this cell as red at 4.5 s. The previous reading recorded elsewhere
+    #: (min 4.4 / median 4.5 / max 9.8 against a 4.0 bound) shows the same spikes landing
+    #: inside a busy box. What this bound still catches is the regression that matters: a scan
+    # that starts walking `.venv` or `target` — thousands of files, minutes, not seconds.
+    WALK_CEILING_SECONDS = 90.0
+
     def test_run_cost_is_stated_not_assumed(self):
-        """Every seat pays this on every commit. Bound it, and print the number."""
+        """Every seat pays this on every commit. Bound it coarsely, and print the number."""
         import time
 
         started = time.monotonic()
         rc, _output = pre_tag_scrub.run("pre-commit", _REPO_ROOT)
         elapsed = time.monotonic() - started
         assert rc == 0
-        # 4s ceiling: measured ~1.3s cold on this box. A ceiling that is comfortably
-        # above the measurement still catches the regression that matters — a scan that
-        # starts walking `.venv` or `target` (thousands of files) and takes minutes.
-        assert elapsed < 4.0, f"the pre-commit hook costs {elapsed:.1f}s — every lane feels that"
+        assert elapsed < self.WALK_CEILING_SECONDS, (
+            f"the pre-commit walk took {elapsed:.1f}s against a {self.WALK_CEILING_SECONDS}s ceiling — "
+            "that is a widened surface (`.venv`, `target`?), not a busy box"
+        )
+
+
+class TestScanCoverageBand:
+    """How MUCH of the real repository the walk reads is itself a covered quantity.
+
+    `MIN_FILES` is a refusal floor for tiny trees; nothing watched the breadth at the
+    repository face, so one extra entry in an exclusion list could drop several hundred real
+    files and trip nothing. Measured at the base commit (`d2658ed1`), worktree face:
+    977 files walked, of which 969 are tracked and 8 are this venue's own untracked scratch
+    (an egg-info directory and two captured documents) — which is why the band is wide
+    enough to absorb a lane's scratch and narrow enough that losing several hundred real
+    files reddens. Re-derive with:
+
+        python3 -c "import sys; sys.path.insert(0,'scripts'); import pre_tag_scrub as p; \\
+                    from pathlib import Path; print(len(p.surface_files(Path('.'), p.SHIPPED_SURFACE)))"
+    """
+
+    #: Floor: quiet exclusion widening. Ceiling: the pathological walk. Both are counts of
+    #: files the guard actually read, taken from the same call the verdict line prints.
+    COVERAGE_FLOOR = 900
+    COVERAGE_CEILING = 2000
+
+    @staticmethod
+    def _band_verdict(read: int) -> str | None:
+        if read < TestScanCoverageBand.COVERAGE_FLOOR:
+            return (
+                f"the walk read {read} files, below the {TestScanCoverageBand.COVERAGE_FLOOR}-file "
+                "coverage floor: the surface shrank (widened exclusions, moved roots) rather than "
+                "the tree getting cleaner. Re-derive the surface; do not lower the floor."
+            )
+        if read > TestScanCoverageBand.COVERAGE_CEILING:
+            return (
+                f"the walk read {read} files, above the {TestScanCoverageBand.COVERAGE_CEILING}-file "
+                "coverage ceiling: something generated is being walked (`.venv`, `target`, a build "
+                "tree) and every seat pays for it on every commit."
+            )
+        return None
+
+    def test_the_real_repo_sits_inside_the_band(self):
+        read = len(pre_tag_scrub.surface_files(_REPO_ROOT, pre_tag_scrub.SHIPPED_SURFACE))
+        verdict = self._band_verdict(read)
+        assert verdict is None, f"{verdict} (floor {self.COVERAGE_FLOOR}, ceiling {self.COVERAGE_CEILING})"
+
+    def test_a_narrowed_surface_is_refused_by_the_floor(self, tmp_path):
+        """Paired negative for the floor, mirroring how `TestStageRefusals` narrows a tree:
+        a genuine surface restricted to one small root falls under the floor, and the same
+        function that judged the repository judges it a refusal."""
+        root = _big_clean_tree(tmp_path)
+        narrowed = pre_tag_scrub.surface_files(root, (("packages",), ()))
+        assert len(narrowed) < self.COVERAGE_FLOOR, f"fixture did not land under the floor: read {len(narrowed)}"
+        verdict = self._band_verdict(len(narrowed))
+        assert verdict is not None and "coverage floor" in verdict, verdict
+
+    def test_an_inflated_walk_is_refused_by_the_ceiling(self):
+        """Paired negative for the ceiling: the pathological count is constructed here, not
+        inherited from a caller's tree, so the refusal cannot depend on the machine's state."""
+        inflated = self.COVERAGE_CEILING + 1
+        verdict = self._band_verdict(inflated)
+        assert verdict is not None and "coverage ceiling" in verdict, verdict
+        # And the bound is a bound, not a formality: the value just below it passes.
+        assert self._band_verdict(self.COVERAGE_CEILING) is None

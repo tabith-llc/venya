@@ -54,6 +54,13 @@ code, must be completely site-agnostic."* These classes answer it:
   ``SHIPPED_MD_ONLY`` and is grandfathered file-by-file by ``SHIPPED_REFS_BASELINE``;
   read both before widening anything.
 
+Three more live in ``PRIVATE_CLASSES`` with their boundary reasoning beside each pattern:
+``bare-operator-name`` (the local part with no ``@`` after it), ``lane-identity`` (the seat
+roster) and ``owner-attribution`` (an attribution phrased as a fiat). The table is the
+census — eleven entries — and ``test_pre_tag_scrub_702.py::TestClassNameSetIsPinned`` holds
+those eleven names literally, so removing one reddens instead of shrinking the parameter
+list of the detection cells.
+
 BOUNDARY LAW, because an unbounded word class eats ordinary prose. Each name is
 guarded on both sides: ``(?<![\\w-])`` so a longer word does not CONTAIN it, and
 ``(?![\\w])`` — NOT ``(?![\\w-])`` — so the shipped relay CN shape ``<host>-relay``
@@ -477,7 +484,7 @@ ARTIFACT_STAGES: frozenset[str] = frozenset({"pre-tag", "scan", "bundle"})
 
 
 def classes_for(stage: str) -> dict[str, re.Pattern[str]]:
-    """The classes ``stage`` judges: the whole table at an artifact face, minus the deferred two.
+    """The classes ``stage`` judges: the whole table at an artifact face, minus the deferred ones.
 
     One table, one authority, read by import from both consumers — the executable guard and the
     pytest interlock. A per-call-site list of names would be the #689 shape again: a rule
