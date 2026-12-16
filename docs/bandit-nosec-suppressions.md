@@ -16,11 +16,12 @@ so the register and the hook cannot drift apart. If a marker is ever legitimatel
 needed in a non-src file (e.g. an alembic version or a script), it must land with
 this register regenerated in the SAME commit — the drift interlock is RED until it is.
 
-**87 suppression lines across 29 files.**
+**88 suppression lines across 29 files.**
 
 | File | Source line (verbatim) |
 |------|------------------------|
 | `packages/cli/src/venya_cli/at_rest_key.py` | `return "VENYA_CA_KEY_PASSPHRASE"  # nosec B105 — env var name, not a password` | <!-- pragma: allowlist secret -->
+| `packages/cli/src/venya_cli/cli.py` | `if "=" in token or token == "--":  # nosec B105 — argparse's end-of-options separator, not a password` | <!-- pragma: allowlist secret -->
 | `packages/cli/src/venya_cli/cli.py` | `except Exception:  # noqa: S110  # nosec B110 — logging must never break the command` |
 | `packages/cli/src/venya_cli/cli.py` | `except Exception:  # noqa: S110  # nosec B110` |
 | `packages/cli/src/venya_cli/cli.py` | `except Exception:  # nosec B110 — unwritable config dir must not break the CLI` |
@@ -29,7 +30,7 @@ this register regenerated in the SAME commit — the drift interlock is RED unti
 | `packages/cli/src/venya_cli/commands.py` | `except Exception:  # nosec B110 — an unreadable config is "nothing configured"` |
 | `packages/cli/src/venya_cli/executor_key.py` | `EXECUTOR_KEY_PASSPHRASE_ENV = "VENYA_EXECUTOR_KEY_PASSPHRASE"  # nosec B105 — env var name, not a password` | <!-- pragma: allowlist secret -->
 | `packages/cli/src/venya_cli/fido2_client.py` | `except Exception:  # noqa: S110  # nosec B110 — deliberate: parse failure keeps raw status text` |
-| `packages/cli/src/venya_cli/webauthn.py` | `except Exception:  # nosec B110  # noqa: S110` |
+| `packages/cli/src/venya_cli/webauthn.py` | `except ValueError:  # nosec B110` |
 | `packages/core/alembic/versions/043_revocation_epoch_597t2.py` | `"""  # nosec B608 — DDL text; every interpolation is a module literal, no argument reaches it` |
 | `packages/core/alembic/versions/043_revocation_epoch_597t2.py` | `f"WHERE NOT EXISTS (SELECT 1 FROM {TABLE_NAME} WHERE id = {EPOCH_ROW_ID})"  # nosec B608 — seed-row INSERT built only from module literals; no argument reaches it` |
 | `packages/core/scripts/gen_bandit_suppressions.py` | `import subprocess  # nosec B404 — git ls-files provides the tracked set; fixed argv, no shell` |
@@ -51,7 +52,7 @@ this register regenerated in the SAME commit — the drift interlock is RED unti
 | `packages/executor/src/executor/strategies/sbx_strategy.py` | `import subprocess  # nosec B404 — sandbox strategy requires subprocess for sbx commands` |
 | `packages/executor/src/executor/strategies/sbx_strategy.py` | `SECRET_TMPFS_BASE = "/dev/shm/venya-secrets"  # nosec` | <!-- pragma: allowlist secret -->
 | `packages/executor/src/executor/strategies/sbx_strategy.py` | `WORKSPACE_BASE = str(Path.home() / ".venya-workspaces")  # nosec` |
-| `packages/executor/src/executor/strategies/sbx_strategy.py` | `result = subprocess.run(  # nosec` |
+| `packages/executor/src/executor/strategies/sbx_strategy.py` | `return subprocess.run(  # nosec` |
 | `packages/executor/src/executor/strategies/sbx_strategy.py` | `result = subprocess.run(  # nosec` |
 | `packages/executor/src/executor/strategies/sbx_strategy.py` | `probe = subprocess.run(  # nosec` |
 | `packages/executor/src/executor/strategies/sbx_strategy.py` | `subprocess.run(  # nosec` |
