@@ -84,6 +84,56 @@ Per-event payload content inside `fields` varies by `event_type`; the class mapp
 section 5 (its home is this document, and the emitter follows it). The `audit_gap` event's `fields`
 are named in full in section 7.
 
+### What the core adds to a row an executor forwarded (ticket 461, ruling D2/Q4)
+
+The emitter sends the ledger value verbatim and adds nothing of its own: `serialize_event_object`
+takes `fields` as handed to it (`packages/core/src/core/siem_stream.py`, `serialize_event_object`).
+A row that arrived over the executor's forwarder is nevertheless **not** the row the executor wrote,
+because the core's ingest writes provenance beside the payload. Those four names are added by the
+sink, not by any writer, and every forwarded row carries all four:
+
+| Added name | Value | Why it is there |
+|---|---|---|
+| `executor_id` | the sending executor's identity, the same value the row's `user_id` column holds | provenance: who sent this copy, and it is the key the audit GET filters on (`packages/server/src/server/routes/audit.py`, `_write_forwarded_events`) |
+| `sender_revoked` | boolean — whether the sender's serial was revoked when the batch was taken | evidence preservation: a revoked sender's rows stay in the trail, flagged rather than dropped |
+| `forwarded` | the literal `true` | marks the row as a forwarded copy rather than one the core wrote itself, so a rule can tell the two roads apart |
+| `timestamp_skewed` | boolean, **always present** — false when the supplied stamp was inside the band | the flag is the answer to "was this clock trusted?", and its presence is constant so a receiver never has to guess whether the key is missing or false |
+
+Two more arrive only when the sender's timestamp fell outside the band and was clamped to its edge:
+`client_timestamp` (the claim preserved verbatim) and `client_skew_seconds` (signed, rounded).
+An honest stamp adds neither, so nothing is invented for a well-behaved sender
+(`packages/server/src/server/routes/audit.py`, `bound_to_server_clock`, with `INGEST_MAX_TIMESTAMP_SKEW`
+and `SPOOL_ENVELOPE_KEYS` beside it: the spool line's own `event_type` and `timestamp` are not
+copied into `fields`, because a payload restating its own envelope is a second event nested inside
+the first, and the column is the clock-bounded answer).
+
+Re-derive the whole set without reading this table — call the shipped writer and print the keys:
+
+```
+.venv/bin/python - <<'PY'
+import json, sys
+from datetime import UTC, datetime
+sys.path[:0] = ["packages/server/src", "packages/core/src"]
+from server.routes import audit as r
+
+class Cap:
+    def __init__(self): self.rows = []
+    def add(self, o): self.rows.append(o)
+
+line = {"event_type": "command_executed", "session_id": "s-1",
+        "timestamp": datetime.now(UTC).isoformat(), "command": "uptime"}
+cap = Cap()
+r._write_forwarded_events(cap, "exec-1", False, [(line["event_type"], datetime.now(UTC), line, {})])
+body = cap.rows[0].fields
+print(sorted(json.loads(body) if isinstance(body, str) else body))
+PY
+```
+
+which prints `['command', 'executor_id', 'forwarded', 'sender_revoked', 'session_id',
+'timestamp_skewed']` — the payload the writer sent, plus those four. Section 5's per-type disclosure
+reasons describe what a **writer** chose to put in `fields`; this subsection describes what the
+collector receives on top of it, and the two together are the whole row.
+
 ## 4. Id carriage and duplicates
 
 - The correlation key is **the core ledger primary key** (`R-2942`), the `id` column above, minted at
@@ -229,7 +279,7 @@ address (`R-2963`'s pinned pair).
 | `recovery_code_reissue_denied` | `security` | a recovery-code reissue refused: actor id and reason |
 | `relay_refused` | `security` | a relay dial-out refused: `peer_host`, `peer_port` and the reason — the peer address rides the origin-attribution class (`R-3027`) |
 | `secret_value_disclosed` | `security` | a secret value was read: key name, endpoint and session id |
-| `stage2_filter_failed` | `security` | a command ran with Stage-1 masking only because the Stage-2 masker could not complete (ticket 919): the row says WHICH runs were filtered by which instrument, and carries `error_class` — the exception's class NAME — and nothing else. No message, no arguments, no response body: an exception raised by a bad Stage-2 reply can echo raw output material, so the writer emits the class and the trail keeps the fact that a run went unfiltered (leg 5435) |
+| `stage2_filter_failed` | `security` | a command ran with Stage-1 masking only because the Stage-2 masker could not complete (ticket 919): the row says WHICH runs were filtered by which instrument, and carries `error_class` — the exception's class NAME — and nothing else. No message, no arguments, no response body: an exception raised by a bad Stage-2 reply can echo raw output material, so the writer emits the class and the trail keeps the fact that a run went unfiltered (leg 5435). What a collector additionally receives on this row — the provenance family the core's ingest adds to every forwarded row — is named in section 3, and is not emitted by this writer |
 | `token_revocation_failed` | `security` | a revocation that did not take: session id and the secret ids left live |
 | `unmask_disclosure_refused` | `security` | an unmask request refused before any value left the server: actor id, key NAME, endpoint, session id and which elevation arm refused it — never the value, never the token, never a digest of either (ticket 602) |
 
