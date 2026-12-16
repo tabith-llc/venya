@@ -1229,6 +1229,27 @@ class APIClient:
             headers["Authorization"] = f"Bearer {token}"
         if extra:
             headers.update(extra)
+        # 625: the pin lives at TOKEN SELECTION — this is the one place the CLI family
+        # builds its Authorization header, so refusing here covers every authenticated
+        # call on an agent-bound host (act rows, fail-honest relay rows, secrets reads,
+        # executor listing, admin routes, elevation) in one stroke. The EFFECTIVE bearer
+        # is what counts: an explicit extra_headers Authorization wins (the renew ceremony
+        # presents the agent credential that way and positively resolves), else the config
+        # token. Inert on a host with no agent-seat marker. Function-level import: the
+        # agent_seat module resolves default_config_dir from this module at import time,
+        # so a module-level import here would be circular.
+        from .agent_seat import agent_seat_marker_path, agent_seat_refusal
+
+        effective = token
+        if extra and extra.get("Authorization"):
+            effective = extra["Authorization"].removeprefix("Bearer ").strip() or None
+        _refusal = agent_seat_refusal(
+            marker_path=agent_seat_marker_path(),
+            presented_token=effective,
+            server_url=self.config.server_url,
+        )
+        if _refusal is not None:
+            raise APIClientError(_refusal)
         return headers
 
     def _request(

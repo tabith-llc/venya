@@ -16,24 +16,39 @@ module adds the local half of the fix:
   both facts at once — the agent's registry id (from the renew response) and the credential
   file the renewed token lands in — so it records an ``agent-seat.json`` marker beside the
   platform config. The marker carries no secret: an agent id, a path, a timestamp.
-* Every act path then checks the marker: while it exists, the bearer the act presents MUST
-  be the token held in the named credential file. Anything else — a human session bearer, a
-  foreign credential, no token — is refused BEFORE the request rides, naming the credential
-  file, the resolved principal class, and the repair.
+* Every authenticated call on the host then checks the marker — the pin lives at TOKEN
+  SELECTION (the one place each client family builds its ``Authorization`` header), so one
+  check covers the act rows, the fail-honest relay rows, secrets reads, executor listing,
+  admin routes, and the elevation ceremony in one stroke: while the marker exists, the
+  bearer a call presents MUST be the token held in the named credential file. Anything
+  else — a human session bearer, a foreign credential, no token — is refused BEFORE the
+  request rides, naming the credential file, the resolved principal class, and a
+  paste-clean repair.
+
+Named exemptions: the pre-redeem bootstrap (no marker exists yet, so the check is inert)
+and the ceremony verbs (``mint``/``redeem`` run on the operator's box, which holds no
+marker). ``renew`` on an agent host presents the credential itself through an explicit
+bearer header, which positively resolves and passes.
 
 The check is deliberately local: no server round trip, and no decode of the opaque bearer.
 The marker names the seat's own credential; a presented token that is not that token is not
 this seat's act, whatever class it happens to belong to. On a host with no marker (a
-workstation) every act path is inert and behaves exactly as before.
+workstation) every call is inert and behaves exactly as before.
 
 A marker that exists but cannot be read is a REFUSAL, not an inert absence: an agent seat
 acts only under its own credential, and a damaged marker cannot answer that question. The
-repair it names is the one command that rewrites the marker.
+repair it names is the one command that rewrites the marker. Fail-closed by design — there
+is no "unknown, proceed" path.
 
 Honest limit (stated in the ticket as well): client-side enforcement binds honest carriers,
 not a determined hostile host with root on the box — such a host can delete the marker or
 swap the file. Closing that is the companion's server-side proof-of-possession, at the
 doors that already call ``_c1_agent_admission``.
+
+The 624 interaction, in one line: the renew auth-prep gate still demands SOME bearer in the
+config, and the documented posture satisfies that gate with the agent credential itself — a
+future carrier must not re-introduce a human bearer to chase it, because that reopens this
+ticket's class.
 """
 
 from __future__ import annotations
@@ -85,13 +100,14 @@ def _load_marker(marker_path: Path) -> tuple[dict | None, str | None]:
     return loaded, None
 
 
-def agent_seat_refusal(*, marker_path: Path, presented_token: str | None) -> str | None:
-    """The 625 check, as one pure function both client families call.
+def agent_seat_refusal(*, marker_path: Path, presented_token: str | None, server_url: str | None = None) -> str | None:
+    """The 625 check, as one pure function both client families call at token selection.
 
-    Returns ``None`` when the act may proceed — no marker on this host (the workstation
+    Returns ``None`` when the call may proceed — no marker on this host (the workstation
     case, inert), or the presented token IS this seat's agent credential. Returns the
-    refusal sentence (naming the credential file, the resolved principal class, and the
-    repair) when the host is an agent seat and the act would present anything else.
+    refusal sentence (naming the credential file, the resolved principal class, and a
+    paste-clean ``VENYA_CONFIG=`` repair line) when the host is an agent seat and the call
+    would present anything else.
     """
     marker, damage = _load_marker(marker_path)
     if damage is not None:
@@ -114,13 +130,25 @@ def agent_seat_refusal(*, marker_path: Path, presented_token: str | None) -> str
             "file or re-run `venya agent renew --credential <file>`."
         )
     if cred_token and presented_token is not None and presented_token.strip() == cred_token:
-        return None  # The act presents this seat's own agent credential. Proceed.
+        return None  # The call presents this seat's own agent credential. Proceed.
+    # The refusal names the three things the operator needs (third-reviewer #6): the credential
+    # file, the resolved principal class, and ONE paste-clean line — the carriers are
+    # scripts, so the repair is an env assignment they prepend, not prose they parse.
+    suggested = cred_file.with_name(cred_file.stem + "-config.json")
+    head = (
+        "this call carries no bearer"
+        if not (presented_token and presented_token.strip())
+        else f"the bearer this call would present is not the agent credential named there ({cred_file})"
+    )
+    url_clause = (
+        f' holding "server_url": {server_url!r} and "access_token": the token in {cred_file}'
+        if server_url
+        else f' holding this core\'s "server_url" and "access_token": the token in {cred_file}'
+    )
     return (
-        f"this host is an agent seat (marker {marker_path}); the bearer this act would "
-        f"present is not the agent credential named there ({cred_file}). Resolved principal "
-        "class: NOT-AGENT — a human session bearer or a foreign credential would ride the act "
-        "unattributed to this seat (ticket 625: act authority rode a human bearer). Repair: "
-        f"make the agent credential the act bearer — put the token held in {cred_file} into "
-        "the config's access_token (or point VENYA_CONFIG at a config that holds it); the "
-        f"credential is kept alive by `venya agent renew --credential {cred_file}`."
+        f"this host is an agent seat (marker {marker_path}); {head}. Resolved principal "
+        "class: NOT-AGENT (ticket 625: act authority rode a human bearer and the trail "
+        "recorded the act as a human act). Repair: write "
+        f"{suggested} as a JSON config{url_clause}, then prefix the act command with the "
+        f"paste-clean line: VENYA_CONFIG={suggested}"
     )

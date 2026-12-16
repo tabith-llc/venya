@@ -4,19 +4,23 @@
 # Change Date listed there, the work is available under MPL 2.0.
 # SPDX-License-Identifier: BUSL-1.1
 
-"""Ticket 625 — the CLI act path refuses a bearer that is not this host's agent credential.
+"""Ticket 625 — the CLI pins act authority at TOKEN SELECTION: every authenticated call
+on an agent-bound host must present this seat's own agent credential.
 
-The defect: act authority was "whatever ``access_token`` sits in the config", so an agent
-host carrying a human session bearer rode the owner's authority and the trail recorded a
-human act. The fix is local and additive: ``venya agent renew`` on an agent host writes an
-``agent-seat.json`` marker naming the credential file, and every act path checks that the
-presented bearer IS the token in that file. Refusal happens BEFORE the request rides.
+The pin lives in ``APIClient._get_headers`` — the one place the CLI family builds its
+``Authorization`` header — so one check covers the act rows, the fail-honest relay rows,
+secrets reads, executor listing, admin routes, and the elevation ceremony (third-reviewer #1). The
+cells run here at that seam, with a REAL ``APIClient`` over a temp config file: the
+refusal fires before any transport exists, which is the proof of "before the request".
 
-Every check here carries its paired negative (root §2): the refusal cells pair with the
-workstation cell (no marker — the act proceeds exactly as before) and the own-credential
-cell (the agent's own bearer proceeds). The renew cells prove the marker is written by the
-command that puts the credential on the box, and that a marker-write failure never fails
-the renewal itself.
+Every check carries its paired negative (root §2): the refusal cells pair with the
+workstation cell (no marker — the call proceeds exactly as before), the own-credential
+cell (the agent's own bearer proceeds), and the renew-presentation cell (the ceremony
+verb presents the credential through an explicit bearer header and positively resolves).
+The upgrade-face cell (third-reviewer #3) walks the field's actual post-defect state: a box holding
+BOTH a redeemed credential AND a human bearer refuses, then proceeds once the config is
+the credential's — the audit flip to 'agent' is witnessed server-side in
+``test_act_actor_stamp_625.py``.
 """
 
 from __future__ import annotations
@@ -26,14 +30,16 @@ import os
 import stat
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import patch
 
 import pytest
 from venya_cli.agent_seat import agent_seat_marker_path, agent_seat_refusal
+from venya_cli.api_client import APIClient, APIClientError
 from venya_cli.commands import cmd_agent_renew, cmd_run
 
 AGENT_TOKEN = "agent-credential-token-625"
 HUMAN_TOKEN = "human-session-bearer-625"
+CORE_URL = "https://venya-core-1"
 
 
 @pytest.fixture
@@ -55,119 +61,159 @@ def agent_host(home, tmp_path):
     marker = agent_seat_marker_path()
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text(
-        json.dumps({"agent_id": "agent-625", "credential_file": str(cred), "written_at": "2026-12-15T00:00:00+00:00"}),
+        json.dumps(
+            {
+                "agent_id": "agent-625",
+                "credential_file": str(cred),
+                "written_at": "2026-12-15T00:00:00+00:00",
+            }
+        ),
         encoding="utf-8",
     )
     return SimpleNamespace(marker=marker, cred=cred)
 
 
-def _client(token):
-    """A run-path client stub: records every post, answers session-create + execute."""
-    client = MagicMock()
-    client.config.access_token = token
-    client.config.config_file = Path("/nonexistent-config-for-tests")
-    client.post.side_effect = [
-        {"session_id": "s1"},
-        {"exit_code": 0, "stdout": "ok", "stderr": "", "masked_count": 0},
-    ]
-    return client
+def _client(home: Path, token: str | None) -> APIClient:
+    """A REAL APIClient over a temp config file — the pin is measured at the seam that
+    builds the request, not at a mocked stand-in."""
+    cfg = home / "config.json"
+    payload = {"server_url": CORE_URL}
+    if token is not None:
+        payload["access_token"] = token
+    cfg.write_text(json.dumps(payload), encoding="utf-8")
+    return APIClient(config_file=cfg)
 
 
-def _args():
+def _run_args():
     return SimpleNamespace(command_args=["true"], executor_id="exec-1", secrets=[])
 
 
-# --- AC1: the refusal face, and its paired negative -------------------------------
+# --- AC1: the refusal face at token selection, and its paired negatives --------------
 
 
-def test_agent_host_acting_under_a_human_bearer_is_refused_before_the_request(agent_host, capsys):
-    """POSITIVE (AC1): marker present, presented bearer is NOT the credential file's token
-    — the act is refused before any request rides, and the message names the credential
-    file, the resolved principal class, and the repair."""
-    client = _client(HUMAN_TOKEN)
+def test_every_authenticated_call_refuses_a_foreign_bearer(agent_host, home):
+    """POSITIVE (AC1): marker present, config bearer is NOT the credential file's token —
+    header building refuses before any transport exists, naming the credential file, the
+    resolved principal class, and a paste-clean VENYA_CONFIG repair line."""
+    client = _client(home, HUMAN_TOKEN)
 
-    rc = cmd_run(client, _args())
+    with pytest.raises(APIClientError) as excinfo:
+        client._get_headers()
 
-    assert rc == 1
-    assert client.post.call_count == 0, "the refusal must precede the request"
-    err = capsys.readouterr().err
-    assert str(agent_host.cred) in err
-    assert "NOT-AGENT" in err
-    assert "Repair" in err
-    assert "625" in err
-
-
-def test_workstation_without_a_marker_runs_exactly_as_before(agent_host, home, capsys):
-    """PAIRED NEGATIVE (AC1): the same act on a host with NO marker is unaffected — no
-    marker, no refusal, the request rides."""
-    agent_host.marker.unlink()  # the workstation case: nothing was ever renewed here
-    client = _client(HUMAN_TOKEN)
-
-    rc = cmd_run(client, _args())
-
-    assert rc == 0
-    assert client.post.call_count == 2
-
-
-def test_agent_host_acting_under_its_own_credential_proceeds(agent_host):
-    """POSITIVE (AC3): the host presents the token its marker names — the act proceeds."""
-    client = _client(AGENT_TOKEN)
-
-    rc = cmd_run(client, _args())
-
-    assert rc == 0
-    assert client.post.call_count == 2
-
-
-def test_agent_host_with_no_bearer_at_all_is_refused(agent_host, capsys):
-    """The absent bearer is not a way through: an agent seat with an empty config cannot
-    resolve its act principal locally, and the refusal says so."""
-    client = _client(None)
-
-    rc = cmd_run(client, _args())
-
-    assert rc == 1
-    assert client.post.call_count == 0
-
-
-def test_damaged_marker_is_a_refusal_not_an_inert_absence(agent_host, capsys):
-    """A marker that exists but does not parse cannot answer "is this seat's credential
-    presented" — fail closed, naming the repair."""
-    agent_host.marker.write_text("{not json", encoding="utf-8")
-    client = _client(HUMAN_TOKEN)
-
-    rc = cmd_run(client, _args())
-
-    assert rc == 1
-    assert client.post.call_count == 0
-    assert "marker" in capsys.readouterr().err
-
-
-def test_missing_credential_file_is_refused(agent_host, capsys):
-    """The marker names a credential file that is gone: the act principal cannot be
-    resolved, and the refusal names the file and the repair."""
-    agent_host.cred.unlink()
-    client = _client(AGENT_TOKEN)
-
-    rc = cmd_run(client, _args())
-
-    assert rc == 1
-    assert client.post.call_count == 0
-    err = capsys.readouterr().err
-    assert str(agent_host.cred) in err
-
-
-def test_refusal_unit_shape_names_the_three_required_parts(agent_host):
-    """The refusal sentence itself: credential file, resolved principal class, repair."""
-    msg = agent_seat_refusal(marker_path=agent_host.marker, presented_token=HUMAN_TOKEN)
-    assert msg is not None
+    msg = str(excinfo.value)
     assert str(agent_host.cred) in msg
     assert "NOT-AGENT" in msg
     assert "Repair" in msg
-    assert agent_seat_refusal(marker_path=agent_host.marker, presented_token=AGENT_TOKEN) is None
+    assert f"VENYA_CONFIG={agent_host.cred.with_name('agent-credential-config.json')}" in msg
 
 
-# --- the marker: written by renew, never by anything on a workstation --------------
+def test_the_refusal_precedes_the_request_end_to_end(agent_host, home, capsys):
+    """The act verb refuses too — and the refusal precedes the transport: the httpx
+    request method is poisoned, and the run still dies on the seat refusal."""
+    client = _client(home, HUMAN_TOKEN)
+    with patch("venya_cli.api_client.httpx2.Client.request") as poisoned:
+        poisoned.side_effect = AssertionError("the transport was reached — refusal came too late")
+        rc = cmd_run(client, _run_args())
+
+    assert rc == 1
+    poisoned.assert_not_called()
+    err = capsys.readouterr().err
+    assert "NOT-AGENT" in err
+    assert "VENYA_CONFIG=" in err
+
+
+def test_workstation_without_a_marker_is_unaffected(agent_host, home):
+    """PAIRED NEGATIVE (AC1): the same client on a host with NO marker builds its headers
+    exactly as before — no refusal, the request would ride."""
+    agent_host.marker.unlink()
+    client = _client(home, HUMAN_TOKEN)
+
+    headers = client._get_headers()
+
+    assert headers == {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "Authorization": f"Bearer {HUMAN_TOKEN}",
+    }
+
+
+def test_agent_host_under_its_own_credential_proceeds(agent_host, home):
+    """POSITIVE (AC3): the config bearer IS the credential file's token — proceeds."""
+    client = _client(home, AGENT_TOKEN)
+
+    headers = client._get_headers()
+
+    assert headers["Authorization"] == f"Bearer {AGENT_TOKEN}"
+
+
+def test_the_renew_ceremony_presentation_positively_resolves(agent_host, home):
+    """The named exemption, measured: `venya agent renew` on an agent host presents the
+    credential through an explicit bearer header (extra_headers), which wins over the
+    config token and positively resolves — the ceremony is not blocked by the pin."""
+    client = _client(home, HUMAN_TOKEN)  # config still holds the human bearer (the 624 gate)
+
+    headers = client._get_headers(extra={"Authorization": f"Bearer {AGENT_TOKEN}"})
+
+    assert headers["Authorization"] == f"Bearer {AGENT_TOKEN}"
+
+
+def test_no_bearer_on_an_agent_host_is_refused(agent_host, home):
+    """Fail-closed (third-reviewer #2): an agent seat with an empty config carries no bearer —
+    that does not positively resolve to the seat's credential, so it refuses."""
+    client = _client(home, None)
+
+    with pytest.raises(APIClientError) as excinfo:
+        client._get_headers()
+
+    assert "carries no bearer" in str(excinfo.value)
+    assert "NOT-AGENT" in str(excinfo.value)
+
+
+def test_damaged_marker_is_a_refusal_not_an_inert_absence(agent_host, home):
+    agent_host.marker.write_text("{not json", encoding="utf-8")
+    client = _client(home, HUMAN_TOKEN)
+
+    with pytest.raises(APIClientError) as excinfo:
+        client._get_headers()
+
+    assert "marker" in str(excinfo.value)
+
+
+def test_missing_credential_file_is_refused(agent_host, home):
+    """The marker names a credential file that is gone: the principal cannot be resolved,
+    and the refusal names the file and the repair."""
+    agent_host.cred.unlink()
+    client = _client(home, AGENT_TOKEN)
+
+    with pytest.raises(APIClientError) as excinfo:
+        client._get_headers()
+
+    assert str(agent_host.cred) in str(excinfo.value)
+
+
+# --- AC3's upgrade face (third-reviewer #3): the field's actual post-defect state --------------
+
+
+def test_the_upgrade_face_refuses_then_proceeds_under_the_credential_config(agent_host, home, tmp_path):
+    """A box holding BOTH a redeemed agent credential AND a human bearer (spot-pi-1's
+    post-defect state) refuses acts; once the act's config IS the credential's config,
+    the same host proceeds. The audit flips to 'agent' server-side — witnessed by
+    test_act_actor_stamp_625.py's agent-plane cells; this cell is the software half."""
+    refuses = _client(home, HUMAN_TOKEN)
+    with pytest.raises(APIClientError) as excinfo:
+        refuses._get_headers()
+    assert "NOT-AGENT" in str(excinfo.value)
+
+    upgraded_cfg = tmp_path / "agent-config.json"
+    upgraded_cfg.write_text(json.dumps({"server_url": CORE_URL, "access_token": AGENT_TOKEN}), encoding="utf-8")
+    proceeds = APIClient(config_file=upgraded_cfg)
+
+    headers = proceeds._get_headers()
+
+    assert headers["Authorization"] == f"Bearer {AGENT_TOKEN}"
+
+
+# --- the marker: written by renew, never by anything on a workstation -----------------
 
 
 class _FakeRenewClient:

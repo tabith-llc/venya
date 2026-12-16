@@ -382,11 +382,15 @@ class VenyaClient:
             # The remedy names the renewing verb only — a read verb is not a way back, since a
             # refused transparent refresh clears the stored token (#776, leg 1554).
             raise self._session_error()
-        # 625: on an agent-bound host the act bearer must be this seat's OWN agent credential.
-        # The marker (written by `venya agent renew` on this host) names the credential file;
-        # a presented bearer that is not that token is refused BEFORE the request rides. Inert
-        # on a host with no marker (workstation).
-        _seat_refusal = agent_seat_refusal(marker_path=agent_seat_marker_path(), presented_token=self._access_token)
+        # 625: the pin lives at TOKEN SELECTION — this is the one place the MCP family
+        # builds its Authorization header, so refusing here covers every authenticated
+        # call on an agent-bound host (act tools, secrets reads, status reads, the refresh
+        # path), not only the act verb. Inert on a host with no agent-seat marker.
+        _seat_refusal = agent_seat_refusal(
+            marker_path=agent_seat_marker_path(),
+            presented_token=self._access_token,
+            server_url=self.config.server_url,
+        )
         if _seat_refusal is not None:
             raise AgentSeatRefusalError(_seat_refusal)
         return {"Authorization": f"Bearer {self._access_token}"}

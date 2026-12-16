@@ -78,6 +78,7 @@ def test_agent_host_mcp_act_under_a_human_bearer_is_refused(
     assert "agent-credential" in msg
     assert "NOT-AGENT" in msg
     assert "Repair" in msg
+    assert "VENYA_CONFIG=" in msg, "the repair must carry the paste-clean env line (third-reviewer #6)"
 
 
 def test_mcp_on_a_non_agent_host_is_unaffected(hermetic_home: Path, mock_config: MCPConfig):
@@ -98,6 +99,21 @@ def test_mcp_act_under_the_own_agent_credential_proceeds(hermetic_home: Path, tm
 
     headers = client._headers()
 
+    assert headers == {"Authorization": f"Bearer {AGENT_TOKEN}"}
+
+
+def test_the_upgrade_face_of_the_mcp_door(hermetic_home: Path, tmp_path: Path):
+    """The field's post-defect state at the MCP seam (third-reviewer #3): the same host refuses
+    under a human bearer and proceeds once its config IS the credential's config."""
+    _plant_agent_seat(tmp_path / "agent-credential")
+    human_cfg = tmp_path / "human-config.json"
+    human_cfg.write_text(json.dumps({"server_url": "https://venya-core-1", "access_token": HUMAN_TOKEN}))
+    with pytest.raises(AgentSeatRefusalError):
+        VenyaClient(MCPConfig(human_cfg), verify=certifi.where())._headers()
+
+    agent_cfg = tmp_path / "agent-config.json"
+    agent_cfg.write_text(json.dumps({"server_url": "https://venya-core-1", "access_token": AGENT_TOKEN}))
+    headers = VenyaClient(MCPConfig(agent_cfg), verify=certifi.where())._headers()
     assert headers == {"Authorization": f"Bearer {AGENT_TOKEN}"}
 
 
