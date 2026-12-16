@@ -103,8 +103,7 @@ vocabulary and its injection paths are documented there and are not duplicated h
 | The auditor tier is exclusive by construction: a caller holding it cannot be granted secret **values** or issued an elevation token, so an auditor cannot self-enrol a key. | `packages/server/src/server/dependencies.py::auditor_only_permissions` | `564583eb` | `git -c safe.directory='*' grep -n 'def auditor_only_permissions' 564583eb195c5292221319df733079bac574bc2c -- packages/server/src/server/dependencies.py` |
 | The admin plane additionally requires an admin client certificate, separately from the bearer/cookie token door. | `packages/server/src/server/middleware/auth.py::_validate_admin_mtls` | `564583eb` | `git -c safe.directory='*' grep -n 'def _validate_admin_mtls' 564583eb195c5292221319df733079bac574bc2c -- packages/server/src/server/middleware/auth.py` |
 
-Hardware **attestation** of key genuineness is a separate claim and does not ship — see *Not verified
-here* and `docs/beta-known-limitations.md`.
+Hardware **attestation** of key genuineness ships as an opt-in posture: `fido2.attestation_posture = strict` verifies the packed statement at enrollment against an allowlisted AAGUID and pinned roots, and refuses a self-attested key. The shipped default is `open`, which records the statement and accepts — see `docs/deployment-config.md`. Checking against FIDO Alliance metadata (make/model/certification level) still does not ship.
 
 ## Executor identity and the revocation plane
 
@@ -143,9 +142,12 @@ so the absence is legible rather than implied.
 - **Physical capture of the dial-out revocation refusal.** The unit guard is in the table and green;
   no served-fleet capture exists. Reason: a physical row needs a booted executor fleet and a minted
   revoked leaf, which is a run, not a command. `docs/beta-known-limitations.md` states the residue.
-- **Hardware attestation of FIDO2 authenticators.** Not claimed anywhere on this page. Registration
-  requests `"attestation": "none"`, so possession of a registered credential ships and device
-  genuineness does not — roadmap, and it is a *missing* capability, not an unverified one.
+- **Hardware attestation of FIDO2 authenticators.** Enrollment-time verification ships opt-in: under
+  `fido2.attestation_posture = strict` registration requests `"direct"` and the packed statement is
+  checked against allowlisted AAGUIDs and pinned roots; the shipped default `open` requests
+  `"attestation": "none"`. What still does not ship is checking against FIDO Alliance metadata
+  (make/model/certification level) — the product never dials that service, so that part remains a
+  *missing* capability, not an unverified one.
 - **Audit export, SIEM or alerting integration.** The stream ships in beta4: the core forwards
   the ledger as RFC 5424 syslog over TLS 6514 to the collector the operator names, and
   `venya siem reconcile` compares the ledger's claim with the collector's report. No released

@@ -277,7 +277,9 @@ CLI and its outputs, failover IDs, and timestamps are illustrative fiction.
 The tool names and call signatures, output renderings, `[REDACTED:<id>]`
 marker format, masked-count line, secret-file mechanism
 (`/run/secrets/venya/<decimal-id>`, 0400, zeroed after run), audit attribution, and
-session/TTL rules are real and source-matched. The diagrams and the
+session/TTL rules are real and source-matched. One named exception: the sample
+`run_command` answers above elide the `(session=<uuid>)` line the server appends after
+every run's fields, for readability. The diagrams and the
 animation carry the same split: their lanes and mechanisms come from
 [architecture.md](architecture.md), while the host names, addresses and NAS
 output in them (including the echoed password the animation shows being

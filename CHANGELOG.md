@@ -2,6 +2,30 @@
 
 Notable changes to Venya will be documented in this file.
 
+## [0.1.0beta8] - 2026-12-16
+
+### Added
+
+- The audit-stream schema page names the provenance fields the core adds to a row an executor forwarded, and carries a runnable block that prints exactly the set it claims (ticket 919).
+- A pre-commit check now pins the secret-detection vocabulary by name and count, so deleting a rule can no longer shrink its own test cells and stay green (ticket 702).
+
+### Changed
+
+- The free-use revenue threshold reads US $1,000,000, measured over your most recently completed fiscal year, in the licence and in both places the readme summarises it (tickets 927, 572).
+- `stage2_filter_failed` audit rows carry the `security` class, so an operator who selects security events receives them instead of an unmapped row (ticket 919).
+- Every documentation face was corrected against what ships: hardware attestation now reads as opt-in enrollment-time enforcement on the controls page and the readme instead of a future capability, the FAQ revenue threshold carries its fiscal-year measurement basis, the example workflow names its elided session-token lines, the audit-stream pointer no longer implies the schema does not ship, the MCP manual-drive menu reaches all five tools, the air-gap guidance speaks in present-release tense and names beta9 as expected, and the certificate runbook records its deferred re-anchor (documentation sweep, no ticket).
+
+### Fixed
+
+- An MCP `run_command` answer names the execution session it created, so a caller can correlate a run without asking a second time (ticket 928).
+- The executor service reaches `/dev/kvm` while keeping every hardening directive it already had, so the microVM strategy has a device to open (ticket 925).
+- Two shipped pages described four MCP tools where the product exposes five (ticket 927).
+- The agents guide links to the skills page that ships beside it rather than to a directory nothing creates (ticket 929).
+
+### Removed
+
+- The high-availability core roadmap is off the readme and the FAQ: multi-node core is not planned.
+
 ## [0.1.0beta7] - 2026-12-16
 
 ### New features

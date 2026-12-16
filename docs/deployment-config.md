@@ -137,7 +137,9 @@ One case is not carried, and the run says so: a key placed **inside** one of the
 `[audit]`) is replaced by the installer's version of that table, and its name is printed as a drop.
 
 For the collector-side reading of the forwarded audit stream configured under `[audit]`, see
-`docs/siem-audit-stream-schema.md` (schema contract, beta4 — nothing in that file ships yet).
+`docs/siem-audit-stream-schema.md` — the transport, field table and delivery semantics ship in
+this release; the webhook arm's environment spelling is the part that awaits its ruling (see
+*SIEM Audit Stream* below).
 
 | Key class | File wins? | Environment spelling the daemon reads | Announced when both are set |
 |---|---|---|---|

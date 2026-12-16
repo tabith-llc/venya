@@ -541,7 +541,7 @@ class TestReleaseDateReader:
         """
         # Re-derived at the beta7 prep face from the artifact that owns it — the root plate,
         # read by the same call the assert makes: tomllib.load((ROOT/"pyproject.toml")["project"]["version"]).
-        assert declared_version(_ROOT) == "0.1.0beta7", "the declared plate moved; re-derive this cell"
+        assert declared_version(_ROOT) == "0.1.0beta8", "the declared plate moved; re-derive this cell"
         repo = planted_crossing_tag(tmp_path / "untagged")
         assert release_date_utc(repo, "0.0.0-no-such-release") is None
         assert release_date_utc(repo, "0.0.0-crossing") == CROSSING_UTC_DAY

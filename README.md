@@ -1,6 +1,6 @@
 # Venya
 
-**Current release: 0.1.0beta7, released 2026-12-16**
+**Current release: 0.1.0beta8, released 2026-12-16**
 
 **Agent harnesses no longer need to run from the operator's workstation: authorize an agent remotely, and it operates on a secure machine of its own.**
 
@@ -507,11 +507,12 @@ The following are planned for future releases:
 - **Single sign-on (SSO).** Enterprise directory authentication (LDAP first)
   hybridized with WebAuthn hardware-key binding — passwords for identity,
   physical keys for privileged operations.
-- **FIDO2 hardware attestation.** At enrollment, verify that security keys are
-  genuine FIDO2-certified authenticators — checking attestation statements
-  against FIDO Alliance metadata (make, model, and certification level), a
-  depth beyond the enrollment-time attestation-CA allow/deny checks some
-  products ship today — not merely holders of a registered credential.
+- **Deeper FIDO2 attestation.** Checking attestation statements against
+  FIDO Alliance metadata (make, model, and certification level) — the product
+  deliberately never dials that service. What already ships today is
+  enrollment-time enforcement: `fido2.attestation_posture = strict` in
+  [docs/deployment-config.md](docs/deployment-config.md) verifies the packed
+  statement against allowlisted AAGUIDs and pinned roots at enrollment.
 - **PIV smart-card support.** FIPS 201 (PIV) certificate authentication for
   federal and regulated environments — a secondary login method alongside
   WebAuthn using dual-credential keys (FIDO2 + PIV, e.g. YubiKey 5-series),
