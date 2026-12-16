@@ -17,8 +17,9 @@ The full operating skill — credential renewal, secret consumption, remote
 sudo, the passphrase-protected-key default, the failure faces — is shipped
 next to this page, at [agent-skills/venya-agent-operations.md](agent-skills/venya-agent-operations.md).
 A seat that keeps agent files in its own home rather than beside the docs may
-place that page under `.agents/skills/`; read it wherever you actually find it,
-and treat a missing file as "not shipped yet", never as "nothing to read".
+place that page under `.agents/skills/`; search for it in that order — `agent-skills/`
+beside this page first, then `.agents/skills/` in the agent home — and read it wherever
+you find it. Treat a missing file as "not shipped yet", never as "nothing to read".
 Read it in full BEFORE your first `run_command`, not after the first
 failure: its §4 is the proven remote-sudo shape, its §5 is the
 passphrase-protected-key binding rule (the askpass companion must be bound
@@ -31,7 +32,9 @@ CLI `venya run` path (fresh dial per call), NOT MCP `run_command` — an MCP
 lane dials only the session it obtained at startup, so a renewal mid-session
 strands it (supersession 403). The discovery tools (`list_secrets`,
 `list_executors`, `get_audit`) are MCP-native and fine; it is the witnessed
-ACT that routes to the CLI (skill §8).
+ACT that routes to the CLI (skill §8). The session behind either lane rides the same
+15-minute clock — under a deadline the 401 idle-out face is as live as the supersession
+one; check the session's age before the clock decides for you (§8).
 
 MCP lane: if no renewal has occurred since startup and the act rides the
 startup session's window, firing via MCP `run_command` is safe; §2's
@@ -47,6 +50,9 @@ stat/clock procedure is the CLI-credential path's — an MCP lapse surfaces as
 | `run_command` | Execute a command on an executor with named secrets injected (`secret_keys`). |
 | `get_audit` | Your authorizing user's execution history (callers with admin or an auditor-tier role see the full log; all others see only their own events). |
 | `get_session_status` | Resolve an ambiguous run: with the retained session id it answers ran (with the stored exit code), did-not-run, or still-running. A mutating command is never rerun on an unknown outcome. |
+
+The table is the shipped MCP surface. A connection that exposes fewer tools is dialing a
+server that predates these docs — check its build before concluding the docs run ahead.
 
 ## Hard rules
 
@@ -64,7 +70,10 @@ stat/clock procedure is the CLI-credential path's — an MCP lapse surfaces as
    RESOLUTION, not shell-ness: `echo`, `true`, `test`, `printf` have real
    binaries and PASS, while `cd`, `export`, `source`, `eval`, `set` have none and
    are refused as "command not in trusted paths". No shell runs your command, so
-   shell syntax is never available to you.
+   shell syntax is never available to you. The dangerous-pattern carve-out under
+   Sandbox mechanics means the remote-side portion of an ssh/sshpass command is not
+   scanned — the absolute-path discipline binds the LOCAL command; what runs past
+   the destination follows the target's own shell.
 4. With the `venya` CLI, a leading `--` separator on `venya run` is consumed
    (not sent to the executor); venya's own flags (`--secret`,
    `--executor-id`) must come BEFORE the command — everything after the
