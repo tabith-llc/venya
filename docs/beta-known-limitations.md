@@ -835,10 +835,10 @@ is deleted rather than softened when it does.
 
 ---
 
-### Beta1's installers need internet: air-gapped installation is marked "coming soon", and no release is scheduled to carry it
+### Beta1's installers need internet: air-gapped installation is marked "coming soon"; beta9 is expected to carry it
 
-Status: known limitation in beta · Target: not scheduled — the carrying version is not
-ruled, and this entry names no version for it · Tracked as: the project's internal feature register
+Status: known limitation in beta · Target: beta9 is the expected carrying release (owner
+guidance 2026-12-16) · Tracked as: the project's internal feature register
 (not shipped with a release), entry `air-gapped-installation` (class `critical`), with GitLab **#5**
 as its closed predecessor history (the original "Fully offline installation method" row, `status/deferred`).
 
@@ -1439,3 +1439,10 @@ page's targets are files whose `git diff --numstat 7b055e4 90f2bcb` is **empty**
 `install-venya-core.sh`, `install-venya-executor.sh` — so those numbers cannot have moved, and the
 four source files that did change in range but are never cited by number here (`backend.py`,
 `app.py`, `filter.py`, `revocation_snapshot.py`) carry no cite to fix.
+
+**Anchor status, recorded 2026-12-16:** the line-number cites on this page were read at the
+source anchor named above, which predates the beta8 face; several cites have since moved (for
+example `executors.py:1930` now reads `request: Request,`). A full re-anchor of every cite on
+this page is deferred to the release after beta8 unless the owner names it sooner. No entry on
+this page was falsified by the beta8 changes — all twenty-one entries were scanned against the
+release's changelog items and none owes removal.
