@@ -13,6 +13,7 @@ Notable changes to Venya will be documented in this file.
 
 - The free-use revenue threshold reads US $1,000,000, measured over your most recently completed fiscal year, in the licence and in both places the readme summarises it (tickets 927, 572).
 - `stage2_filter_failed` audit rows carry the `security` class, so an operator who selects security events receives them instead of an unmapped row (ticket 919).
+- Every documentation face was corrected against what ships: hardware attestation now reads as opt-in enrollment-time enforcement on the controls page and the readme instead of a future capability, the FAQ revenue threshold carries its fiscal-year measurement basis, the example workflow names its elided session-token lines, the audit-stream pointer no longer implies the schema does not ship, the MCP manual-drive menu reaches all five tools, the air-gap guidance speaks in present-release tense and names beta9 as expected, and the certificate runbook records its deferred re-anchor (documentation sweep, no ticket).
 
 ### Fixed
 
