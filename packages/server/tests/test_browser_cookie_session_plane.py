@@ -160,14 +160,36 @@ def _idle_expired_row():
     )
 
 
+def _row_db(row):
+    """A mocked session shaped to the queries the shipped code actually makes:
+    Session-family lookups read the fixture row, the atomic rotation claim
+    (#920 H6 — .update over the OLD token's hash, rowcount-checked) reports
+    exactly one matching row, and an AgentCredential lookup finds nothing —
+    the presented token here is a session cookie, never an agent credential."""
+    from core.iam.models import AgentCredential
+
+    db = MagicMock()
+
+    def query_side_effect(model):
+        q = MagicMock()
+        if model is AgentCredential:
+            q.filter.return_value.first.return_value = None
+        else:
+            q.filter.return_value.first.return_value = row
+            q.filter.return_value.update.return_value = 1
+        return q
+
+    db.query.side_effect = query_side_effect
+    return db
+
+
 def _refresh_app(row):
     app = FastAPI()
     app.state.config = SimpleNamespace(
         session=SimpleNamespace(session_timeout=900, access_token_ttl=300, max_session_duration=14400),
         admin_mtls=SimpleNamespace(enabled=False),
     )
-    db = MagicMock()
-    db.query.return_value.filter.return_value.first.return_value = row
+    db = _row_db(row)
     backend = MagicMock()
     backend.get_session.return_value = db
     app.state.backend = backend
