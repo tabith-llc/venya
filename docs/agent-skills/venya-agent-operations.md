@@ -289,9 +289,11 @@ when in doubt.
   session id is what makes an ambiguous run recoverable: `get_session_status` with the retained
   id answers ran (with the stored exit code), did-not-run, or still-running. A mutating command
   is never rerun on an unknown outcome.
-  MCP success responses carry no session id; pull it from `get_audit` in the same minute if the
-  report needs it. On the MCP path the audit row is the authoritative session-id source — do not
-  hunt for it elsewhere.
+  On both routes one fire carries both: the MCP answer names its own id as `(session=<uuid>)`
+  beside the exit code, and a run that ends without a clean answer names the same id in the
+  error. Read it there rather than hunting for it. An answer with no `(session=…)` came from a
+  build that predates the field; then the audit row of the same minute is the source, and it stays
+  the authoritative record either way.
 - **`egress_log_unreadable` is a statement about the instrument, not about your traffic.** It
   means the sandbox runtime answered and venya could not read the answer. It is not a denial, and
   it is not a clearance. Surface it verbatim; do not retry the run to "see if it works", and do
