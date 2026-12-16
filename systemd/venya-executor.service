@@ -53,6 +53,21 @@ LockPersonality=true
 MemoryDenyWriteExecute=true
 SystemCallArchitectures=native
 PrivateDevices=true
+# #925: the private /dev above carries no /dev/kvm, and every sandbox this executor
+# builds is a microVM, so the strategy cannot open the device it needs. Two lines put
+# exactly that one device back and leave the confinement itself intact — PrivateDevices
+# stays true, so every other physical device stays out and the @raw-io syscall group stays
+# denied. Neither line works alone; all four faces below were measured on a fleet test guest
+# running systemd 259, with the vendor's own `sbx diagnose` as the `venya` service account:
+#   shipped face               -> "Virtualization - no hypervisor present, /dev/kvm does not exist"
+#   BindPaths alone             -> "Virtualization - not accessible, /dev/kvm: permission denied"
+#   DeviceAllow alone           -> same absence as the shipped face
+#   both lines below            -> "Virtualization - supported, /dev/kvm is accessible"
+# The bind carries the optional `-` prefix on purpose: a mandatory bind of an absent device
+# fails the unit at startup (measured), and a host with no virtualization extensions must
+# still boot and still refuse a sandbox politely rather than crash-loop.
+BindPaths=-/dev/kvm
+DeviceAllow=/dev/kvm rw
 
 # Seccomp: deny the syscall groups the executor never needs.
 # Two entries below are single syscalls rather than groups, and that is deliberate.
