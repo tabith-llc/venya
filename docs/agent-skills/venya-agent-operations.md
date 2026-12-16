@@ -62,6 +62,102 @@ The lapse face, verbatim, so you recognise it and stop instead of retrying:
 HTTP 403 {"detail":"Agent authorization expired on <UTC minute>; a new ceremony at the workstation is required."}
 ```
 
+### The handoff convention — how a minted credential reaches you
+
+When a human mints an agent credential for you, the carrier places it on your host at
+`~/.config/venya/agent-credential` (0600), written at mint time. Check that path at session start
+or before your first act: if the file is there, it is yours. Its mtime is the carry time — the
+clock runs 15 minutes from mint, so mtime + 15 min is your expiry with seconds of slack; if the
+carry was late, that derivation is optimistic — ask your human for the mint time rather than
+guessing. The task prompt carries the task, never the credential facts: the path and the expiry
+come from the file and its mtime, not from whoever hands you the task. An act through the
+credential is a use of it: when the clock is close, renew first, so the act rides the renewed
+credential. The carrier ALSO places the credential token into the local CLI config
+(`access_token`): it is the gate key and the bearer for act calls — `run` carries that config
+token and has no `--credential` flag. Every renew supersedes the file token and NOT the config
+copy: sync the config in the same act (renew writes the credential file only), or the next call
+is refused at the door.
+
+**Checking your own clock — before any act that rides the credential.**
+
+Two instruments, use both. (1) PLAN locally: `stat` the credential file — its mtime is the carry
+time, the clock runs 15 minutes from mint, so mtime + 15 min is your expiry. The carrier writes
+the file AT MINT TIME, so absent a carry you know to be late, mtime IS the mint time — trust it;
+if the carry WAS late, that derivation is optimistic (ask your human for the mint time rather
+than guessing). (2) CONFIRM at the door: any authenticated read (e.g. `venya credential list`)
+is a validity probe — data back means the credential is valid NOW; the 403 "Agent authorization
+expired…" face means it lapsed (the wall — report it verbatim, never loop). Note what the probe
+does NOT show: under derived authority `credential list` returns the GRANTOR's credential rows,
+not your expiry — your expiry comes from the mint/renew output or the mtime derivation. Before
+firing an act, if the clock is close — under 5 minutes remaining (a doc fact, not a judgment) —
+or past: RENEW first and SYNC the config copy in the same act — then fire; the act rides the
+renewed credential, and the audit rows carry your agent identity. Why config must not be empty:
+on a headless box the auth-prep gate for agent verbs (renew, run) requires SOME bearer in config —
+with none, those verbs die client-side on "No FIDO2 devices found" before the door is reached,
+which names a device problem that is not the real one (ticket 624). The credential token IS that
+bearer: placing it in config satisfies the gate AND makes run carry the credential — one token,
+two jobs. A dead session bearer would satisfy the gate but NOT carry the act; the act needs the
+credential.
+
+**Proven forms — copy them, do not re-compose them.**
+
+Latency is the enemy of a right shape: the pure run spent ~2 minutes re-composing what the
+instruments had already proven. Three canonical forms, used as-is:
+
+Clock check — ONE call; do not split discovery and comparison across turns:
+
+    stat -c 'carry=%y' ~/.config/venya/agent-credential && date -u
+
+mtime + 15 min is your expiry; compare to now.
+
+Renew + sync — ONE chain (renew writes the credential file; the config copy must follow in the
+same act, or the next call is refused):
+
+    venya agent renew --credential ~/.config/venya/agent-credential && python3 -c "import json,os; hp=os.path.expanduser('~'); p=hp+'/.config/venya/config.json'; c=json.load(open(p)); c['access_token']=open(hp+'/.config/venya/agent-credential').read().strip(); fd=os.open(p+'.tmp',os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600); os.close(fd); open(p,'w').write(json.dumps(c)); os.chmod(p,0o600); print('config-synced')"
+
+Post-renew act — through the CLI fresh-dial path, NOT MCP. A renewal strands any already-dialed
+MCP session: syncing the config heals the next CLI fresh dial but NOT a live MCP lane — it still
+holds the pre-renewal (startup) token and answers the supersession 403 (*'superseded by a newer
+renewal'*) until it re-dials. So fire witnessed acts through `venya run` (fresh dial per call),
+and after a renewal an MCP supersession-403 means re-fire via `venya run`, NOT retry MCP. Restart
+the MCP connection if you need its tools again after a renew.
+
+**The config-slot posture (and the refusal that guards it).** On an agent-bound host the config's
+`access_token` is your credential — the gate key AND the act bearer (one token, two jobs — the
+handoff convention above). A foreign bearer in that slot on an agent-bound host is refused
+client-side BEFORE the request, with the credential file, the principal class, and the repair
+named in the refusal text. Surface it verbatim; the repair is the posture itself (place the
+credential in the slot, or `VENYA_CONFIG` at a config whose token IS the credential) — never a
+workaround, never a retry with changed parameters. The refusal binds honest carriers; a
+determined hostile host is the server-side proof-of-possession phase's problem, not yours.
+
+**The mint ceremony — what the operator must know.**
+
+The mint runs on the AGENT's host (the host key is born there, 0600, and never leaves it) under
+the human's session: the mint door reads the caller's config token and refuses the agent plane —
+`HTTP 403: Agent credentials cannot mint — the ceremony is the grantor's own human act`. So the
+ceremony needs the human's session bearer present at the calling machine; the act posture needs
+the agent credential in that same slot. The two states differ: a host already in act posture
+(credential in the slot) must have the human bearer placed for the duration of a re-mint, then
+the credential placed back.
+
+**The key-out collision guard.** `venya agent mint --key-out <path>` generates the host key
+BEFORE it calls the door. A mint that is refused at the door (any 403) therefore LEAVES the key
+file behind — unregistered, orphaned. The next mint to the same path refuses:
+`Error: <path> already exists — refusing to overwrite key material. Choose a new --key-out path,
+or remove the old file yourself.` Verify the orphan was never registered (the refusal preceded
+registration — the audit trail shows no `agent_minted` row for it), then remove it or take a new
+dated path. Never overwrite key material, and never remove a key file whose `agent_minted` row
+exists.
+
+**The shown-once credential.** The mint readback prints the credential token exactly once, on a
+space-PADDED line (`  token:` followed by alignment spaces, then the value) — a carrier parsing
+the readback must match whitespace runs, not a single space. Capture it into
+`~/.config/venya/agent-credential` (0600) and into the config `access_token` slot in the same act
+(the handoff convention, above); shred any temporary readback copy. The readback's other fields
+(agent id, fingerprint, attestation, anchor session, expiry) are the witness record — keep the
+redacted copy.
+
 ## 3. Consume a secret by name and reference its path. The value never enters your world.
 
 Bind secrets by KEY NAME on the run; reference them only by the path the product injects.
@@ -86,6 +182,14 @@ venya run --secret tabith_agent_ssh_key --secret tabith_agent_ssh_password \
   (403), in which case ask the human. A fired guess is not free: a nickname that is not in the
   egress allowlist burns the ~10 s DNS/egress timeout and exits 255 with `egress_denied` —
   a face that reads like auth failure and is not.
+  If the task names a host by nickname and the secret's usage template carries an address, the
+  template's address is authoritative. Never test-fire the nickname "just to see."
+  When the usage template carries the full tuple, the audit pull is OPTIONAL CONFIRMATION, not part
+  of the derivation chain — its residual value is flags the template omits (e.g. a proven
+  `-o ConnectTimeout=10`) and first-hand proof of which spellings fail (a nickname that exits 255).
+  Copy the template; pull history only to collect what the template lacks. (Product ask, filed
+  separately: usage templates should carry the full proven flag set so "copy verbatim" is literally
+  complete.)
 - A secret VALUE in command text is stored UNMASKED — in the audit log, the spool, the session
   row, and the target's `/proc/<pid>/cmdline`. Masking covers stdout/stderr only; it does not
   cover your command text. Do not treat a redaction pass as permission to type a value.
@@ -185,6 +289,9 @@ when in doubt.
   session id is what makes an ambiguous run recoverable: `get_session_status` with the retained
   id answers ran (with the stored exit code), did-not-run, or still-running. A mutating command
   is never rerun on an unknown outcome.
+  MCP success responses carry no session id; pull it from `get_audit` in the same minute if the
+  report needs it. On the MCP path the audit row is the authoritative session-id source — do not
+  hunt for it elsewhere.
 - **`egress_log_unreadable` is a statement about the instrument, not about your traffic.** It
   means the sandbox runtime answered and venya could not read the answer. It is not a denial, and
   it is not a clearance. Surface it verbatim; do not retry the run to "see if it works", and do
@@ -206,6 +313,30 @@ when in doubt.
   before the fire.
 - Cleanup ticks run about every 5 minutes, but reclaim timing is unreliable — measure row state
   at fire time, never assume a tick has done anything.
+
+MCP lane: if no renewal has occurred since startup and the act rides the startup session's
+window, firing via MCP `run_command` is safe; §2's stat/clock procedure is the CLI-credential
+path's — an MCP lapse surfaces as 401/403 and its repair is a human re-auth + MCP restart, never
+a retry loop.
+
+**What your startup dial consumed governs the lane.** On an agent-bound host in the handoff
+posture, the config token IS the agent credential — and the MCP lane dials it at startup, so the
+credential's 15-minute clock governs the lane's validity (witnessed: the 2026-12-16 rerun's MCP
+act stamped `actor_type='agent'` + agent_id on both act rows). A credential that lapses or is
+superseded mid-standby orphans the lane: its next call answers 401/403. Repairs, in order: before
+expiry — renew (your own verb) and RESTART the MCP connection so the lane re-dials the renewed
+credential (the config sync heals the next CLI fresh dial, not a live MCP lane); after expiry —
+the human ceremony (re-mint), then restart. Never a retry loop on a 403 lane.
+
+**Standing by for a queued act.** An agent told "prepare and wait" faces a seam: sessions idle
+out after 15 minutes (agents.md rule 7) and an MCP connection dials only the session it obtained
+at STARTUP (§8) — an hour of standby can wake a dead lane. Until the product documents whether
+discovery calls (`list_executors`, `list_secrets`) reset the idle timer (open question — a live
+run's standby was ~1 minute and never touched the edge), treat a standby longer than the idle
+window as a dead lane until proven alive: probe with a discovery call (they doubled as validity
+probes in the live run — data back means the lane is live), and on a 401/403 face apply the
+repairs named above. A chat-routed act that arrives on a dead lane is re-fired by the human's
+carrier after the lane is repaired — the act itself is never fired blind.
 
 ## 9. The bootstrap ceremony shape: init THEN login, recovery code stays with the human.
 
