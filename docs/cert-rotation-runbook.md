@@ -96,7 +96,7 @@ guessable, on the core that holds it:
 sudo openssl x509 -in /etc/venya/admin/admin.crt -noout -enddate
 ```
 
-**Re-anchor this section on `v0.1.0beta1` — the release that first ships the new banner is due to carry the re-anchor, and this instruction is the runbook's own.** Until that release is published, the date above stays a computed floor and not a measured fleet face.
+**This section was to be re-anchored on `v0.1.0beta1`, the first published release carrying the new banner — that tag exists (`git tag -l v0.1.0beta1` answers it), but the re-anchor never landed in it, and the full line-cite re-anchor is deferred to the release after beta8 unless the owner names it sooner (the same deferral the `docs/beta-known-limitations.md` face records).** Until that re-anchor lands, the date above stays a computed floor and not a measured fleet face.
 
 - **What the date means:** up to it, a credential minted by a pre-cut-over installer
   — including one copied to a workstation — is still valid on its own schedule. Past
