@@ -172,8 +172,25 @@ def test_full_tree_scan_equals_committed_baseline(tmp_path):
 
 
 def _git(root: Path, *args: str) -> None:
+    # The throwaway repo answers to nothing it did not declare. A host may arm git globally --
+    # this box carries ``core.hooksPath`` pointing at an identity guard that refuses any author
+    # outside the fleet's own -- and inheriting that refuses this fixture's deliberate
+    # ``guard@invalid`` authorship for a reason the cell knows nothing about. Pointing at a
+    # directory under the scratch root that is never created costs a machine arming no hooks
+    # nothing, and keeps the subject of these cells the guard script rather than the host.
     subprocess.run(
-        ["git", "-c", "user.email=guard@invalid", "-c", "user.name=guard", "-C", str(root), *args],
+        [
+            "git",
+            "-c",
+            "user.email=guard@invalid",
+            "-c",
+            "user.name=guard",
+            "-c",
+            f"core.hooksPath={root / '.git' / 'no-hooks'}",
+            "-C",
+            str(root),
+            *args,
+        ],
         check=True,
         capture_output=True,
         text=True,
