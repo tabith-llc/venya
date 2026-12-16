@@ -57,9 +57,9 @@ HE = "install-venya-executor.sh"
 #: containing that literal. Kinds: pin | dated | exempt.
 MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # ---- #586 entry: the dial door
-    "packages/server/src/server/routes/executors.py:740": (E, "def _build_relay_ssl_context", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:794-795": (E, "VERIFY_CRL_CHECK_LEAF", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:820": (E, "def _ensure_dial_crl_store", 1, "pin"),
+    'packages/server/src/server/routes/executors.py:788': (E, "def _build_relay_ssl_context", 1, "pin"),
+    'packages/server/src/server/routes/executors.py:842-843': (E, "VERIFY_CRL_CHECK_LEAF", 1, "pin"),
+    'packages/server/src/server/routes/executors.py:868': (E, "def _ensure_dial_crl_store", 1, "pin"),
     # #725 pruned the two keys that stood here (f"{E}:1979" and f"{E}:1994"): the page no longer
     # prints those coordinates — :1979's named symbol was renamed and moved off the line, the
     # record of that move lives in the maintenance block as dated text. f"{E}:789" (the old face
@@ -73,46 +73,46 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     # refused the clobber (leg 2550, #688): the orphan is removed, no live pin is lost, and the
     # duplicate-key audit read 92/92 with no conflicting pair at that face.
     # ---- the `.../executors.py:N` short forms the #586 entry prints
-    "packages/server/src/server/routes/executors.py:2425": (
+    'packages/server/src/server/routes/executors.py:2474': (
         E,
         "crl_capath = await _dial_crl_store_offloaded(request, db)",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2446": (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:942": (E, "Executor certificate revoked", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:817": (
+    'packages/server/src/server/routes/executors.py:2495': (E, "ssl_ctx = _build_relay_ssl_context", 1, "pin"),
+    'packages/server/src/server/routes/executors.py:990': (E, "Executor certificate revoked", 1, "pin"),
+    'packages/server/src/server/routes/executors.py:865': (
         E,
         "_STALE_LIST_DETAIL = REVOCATION_UNAVAILABLE_DETAIL",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2439": (E, "Server TLS misconfiguration", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:2449": (E, "Server TLS misconfiguration", 2, "pin"),
-    "packages/server/src/server/routes/executors.py:775": (E, "VERIFY_X509_STRICT", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:824-829": (
+    'packages/server/src/server/routes/executors.py:2488': (E, "Server TLS misconfiguration", 1, "pin"),
+    'packages/server/src/server/routes/executors.py:2498': (E, "Server TLS misconfiguration", 2, "pin"),
+    'packages/server/src/server/routes/executors.py:823': (E, "VERIFY_X509_STRICT", 1, "pin"),
+    'packages/server/src/server/routes/executors.py:872-877': (
         E,
         "refuse everything until a properly refreshed list arrives",
         1,
         "pin",
     ),
-    "packages/server/src/server/routes/executors.py:2414-2416": (E, "Scope note (ruled boundary)", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:1795": (
+    'packages/server/src/server/routes/executors.py:2463-2465': (E, "Scope note (ruled boundary)", 1, "pin"),
+    'packages/server/src/server/routes/executors.py:1843': (
         E,
         "is_online = 0.0 <= delta.total_seconds() < 60",
         1,
         "pin",
     ),
     # ---- #586 entry: the listener door
-    "packages/executor/src/executor/relay_listener.py:706": (R, "def _build_ssl_context", 1, "pin"),
-    "packages/executor/src/executor/relay_listener.py:721-732": (
+    'packages/executor/src/executor/relay_listener.py:735': (R, "def _build_ssl_context", 1, "pin"),
+    'packages/executor/src/executor/relay_listener.py:750-761': (
         R,
         "context.verify_mode = ssl.CERT_REQUIRED",
         1,
         "pin",
     ),
     "packages/executor/src/executor/relay_listener.py:414": (R, "def revocation_accept_reason", 1, "pin"),
-    "packages/executor/src/executor/relay_listener.py:559": (
+    'packages/executor/src/executor/relay_listener.py:588': (
         R,
         "reason = revocation_accept_reason(self.revocation_state)",
         1,
@@ -121,20 +121,20 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/executor/src/executor/relay_listener.py:423": (R, "the EXECUTOR-serial list never describes", 1, "pin"),
     f"{R}:116": (R, "peer_cn not in self.server.allowed_client_ids", 1, "pin"),
     f"{R}:46": (R, "RELAY_PORT = 8443", 1, "pin"),
-    "packages/executor/src/executor/relay_listener.py:663": (R, 'host: str = "0.0.0.0"', 1, "pin"),
+    'packages/executor/src/executor/relay_listener.py:692': (R, 'host: str = "0.0.0.0"', 1, "pin"),
     "packages/executor/src/executor/relay_listener.py:373-395": (R, "ConnectionRefusedError(reason)", 1, "pin"),
-    "packages/executor/src/executor/relay_listener.py:727-732": (R, "relay_client_ids is empty", 1, "pin"),
-    "packages/executor/src/executor/relay_listener.py:783": (R, "def reload_ssl_context", 1, "pin"),
+    'packages/executor/src/executor/relay_listener.py:756-761': (R, "relay_client_ids is empty", 1, "pin"),
+    'packages/executor/src/executor/relay_listener.py:812': (R, "def reload_ssl_context", 1, "pin"),
     # ---- #586 entry: the daemon state machine
     "packages/executor/src/executor/daemon.py:266": (D, "self.revoked = False", 1, "pin"),
     "packages/executor/src/executor/daemon.py:272": (D, "self.revocation_answered = False", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:2244": (D, "self.state.revoked = True", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:2256": (D, "self.state.revocation_answered = True", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:2280": (D, "if self.state._consecutive_revocation_failures >=", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:2225": (D, "self.relay.reload_ssl_context()", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:2295": (D, "self._shutdown_event.wait(30.0)", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:1969": (D, "relay_client_ids is empty", 1, "pin"),
-    "packages/executor/src/executor/daemon.py:1426": (D, "CA certificate expired", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:2262': (D, "self.state.revoked = True", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:2274': (D, "self.state.revocation_answered = True", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:2298': (D, "if self.state._consecutive_revocation_failures >=", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:2243': (D, "self.relay.reload_ssl_context()", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:2313': (D, "self._shutdown_event.wait(30.0)", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:1987': (D, "relay_client_ids is empty", 1, "pin"),
+    'packages/executor/src/executor/daemon.py:1444': (D, "CA certificate expired", 1, "pin"),
     # ---- installers and CA
     "install-venya-core.sh:1531": (HC, "-CA /var/lib/venya/ca/ca.crt -CAkey /var/lib/venya/ca/ca.key", 2, "pin"),
     # #835 (R-3159): the installer's own sign call and the marker line the CLI mint now
@@ -156,7 +156,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "install-venya-core.sh:1576": (HC, 'chmod 600 "$INNER_DIR/inner.key"', 1, "pin"),
     # #725: the 900 merge added two lines above this pin; the resolver's answer at the #725 face
     # is 733, so the key and the page's token moved together.
-    "install-venya-executor.sh:750": (HE, "printf 'relay_client_ids = ", 1, "pin"),
+    'install-venya-executor.sh:762': (HE, "printf 'relay_client_ids = ", 1, "pin"),
     "packages/server/src/server/ca.py:524": (C, 'self.ca_cert_path = self.ca_dir / "ca.crt"', 1, "pin"),
     "packages/server/src/server/ca.py:933": (
         C,
@@ -188,7 +188,7 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
     "packages/server/src/server/ca.py:1702": (C, "def sign_admin_cert", 1, "pin"),
     f"{C}:1822-1825": (C, "encryption_algorithm=serialization.NoEncryption()", 1, "pin"),
     # ---- models, middleware, cli
-    "packages/core/src/core/iam/models.py:416": (M, "Revoked executor certificate serial numbers", 1, "pin"),
+    'packages/core/src/core/iam/models.py:421': (M, "Revoked executor certificate serial numbers", 1, "pin"),
     # #725 pruned f"{M}:379" and f"{M}:613": the page prints the full-path forms of neither;
     # the b92bb00 "did not move" roster in the maintenance block carries the roster's own tokens.
     "packages/server/src/server/middleware/auth.py:1017": (A, "async def _validate_executor_mtls", 1, "pin"),
@@ -200,18 +200,18 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         "pin",
     ),
     f"{A}:203-206": (A, "dropped expired certs at the outer TLS layer", 1, "exempt"),
-    "packages/cli/src/venya_cli/cli.py:584": (L, '"split-ca-key"', 1, "pin"),
-    "packages/executor/src/executor/config.py:422": (CFG, "relay_client_ids: list[str] = Field(", 1, "pin"),
+    'packages/cli/src/venya_cli/cli.py:586': (L, '"split-ca-key"', 1, "pin"),
+    'packages/executor/src/executor/config.py:439': (CFG, "relay_client_ids: list[str] = Field(", 1, "pin"),
     # ---- the two live NoEncryption() writers and the four comments
-    "packages/cli/src/venya_cli/commands.py:2531": (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
-    "packages/core/src/core/iam/models.py:778": (M, "class CoreRelayCredential", 1, "pin"),
-    "packages/cli/src/venya_cli/commands.py:3931": (
+    'packages/cli/src/venya_cli/commands.py:2376': (CM, "NoEncryption(): an admin private key in the clear", 1, "pin"),
+    'packages/core/src/core/iam/models.py:783': (M, "class CoreRelayCredential", 1, "pin"),
+    'packages/cli/src/venya_cli/commands.py:3730': (
         CM,
         "NoEncryption(), an executor private key in the clear beside the cert",
         1,
         "pin",
     ),
-    "packages/cli/src/venya_cli/commands.py:4368": (
+    'packages/cli/src/venya_cli/commands.py:4162': (
         CM,
         "the renew path wrote NoEncryption(): an executor private key",
         1,
@@ -237,9 +237,9 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
         "pin",
     ),
     f"{TCF}:55": (TCF, "assert ADMIN_SHORT_CERT_LIFETIME_SECONDS == 3600", 1, "pin"),
-    "packages/server/src/server/routes/admin.py:1107": (AD, "executor's next heartbeat (~30 s)", 1, "pin"),
+    'packages/server/src/server/routes/admin.py:1113': (AD, "executor's next heartbeat (~30 s)", 1, "pin"),
     f"{HL}:78": (HL, "def _check_ca", 1, "pin"),
-    "packages/server/src/server/routes/executors.py:928": (E, "def _dial_crl_verdict_for", 1, "pin"),
+    'packages/server/src/server/routes/executors.py:976': (E, "def _dial_crl_verdict_for", 1, "pin"),
     # #725 pruned the three basename-only keys that stood here (executors.py:702, :628, :1571):
     # the page prints their coordinates in abbreviated form on maintenance lines the parser never
     # reads, and neither spelling has a live entry — the full-path pins of the same symbols are
@@ -277,8 +277,12 @@ MANIFEST: dict[str, tuple[str, str, int, str]] = {
 #: lines; the reconciliation with dev merges both entry sets above the heading, so the merged page
 #: re-derives it to 1228. The #725 leg expanded the abbreviated TLS-key cites of the live entry
 #: above to full paths and re-wrapped that sentence across one more line, so the heading sits at
-#: 1229 — read from the page, the heading's own line, never from a message.
-DATED_BLOCK_FIRST_PAGE_LINE = 1237
+#: 1229 — read from the page, the heading's own line, never from a message. The 1237 below was
+#: measured while the live body above the heading ran 20 lines longer than the page that ships now:
+#: the heading has sat at 1217 through the compaction that followed, so this reads 1217, taken off
+#: the page itself (`grep -n '^## How to read an entry' docs/beta-known-limitations.md`) rather than
+#: off any failure message.
+DATED_BLOCK_FIRST_PAGE_LINE = 1217
 
 #: Tokens deliberately outside the pin set, with the reason. Anything else that is neither
 #: manifest nor dated makes the guard RED rather than being quietly skipped.
