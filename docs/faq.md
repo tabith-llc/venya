@@ -103,11 +103,10 @@ so ceremonies are typed at the machine's own console).
 Python 3.14 is pinned and provisioned automatically — you do not install it.
 
 **Can Venya run air-gapped?**
-Not in beta1 — air-gapped installation is marked **coming soon**; beta9 is
-the expected carrying release, and the install-time mechanism work is in
-progress. Beta1's installers fetch toolchains and
-packages at install time, so a beta1 install needs internet. A local
-mirror procedure exists for beta sites — contact info@tabith.com.
+Not in this release — air-gapped installation is planned, and **beta9 is
+the expected carrying release**. Installers fetch toolchains and packages at
+install time, so an install needs internet; a local mirror procedure exists
+for beta sites — contact info@tabith.com.
 
 **Does Venya install anything on my target hosts?**
 Nothing. Targets are reached over SSH from executors, exactly as an operator
@@ -144,7 +143,8 @@ harbor for good-faith research. Do not file public issues.
 **Is Venya open source?**
 It is *source available* under BUSL 1.1 — deliberately not OSI open source
 during the commercial window. Free to use, modify, and run in production
-below US $1M consolidated revenue and for non-competing use; each version
+below US $1M in total consolidated revenue measured over your most recently completed
+fiscal year, and for non-competing use; each version
 converts to MPL 2.0 four years after its first public distribution (the
 Change Date is defined per version). Full terms: [LICENSE](../LICENSE).
 

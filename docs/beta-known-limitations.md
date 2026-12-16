@@ -835,14 +835,14 @@ is deleted rather than softened when it does.
 
 ---
 
-### Beta1's installers need internet: air-gapped installation is marked "coming soon"; beta9 is expected to carry it
+### Installers need internet: air-gapped installation is planned; beta9 is expected to carry it
 
 Status: known limitation in beta · Target: beta9 is the expected carrying release (owner
 guidance 2026-12-16) · Tracked as: the project's internal feature register
 (not shipped with a release), entry `air-gapped-installation` (class `critical`), with GitLab **#5**
 as its closed predecessor history (the original "Fully offline installation method" row, `status/deferred`).
 
-**What the limitation is:** a beta1 install needs an outbound network path on the installing
+**What the limitation is:** an install needs an outbound network path on the installing
 host — the installers fetch a Python 3.14 toolchain and package dependencies at install time
 (see [installation.md](installation.md), "Air-gapped networks"). Customers on air-gapped
 networks are served by a future release, marked **coming soon**; the interim answer for a
@@ -850,9 +850,9 @@ beta site is the local-mirror procedure behind info@tabith.com, which exists but
 packaged.
 
 **What is NOT claimed here:** not that the capability is abandoned — it is a critical-class
-feature row of critical class; and not that any specific release carries it — the ruling of
-2026-10-20 says "not beta1" and stopped there, and the version that does carry it has not been
-named.
+feature row of critical class; and not that the capability is scheduled by any engineering plan — the owner's
+guidance of 2026-12-16 names beta9 as the expected carrying release, and the word is "likely",
+so no promise rides on it.
 
 **What changes at beta+:** when a carrying release is scheduled, this entry is deleted,
 not softened — the page's own maintenance rule.
@@ -1444,5 +1444,6 @@ four source files that did change in range but are never cited by number here (`
 source anchor named above, which predates the beta8 face; several cites have since moved (for
 example `executors.py:1930` now reads `request: Request,`). A full re-anchor of every cite on
 this page is deferred to the release after beta8 unless the owner names it sooner. No entry on
-this page was falsified by the beta8 changes — all twenty-one entries were scanned against the
-release's changelog items and none owes removal.
+this page was falsified by the beta8 changes — every entry was scanned against the release's
+changelog items and none owes removal; count them with the heading census (`grep -c '^### '`
+outside code fences) rather than trusting any hand-written numeral.

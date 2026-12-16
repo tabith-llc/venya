@@ -50,6 +50,7 @@ async def drive(mcp_bin: str, config: str, ca: str) -> None:
                 "  2 = list_executors      (online status)\n"
                 "  3 = run_command         (inject secrets; watch the redaction)\n"
                 "  4 = get_audit           (your events only, if non-admin)\n"
+                "  5 = get_session_status  (resolve an ambiguous run)\n"
                 "  q = quit\n"
             )
             while True:
@@ -78,6 +79,8 @@ async def drive(mcp_bin: str, config: str, ca: str) -> None:
                 elif choice == "4":
                     hours = input("  look-back hours [1]: ").strip() or "1"
                     show(await session.call_tool("get_audit", {"hours": int(hours)}))
+                elif choice == "5":
+                    show(await session.call_tool("get_session_status", {}))
                 else:
                     print("  unknown choice")
 
