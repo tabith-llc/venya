@@ -51,11 +51,17 @@ import logging
 import socket
 import ssl
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from core.siem_stream import SIEM_TLS_PORT, SiemSender, SiemStreamConfig, SiemWebhookTransport
+from core.siem_stream import (
+    SIEM_TLS_PORT,
+    SiemSender,
+    SiemSenderIdentity,
+    SiemStreamConfig,
+    SiemWebhookTransport,
+)
 from server import app as app_module
 from server import siem_stream_runtime as RT
 
@@ -90,6 +96,29 @@ def _armed(tmp_path, **over):
     stream = RT.build_siem_stream(_config(tmp_path, **over))
     assert stream is not None, "the armed face built nothing"
     return stream
+
+
+def _fixture_mint():
+    """The deployment's sender-issuing mint, stood in for: fake halves and a far-future bound.
+    The cell wires the TLS face itself, so these bytes are never presented to a real handshake —
+    what the fixture proves is the ATTACHMENT, the same door `build_siem_stream` uses at the seam
+    the `iid 842` fail-closed raise names."""
+    # Plain bytes, deliberately NOT PEM-armored: the detector's private-key shape is a
+    # false trip here, and nothing parses these halves — the cells hand the TLS face their
+    # own wire, so `load_into`/`current()` are never reached (the helper docstrings say so).
+    return (
+        b"fixture-sender-cert-bytes-not-a-real-leaf",
+        b"fixture-sender-key-bytes-not-a-real-half",
+        datetime.now(UTC) + timedelta(days=365),
+    )
+
+
+def _attached_config(tmp_path):
+    """A config carrying an attached identity holder — the attachment the product's one
+    construction site performs; a bare armed config refuses by design (`iid 842`)."""
+    config = _config(tmp_path)
+    config.attach_sender_identity(SiemSenderIdentity(_fixture_mint))
+    return config
 
 
 class _Open:
@@ -401,7 +430,7 @@ class TestTheProbePointsAtTheRealDoor:
         monkeypatch.setattr(SiemStreamConfig, "build_tls_context", lambda self: ssl.create_default_context())
         stream = _armed(tmp_path)
         with pytest.raises(ConnectionRefusedError):
-            SiemSender(_config(tmp_path)).send_lines(["line"])
+            SiemSender(_attached_config(tmp_path)).send_lines(["line"])
         RT._arm_probe(stream, timeout_seconds=PROBE_BOUND)
 
         assert len(seen) == 2, f"expected one dial from the sender and one from the probe: {seen}"
