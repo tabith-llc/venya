@@ -699,7 +699,11 @@ class VenyaClient:
                 raise
             raise ExecutionAbandonedError(session_id, "the server refused the relay") from exc
 
-        return result
+        # #928: the retained execution-session id joins the answer, so a caller can
+        # correlate this run with its trail row — or ask ``get_session_status`` —
+        # without a second round trip. Every field the relay sent is copied untouched;
+        # the failure paths above already carried this id (#723).
+        return {**result, "session_id": session_id}
 
     async def get_audit(
         self,

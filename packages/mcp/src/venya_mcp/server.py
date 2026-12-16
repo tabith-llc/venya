@@ -176,6 +176,8 @@ async def list_tools() -> list[Tool]:
                 "Each injected secret is a FILE at /run/secrets/venya/<decimal-id> inside "
                 "the sandbox — reference it by path, never inline a value. If the "
                 "secret's metadata carries a 'usage' template, follow it.\n\n"
+                "The answer names the execution-session id of this run, which "
+                "get_session_status takes to ask what happened to it.\n\n"
                 "IMPORTANT: The command runs in a sandbox with restricted network "
                 "egress. Attempts to exfiltrate secrets via network connections "
                 "will be blocked.\n\n"
@@ -428,6 +430,13 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                 lines.append(f"\nstderr:\n{stderr}")
             if masked_count > 0:
                 lines.append(f"\n({masked_count} secret(s) masked in output)")
+            # #928: the retained execution-session id of THIS run, named so the caller can
+            # reach its own trail row or ``get_session_status`` without another round trip.
+            # Said last, after every field the relay sent, and only when the id arrived:
+            # an answer that carries none says nothing rather than printing an empty label.
+            session_id = result.get("session_id")
+            if isinstance(session_id, str) and session_id:
+                lines.append(f"(session={session_id})")
             return [TextContent(type="text", text="\n".join(lines))]
 
         elif name == "get_audit":
