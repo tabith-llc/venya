@@ -15,7 +15,10 @@ to that human.
 
 The full operating skill — credential renewal, secret consumption, remote
 sudo, the passphrase-protected-key default, the failure faces — is shipped
-at [.agents/skills/venya-agent-operations.md](.agents/skills/venya-agent-operations.md).
+next to this page, at [agent-skills/venya-agent-operations.md](agent-skills/venya-agent-operations.md).
+A seat that keeps agent files in its own home rather than beside the docs may
+place that page under `.agents/skills/`; read it wherever you actually find it,
+and treat a missing file as "not shipped yet", never as "nothing to read".
 Read it in full BEFORE your first `run_command`, not after the first
 failure: its §4 is the proven remote-sudo shape, its §5 is the
 passphrase-protected-key binding rule (the askpass companion must be bound
