@@ -1,6 +1,6 @@
 # Venya
 
-**Current release: 0.1.0beta7, released 2026-12-16**
+**Current release: 0.1.0beta8, released 2026-12-16**
 
 **Agent harnesses no longer need to run from the operator's workstation: authorize an agent remotely, and it operates on a secure machine of its own.**
 
