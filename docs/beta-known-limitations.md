@@ -1440,7 +1440,7 @@ page's targets are files whose `git diff --numstat 7b055e4 90f2bcb` is **empty**
 four source files that did change in range but are never cited by number here (`backend.py`,
 `app.py`, `filter.py`, `revocation_snapshot.py`) carry no cite to fix.
 
-**Anchor status, recorded 2026-12-16 (re-anchored same day, owner ruling "re-anchor before"):**
+**Anchor status, recorded 2026-12-16 (re-anchored same day against the cut source):**
 every line-number cite on this page was re-read at anchor `9cf3239c5f2c99dffc9a604af80763caf748097f`
 (`feature/release-prep-beta8`, 2026-12-16) with `git show <anchor>:<path>` + line reads and a
 `file:LINE` token census (116 tokens; the earlier 118 was a line-counting instrument that also
