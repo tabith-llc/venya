@@ -92,6 +92,35 @@ NAMES only. Generic sandbox mechanics do not belong here; they live in
 <path> · <path> · <path>
 ```
 
+A filled example (the shape a live rerun derived with zero fired guesses —
+values are placeholders, fill from YOUR deployment; key names only, never
+values):
+
+```text
+## Site facts (deployment-specific)
+
+**Hosts**
+
+| Host | What | Facts |
+|---|---|---|
+| web-01 | the task target | Debian 12; SSH port 22, user agent; resolves in the sandbox? NO — not allowlisted by name; use IP 203.0.113.10 |
+| exec-01 | Venya executor (jump host) | every run_command runs in a fresh ephemeral sandbox here; sandbox OS = Debian 12 |
+
+**Credentials** (key names only — NEVER values)
+
+- deploy_ssh_key (shape ssh-key) — authenticates to web-01; its usage line is the proven tuple, copy it
+- deploy_ssh_key_passphrase (shape askpass) — companion; bind in the SAME call as the key (skill §5)
+- deploy_sudo (shape sudo-stdin) — answers the remote `sudo -S`; redirect pair per skill §4
+
+**Sandbox binary paths** (verified present)
+
+/usr/bin/ssh · /usr/bin/sudo · /bin/cat
+```
+
+The rule this example teaches: the target host's name is NOT a fact the agent
+may type — the usage template and the allowlist are. A filled block turns the
+agent's first move from probing to firing.
+
 ---
 
 *Honesty note: every claim in the block is source-matched to the shipped

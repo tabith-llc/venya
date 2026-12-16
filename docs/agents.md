@@ -23,7 +23,19 @@ in the SAME call as the key). Every fire is audited and attributed to your
 human, including the ones that fail; a fire that reading-first would have
 prevented is a failure your human eats.
 
-## Your four tools (MCP)
+**Routing for a witnessed act:** an act a human witnesses fires through the
+CLI `venya run` path (fresh dial per call), NOT MCP `run_command` — an MCP
+lane dials only the session it obtained at startup, so a renewal mid-session
+strands it (supersession 403). The discovery tools (`list_secrets`,
+`list_executors`, `get_audit`) are MCP-native and fine; it is the witnessed
+ACT that routes to the CLI (skill §8).
+
+MCP lane: if no renewal has occurred since startup and the act rides the
+startup session's window, firing via MCP `run_command` is safe; §2's
+stat/clock procedure is the CLI-credential path's — an MCP lapse surfaces as
+401/403 and its repair is a human re-auth + MCP restart, never a retry loop.
+
+## Your tools (MCP)
 
 | Tool | Use it for |
 |---|---|
@@ -31,6 +43,7 @@ prevented is a failure your human eats.
 | `list_executors` | Which executors exist and are online. |
 | `run_command` | Execute a command on an executor with named secrets injected (`secret_keys`). |
 | `get_audit` | Your authorizing user's execution history (callers with admin or an auditor-tier role see the full log; all others see only their own events). |
+| `get_session_status` | Resolve an ambiguous run: with the retained session id it answers ran (with the stored exit code), did-not-run, or still-running. A mutating command is never rerun on an unknown outcome. |
 
 ## Hard rules
 
@@ -76,8 +89,41 @@ prevented is a failure your human eats.
    ceremony redeems it at the grant (a refused redemption leg is completed
    by hand with `venya agent redeem`), and `venya agent renew
    --credential <file>` renews it on this host before its 15-minute clock
-   passes. The human's session is not something you renew, and never will
-   be.
+   passes. When a credential is minted for you, the standard handoff carries
+   it (the operations skill §2): the file at its documented path, its carry
+   time in the file's mtime — the per-run facts come from there, never from
+   memory, a guess, or the task prompt. Before an act that rides it, CHECK
+   the clock: stat the file (its mtime is the carry time; +15 min is the
+   expiry) and confirm at the door with any authenticated read — data back
+   means valid now, the 403 face means lapsed. Renew BEFORE the clock passes
+   and before you act through the credential; a superseded token dies the
+   moment its renewal lands, so anything still holding a copy syncs it in the
+   same act. A lapse is not a transport fault: the door answers `403` "a new
+   ceremony at the workstation is required", and the repair is a human
+   ceremony — never a retry loop. The human's session is not something you
+   renew, and never will be.
+
+   **On an agent-bound host, your config's `access_token` slot holds YOUR
+   agent credential — not a session bearer.** The act path takes its token
+   from the config file; there is no `--credential` act flag. If a foreign
+   bearer sits in that slot on an agent-bound host, the client REFUSES the
+   act before the request, naming the credential file, the resolved principal
+   class, and the repair — that refusal is the system working, not a fault to
+   route around. The repair is the documented posture: point the CLI at a
+   config whose `access_token` IS the agent credential (the `VENYA_CONFIG`
+   seam), or place the credential token in the slot (the handoff convention,
+   skill §2). Honest limit, stated so no one over-trusts it: client-side
+   enforcement binds honest carriers, not a determined hostile host —
+   server-side proof-of-possession at the act doors is the design's next
+   phase.
+
+   **Reading your own audit rows:** act rows (`execution_session_created`,
+   `command_executed`, and their fail-honest variants) carry `actor_type` —
+   `'agent'` + your `agent_id` when you acted under your credential,
+   `'human'` when a human bearer acted. A refusal row carries no stamp, and
+   NULL there means nothing; NULL on an act row means the row predates the
+   stamp. Your acts are attributed to your human as grantor AND to your agent
+   identity as actor — both names are in the trail, by design.
 8. Sandbox execution failures return 503 with the cause in the executor
    journal — surface the error to your human verbatim; do not loop retries.
 9. **Derive the connection tuple; never guess one.** A task's nickname for a
@@ -93,6 +139,12 @@ prevented is a failure your human eats.
    history — and a plain-read caller is denied the log (403), so ask your
    human. A fired guess is not free: a wrong name burns the ~10 s egress
    timeout and exits 255 reading like an auth failure but not being one.
+   Derivation ENDS when an instrument has given you the shape: a usage
+   template IS the proven tuple — copy it; re-deriving what the instruments
+   already answered is latency, not diligence. If the task names a host by
+   nickname and the secret's usage template carries an address, the
+   template's address is authoritative. Never test-fire the nickname "just
+   to see."
 
 ## Sandbox mechanics
 
