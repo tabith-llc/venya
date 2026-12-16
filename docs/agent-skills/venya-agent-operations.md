@@ -48,8 +48,17 @@ venya agent renew --credential /path/to/agent-credential   # run on the agent's 
   superseded — it stops working at the door the moment the renew lands. If you hold a copy of
   the old token anywhere else (a config file, a header, an env var), that copy dies with the
   supersession: sync it in the same act, or the very next call is refused.
-- Renew BEFORE the clock passes. Renewing after expiry needs a new ceremony at the workstation,
-  which needs the human and a physical key touch.
+- Renew BEFORE the clock passes — with a margin (expiry minus one or two minutes); the
+  `expires:` field the renew output prints IS the clock authority: read it, do not do the
+  arithmetic. Renewing after expiry needs a new ceremony at the workstation, which needs the
+  human and a physical key touch.
+- The renew invariant: a renew resets the clock to renew+15, so gaps between renews are ALWAYS
+  under 15 minutes. A boundary-crossing witness therefore means the run spans the credential's
+  ORIGINAL expiry tick with a renew on either side — not a gap longer than the clock.
+- The renew path writes an `agent-seat.json` marker beside the config (agent id +
+  credential-file path — never a secret value): the local, no-round-trip answer to "is this
+  host an agent seat". The marker is fail-closed by design; the repair command that names it
+  is the one that rewrites it.
 - The credential outlives the human session that minted it: the renew path needs your credential
   and your host key, not an anchor session. A renew fired after the grantor session's death
   succeeds.
@@ -61,6 +70,12 @@ The lapse face, verbatim, so you recognise it and stop instead of retrying:
 ```
 HTTP 403 {"detail":"Agent authorization expired on <UTC minute>; a new ceremony at the workstation is required."}
 ```
+
+A CLI seat never sees the JSON envelope above: the CLI renders the refusal as text
+(`Error: renewal refused: HTTP 403: …`) and appends the re-grant repair line plus a log
+pointer. The envelope is the wire face; the text is what the CLI observes (observed
+2026-12-16). Door order, observed the same day: the RENEW verb surfaced the face; the
+run and discovery doors were not probed.
 
 If this host holds NO agent-credential file, the config token is your human's session bearer,
 not a credential of your own: its clock is the login event (§8 — the session's 15 minutes), its
@@ -200,6 +215,11 @@ venya run --secret tabith_agent_ssh_key --secret tabith_agent_ssh_password \
   and known secret-flag values are masked before the write (the CLI's own redaction guard), so the
   log carries names, ids and injected paths — never values. It is the sharpest "exactly as
   yesterday" record: argv verbatim, including the standalone `<` element.
+- The `list_secrets` executor filter matches STORED metadata: a secret whose metadata is empty
+  never appears under ANY executor filter — an empty filtered result is not evidence the secret
+  is missing. The unfiltered list is the authority.
+- `venya audit --json` prints `{"events": [...]}`; an event's `fields` may arrive as a
+  JSON-encoded string — parse defensively (observed 2026-12-16).
 - A secret VALUE in command text is stored UNMASKED — in the audit log, the spool, the session
   row, and the target's `/proc/<pid>/cmdline`. Masking covers stdout/stderr only; it does not
   cover your command text. Do not treat a redaction pass as permission to type a value.
@@ -350,6 +370,11 @@ MCP lane: if no renewal has occurred since startup and the act rides the startup
 window, firing via MCP `run_command` is safe; §2's stat/clock procedure is the CLI-credential
 path's — an MCP lapse surfaces as 401/403 and its repair is a human re-auth + MCP restart, never
 a retry loop.
+
+**Front-load discovery before the first renew.** The first renew supersedes the startup lane —
+that is the lane's point of no return. Every post-renew need has a CLI form (`venya audit` in
+place of `get_audit`); restart the MCP connection only for harness-bound tools. On the
+2026-12-16 run every post-renew need had a CLI form, and a restart was never worth it.
 
 **What your startup dial consumed governs the lane.** On an agent-bound host in the handoff
 posture, the config token IS the agent credential — and the MCP lane dials it at startup, so the
