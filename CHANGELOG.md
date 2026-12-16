@@ -2,6 +2,51 @@
 
 Notable changes to Venya will be documented in this file.
 
+## [0.1.0beta7] - 2026-12-16
+
+### New features
+
+- Hardware security keys can now prove they are genuine hardware during enrollment: strict
+  attestation verifies the key against bundled roots at enrollment, refuses a self-attested key,
+  and fails closed when the trust-roots channel cannot answer (`e76e4238` face).
+
+### Added
+
+- `venya store -` takes the hidden prompt at a TTY (ticket 926).
+- A known-limitations entry for the audit stream (ticket 572).
+
+### Changed
+
+- Agent operations guidance ships updated: the seat `AGENTS.md` and the shipped skills now carry the field-proven refinements from live dogfood runs — handoff conventions, credential-clock checks, the renew-and-sync chain, MCP renewal stranding, the agent-act refusal face, mint-ceremony traps, and proven command forms (tickets 929, 53, 930).
+- Rate limiting exempts only the public probe surface now, and heartbeat policy payloads are
+  cached with admin-write invalidation — fewer database round-trips per act (ticket 921).
+- Bearer tokens at rest are hashes on both planes, and an unknown `required_permission` is
+  refused instead of default-allowed (ticket 920).
+- The MCP client charset-validates model-supplied ids in URL paths and gates the config shape
+  (ticket 923).
+- Executor guards got harder to slip past: every command payload a `sudo`/`su` wrapper carries is
+  now judged, and the env-file config door narrows to an absolute operator-named path. Stage-2
+  filter degradation is signaled on the result and the audit trail, and the rust filter gained
+  trim parity and a loud cap (tickets 919, 918).
+
+### Fixed
+
+- Agent acts on their own host are now tied to the seat's own credential: the CLI and MCP client check before the request goes out, and refuse any act presented under something else — naming the fix. Every act row records whether a human or an agent acted, a distinction the trail could not make before (ticket 930).
+- The CLI reads config as UTF-8 and fsyncs the config write before the rename. It refuses a
+  WebAuthn challenge that carries no `rpId`, and an unvalidated `run` exit_code (ticket 922).
+- A revocation read against a dialect the core cannot answer is refused instead of guessed (ticket 921).
+- Installer and bundle work: byte-verification of staged bundles, the pinned `uv` staging chain,
+  and the serving-set derivation were fixed across the build path (ticket 5).
+- Executor reliability on slow links: the runtime-probe default now covers cold pulls, and the
+  review findings on the strategy seam landed forward (ticket 53).
+
+### Removed
+
+- The `VENYA_TLS_VERIFY` environment off-switch is gone from the CLI, MCP, and server product
+  paths — certificate verification no longer has an off position, so a misconfigured host fails
+  loudly instead of running unverified. If your setup relied on it, point the hosts at your CA
+  instead (see `docs/installation.md`) (ticket 919).
+
 ## [0.1.0beta6] - 2026-12-11
 
 ### New features
