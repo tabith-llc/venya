@@ -46,9 +46,9 @@ executor. The relay context is built by `_build_relay_ssl_context`
 consults a certificate revocation list at the TLS handshake —
 `ssl_ctx.load_verify_locations(capath=crl_capath)` then
 `ssl_ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF`
-(`packages/server/src/server/routes/executors.py:841-842`). The list is minted fresh for
-every dial by `_ensure_dial_crl_store` (`packages/server/src/server/routes/executors.py:868`) — the relay path reaches it through the offload wrapper `_dial_crl_store_offloaded` (`:949`) called
-at `packages/server/src/server/routes/executors.py:2474` — and the context carrying it is built at
+(`packages/server/src/server/routes/executors.py:842-843`). The list is minted fresh for
+every dial by `_ensure_dial_crl_store` (`packages/server/src/server/routes/executors.py:868`) — the relay path reaches it through the
+offload wrapper `_dial_crl_store_offloaded`, called at `packages/server/src/server/routes/executors.py:2474` — and the context carrying it is built at
 `packages/server/src/server/routes/executors.py:2495`. In operator language: when the core is about to send a command to
 an executor, it will not complete that handshake against a credential the list says is
 revoked, and it will not complete it against a list it cannot refresh either. The three
@@ -64,7 +64,7 @@ ACCEPTS a connection — does no **list** consultation at all. Its TLS context i
 `RelayListener._build_ssl_context`
 (`packages/executor/src/executor/relay_listener.py:735`) and sets the TLS floor, the
 executor's own leaf, the CA anchor and `verify_mode = ssl.CERT_REQUIRED`
-(`packages/executor/src/executor/relay_listener.py:748-750`). There is **no CRL load and no
+(`packages/executor/src/executor/relay_listener.py:750-761`). There is **no CRL load and no
 `VERIFY_CRL` flag anywhere in the executor's shipped source** — re-derivable with
 `git grep -i crl -- packages/executor/src`, which returns nothing at this tip, and
 `git grep VERIFY_CRL -- packages/`, whose only hits in the product are the dial line above and
@@ -249,7 +249,7 @@ assumption is not:
 - **Re-mint the core's relay pair, and know what that does NOT do.** A completing run of
   `install-venya-core.sh` regenerates the relay key and re-signs the credential with no
   existence guard on the files (`openssl ecparam -genkey ... relay-client.key`,
-  `install-venya-core.sh:1516`, then the sign at `install-venya-core.sh:1530`), while the run
+  `install-venya-core.sh:1533`, then the sign at `install-venya-core.sh:1516`), while the run
   preserves the certificate authority — the same re-run behaviour named in the `#588` entry
   below. So a re-run rotates what the core presents. **Since #597 the previous credential is not
   invisible either — it is in `core_relay_credentials` and is revocable by serial**
@@ -596,7 +596,7 @@ Two facts belong in the same breath, because each one is the reason the other ma
   an expired anchor by name (`"CA certificate expired"`, inside `validate_ca_certificate`,
   `packages/executor/src/executor/daemon.py:1444`), and the core's own verification fails closed
   past `not_valid_after` (inside `_verify_forwarded_cert`, the two lifetime checks at
-  `packages/server/src/server/middleware/auth.py:267-269`). So the failure is a named refusal, not
+  `packages/server/src/server/middleware/auth.py:203-206`). So the failure is a named refusal, not
   silent acceptance — but it arrives on the day, with no runway.
 
 **Workaround:** read the date the day you install and calendar the rotation ceremony well before
@@ -1444,9 +1444,13 @@ four source files that did change in range but are never cited by number here (`
 every line-number cite on this page was re-read at anchor `9cf3239c5f2c99dffc9a604af80763caf748097f`
 (`feature/release-prep-beta8`, 2026-12-16) with `git show <anchor>:<path>` + line reads and a
 `file:LINE` token census (116 tokens; the earlier 118 was a line-counting instrument that also
-counted port `:8443` mentions and footer range pins). Outcome: 110 cites STILL-TRUE, 5 NUMBER-MOVED
-(fixed in place), 1 MECHANISM-MOVED (minimum-words rewrite, reported). The footer arithmetic above
-is a dated record of the prior pass and is not re-anchored. No entry on
+counted port `:8443` mentions and footer range pins). Outcome, verified by the house generator
+(`gen_beta_terms_pins.py --write`) run at this branch: every manifest pin resolves accurate at
+the anchor — 0 cites re-pinned, the manifest unchanged byte-for-byte; one mechanism sentence
+rewritten in minimum words (the relay path reaches `_ensure_dial_crl_store` through the offload
+wrapper `_dial_crl_store_offloaded`); one non-generator token fixed by hand
+(`[FIREWALL.md](FIREWALL.md):44` — the `.md` paren-token is outside the generator's path class).
+The footer arithmetic above is a dated record of the prior pass and is not re-anchored. No entry on
 this page was falsified by the beta8 changes — every entry was scanned against the release's
 changelog items and none owes removal; count them with the heading census (`grep -c '^### '`
 outside code fences) rather than trusting any hand-written numeral.
