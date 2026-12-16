@@ -178,7 +178,7 @@ address (`R-2963`'s pinned pair).
 | `user_reenrolled` | `administrative` | target user_id plus credentials_deactivated and tokens_revoked counts |
 | `user_updated` | `administrative` | an account edited: target user_id and which fields changed |
 
-**security** — 48 names, shipped on
+**security** — 50 names, shipped on
 
 | Event type | Class | What it discloses (the one-line reason, `R-2963` cl.1) |
 |---|---|---|
@@ -229,6 +229,7 @@ address (`R-2963`'s pinned pair).
 | `recovery_code_reissue_denied` | `security` | a recovery-code reissue refused: actor id and reason |
 | `relay_refused` | `security` | a relay dial-out refused: `peer_host`, `peer_port` and the reason — the peer address rides the origin-attribution class (`R-3027`) |
 | `secret_value_disclosed` | `security` | a secret value was read: key name, endpoint and session id |
+| `stage2_filter_failed` | `security` | a command ran with Stage-1 masking only because the Stage-2 masker could not complete (ticket 919): the row says WHICH runs were filtered by which instrument, and carries `error_class` — the exception's class NAME — and nothing else. No message, no arguments, no response body: an exception raised by a bad Stage-2 reply can echo raw output material, so the writer emits the class and the trail keeps the fact that a run went unfiltered (leg 5435) |
 | `token_revocation_failed` | `security` | a revocation that did not take: session id and the secret ids left live |
 | `unmask_disclosure_refused` | `security` | an unmask request refused before any value left the server: actor id, key NAME, endpoint, session id and which elevation arm refused it — never the value, never the token, never a digest of either (ticket 602) |
 
@@ -491,7 +492,7 @@ The floor is a measurement, not a remembered number. Read it at any tip with:
 .venv/bin/python -c "import sys; sys.path.insert(0, 'packages/core/tests'); import test_siem_class_map_1402 as t; from core.siem_stream import classify_event_type; v = t._ledger_vocabulary(); print(len(v), len(t._lifecycle_names()), sorted(n for n in v if classify_event_type(n) is None))"
 ```
 
-which at this tip prints `70 47 ['agent_admission_refused', 'agent_credential_issued', 'agent_credential_renewed', 'agent_minted']`. The 66-to-70 step is ticket 743: the agent attestation door gained four ledger writers — the ceremony pair (`agent_minted`, and the renewal writer, `agent_renewal_challenged` at the time and renamed `agent_credential_renewed` by PB-367 agent-renew when renewal became credential-borne), the issuance row (`agent_credential_issued`) and the C-1 admission refusal (`agent_admission_refused`) — all four parked above pending the class ruling, so the accepted set reads 47 unchanged. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
+which at this tip prints `71 47 ['agent_admission_refused', 'agent_credential_issued', 'agent_credential_renewed', 'agent_minted']`. The 70-to-71 step is leg 5435: the Stage-2 degradation row (`stage2_filter_failed`, ticket 919) took a class ruling and joined the accepted set on `security` — it had been reading one high since that writer landed with no class assigned. The 66-to-70 step is ticket 743: the agent attestation door gained four ledger writers — the ceremony pair (`agent_minted`, and the renewal writer, `agent_renewal_challenged` at the time and renamed `agent_credential_renewed` by PB-367 agent-renew when renewal became credential-borne), the issuance row (`agent_credential_issued`) and the C-1 admission refusal (`agent_admission_refused`) — all four parked above pending the class ruling, so the accepted set reads 47 unchanged. The 58-to-59 step is one lifecycle writer: the enrollment-token retention
 pass now records its own counted row (`enrollment_token_origins_nullified`), so the accepted set reads 40. The
 59-to-61 step is leg 1880: a Governance Export Pack is a disclosure that leaves the deployment, and it now
 writes `export_pack_built` on the success road and `export_pack_refused` on the refusal arms, so the accepted set

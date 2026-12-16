@@ -203,6 +203,7 @@ _CLASS_MEMBERSHIP: tuple[tuple[str, tuple[str, ...]], ...] = (
             "recovery_code_reissue_denied",
             "relay_refused",
             "secret_value_disclosed",
+            "stage2_filter_failed",
             "token_revocation_failed",
             "unmask_disclosure_refused",
         ),
