@@ -197,7 +197,7 @@ venya run --secret tabith_agent_ssh_key --secret tabith_agent_ssh_password \
   complete.)
 - The CLI also journals each run's stderr — the argv line included — to `venya.log` beside its
   config on the agent's host: secret payloads in the store/enroll/recovery family are redacted
-  and known secret-flag values are masked before the write (the CLI's own guard, #351), so the
+  and known secret-flag values are masked before the write (the CLI's own redaction guard), so the
   log carries names, ids and injected paths — never values. It is the sharpest "exactly as
   yesterday" record: argv verbatim, including the standalone `<` element.
 - A secret VALUE in command text is stored UNMASKED — in the audit log, the spool, the session
