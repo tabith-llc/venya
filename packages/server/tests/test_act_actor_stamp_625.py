@@ -28,6 +28,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx2
 import pytest
 from fastapi import FastAPI
 from server.dependencies import get_current_user
@@ -189,8 +190,10 @@ class TestHumanActPlaneStamp:
         assert re.search(r"REVOKE\s+UPDATE,\s*DELETE\s+ON\s+audit_events", text)
 
 
-def _execute_cell(auth_user: dict):
-    """Drive the execute act row (relay transport faked) and return (status, event, db)."""
+def _execute_cell(auth_user: dict, transport_side_effect=None):
+    """Drive the execute act row (relay transport faked) and return (status, event, db).
+    ``transport_side_effect`` raises at the relay dial instead of answering — the
+    fail-honest path (625 F1): the row is written by the timeout/transport writers."""
     app, backend = _create_test_app(auth_user)
     mock_db = MagicMock()
 
@@ -261,7 +264,10 @@ def _execute_cell(auth_user: dict):
     mock_client.post = AsyncMock(return_value=mock_response)
     mock_ssl_ctx = MagicMock()
 
-    with patch("server.routes.executors.httpx2.AsyncClient", return_value=mock_client):
+    dial_patch = (
+        {"side_effect": transport_side_effect} if transport_side_effect is not None else {"return_value": mock_client}
+    )
+    with patch("server.routes.executors.httpx2.AsyncClient", **dial_patch):
         with patch("server.routes.executors.ssl.SSLContext", return_value=mock_ssl_ctx):
             client = TestClient(app, raise_server_exceptions=False)
             resp = client.post(
@@ -286,6 +292,19 @@ class TestCommandExecutedStamp:
         with patch("server.routes.executors._c1_agent_admission", return_value=None):
             resp, event, _db = _execute_cell(AGENT_USER)
         assert resp.status_code == 200
+        assert event is not None
+        assert event.actor_type == "agent"
+        assert event.actor_agent_id == "agent-625"
+
+    def test_agent_plane_fail_honest_row_keeps_the_agent_stamp(self):
+        """F1.4's paired negative: an AGENT act whose relay TIMES OUT stamps 'agent' +
+        its handle on the fail-honest row — the resolved-principal pass at the call
+        site is plane-agnostic. (The C-1 door is patched out as in the sibling agent
+        cells: the mock-db harness would otherwise exercise its fail-closed path,
+        which test_agent_attestation_door_743.py witnesses at the real door.)"""
+        with patch("server.routes.executors._c1_agent_admission", return_value=None):
+            resp, event, _db = _execute_cell(AGENT_USER, transport_side_effect=httpx2.ReadTimeout("read timed out"))
+        assert resp.status_code == 503
         assert event is not None
         assert event.actor_type == "agent"
         assert event.actor_agent_id == "agent-625"

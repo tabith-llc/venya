@@ -30,7 +30,7 @@ import os
 import stat
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from venya_cli.agent_seat import agent_seat_marker_path, agent_seat_refusal
@@ -120,6 +120,36 @@ def test_the_refusal_precedes_the_request_end_to_end(agent_host, home, capsys):
     err = capsys.readouterr().err
     assert "NOT-AGENT" in err
     assert "VENYA_CONFIG=" in err
+
+
+def test_a_non_act_verb_is_refused_with_zero_requests_sent(agent_host, home, venya_tls_anchor_536):
+    """F2's representative NON-act verb: an executor LISTING on a simulated agent-bound
+    host under a foreign bearer. The pin sits at token selection, so the refusal fires
+    before any request exists — the transport is poisoned and its call count stays 0."""
+    client = _client(home, HUMAN_TOKEN)
+    with patch("venya_cli.api_client.httpx2.Client.request") as poisoned:
+        poisoned.side_effect = AssertionError("the transport was reached — refusal came too late")
+        with pytest.raises(APIClientError) as excinfo:
+            client._request("GET", "/api/v1/executors")
+
+    poisoned.assert_not_called()
+    assert "NOT-AGENT" in str(excinfo.value)
+
+
+def test_the_same_non_act_verb_reaches_the_transport_without_a_marker(agent_host, home, venya_tls_anchor_536):
+    """PAIRED NEGATIVE for the non-act verb: no marker (workstation / pre-redeem /
+    ceremony host) — the same listing call reaches the transport exactly as today."""
+    agent_host.marker.unlink()
+    client = _client(home, HUMAN_TOKEN)
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.content = b'{"executors": []}'
+    resp.json.return_value = {"executors": []}
+    with patch("venya_cli.api_client.httpx2.Client.request", return_value=resp) as reached:
+        result = client._request("GET", "/api/v1/executors")
+
+    reached.assert_called_once()
+    assert result == {"executors": []}
 
 
 def test_workstation_without_a_marker_is_unaffected(agent_host, home):
