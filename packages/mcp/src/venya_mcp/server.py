@@ -25,7 +25,7 @@ from mcp.server.session import ServerSession
 from mcp.server.stdio import stdio_server
 from mcp.types import ProgressToken, TextContent, Tool
 
-from .client import SessionExpiredError, VenyaAPIError, VenyaClient, _bootstrap_tls_verify
+from .client import AgentSeatRefusalError, SessionExpiredError, VenyaAPIError, VenyaClient, _bootstrap_tls_verify
 from .config import MCPConfig
 
 logger = logging.getLogger("venya.mcp.server")
@@ -482,7 +482,7 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
         else:
             return [TextContent(type="text", text=f"Unknown tool: {name}")]
 
-    except (SessionExpiredError, VenyaAPIError):
+    except (SessionExpiredError, VenyaAPIError, AgentSeatRefusalError):
         # Propagate: the low-level Server converts handler exceptions into
         # isError=True results. Returning error text would look like success.
         raise

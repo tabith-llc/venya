@@ -1802,6 +1802,33 @@ class TestRelayTimeoutAudit407:
         mock_db.rollback.assert_called()
         assert any("Relay-timeout audit write failed" in r.getMessage() for r in caplog.records)
 
+    def test_relay_timeout_row_stamps_the_human_act_plane(self):
+        """625: the fail-honest row is built from a human principal, so it stamps
+        'human' — the row never collides with a pre-stamp legacy NULL either. The
+        agent-plane call-site expression is the same resolved-principal pass
+        (`actor_type or 'human'` + handle); the C-1 door that guards the agent plane
+        on this route is witnessed at the real door by test_agent_attestation_door_743."""
+        app, mock_db = self._relay_harness()
+        resp = self._post_execute(app, httpx2.ReadTimeout("read timed out"))
+
+        assert resp.status_code == 503
+        rows = self._command_executed_rows(mock_db)
+        assert len(rows) == 1
+        assert rows[0].actor_type == "human"
+        assert rows[0].actor_agent_id is None
+
+    def test_relay_transport_failure_row_stamps_the_human_act_plane(self):
+        """625 paired: the #702 family arm's row stamps the same resolved principal."""
+        app, mock_db = self._relay_harness()
+        resp = self._post_execute(app, httpx2.ReadError("read error"))
+
+        assert resp.status_code == 503
+        rows = self._command_executed_rows(mock_db)
+        assert len(rows) == 1
+        assert rows[0].fields and "relay_transport_failure" in str(rows[0].fields)
+        assert rows[0].actor_type == "human"
+        assert rows[0].actor_agent_id is None
+
     def test_non_timeout_transport_error_writes_no_row(self):
         """Paired negative: the OTHER 503 transports (RemoteProtocolError here,
         sibling of the timeout guard) stay byte-unchanged — no audit row is written."""

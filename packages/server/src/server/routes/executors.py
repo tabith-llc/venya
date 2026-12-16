@@ -214,7 +214,7 @@ class CommandPolicyPayload(BaseModel):
 #: mechanism. A racing recompute is benign: the read is idempotent and the
 #: last monotonic stamp wins.
 _POLICY_CACHE_TTL_SECONDS = 30.0
-_policy_cache: tuple[float, "CommandPolicyPayload | None"] | None = None
+_policy_cache: tuple[float, CommandPolicyPayload | None] | None = None
 
 
 def invalidate_default_command_policy_cache() -> None:
@@ -569,6 +569,8 @@ def _record_relay_timeout_audit(
     executor_id: str,
     display_command: str,
     user_id: str | None,
+    actor_type: str | None,
+    actor_agent_id: str | None,
 ) -> None:
     """Best-effort fail-honest command_executed row when the relay TIMED OUT (ticket #407).
 
@@ -578,6 +580,11 @@ def _record_relay_timeout_audit(
     (the executor may complete, fail, or still be running), so exit_code/masked_count —
     response-body-only values — are NULL and fields carry the honest tag
     ``outcome: "relay_timeout"``.
+
+    The actor columns ride the caller's resolved principal (625): a human-session act that
+    timed out stamps 'human' like every other row built from that plane, an agent act
+    stamps 'agent' + its handle, so the fail-honest rows never collide with pre-stamp
+    legacy NULLs either.
 
     Own standalone best-effort transaction (the record_login_failure idiom — commit in
     its own session, swallow+log any failure): the request's get_db session ROLLS BACK
@@ -593,6 +600,8 @@ def _record_relay_timeout_audit(
             AuditEvent(
                 event_type="command_executed",
                 user_id=user_id,
+                actor_type=actor_type,
+                actor_agent_id=actor_agent_id,
                 fields={
                     "session_id": session_id,
                     "executor_id": executor_id,
@@ -618,6 +627,8 @@ def _record_relay_transport_audit(
     executor_id: str,
     display_command: str,
     user_id: str | None,
+    actor_type: str | None,
+    actor_agent_id: str | None,
     transport_error_class: str,
 ) -> None:
     """Best-effort fail-honest command_executed row when the relay dial failed inside the
@@ -630,7 +641,9 @@ def _record_relay_transport_audit(
     ever arrived, so exit_code/masked_count — response-body-only values — are NULL and
     fields carry ``outcome: "relay_transport_failure"`` plus the exception's CLASS NAME.
     Value-free by construction: ids, the display command, and the class name only — never
-    the exception text, which can carry URL fragments (the #702 redaction bound).
+    the exception text, which can carry URL fragments (the #702 redaction bound). The actor
+    columns ride the caller's resolved principal, same as the timeout sibling (625): the
+    fail-honest rows never collide with pre-stamp legacy NULLs either.
 
     Own standalone best-effort transaction (the record_login_failure idiom — commit in
     its own session, swallow+log any failure): the request's get_db session ROLLS BACK
@@ -645,6 +658,8 @@ def _record_relay_transport_audit(
             AuditEvent(
                 event_type="command_executed",
                 user_id=user_id,
+                actor_type=actor_type,
+                actor_agent_id=actor_agent_id,
                 fields={
                     "session_id": session_id,
                     "executor_id": executor_id,
@@ -1979,9 +1994,10 @@ async def create_execution_session(
         event_type="execution_session_created",
         user_id=auth_user["user_id"],
         # #743 AC-D / bar 4: the agent's act is NAMED in the trail, separable from the
-        # grantor's. A non-agent caller stamps nothing (the columns stay NULL — the
-        # shipped shape); an agent caller stamps its class and its handle.
-        actor_type=auth_user.get("actor_type"),
+        # grantor's. An agent caller stamps its class and its handle; a human-session caller
+        # stamps 'human' (625: the trail must TELL a human act from a legacy row, so only
+        # rows written before this stamp read NULL — append-only, nothing is rewritten).
+        actor_type=auth_user.get("actor_type") or "human",
         actor_agent_id=auth_user.get("agent_id"),
         fields={
             "session_id": session.id,
@@ -2512,7 +2528,15 @@ async def execute_command_on_executor(
             )
         raise HTTPException(status_code=503, detail="Executor unreachable (connection refused)")
     except httpx2.TimeoutException:
-        _record_relay_timeout_audit(request, session.id, id, display_command, auth_user["user_id"])
+        _record_relay_timeout_audit(
+            request,
+            session.id,
+            id,
+            display_command,
+            auth_user["user_id"],
+            auth_user.get("actor_type") or "human",
+            auth_user.get("agent_id"),
+        )
         raise HTTPException(status_code=503, detail="Executor timed out")
     except httpx2.RemoteProtocolError as e:
         # Executor died mid-response (e.g. daemon SEGV): peer closed without a
@@ -2530,7 +2554,16 @@ async def execute_command_on_executor(
         # #702 AC5a: the arm also journals the class it names — the sibling arms keep
         # their own ruled shapes (timeout has its own row; the other two record
         # nothing), so only this arm writes here, and it writes the class NAME only.
-        _record_relay_transport_audit(request, session.id, id, display_command, auth_user["user_id"], type(e).__name__)
+        _record_relay_transport_audit(
+            request,
+            session.id,
+            id,
+            display_command,
+            auth_user["user_id"],
+            auth_user.get("actor_type") or "human",
+            auth_user.get("agent_id"),
+            type(e).__name__,
+        )
         logger.warning("Executor transport failure for session %s (%s): %s", session.id, type(e).__name__, e)
         raise HTTPException(status_code=503, detail="Executor unreachable (connection lost mid-response)")
     except httpx2.HTTPStatusError as e:
@@ -2604,8 +2637,10 @@ async def execute_command_on_executor(
         event_type="command_executed",
         user_id=auth_user["user_id"],
         # #743 AC-D / bar 4: the agent's act is NAMED in the trail, separable from the
-        # grantor's (same posture as the session-created row above).
-        actor_type=auth_user.get("actor_type"),
+        # grantor's (same posture as the session-created row above: 'agent' + handle for an
+        # agent caller, 'human' for a human-session caller, NULL only for rows predating
+        # the stamp — 625).
+        actor_type=auth_user.get("actor_type") or "human",
         actor_agent_id=auth_user.get("agent_id"),
         fields={
             "session_id": session.id,

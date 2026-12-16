@@ -24,8 +24,18 @@ import os
 import stat
 from types import SimpleNamespace
 
+import pytest
 from venya_cli.api_client import APIClientError
 from venya_cli.commands import cmd_agent_renew
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_home(tmp_path, monkeypatch):
+    """625: `cmd_agent_renew` now writes the agent-seat marker beside the platform config.
+    Keep every cell hermetic: no test may plant a marker in the real home directory."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
 
 
 class _FakeRenewClient:
