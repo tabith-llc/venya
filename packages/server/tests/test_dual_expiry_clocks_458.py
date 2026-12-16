@@ -101,6 +101,29 @@ def _backend(db):
     return backend
 
 
+def _row_db(row):
+    """A mocked session shaped to the queries the shipped code actually makes:
+    Session-family lookups read the fixture row, the atomic rotation claim
+    (#920 H6 — .update over the OLD token's hash, rowcount-checked) reports
+    exactly one matching row, and an AgentCredential lookup finds nothing —
+    the presented token here is a session cookie, never an agent credential."""
+    from core.iam.models import AgentCredential
+
+    db = MagicMock()
+
+    def query_side_effect(model):
+        q = MagicMock()
+        if model is AgentCredential:
+            q.filter.return_value.first.return_value = None
+        else:
+            q.filter.return_value.first.return_value = row
+            q.filter.return_value.update.return_value = 1
+        return q
+
+    db.query.side_effect = query_side_effect
+    return db
+
+
 def _bearer_app(row):
     """The bearer gate face: SessionMiddleware over a protected route, the
     REAL SessionManager (check_expiry, the #342 read, is_user_active) against
@@ -113,8 +136,7 @@ def _bearer_app(row):
     def protected():
         return {"ok": True}
 
-    db = MagicMock()
-    db.query.return_value.filter.return_value.first.return_value = row
+    db = _row_db(row)
     app.state.backend = _backend(db)
     client = TestClient(app, raise_server_exceptions=False)
     client.cookies.set(auth_browser.COOKIE_NAME, TOKEN)
@@ -130,8 +152,7 @@ def _bearer_verdict(client):
 def _browser_gate_verdict(row, token=None):
     """The browser gate face, driven directly: ``_get_session_from_cookie``
     against the same row the bearer face reads."""
-    db = MagicMock()
-    db.query.return_value.filter.return_value.first.return_value = row
+    db = _row_db(row)
     request = SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(backend=_backend(db), config=_config())),
         cookies={auth_browser.COOKIE_NAME: token if token is not None else TOKEN},
@@ -147,8 +168,7 @@ def _refresh_app(row):
     SessionManager (hard-cap window, status gate, rotation) on a mocked db."""
     app = FastAPI()
     app.state.config = _config()
-    db = MagicMock()
-    db.query.return_value.filter.return_value.first.return_value = row
+    db = _row_db(row)
     app.state.backend = _backend(db)
     app.include_router(auth_browser.router, prefix="/api/v1")
     client = TestClient(app, raise_server_exceptions=False)
