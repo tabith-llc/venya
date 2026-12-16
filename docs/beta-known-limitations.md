@@ -42,29 +42,29 @@ and this entry does not claim it was)
 
 **What is enforced today.** One door: the DIAL, which is the core connecting OUT to an
 executor. The relay context is built by `_build_relay_ssl_context`
-(`packages/server/src/server/routes/executors.py:740`) and, since `54457a6`, that builder
+(`packages/server/src/server/routes/executors.py:788`) and, since `54457a6`, that builder
 consults a certificate revocation list at the TLS handshake —
 `ssl_ctx.load_verify_locations(capath=crl_capath)` then
 `ssl_ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF`
-(`packages/server/src/server/routes/executors.py:794-795`). The list is minted fresh for
-every dial by `_ensure_dial_crl_store` (`packages/server/src/server/routes/executors.py:820`), which the relay path calls
-at `packages/server/src/server/routes/executors.py:2425`, and the context carrying it is built at
-`packages/server/src/server/routes/executors.py:2446`. In operator language: when the core is about to send a command to
+(`packages/server/src/server/routes/executors.py:842-843`). The list is minted fresh for
+every dial by `_ensure_dial_crl_store` (`packages/server/src/server/routes/executors.py:868`), which the relay path calls
+at `packages/server/src/server/routes/executors.py:2474`, and the context carrying it is built at
+`packages/server/src/server/routes/executors.py:2495`. In operator language: when the core is about to send a command to
 an executor, it will not complete that handshake against a credential the list says is
 revoked, and it will not complete it against a list it cannot refresh either. The three
 answers are distinct and deliberately named apart — a revoked leaf is refused with 403 and
-says so (`packages/server/src/server/routes/executors.py:942`); a stale or unavailable list is refused with 503 whose text
-says **"no revocation asserted"** (`packages/server/src/server/routes/executors.py:817`) and never claims a revocation that
+says so (`packages/server/src/server/routes/executors.py:990`); a stale or unavailable list is refused with 503 whose text
+says **"no revocation asserted"** (`packages/server/src/server/routes/executors.py:865`) and never claims a revocation that
 did not happen; a missing CA anchor keeps the pre-existing TLS-misconfiguration wording
-(`packages/server/src/server/routes/executors.py:2439`, and the same wording again at `packages/server/src/server/routes/executors.py:2449` for a context that cannot be
+(`packages/server/src/server/routes/executors.py:2488`, and the same wording again at `packages/server/src/server/routes/executors.py:2498` for a context that cannot be
 built) rather than being relabelled as a revocation event.
 
 **What is NOT enforced.** The other door — the LISTENER, the executor's `:8443` side that
 ACCEPTS a connection — does no **list** consultation at all. Its TLS context is built by
 `RelayListener._build_ssl_context`
-(`packages/executor/src/executor/relay_listener.py:706`) and sets the TLS floor, the
+(`packages/executor/src/executor/relay_listener.py:735`) and sets the TLS floor, the
 executor's own leaf, the CA anchor and `verify_mode = ssl.CERT_REQUIRED`
-(`packages/executor/src/executor/relay_listener.py:721-732`). There is **no CRL load and no
+(`packages/executor/src/executor/relay_listener.py:750-761`). There is **no CRL load and no
 `VERIFY_CRL` flag anywhere in the executor's shipped source** — re-derivable with
 `git grep -i crl -- packages/executor/src`, which returns nothing at this tip, and
 `git grep VERIFY_CRL -- packages/`, whose only hits in the product are the dial line above and
@@ -76,7 +76,7 @@ tip, while `git grep -i crl -- packages/executor/src` now returns the #586 Gap A
 The two relay surfaces are also **not symmetric in any verify
 flag**: the file sets no `verify_flags` line at all, so it lacks the
 `VERIFY_X509_STRICT | VERIFY_X509_PARTIAL_CHAIN` the dial sets deliberately
-(`packages/server/src/server/routes/executors.py:775`). Chain handling differs between the two
+(`packages/server/src/server/routes/executors.py:823`). Chain handling differs between the two
 doors, not just list handling. **Since #597 and #586 Gap A this door is not blind — it refuses a
 revoked core-relay peer by registry match and a revoked executor-class peer by revocation-list match (executor plane — the served CRL and this list witness executor/relay revocations, never admin ones),
 both after the handshake and before any request byte: `peer_revocation_refusal` and
@@ -84,14 +84,14 @@ both after the handshake and before any request byte: `peer_revocation_refusal` 
 
 What the listener DOES have is a post-handshake accept gate
 (`revocation_accept_reason`, `packages/executor/src/executor/relay_listener.py:414`, fired at
-`packages/executor/src/executor/relay_listener.py:559`). Read it precisely, because it is not
+`packages/executor/src/executor/relay_listener.py:588`). Read it precisely, because it is not
 a peer check: it consults the ONE answer this daemon holds about **itself** —
 `DaemonState.revoked` and `revocation_answered`
 (`DaemonState.__init__`, `packages/executor/src/executor/daemon.py:266`,
 `packages/executor/src/executor/daemon.py:272`)
-as written by `ExecutorDaemon._main_loop` (`packages/executor/src/executor/daemon.py:2244`,
-`packages/executor/src/executor/daemon.py:2256`, and the consecutive-failure cutoff at
-`packages/executor/src/executor/daemon.py:2280`). So it refuses every new connection when THIS
+as written by `ExecutorDaemon._main_loop` (`packages/executor/src/executor/daemon.py:2262`,
+`packages/executor/src/executor/daemon.py:2274`, and the consecutive-failure cutoff at
+`packages/executor/src/executor/daemon.py:2298`). So it refuses every new connection when THIS
 executor has been revoked or has received no revocation answer since boot; it holds no copy of
 any list and does no serial or identity matching of the peer in front of it **at this gate** — and its own
 contract comment says why — at `:8443` the peer is the core's relay-client credential, which
@@ -119,9 +119,9 @@ leaves (`CAManager.ca_cert_path`, `packages/server/src/server/ca.py:524`, leaf m
 `ExecutorCertRevocation` alone (`CAManager.generate_crl`,
 `packages/server/src/server/ca.py:1171`, query at `packages/server/src/server/ca.py:1231`; the model
 is titled "Revoked executor certificate serial numbers",
-`packages/core/src/core/iam/models.py:416`). The consequence for a **core relay** credential is that
+`packages/core/src/core/iam/models.py:421`). The consequence for a **core relay** credential is that
 this list can never name it — and that is no longer a hole in the door, because #597 gave that class
-its own registry (`CoreRelayCredential`, `packages/core/src/core/iam/models.py:778`) and the door
+its own registry (`CoreRelayCredential`, `packages/core/src/core/iam/models.py:783`) and the door
 matches against it (`peer_revocation_refusal`). For an **executor-class** peer the list already named
 the serial; what was missing was anyone at `:8443` asking, and #586 Gap A added that ask
 (`peer_executor_revocation_refusal`, fed by `revoked_executor_serials` on the daemon state, carried on
@@ -150,7 +150,7 @@ dialed. This entry names that half as unobserved and does not claim the dial was
 **Who is affected in the shipped posture.** Reachability, not theory. The listener binds
 `:8443` (`RELAY_PORT`, `packages/executor/src/executor/relay_listener.py:46`) on the executor
 and takes connections from the core network (default `host="0.0.0.0"` in `RelayListener.__init__`,
-`packages/executor/src/executor/relay_listener.py:663`, and the inbound `8443/tcp` rule for an
+`packages/executor/src/executor/relay_listener.py:692`, and the inbound `8443/tcp` rule for an
 executor in [FIREWALL.md](FIREWALL.md):50). The peer that presents at that door is the
 core's relay-client credential, signed by the core installer with a **365-day** validity
 (`-days 365`, `install-venya-core.sh:1533`), CN `${CORE_HOSTNAME}-relay`
@@ -166,8 +166,8 @@ can present as a client.
 
 **One boundary is settled and is not on the plan: work already in flight is NOT terminated by a
 revocation.** That boundary is recorded in the shipped source
-(`packages/server/src/server/routes/executors.py:824-829` and the scope note at
-`packages/server/src/server/routes/executors.py:2414-2416`); fail-closed on a stale list applies
+(`packages/server/src/server/routes/executors.py:872-877` and the scope note at
+`packages/server/src/server/routes/executors.py:2463-2465`); fail-closed on a stale list applies
 at the dial, and killing live sessions is ruled AGAINST, not deferred. The accept point already
 matches that boundary: a refusal happens after the handshake and before any request byte
 (`packages/executor/src/executor/relay_listener.py:373-395`), and the RF-3 admission permit is
@@ -209,8 +209,8 @@ the listener refuse new connections. The clock is an hour, not an abstraction: t
 carries `next_update = now + 1 hour` (`packages/server/src/server/ca.py:1242`, and the same stamp
 on the admin sibling at `packages/server/src/server/ca.py:2058`), while the listener's published
 context is rebuilt only by `RelayListener.reload_ssl_context`
-(`packages/executor/src/executor/relay_listener.py:783`) whose one production caller is the
-daemon's rotation arm (`packages/executor/src/executor/daemon.py:2225`) — a 30-day cadence
+(`packages/executor/src/executor/relay_listener.py:812`) whose one production caller is the
+daemon's rotation arm (`packages/executor/src/executor/daemon.py:2243`) — a 30-day cadence
 (`EXECUTOR_VALIDITY_DAYS = 30`, `packages/server/src/server/ca.py:56`). A list baked in at boot is
 therefore certain to lapse inside an hour, and under the ruled fail-closed posture a lapsed list
 means the executor refusing every new relay connection. That is a fleet-wide availability trade,
@@ -225,7 +225,7 @@ refuses a revoked EXECUTOR serial per request, on the inbound plane, in
 cooperatively on a bounded outage rather than serving on an unanswered question —
 `max_revocation_failures`, default 3
 (`packages/executor/src/executor/config.py`, `CertificateRotationConfig.max_revocation_failures`), fed at
-`packages/executor/src/executor/daemon.py:2280`. The first of those is an application-plane gate on
+`packages/executor/src/executor/daemon.py:2298`. The first of those is an application-plane gate on
 the core's inbound side, not a peer refusal at `:8443`, and the second is a cooperative stop; neither
 is claimed as peer revocation here. **They are the controls that were load-bearing while the peer arms
 were being built, and they still are — the door's own refusals now sit beside them, not instead of
@@ -236,15 +236,15 @@ assumption is not:
 
 - **Remove the identity, not the credential.** `relay_client_ids` is the executor's allow-list
   of core client CNs (`ExecutorConfig.relay_client_ids`,
-  `packages/executor/src/executor/config.py:422`); drop a retired core's CN
+  `packages/executor/src/executor/config.py:439`); drop a retired core's CN
   and `ExecuteHandler.do_POST` refuses it with 403
   (`packages/executor/src/executor/relay_listener.py:116`). It fails closed when the
   list is empty — the listener does not bind at all
-  (`packages/executor/src/executor/relay_listener.py:727-732`, and the same guard in
-  `ExecutorDaemon.start` at `packages/executor/src/executor/daemon.py:1969`). Caveat that
+  (`packages/executor/src/executor/relay_listener.py:756-761`, and the same guard in
+  `ExecutorDaemon.start` at `packages/executor/src/executor/daemon.py:1987`). Caveat that
   matters: the executor installer
   **rewrites** this key on every run (`relay_client_ids = ["${CORE_HOSTNAME}-relay"]`,
-  `install-venya-executor.sh:750`), so a hand-edit there is not durable across a re-run — the
+  `install-venya-executor.sh:762`), so a hand-edit there is not durable across a re-run — the
   rewrite is documented in its own entry below (#738).
 - **Re-mint the core's relay pair, and know what that does NOT do.** A completing run of
   `install-venya-core.sh` regenerates the relay key and re-signs the credential with no
@@ -261,7 +261,7 @@ assumption is not:
   executor restricted to your core host(s).
 - **Retire everything derived from the CA** by rotating the certificate authority —
   [cert-rotation-runbook.md](cert-rotation-runbook.md), whose custody path
-  (`venya admin split-ca-key`, `packages/cli/src/venya_cli/cli.py:584`) is the break-glass
+  (`venya admin split-ca-key`, `packages/cli/src/venya_cli/cli.py:586`) is the break-glass
   half. This is the heavy, fleet-wide answer, not the routine one.
 
 **A revoked core relay-client credential is refused at this door, and do not read short-lived
@@ -395,10 +395,10 @@ on a list.
 plane, because it is not true.** Three shipped mechanisms, all tighter than the theft window:
 the core re-mints the revocation list fresh at every relay connection and refuses outright if a
 current list cannot be produced (`_ensure_dial_crl_store`,
-`packages/server/src/server/routes/executors.py:820` — its docstring carries the ruled
+`packages/server/src/server/routes/executors.py:868` — its docstring carries the ruled
 posture, "refuse everything until a properly refreshed list arrives"); a stale or
 missing list is answered as a refusal with 503 that asserts no revocation
-(`_STALE_LIST_DETAIL`, `packages/server/src/server/routes/executors.py:817`, routed by `_dial_crl_verdict_for`, `packages/server/src/server/routes/executors.py:928`
+(`_STALE_LIST_DETAIL`, `packages/server/src/server/routes/executors.py:865`, routed by `_dial_crl_verdict_for`, `packages/server/src/server/routes/executors.py:976`
 — of the three handshake codes, only `CERT_REVOKED` (23) is ever reported as revoked; "unable to
 get CRL" (3) and "CRL expired" (12) are staleness, deliberately never relabelled revocations);
 and on the administrator plane, revocation is a per-request serial lookup at the front door
@@ -417,13 +417,13 @@ same commitment. The 60-minute theft window must not be anchored to this field.
 **The executor's own stop, which is the operational plane.** A revoked executor
 that is still reporting to its core stops itself on its next heartbeat — the shipped cadence is a
 beat every 30 seconds: `ExecutorDaemon._main_loop`,
-`packages/executor/src/executor/daemon.py:2295` (`self._shutdown_event.wait(30.0)`, heartbeat and
+`packages/executor/src/executor/daemon.py:2313` (`self._shutdown_event.wait(30.0)`, heartbeat and
 revocation poll on the same tick); the core's heartbeat route states the same cadence ("Executors
 POST to this endpoint every 30s", `packages/server/src/server/routes/executors.py`, `heartbeat`),
 and server-side changes reach each executor "on each executor's next heartbeat (~30 s)"
-(`packages/server/src/server/routes/admin.py:1107`). The core's fleet view marks a credential
+(`packages/server/src/server/routes/admin.py:1113`). The core's fleet view marks a credential
 no-longer-online once 60 seconds pass without a beat (`list_executors`,
-`packages/server/src/server/routes/executors.py:1795`), so about a minute is the outer edge of
+`packages/server/src/server/routes/executors.py:1843`), so about a minute is the outer edge of
 what an operator waits to SEE the stop. These figures are better than the "roughly five minutes"
 this bound was described as while this page was being drafted — the shipped number is the one
 above, and nothing here is a regression against it. They remain properties of the reporting
@@ -594,7 +594,7 @@ Two facts belong in the same breath, because each one is the reason the other ma
   `/api/v1/health` (`_check_ca`, `packages/server/src/server/routes/health.py:78`) asks only
   whether the CA loads. What exists is a loud failure at the end: the executor's CA probe refuses
   an expired anchor by name (`"CA certificate expired"`, inside `validate_ca_certificate`,
-  `packages/executor/src/executor/daemon.py:1426`), and the core's own verification fails closed
+  `packages/executor/src/executor/daemon.py:1444`), and the core's own verification fails closed
   past `not_valid_after` (inside `_verify_forwarded_cert`, the two lifetime checks at
   `packages/server/src/server/middleware/auth.py:203-206`). So the failure is a named refusal, not
   silent acceptance — but it arrives on the day, with no runway.
@@ -631,8 +631,8 @@ key-custody paths, not day-to-day use. The stored files are `0600` and root- or
 different reasons. The count is live call sites, not grep hits —
 `git grep -n 'NoEncryption()' <ref> -- 'packages/*/src/*'` returns **six lines** at this anchor,
 and four of them are comments, not calls: three sit inside writers that now encrypt
-(`cmd_admin_cert_renew`, `packages/cli/src/venya_cli/commands.py:2531`; `executor_register`,
-`packages/cli/src/venya_cli/commands.py:3931`; `executor_cert_renew`, `packages/cli/src/venya_cli/commands.py:4368`, each describing the shape the
+(`cmd_admin_cert_renew`, `packages/cli/src/venya_cli/commands.py:2376`; `executor_register`,
+`packages/cli/src/venya_cli/commands.py:3730`; `executor_cert_renew`, `packages/cli/src/venya_cli/commands.py:4162`, each describing the shape the
 writer replaced) and one is the `key_passphrase` module docstring
 (`packages/executor/src/executor/key_passphrase.py:10`), which says outright that the executor leaf
 key *used to* be serialized that way. The two that remain are the pair below. Re-derive it that
