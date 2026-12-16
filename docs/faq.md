@@ -115,8 +115,7 @@ would.
 
 **How does it scale?**
 Executors scale horizontally (independent daemons, own certificates). The
-core is single-node; HA (replication of PostgreSQL + CA material)
-is a beta track item.
+core is single-node by design.
 
 **Is there Docker?**
 Executors use Docker Sandboxes (sbx) microVMs for command isolation —

@@ -516,8 +516,6 @@ The following are planned for future releases:
   federal and regulated environments — a secondary login method alongside
   WebAuthn using dual-credential keys (FIDO2 + PIV, e.g. YubiKey 5-series),
   with configurable agency trust anchors and certificate revocation checking.
-- **High-availability core.** Multi-node core deployment for availability
-  without changing the trust-anchor model.
 - **More secret shapes.** Beyond the shipped stack (env injection, askpass,
   sudo-stdin, sshpass): a custom shape registry so teams can define their own
   consumption patterns safely.
