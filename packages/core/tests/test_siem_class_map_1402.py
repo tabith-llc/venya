@@ -261,7 +261,11 @@ class TestMapIsComplete:
         # 66→70 at #743: the agent attestation door gained four ledger writers (the ceremony pair,
         # the issuance row, the C-1 admission refusal) — all four parked pending the class ruling, so the
         # accepted set reads 47 unchanged and the parked list reads four instead of empty.
-        assert len(vocab) == 70, f"vocabulary is {len(vocab)} names, expected 70 — the reader changed, not the ledger"
+        # 70→71 at leg 5435: the Stage-2 degradation row (`stage2_filter_failed`, ticket 919) joined the
+        # accepted set on `security` under a class ruling. The floor had been reading one high since
+        # that writer landed with no class assigned, which is the shape this cell exists to see: the product
+        # grew a writer, so the number moves rather than the check being loosened.
+        assert len(vocab) == 71, f"vocabulary is {len(vocab)} names, expected 71 — the reader changed, not the ledger"
 
     def test_T1402_the_code_map_and_the_schema_document_agree(self):
         """`R-2963` cl.1: a class assignment and its reason land together, doc first (`R-2956` cl.5)."""
@@ -482,6 +486,62 @@ class TestSelectionControlPairedNegatives:
         off = _emitter(selected_classes=("administrative",))
         assert off.offer(_row(2, name)) is None, "the retention row shipped with `security` unselected"
         assert off.pending_lines() == []
+
+
+class TestStage2DegradationRowShips:
+    """Leg 5435: ticket 919's Stage-2 degradation row joined `security` on its ruled class.
+
+    Both arms live in one pair on purpose, and the emitter here is built on the SHIPPED DEFAULT classes
+    rather than on every class, because the claim is about what a customer gets without configuring
+    anything (`R-2943` cl.3).
+    """
+
+    NAME = "stage2_filter_failed"
+    #: A message the writer must never emit: a Stage-2 failure raised on a bad reply body can echo raw
+    #: output material in its text, which is why the writer passes the class NAME and nothing else
+    #: (`packages/executor/src/executor/executor.py`, the #919 block beside the emit call).
+    LEAKY = "stage2 answered 404 with the run's raw stdout attached"
+
+    def test_T5435_it_ships_on_the_default_classes_carrying_the_class_name_only(self):
+        assert classify_event_type(self.NAME) == "security", f"{self.NAME} is not on the ruled class"
+        e = _emitter()  # DEFAULT_SELECTED_CLASSES, no configuration
+        line = e.offer(_row(1, self.NAME, {"error_class": "ConnectionError"}))
+        assert line is not None, "the row was suppressed on the shipped-on class, so the ruling changed nothing"
+        obj = json.loads(line.rsplit(" - ", 1)[1])
+        assert obj["event_type"] == self.NAME
+        assert obj["fields"] == {
+            "error_class": "ConnectionError"
+        }, f"the wire carries more than the class name: {obj['fields']!r}"
+        # The exclusion, asserted at the wire face and not only in the writer: no message, no arguments,
+        # no response body. A collector parsing this row learns WHICH runs were filtered by which
+        # instrument, and cannot learn anything about the content the masker failed to remove.
+        assert self.LEAKY not in line
+        assert set(obj["fields"]) == {"error_class"}
+
+    def test_T5435_a_type_outside_the_map_still_suppresses_to_zero_bytes(self):
+        """Root §2's paired negative: the enumeration gained ONE name, it did not become permissive.
+
+        This cell fails if the whole map were deleted — the first arm then ships nothing — so it is testing
+        the boundary of the list rather than the absence of one. The near-miss name is deliberate: a reader
+        who widened the match to a prefix or a substring would ship it.
+        """
+        e = _emitter()
+        shipped = e.offer(_row(1, self.NAME, {"error_class": "RuntimeError"}))
+        assert shipped is not None, "the adopted row did not ship, so the negative below proves nothing"
+        for event_id, lookalike in enumerate(
+            ("a_stage2_lookalike_nobody_ruled", "stage2_filter_succeeded", "stage1_filter_failed"), start=2
+        ):
+            assert (
+                e.offer(_row(event_id, lookalike)) is None
+            ), f"{lookalike} reached the wire — the allowlist is matching loosely"
+        assert e.unknown_suppressed_total == 3, f"three unenumerated types counted {e.unknown_suppressed_total}"
+        assert e.pending_lines() == [shipped], "a suppressed row took buffer space or produced bytes"
+        summary = e.suppression_summary_row()
+        assert summary["fields"]["suppressed_types"] == [
+            "a_stage2_lookalike_nobody_ruled",
+            "stage1_filter_failed",
+            "stage2_filter_succeeded",
+        ], "the suppression summary does not name what it withheld"
 
 
 class TestSuppressionSummary:
