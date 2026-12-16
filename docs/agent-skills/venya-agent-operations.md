@@ -62,6 +62,11 @@ The lapse face, verbatim, so you recognise it and stop instead of retrying:
 HTTP 403 {"detail":"Agent authorization expired on <UTC minute>; a new ceremony at the workstation is required."}
 ```
 
+If this host holds NO agent-credential file, the config token is your human's session bearer,
+not a credential of your own: its clock is the login event (§8 — the session's 15 minutes), its
+lapse face is 401, and the repair is a fresh human login + a fresh dial — there is nothing here
+to renew.
+
 ### The handoff convention — how a minted credential reaches you
 
 When a human mints an agent credential for you, the carrier places it on your host at
@@ -190,6 +195,11 @@ venya run --secret tabith_agent_ssh_key --secret tabith_agent_ssh_password \
   Copy the template; pull history only to collect what the template lacks. (Product ask, filed
   separately: usage templates should carry the full proven flag set so "copy verbatim" is literally
   complete.)
+- The CLI also journals each run's stderr — the argv line included — to `venya.log` beside its
+  config on the agent's host: secret payloads in the store/enroll/recovery family are redacted
+  and known secret-flag values are masked before the write (the CLI's own guard, #351), so the
+  log carries names, ids and injected paths — never values. It is the sharpest "exactly as
+  yesterday" record: argv verbatim, including the standalone `<` element.
 - A secret VALUE in command text is stored UNMASKED — in the audit log, the spool, the session
   row, and the target's `/proc/<pid>/cmdline`. Masking covers stdout/stderr only; it does not
   cover your command text. Do not treat a redaction pass as permission to type a value.
@@ -209,6 +219,10 @@ The arm that works, unattended, with key auth:
 The decimal ids are the ones YOUR binding assigned — copy them from the `list_secrets` entry
 (the `usage` template when the secret carries one, the `id` field otherwise); they are never
 names or placeholders, and a redirect target that is not a real decimal id can never validate.
+
+When the key is passphrase-protected — the default form — the full witnessed-sudo arm is
+THREE secrets in ONE call: add the askpass companion per §5. This section alone omits the
+passphrase and lands on `Permission denied (publickey)` — the face §5 names.
 
 - The `<` must be its OWN argv element, immediately followed by the injected path. Fusing it into
   another token — `'<file'`, `sudo -S<file` — is refused before the sandbox starts, and the
@@ -233,7 +247,7 @@ This is the form to teach first — not the bare key.
    with `incorrect passphrase supplied to decrypt private key`. Do not use `-lf` for this — a
    fingerprint match proves the key is the right key, never that it can sign.
 3. Store the private half as shape `ssh-key` and the passphrase as shape `askpass`.
-4. Bind BOTH in one run. Nothing links them by name; the pairing is by what you bind.
+4. Bind every secret in ONE run. Nothing links them by name; the pairing is by what you bind.
 
 ```bash
 venya run --secret deploy_key --secret deploy_key_passphrase --secret sudo_password \
@@ -246,6 +260,20 @@ The command carries NO askpass-specific syntax. The relay wires `SSH_ASKPASS`/`G
 the static helper for any secret whose stored shape is `askpass`, and writes the helper after
 the secret files on the same create call — there is no window where the helper outruns its
 credential.
+
+**The full witnessed-sudo arm binds all three in ONE call — key → `-i`, passphrase → the
+SSH_ASKPASS relay, sudo password → the stdin of `sudo -S`.** Which secret answers which
+leg:
+
+- the `ssh-key`-shape secret authenticates the ssh hop (`-i`);
+- the `askpass`-shape secret answers the ssh passphrase prompt — the relay wires it to
+  `SSH_ASKPASS`; it never rides argv and never rides stdin;
+- the sudo-password secret answers `sudo -S`, and ONLY on its stdin redirect.
+
+A misbind fails SILENTLY as an auth error: the passphrase on `sudo -S`'s stdin is consumed as
+the sudo password (rc=1 reading like bad credentials); the sudo password presented to the ssh
+passphrase prompt dies as `Permission denied`. The anatomy reads the intent; the symptom only
+reads the failure.
 
 **If you bind the key alone, the symptom lies.** The target answers `Permission denied
 (publickey)` — or, when the client falls through to password auth with no askpass wired, the
@@ -291,7 +319,9 @@ when in doubt.
   is never rerun on an unknown outcome.
   On both routes one fire carries both: the MCP answer names its own id as `(session=<uuid>)`
   beside the exit code, and a run that ends without a clean answer names the same id in the
-  error. Read it there rather than hunting for it. An answer with no `(session=…)` came from a
+  error. Read it there rather than hunting for it. On the CLI route the id prints BEFORE the
+  run — `Session created: <uuid>` — on every fire, clean or not, and the exit-code line
+  follows after; capture both at the source. An answer with no `(session=…)` came from a
   build that predates the field; then the audit row of the same minute is the source, and it stays
   the authoritative record either way.
 - **`egress_log_unreadable` is a statement about the instrument, not about your traffic.** It
