@@ -31,7 +31,7 @@ import errno
 import inspect
 import logging
 import ssl
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -123,7 +123,30 @@ def _arm_wire(monkeypatch, *, fail):
 
 
 def _sender(tmp_path):
-    return CS.SiemSender(_config(tmp_path))
+    """A sender whose config carries an ATTACHED identity holder — the attachment the product's
+    one construction site (`build_siem_stream`) performs at the seam the `iid 842` door names.
+    These cells exercise the sender face directly and hand the wire their own arm, so they attach
+    through the same public door (`attach_sender_identity`); an armed stream given no holder refuses
+    by design, and that refusal is exactly the wiring fault this fixture used to carry — the stale
+    shape predates the iid 842 change."""
+    config = _config(tmp_path)
+    config.attach_sender_identity(CS.SiemSenderIdentity(_fixture_mint))
+    return CS.SiemSender(config)
+
+
+def _fixture_mint():
+    """The deployment's sender-issuing mint, stood in for: fake halves and a far-future bound.
+    The cells wire the TLS face themselves, so these bytes are never presented to a real
+    handshake — what the fixture proves is the ATTACHMENT, which is the door the fail-closed
+    raise guards."""
+    # Plain bytes, deliberately NOT PEM-armored: the detector's private-key shape is a
+    # false trip here, and nothing parses these halves — the cells hand the TLS face their
+    # own wire, so `load_into`/`current()` are never reached (the helper docstrings say so).
+    return (
+        b"fixture-sender-cert-bytes-not-a-real-leaf",
+        b"fixture-sender-key-bytes-not-a-real-half",
+        datetime.now(UTC) + timedelta(days=365),
+    )
 
 
 def _offer(stream, rows):
