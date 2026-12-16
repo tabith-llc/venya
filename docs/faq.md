@@ -145,7 +145,7 @@ harbor for good-faith research. Do not file public issues.
 **Is Venya open source?**
 It is *source available* under BUSL 1.1 — deliberately not OSI open source
 during the commercial window. Free to use, modify, and run in production
-below US $10M consolidated revenue and for non-competing use; each version
+below US $1M consolidated revenue and for non-competing use; each version
 converts to MPL 2.0 four years after its first public distribution (the
 Change Date is defined per version). Full terms: [LICENSE](../LICENSE).
 
